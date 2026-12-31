@@ -13,8 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.LockOpen
@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -174,6 +175,7 @@ internal fun ForwardVaultBoundaryStep(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .testTag(ConversationForwardSheetTestTags.VAULT_WARNING_STEP),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -241,6 +243,7 @@ internal fun ForwardSimSelectionStep(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .testTag(ConversationForwardSheetTestTags.SIM_SELECTION_STEP),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -337,6 +340,7 @@ internal fun ForwardCountdownStep(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .testTag(ConversationForwardSheetTestTags.COUNTDOWN_STEP),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -422,6 +426,7 @@ internal fun ForwardDispatchProgressStep(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp)
                 .testTag(ConversationForwardSheetTestTags.PROGRESS_STEP),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -525,6 +530,7 @@ internal fun ForwardPartialFailureStep(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .testTag(ConversationForwardSheetTestTags.FAILURE_STEP),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -575,41 +581,39 @@ internal fun ForwardPartialFailureStep(
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
         HorizontalDivider()
-        LazyColumn(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 260.dp)
                     .testTag(ConversationForwardSheetTestTags.FAILURE_LIST),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(
-                items = failedTargets,
-                key = { item -> forwardSelectionKey(item.target) },
-            ) { item ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(ConversationForwardSheetTestTags.failedTargetRow(item.target.threadKey)),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+            failedTargets.forEach { item ->
+                key(forwardSelectionKey(item.target)) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(ConversationForwardSheetTestTags.failedTargetRow(item.target.threadKey)),
                     ) {
-                        Text(
-                            text = item.target.displayLabel,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = item.localizedReason,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = item.target.displayLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = item.localizedReason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }

@@ -257,12 +257,13 @@ internal object ConversationForwardFanOutDispatcher {
             ),
         )
         val vaultSnapshot =
-            loadVaultSnapshotFailClosed(
-                vaultMembershipResolver = vaultMembershipResolver,
-                vaultedThreadLookupDao = vaultedThreadLookupDao,
-                appMetadataDao = appMetadataDao,
-                ioDispatcher = ioDispatcher,
-            )
+            withContext(ioDispatcher) {
+                loadForwardVaultSnapshotFailClosed(
+                    vaultMembershipResolver = vaultMembershipResolver,
+                    vaultedThreadLookupDao = vaultedThreadLookupDao,
+                    appMetadataDao = appMetadataDao,
+                )
+            }
                 ?: return abortedResult(
                     targets = targets,
                     reason = ForwardFanOutFailureReason.VAULT_STATE_UNAVAILABLE,
@@ -596,37 +597,6 @@ internal object ConversationForwardFanOutDispatcher {
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun loadVaultSnapshotFailClosed(
-        vaultMembershipResolver: VaultMembershipResolver?,
-        vaultedThreadLookupDao: VaultedThreadLookupDao?,
-        appMetadataDao: AppMetadataDao?,
-        ioDispatcher: CoroutineDispatcher,
-    ): VaultMembershipSnapshot? =
-        try {
-            withContext(ioDispatcher) {
-                when {
-                    vaultMembershipResolver != null -> vaultMembershipResolver.loadSnapshot()
-                    vaultedThreadLookupDao != null -> {
-                        val vaultedThreads = vaultedThreadLookupDao.getAllVaultedThreads()
-                        val preRegistered =
-                            appMetadataDao
-                                ?.let { VaultPreRegisteredContactsStore(it).getNormalizedAddressesStrict() }
-                                .orEmpty()
-                        VaultMembershipResolver.buildSnapshot(
-                            vaultedThreads = vaultedThreads,
-                            preRegisteredAddresses = preRegistered,
-                        )
-                    }
-                    else -> null
-                }
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            null
-        }
-
     private fun isTargetVaulted(
         target: ForwardRecentChatItem,
         vaultSnapshot: VaultMembershipSnapshot,
@@ -641,6 +611,34 @@ internal object ConversationForwardFanOutDispatcher {
         }
     }
 }
+
+@Suppress("TooGenericExceptionCaught")
+internal suspend fun loadForwardVaultSnapshotFailClosed(
+    vaultMembershipResolver: VaultMembershipResolver?,
+    vaultedThreadLookupDao: VaultedThreadLookupDao?,
+    appMetadataDao: AppMetadataDao?,
+): VaultMembershipSnapshot? =
+    try {
+        when {
+            vaultMembershipResolver != null -> vaultMembershipResolver.loadSnapshot()
+            vaultedThreadLookupDao != null -> {
+                val vaultedThreads = vaultedThreadLookupDao.getAllVaultedThreads()
+                val preRegistered =
+                    appMetadataDao
+                        ?.let { VaultPreRegisteredContactsStore(it).getNormalizedAddressesStrict() }
+                        .orEmpty()
+                VaultMembershipResolver.buildSnapshot(
+                    vaultedThreads = vaultedThreads,
+                    preRegisteredAddresses = preRegistered,
+                )
+            }
+            else -> null
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    }
 
 private fun isMultiRecipientAddress(address: String): Boolean =
     ',' in address || ';' in address || address.contains("Group MMS", ignoreCase = true)
