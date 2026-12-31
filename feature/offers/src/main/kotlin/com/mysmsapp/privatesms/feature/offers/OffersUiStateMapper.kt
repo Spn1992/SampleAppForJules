@@ -287,7 +287,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
             } else {
                 filtered
             }
-        val merchantGroups = groupOffersByMerchant(gridOffers, locale = locale)
+        val merchantGroups = groupOffersByMerchant(filtered, locale = locale)
         return FilteredOffersSnapshot(
             snapshot = snapshot,
             query = criteria.query,
