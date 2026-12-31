@@ -28,13 +28,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.common.ExportDateRangePreset
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -56,7 +58,6 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
-import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
 import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimate
 import java.util.Locale
@@ -384,11 +385,12 @@ internal fun PlaintextExportConfirmationDialog(
         ) -> Unit
     )? = null,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
-    var includeVaultAndTrash by remember { mutableStateOf(false) }
-    var includeMmsMedia by remember { mutableStateOf(true) }
-    var selectedDateRange by remember { mutableStateOf(ExportDateRangeFilter.allMessages()) }
+    var selectedFormat by rememberSaveable { mutableStateOf(PlaintextExportFormat.TXT) }
+    var includeVaultAndTrash by rememberSaveable { mutableStateOf(false) }
+    var includeMmsMedia by rememberSaveable { mutableStateOf(true) }
+    var selectedDateRange by rememberSaveable(stateSaver = ExportDateRangeFilterSaver) {
+        mutableStateOf(ExportDateRangeFilter.allMessages())
+    }
 
     LaunchedEffect(canExportRealVault, showVaultExportControls) {
         if (!canExportRealVault || !showVaultExportControls) {
@@ -444,42 +446,12 @@ internal fun PlaintextExportConfirmationDialog(
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(
-                    modifier = Modifier.selectableGroup(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    PlaintextExportFormat.entries.forEach { format ->
-                        val selected = selectedFormat == format
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .selectable(
-                                        selected = selected,
-                                        role = Role.RadioButton,
-                                        onClick = { selectedFormat = format },
-                                    ).testTag("export_format_${format.name.lowercase(Locale.ROOT)}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = selected,
-                                onClick = null,
-                                colors =
-                                    RadioButtonDefaults.colors(
-                                        selectedColor = MaterialTheme.colorScheme.primary,
-                                        unselectedColor = extendedColors.controlBorder,
-                                    ),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(format.displayNameRes),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
-                }
+                ExportFormatRadioGroup(
+                    formats = PlaintextExportFormat.entries,
+                    selectedFormat = selectedFormat,
+                    onSelectFormat = { selectedFormat = it },
+                    testTagPrefix = "export_format_",
+                )
 
                 if (selectedFormat == PlaintextExportFormat.XML) {
                     XmlMmsMediaOptionSection(
@@ -498,8 +470,10 @@ internal fun PlaintextExportConfirmationDialog(
 
                 HorizontalDivider()
 
-                PlaintextConversationFilterRow(
+                BackupConversationFilterSummaryRow(
                     selectedThreadIds = selectedThreadIds,
+                    buttonTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATIONS_CHOOSE_BTN,
+                    rowTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATIONS_ROW,
                     onOpenConversationPicker = { onOpenConversationPicker?.invoke(effectiveIncludeVaultAndTrash) },
                 )
 
@@ -582,30 +556,88 @@ private fun PlaintextExportVaultToggleSection(
     }
 }
 
-@Composable
-private fun PlaintextConversationFilterRow(
-    selectedThreadIds: Set<Long>,
-    onOpenConversationPicker: () -> Unit,
-) {
-    val selectedCount = selectedThreadIds.size
-    val conversationsSubtitle =
-        if (selectedCount == 0) {
-            stringResource(R.string.backup_scope_conversations_all)
-        } else {
-            pluralStringResource(
-                R.plurals.backup_scope_conversations_selected,
-                selectedCount,
-                selectedCount,
-            )
-        }
-    ConversationFilterSummaryRow(
-        title = stringResource(R.string.backup_scope_conversations_title),
-        subtitle = conversationsSubtitle,
-        buttonLabel = stringResource(R.string.backup_scope_conversations_choose_btn),
-        buttonTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATIONS_CHOOSE_BTN,
-        onClick = onOpenConversationPicker,
-        modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATIONS_ROW),
+internal val PlaintextExportConversationPickerTags =
+    ConversationSelectionPickerTags(
+        sheetTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_PICKER_SHEET,
+        searchInputTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_SEARCH_INPUT,
+        itemTagPrefix = "plaintext_export_conversation_item_",
+        allButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_ALL_BTN,
+        applyButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_APPLY_BTN,
+        errorBoxTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_ERROR_BOX,
+        retryButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_RETRY_BTN,
     )
+
+private const val EXPORT_DATE_RANGE_PRESET_INDEX = 0
+private const val EXPORT_DATE_RANGE_START_INDEX = 1
+private const val EXPORT_DATE_RANGE_END_INDEX = 2
+
+internal val ExportDateRangeFilterSaver: Saver<ExportDateRangeFilter, Any> =
+    listSaver(
+        save = { filter ->
+            listOf(
+                filter.preset.name,
+                filter.startEpochMs,
+                filter.endEpochMs,
+            )
+        },
+        restore = { restored ->
+            val presetName = restored.getOrNull(EXPORT_DATE_RANGE_PRESET_INDEX) as? String
+            val preset =
+                presetName?.let { name -> ExportDateRangePreset.entries.firstOrNull { it.name == name } }
+                    ?: ExportDateRangePreset.ALL_MESSAGES
+            ExportDateRangeFilter(
+                preset = preset,
+                startEpochMs = restored.getOrNull(EXPORT_DATE_RANGE_START_INDEX) as? Long,
+                endEpochMs = restored.getOrNull(EXPORT_DATE_RANGE_END_INDEX) as? Long,
+            )
+        },
+    )
+
+@Composable
+internal fun ExportFormatRadioGroup(
+    formats: List<PlaintextExportFormat>,
+    selectedFormat: PlaintextExportFormat,
+    onSelectFormat: (PlaintextExportFormat) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    Column(
+        modifier = modifier.selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        formats.forEach { format ->
+            val selected = selectedFormat == format
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { onSelectFormat(format) },
+                        ).testTag("$testTagPrefix${format.name.lowercase(Locale.ROOT)}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = selected,
+                    onClick = null,
+                    colors =
+                        RadioButtonDefaults.colors(
+                            selectedColor = MaterialTheme.colorScheme.primary,
+                            unselectedColor = extendedColors.controlBorder,
+                        ),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(format.displayNameRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -633,65 +665,6 @@ private fun PlaintextMatchCountSection(
         loadingTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING,
         zeroMatchTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE,
         matchCountTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT,
-    )
-}
-
-@Composable
-internal fun PlaintextConversationPickerSheet(
-    conversations: List<BackupConversationSummary>,
-    selectedThreadIds: Set<Long>,
-    searchQuery: String,
-    isLoading: Boolean,
-    onUpdateSearchQuery: (String) -> Unit,
-    onApplySelection: (Set<Long>) -> Unit,
-    onDismiss: () -> Unit,
-    errorMessage: String? = null,
-    onRetry: (() -> Unit)? = null,
-) {
-    ConversationSelectionPickerSheet(
-        items = conversations,
-        selectedKeys = selectedThreadIds,
-        itemKey = { it.threadId },
-        matchesQuery = { item, query ->
-            item.displayLabel.lowercase(Locale.ROOT).contains(query) ||
-                item.address.lowercase(Locale.ROOT).contains(query)
-        },
-        itemTitle = { it.displayLabel },
-        itemDetail = { conversation ->
-            pluralStringResource(
-                R.plurals.backup_scope_conversation_message_count,
-                conversation.messageCount,
-                conversation.messageCount,
-            )
-        },
-        searchQuery = searchQuery,
-        onUpdateSearchQuery = onUpdateSearchQuery,
-        onApplySelection = onApplySelection,
-        onDismiss = onDismiss,
-        tags =
-            ConversationSelectionPickerTags(
-                sheetTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_PICKER_SHEET,
-                searchInputTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_SEARCH_INPUT,
-                itemTagPrefix = "plaintext_export_conversation_item_",
-                allButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_ALL_BTN,
-                applyButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_APPLY_BTN,
-                errorBoxTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_ERROR_BOX,
-                retryButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_RETRY_BTN,
-            ),
-        copy =
-            ConversationSelectionPickerCopy(
-                title = stringResource(R.string.backup_scope_conversation_picker_title),
-                subtitle = stringResource(R.string.backup_export_plaintext_conversation_picker_subtitle),
-                searchLabel = stringResource(R.string.backup_scope_conversation_search_label),
-                emptyText = stringResource(R.string.backup_scope_conversation_empty),
-                allButtonLabel = stringResource(R.string.backup_scope_conversation_all_btn),
-                applyButtonLabel = stringResource(R.string.backup_scope_conversation_apply_btn),
-                loadingText = stringResource(R.string.backup_scope_conversation_loading),
-                retryButtonLabel = stringResource(R.string.backup_status_retry),
-            ),
-        isLoading = isLoading,
-        errorMessage = errorMessage,
-        onRetry = onRetry,
     )
 }
 
