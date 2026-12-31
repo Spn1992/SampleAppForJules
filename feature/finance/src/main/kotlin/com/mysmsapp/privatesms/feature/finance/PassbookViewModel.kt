@@ -3849,6 +3849,10 @@ class PassbookViewModel(
     internal var cachedCsvDuplicateIndex: PassbookCsvImportEngine.DuplicateLookupIndex? = null
         private set
 
+    @Volatile
+    internal var cachedCsvDuplicateScope: PassbookCsvImportEngine.DuplicateQueryScope? = null
+        private set
+
     internal val netWorthSnapshotSyncActionBuildCount = AtomicInteger(0)
 
     private val _uiState: MutableStateFlow<PassbookUiState> =
@@ -8883,6 +8887,7 @@ class PassbookViewModel(
         cachedQifImportRecords = emptyList()
         cachedCsvImportFileName = ""
         cachedCsvDuplicateIndex = null
+        cachedCsvDuplicateScope = null
     }
 
     fun dismissCsvImportSheet() {
@@ -8921,24 +8926,72 @@ class PassbookViewModel(
         }
     }
 
+    private data class StatementPreviewLoadResult(
+        val loaded: PassbookCsvImportEngine.LoadedStatementImport,
+        val duplicateIndex: PassbookCsvImportEngine.DuplicateLookupIndex?,
+        val duplicateScope: PassbookCsvImportEngine.DuplicateQueryScope?,
+    )
+
     private suspend fun readAndPreviewCsvStream(
         fileName: String,
         openInputStream: () -> InputStream?,
-    ): Pair<PassbookCsvImportEngine.LoadedStatementImport, PassbookCsvImportEngine.DuplicateLookupIndex?>? =
+    ): StatementPreviewLoadResult? =
         withContext(ioDispatcher) {
             val stream = openInputStream() ?: return@withContext null
-            val existing = loadAllTransactionsForDuplicateCheck()
-            val duplicateIndex =
-                PassbookCsvImportEngine.DuplicateLookupIndex.fromTransactions(existing)
-            val loaded =
+            val zoneId = ZoneId.systemDefault()
+            val parsed =
                 stream.use { rawStream ->
-                    PassbookCsvImportEngine.parseAndBuildDryRunPreview(
+                    PassbookCsvImportEngine.parseStatementForPreview(
                         fileName = fileName,
                         inputStream = rawStream,
-                        existingIndex = duplicateIndex,
+                        zoneId = zoneId,
                     )
                 }
-            loaded to duplicateIndex
+            val unannotatedPreview = parsed.unannotatedPreview
+            if (unannotatedPreview == null) {
+                return@withContext StatementPreviewLoadResult(
+                    loaded =
+                        PassbookCsvImportEngine.LoadedStatementImport(
+                            format = parsed.format,
+                            csvRecords = parsed.csvRecords,
+                            qifRecords = parsed.qifRecords,
+                            preview = null,
+                        ),
+                    duplicateIndex = null,
+                    duplicateScope = null,
+                )
+            }
+            val scope =
+                PassbookCsvImportEngine.computeDuplicateQueryScope(
+                    candidates = unannotatedPreview.candidates,
+                    zoneId = zoneId,
+                )
+            val duplicateIndex =
+                if (scope == null) {
+                    PassbookCsvImportEngine.DuplicateLookupIndex()
+                } else {
+                    PassbookCsvImportEngine.DuplicateLookupIndex.fromTransactions(
+                        transactions = loadTransactionsForDuplicateScope(scope),
+                        zoneId = zoneId,
+                    )
+                }
+            val annotatedPreview =
+                PassbookCsvImportEngine.annotateDryRunPreview(
+                    preview = unannotatedPreview,
+                    existingIndex = duplicateIndex,
+                    zoneId = zoneId,
+                )
+            StatementPreviewLoadResult(
+                loaded =
+                    PassbookCsvImportEngine.LoadedStatementImport(
+                        format = parsed.format,
+                        csvRecords = parsed.csvRecords,
+                        qifRecords = parsed.qifRecords,
+                        preview = annotatedPreview,
+                    ),
+                duplicateIndex = duplicateIndex,
+                duplicateScope = scope,
+            )
         }
 
     @Suppress("TooGenericExceptionCaught", "LongMethod")
@@ -8961,16 +9014,17 @@ class PassbookViewModel(
         csvImportLoadJob =
             viewModelScope.launch {
                 try {
-                    val loadedPair = readAndPreviewCsvStream(fileName, openInputStream)
+                    val loadResult = readAndPreviewCsvStream(fileName, openInputStream)
                     if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
                         clearCsvImportSession(cancelJobs = false)
                         return@launch
                     }
-                    if (loadedPair == null) {
+                    if (loadResult == null) {
                         updateCsvImportFeedback(CsvImportFeedback.ReadFileFailed)
                         return@launch
                     }
-                    val (loaded, duplicateIndex) = loadedPair
+                    val loaded = loadResult.loaded
+                    val duplicateIndex = loadResult.duplicateIndex
                     val preview = loaded.preview
                     if (preview == null || duplicateIndex == null) {
                         updateCsvImportFeedback(CsvImportFeedback.EmptyFile)
@@ -8980,6 +9034,7 @@ class PassbookViewModel(
                     cachedQifImportRecords = loaded.qifRecords
                     cachedCsvImportFileName = fileName
                     cachedCsvDuplicateIndex = duplicateIndex
+                    cachedCsvDuplicateScope = loadResult.duplicateScope
                     val nextStep =
                         if (preview.detectedPreset.autoSkipsColumnMapping &&
                             (!preview.detectedPreset.supportsColumnMapping || preview.mapping.isReadyForPreview)
@@ -9032,33 +9087,13 @@ class PassbookViewModel(
         val fileName = cachedCsvImportFileName
         csvMappingPreviewJob =
             viewModelScope.launch {
-                val duplicateIndex =
-                    cachedCsvDuplicateIndex
-                        ?: withContext(ioDispatcher) {
-                            PassbookCsvImportEngine.DuplicateLookupIndex.fromTransactions(
-                                loadAllTransactionsForDuplicateCheck(),
-                            )
-                        }.also { builtIndex ->
-                            cachedCsvDuplicateIndex = builtIndex
-                        }
                 val recomputed =
-                    withContext(defaultDispatcher) {
-                        if (qifRecords.isNotEmpty()) {
-                            PassbookCsvImportEngine.buildQifDryRunPreview(
-                                fileName = fileName,
-                                qifRecords = qifRecords,
-                                existingIndex = duplicateIndex,
-                                dateOrderOverride = mapping.dateOrder,
-                            )
-                        } else {
-                            PassbookCsvImportEngine.buildDryRunPreview(
-                                fileName = fileName,
-                                records = records,
-                                existingIndex = duplicateIndex,
-                                mappingOverride = mapping,
-                            )
-                        }
-                    }
+                    recomputePreviewForMapping(
+                        fileName = fileName,
+                        records = records,
+                        qifRecords = qifRecords,
+                        mapping = mapping,
+                    )
                 if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return@launch
                 _uiState.update { current ->
                     current.copy(
@@ -9066,6 +9101,73 @@ class PassbookViewModel(
                     )
                 }
             }
+    }
+
+    private suspend fun recomputePreviewForMapping(
+        fileName: String,
+        records: List<CsvStreamRecord>,
+        qifRecords: List<QifRawRecord>,
+        mapping: CsvColumnMapping,
+    ): CsvImportDryRunPreview {
+        val zoneId = ZoneId.systemDefault()
+        val unannotated =
+            withContext(defaultDispatcher) {
+                if (qifRecords.isNotEmpty()) {
+                    PassbookCsvImportEngine.parseQifPreviewWithoutDuplicateCheck(
+                        fileName = fileName,
+                        qifRecords = qifRecords,
+                        dateOrderOverride = mapping.dateOrder,
+                        zoneId = zoneId,
+                    )
+                } else {
+                    PassbookCsvImportEngine.parseCsvPreviewWithoutDuplicateCheck(
+                        fileName = fileName,
+                        records = records,
+                        mappingOverride = mapping,
+                        zoneId = zoneId,
+                    )
+                }
+            }
+        val requiredScope =
+            PassbookCsvImportEngine.computeDuplicateQueryScope(
+                candidates = unannotated.candidates,
+                zoneId = zoneId,
+            )
+        val duplicateIndex =
+            resolveDuplicateIndexForMappingScope(
+                requiredScope = requiredScope,
+                zoneId = zoneId,
+            )
+        return withContext(defaultDispatcher) {
+            PassbookCsvImportEngine.annotateDryRunPreview(
+                preview = unannotated,
+                existingIndex = duplicateIndex,
+                zoneId = zoneId,
+            )
+        }
+    }
+
+    private suspend fun resolveDuplicateIndexForMappingScope(
+        requiredScope: PassbookCsvImportEngine.DuplicateQueryScope?,
+        zoneId: ZoneId,
+    ): PassbookCsvImportEngine.DuplicateLookupIndex {
+        if (requiredScope == null) {
+            return cachedCsvDuplicateIndex ?: PassbookCsvImportEngine.DuplicateLookupIndex()
+        }
+        val existingIndex = cachedCsvDuplicateIndex
+        val existingScope = cachedCsvDuplicateScope
+        if (existingIndex != null && existingScope != null && existingScope.covers(requiredScope)) {
+            return existingIndex
+        }
+        return withContext(ioDispatcher) {
+            PassbookCsvImportEngine.DuplicateLookupIndex.fromTransactions(
+                transactions = loadTransactionsForDuplicateScope(requiredScope),
+                zoneId = zoneId,
+            )
+        }.also { rebuiltIndex ->
+            cachedCsvDuplicateIndex = rebuiltIndex
+            cachedCsvDuplicateScope = requiredScope
+        }
     }
 
     fun proceedToCsvImportPreview() {
@@ -9305,13 +9407,44 @@ class PassbookViewModel(
         }
     }
 
-    private suspend fun loadAllTransactionsForDuplicateCheck(): List<FinancialTransaction> {
-        val smsTransactions =
-            repository?.getTransactionsSnapshot()
-                ?: _uiState.value.summary.allTransactions
-                    .filterNot(::isImportedCsvTransaction)
-        val importedTransactions = csvImportStore.getAllTransactionsSnapshot().map { it.transaction }
-        return smsTransactions + importedTransactions
+    private suspend fun loadTransactionsForDuplicateScope(scope: PassbookCsvImportEngine.DuplicateQueryScope): List<FinancialTransaction> {
+        val mergedById = LinkedHashMap<String, FinancialTransaction>()
+        val activeRepository = repository
+        if (activeRepository != null) {
+            for (txn in activeRepository.getTransactionsInWindowSnapshot(
+                startInclusiveMillis = scope.startInclusiveMillis,
+                endExclusiveMillis = scope.endExclusiveMillis,
+            )) {
+                mergedById.putIfAbsent(txn.id, txn)
+            }
+            if (scope.rrns.isNotEmpty()) {
+                for (txn in activeRepository.getTransactionsByRrns(scope.rrns)) {
+                    mergedById.putIfAbsent(txn.id, txn)
+                }
+            }
+        } else {
+            for (txn in _uiState.value.summary.allTransactions) {
+                if (isImportedCsvTransaction(txn)) continue
+                val inWindow =
+                    txn.occurredAtEpochMillis in scope.startInclusiveMillis until scope.endExclusiveMillis
+                val matchesRrn = scope.rrns.isNotEmpty() && txn.rrn?.trim() in scope.rrns
+                if (inWindow || matchesRrn) {
+                    mergedById.putIfAbsent(txn.id, txn)
+                }
+            }
+        }
+        for (record in csvImportStore.getTransactionsInWindowSnapshot(
+            startInclusiveMillis = scope.startInclusiveMillis,
+            endExclusiveMillis = scope.endExclusiveMillis,
+        )) {
+            mergedById.putIfAbsent(record.transaction.id, record.transaction)
+        }
+        if (scope.rrns.isNotEmpty()) {
+            for (record in csvImportStore.getTransactionsByRrns(scope.rrns)) {
+                mergedById.putIfAbsent(record.transaction.id, record.transaction)
+            }
+        }
+        return mergedById.values.toList()
     }
 
     private fun applyImportedRowMetadata(records: List<ImportedCsvTransactionRecord>) {

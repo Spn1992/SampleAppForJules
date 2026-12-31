@@ -34,6 +34,7 @@ import javax.inject.Singleton
  * Persisted in SQLCipher-backed Room tables (`imported_statement_batches` and
  * `imported_financial_transactions`) completely isolated from SMS-derived tables.
  */
+@Suppress("TooManyFunctions")
 interface PassbookCsvImportStore {
     val recentBatches: StateFlow<List<CsvImportBatchSummary>>
 
@@ -49,6 +50,13 @@ interface PassbookCsvImportStore {
     fun observeDistinctTransactionYearMonths(): Flow<List<YearMonth>>
 
     suspend fun getAllTransactionsSnapshot(): List<ImportedCsvTransactionRecord>
+
+    suspend fun getTransactionsInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<ImportedCsvTransactionRecord>
+
+    suspend fun getTransactionsByRrns(rrns: Collection<String>): List<ImportedCsvTransactionRecord>
 
     suspend fun getTransactionsByAccountId(accountId: String): List<ImportedCsvTransactionRecord>
 
@@ -68,6 +76,7 @@ interface PassbookCsvImportStore {
     suspend fun undoImportBatch(batchId: String): Int
 }
 
+@Suppress("TooManyFunctions")
 class InMemoryPassbookCsvImportStore(
     private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) : PassbookCsvImportStore {
@@ -109,6 +118,32 @@ class InMemoryPassbookCsvImportStore(
             }.distinctUntilChanged()
 
     override suspend fun getAllTransactionsSnapshot(): List<ImportedCsvTransactionRecord> = allRecordsState.value
+
+    override suspend fun getTransactionsInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<ImportedCsvTransactionRecord> =
+        if (startInclusiveMillis >= endExclusiveMillis) {
+            emptyList()
+        } else {
+            allRecordsState.value
+                .filter { it.transaction.occurredAtEpochMillis in startInclusiveMillis until endExclusiveMillis }
+                .sortedWith(
+                    compareByDescending<ImportedCsvTransactionRecord> { it.transaction.occurredAtEpochMillis }
+                        .thenByDescending { it.transaction.id },
+                )
+        }
+
+    override suspend fun getTransactionsByRrns(rrns: Collection<String>): List<ImportedCsvTransactionRecord> {
+        val targets = rrns.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toSet()
+        if (targets.isEmpty()) return emptyList()
+        return allRecordsState.value
+            .filter { it.transaction.rrn?.trim() in targets }
+            .sortedWith(
+                compareByDescending<ImportedCsvTransactionRecord> { it.transaction.occurredAtEpochMillis }
+                    .thenByDescending { it.transaction.id },
+            )
+    }
 
     override suspend fun getTransactionsByAccountId(accountId: String): List<ImportedCsvTransactionRecord> =
         if (accountId.isBlank()) {
@@ -174,6 +209,7 @@ class InMemoryPassbookCsvImportStore(
     }
 }
 
+@Suppress("TooManyFunctions")
 class RoomPassbookCsvImportStore(
     private val dao: PassbookCsvImportDao,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -238,6 +274,30 @@ class RoomPassbookCsvImportStore(
         withContext(ioDispatcher) {
             dao.getAllTransactionsSnapshot().map { it.toRecord() }
         }
+
+    override suspend fun getTransactionsInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<ImportedCsvTransactionRecord> =
+        if (startInclusiveMillis >= endExclusiveMillis) {
+            emptyList()
+        } else {
+            withContext(ioDispatcher) {
+                dao
+                    .getTransactionsInWindowSnapshot(
+                        startInclusiveMillis = startInclusiveMillis,
+                        endExclusiveMillis = endExclusiveMillis,
+                    ).map { it.toRecord() }
+            }
+        }
+
+    override suspend fun getTransactionsByRrns(rrns: Collection<String>): List<ImportedCsvTransactionRecord> {
+        val distinctRrns = rrns.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.distinct()
+        if (distinctRrns.isEmpty()) return emptyList()
+        return withContext(ioDispatcher) {
+            dao.getTransactionsByRrns(distinctRrns).map { it.toRecord() }
+        }
+    }
 
     override suspend fun getTransactionsByAccountId(accountId: String): List<ImportedCsvTransactionRecord> =
         if (accountId.isBlank()) {

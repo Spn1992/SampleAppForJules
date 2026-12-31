@@ -454,7 +454,7 @@ class OfflinePassbookRepository {
     }
 
     suspend fun getTransactionsByRrns(rrns: Collection<String>): List<FinancialTransaction> {
-        val distinctRrns = rrns.filter { it.isNotBlank() }.distinct()
+        val distinctRrns = rrns.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.distinct()
         if (distinctRrns.isEmpty()) return emptyList()
         return distinctRrns
             .chunked(DEFAULT_QUERY_CHUNK_SIZE)
@@ -673,6 +673,18 @@ class OfflinePassbookRepository {
     suspend fun getAccountsSnapshot(): List<FinancialAccountRef> = dao.getAccountsSnapshot().map { it.toDomain() }
 
     suspend fun getTransactionsSnapshot(): List<FinancialTransaction> = dao.getTransactionsSnapshot().map { it.toDomain() }
+
+    suspend fun getTransactionsInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<FinancialTransaction> {
+        if (startInclusiveMillis >= endExclusiveMillis) return emptyList()
+        return dao
+            .getTransactionsInWindowSnapshot(
+                startInclusiveMillis = startInclusiveMillis,
+                endExclusiveMillis = endExclusiveMillis,
+            ).map { it.toDomain() }
+    }
 
     suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String) {
         cleanupReceiptsForSourceSmsId(sourceSmsId)

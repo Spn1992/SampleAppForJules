@@ -940,6 +940,19 @@ interface PassbookDao {
     @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
     suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity>
 
+    @Query(
+        """
+        SELECT * FROM financial_transactions
+        WHERE occurredAtEpochMillis >= :startInclusiveMillis
+          AND occurredAtEpochMillis < :endExclusiveMillis
+        ORDER BY occurredAtEpochMillis DESC
+        """,
+    )
+    suspend fun getTransactionsInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<FinancialTransactionEntity>
+
     @Query("SELECT id FROM financial_transactions")
     suspend fun getTransactionIdsSnapshot(): List<String>
 
