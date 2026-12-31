@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -481,6 +482,7 @@ object InboxTestTags {
     const val DEVICE_INTEGRITY_WARNING_BANNER = "device_integrity_warning_banner"
     const val DEVICE_INTEGRITY_DISMISS_BUTTON = "device_integrity_dismiss_button"
     const val MARK_ALL_READ_BUTTON = "inbox_mark_all_read_button"
+    const val LOCK_APP_NOW_BUTTON = "inbox_lock_app_now_button"
     const val SIM_FILTER_ROW = "inbox_sim_filter_row"
     const val SIM_FILTER_ALL = "inbox_sim_filter_all"
     const val STARRED_MESSAGES_SECTION_HEADER = "inbox_starred_messages_section_header"
@@ -2310,6 +2312,30 @@ class MainActivity : FragmentActivity() {
                                         activeSection = activeSection,
                                         onSelectSection = ::selectHubSection,
                                         onUnlockFinanceClick = launchRemindersFinanceUnlock,
+                                        isAppLockEnabled = isAppLockRequired,
+                                        onLockAppNow = {
+                                            lockAppSessionsOnBackground(
+                                                vaultAuthSessionManager =
+                                                    if (::vaultAuthSessionManager.isInitialized) {
+                                                        vaultAuthSessionManager.get()
+                                                    } else {
+                                                        null
+                                                    },
+                                                financeAuthSessionManager =
+                                                    if (::financeAuthSessionManager.isInitialized) {
+                                                        financeAuthSessionManager.get()
+                                                    } else {
+                                                        null
+                                                    },
+                                                smsNotificationDispatcherProvider = {
+                                                    if (::smsNotificationDispatcher.isInitialized) {
+                                                        smsNotificationDispatcher.get()
+                                                    } else {
+                                                        null
+                                                    }
+                                                },
+                                            )
+                                        },
                                         highlightedSmsId = highlightedSmsId,
                                         onHighlightSms = { highlightedSmsId = it },
                                         focusedReminderId = focusedBillReminderId,
@@ -4891,6 +4917,8 @@ internal fun MainWorkspaceShell(
     showDeviceIntegrityWarning: Boolean = false,
     onDismissDeviceIntegrityWarning: () -> Unit = {},
     onUnlockFinanceClick: (() -> Unit)? = null,
+    isAppLockEnabled: Boolean = false,
+    onLockAppNow: (() -> Unit)? = null,
 ) {
     BackHandler(enabled = activeSection != PrimarySectionTab.MESSAGES) {
         onSelectSection(PrimarySectionTab.MESSAGES)
@@ -4996,6 +5024,8 @@ internal fun MainWorkspaceShell(
                                     onOpenVaultAndRecycleBinClick?.invoke()
                                 },
                                 onRequestDefaultSmsRole = onRequestDefaultSmsRole,
+                                isAppLockEnabled = isAppLockEnabled,
+                                onLockAppNow = onLockAppNow,
                             )
                         }
                     }
@@ -5136,6 +5166,8 @@ fun InboxHomeScreen(
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
     onStarredTabActiveChange: (Boolean) -> Unit = {},
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
+    isAppLockEnabled: Boolean = false,
+    onLockAppNow: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val inboxContext = LocalContext.current
@@ -5879,6 +5911,21 @@ fun InboxHomeScreen(
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                             },
+                                    )
+                                }
+                            }
+                            if (isAppLockEnabled && onLockAppNow != null) {
+                                IconButton(
+                                    onClick = onLockAppNow,
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(InboxTestTags.LOCK_APP_NOW_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = stringResource(R.string.inbox_lock_app_now_cd),
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
                             }

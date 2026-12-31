@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -444,6 +447,7 @@ fun PrivateVaultManagementScreen(
     signatureSettings: SignatureSettings = SignatureSettings(),
     onLoadThreadSignatureOverride: (suspend (PrivateVaultThreadSummary) -> ConversationSignatureOverride)? = null,
     onSendVaultReplyWithSignatureOption: (suspend (PrivateVaultThreadSummary, String, Int, Boolean) -> OutboundSmsResult)? = null,
+    onLockVaultNow: (() -> Unit)? = null,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -562,7 +566,7 @@ fun PrivateVaultManagementScreen(
         VaultPhotoThumbnailCache.registerMemoryTrimCallbackIfNeeded(context)
     }
 
-    LaunchedEffect(isRealUnlocked) {
+    LaunchedEffect(isRealUnlocked, isAnyVaultViewOpen) {
         if (!isRealUnlocked) {
             VaultPhotoThumbnailCache.evictAll()
             if (searchQuery == null) {
@@ -751,6 +755,11 @@ fun PrivateVaultManagementScreen(
             !isLoading &&
             visibleVaultMessages.isNotEmpty() &&
             !isSelectionMode
+    val canShowLockNowAction =
+        isAnyVaultViewOpen &&
+            onLockVaultNow != null &&
+            !showPinSheet &&
+            !showDecoyPinSheet
     val canShowNewChatAction =
         isRealUnlocked &&
             activeThread == null &&
@@ -1571,6 +1580,7 @@ fun PrivateVaultManagementScreen(
                 onDeleteFailedMessage = onMoveVaultMessageToTrash,
                 onOpenMessageDetails = onOpenConversationMessageDetails,
                 onNavigateBack = onNavigateBackFromConversation,
+                onLockVaultNow = onLockVaultNow,
                 onUserInteraction = onConversationUserInteraction,
                 onOpenPhotoPreview = onOpenConversationPhotoPreview,
                 onLoadVaultThumbnail = onLoadConversationVaultThumbnail,
@@ -1672,22 +1682,42 @@ fun PrivateVaultManagementScreen(
                     title = stringResource(R.string.private_vault_title),
                     onNavigateBack = onNavigateBack,
                     trailingAction =
-                        if (canShowSelectAction) {
+                        if (canShowSelectAction || canShowLockNowAction) {
                             {
-                                TextButton(
-                                    onClick = {
-                                        onUserInteraction()
-                                        isSelectionMode = true
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("private_vault_select_btn"),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.private_vault_select_cta),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (canShowSelectAction) {
+                                        TextButton(
+                                            onClick = {
+                                                onUserInteraction()
+                                                isSelectionMode = true
+                                            },
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("private_vault_select_btn"),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.private_vault_select_cta),
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                        }
+                                    }
+                                    if (canShowLockNowAction) {
+                                        IconButton(
+                                            onClick = onLockVaultNow,
+                                            modifier =
+                                                Modifier
+                                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                    .testTag("private_vault_lock_now_btn"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Lock,
+                                                contentDescription =
+                                                    stringResource(R.string.private_vault_lock_now_cd),
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         } else {

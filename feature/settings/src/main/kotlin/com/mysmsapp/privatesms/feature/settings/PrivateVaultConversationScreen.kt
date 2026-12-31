@@ -195,6 +195,7 @@ fun PrivateVaultConversationScreen(
     activeSignature: String? = null,
     isSignatureHiddenForSession: Boolean = false,
     onToggleSignatureHiddenForSession: ((Boolean) -> Unit)? = null,
+    onLockVaultNow: (() -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -691,6 +692,21 @@ fun PrivateVaultConversationScreen(
                                     contentDescription = stringResource(R.string.private_vault_thread_search_open_cd),
                                     tint = MaterialTheme.colorScheme.onSurface,
                                 )
+                            }
+                            if (isVaultUnlocked && onLockVaultNow != null) {
+                                IconButton(
+                                    onClick = onLockVaultNow,
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("vault_thread_lock_now_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = stringResource(R.string.private_vault_lock_now_cd),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
                         }
                     },
