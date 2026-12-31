@@ -5529,6 +5529,7 @@ class PassbookViewModel(
         categoryKey: PassbookCategoryKey?,
         categoryLabel: String? = null,
     ) {
+        if (isFinanceMutationBlocked()) return
         val targetIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
         if (targetIds.isEmpty()) return
         val existingKeyOverrides = categoryOverrideStore.keyOverrides.value
@@ -5624,6 +5625,7 @@ class PassbookViewModel(
         transactionIds: Set<String>,
         rawTags: List<String>,
     ) {
+        if (isFinanceMutationBlocked()) return
         val targetIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
         val normalizedTags = normalizeTagList(rawTags)
         if (targetIds.isEmpty() || normalizedTags.isEmpty()) return
@@ -5658,6 +5660,7 @@ class PassbookViewModel(
         transactionIds: Set<String>,
         excludedFromSpend: Boolean,
     ) {
+        if (isFinanceMutationBlocked()) return
         val spendEligibleIds =
             _uiState.value.summary.allTransactions
                 .asSequence()
@@ -6227,6 +6230,7 @@ class PassbookViewModel(
         transactionId: String,
         category: PassbookExpenseCategory?,
     ) {
+        if (isFinanceMutationBlocked()) return
         setCategoryKeyOverride(transactionId, category?.let(PassbookCategoryKey::of))
     }
 
@@ -6234,6 +6238,7 @@ class PassbookViewModel(
         transactionId: String,
         categoryKey: PassbookCategoryKey?,
     ) {
+        if (isFinanceMutationBlocked()) return
         if (isManualCashTransactionId(transactionId)) {
             val existing =
                 localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == transactionId }
@@ -6266,6 +6271,7 @@ class PassbookViewModel(
     }
 
     fun clearCategoryOverride(transactionId: String) {
+        if (isFinanceMutationBlocked()) return
         setCategoryKeyOverride(transactionId, null)
     }
 
@@ -6273,6 +6279,7 @@ class PassbookViewModel(
         merchantNormalized: String,
         categoryKey: PassbookCategoryKey?,
     ) {
+        if (isFinanceMutationBlocked()) return
         customCategoryStore.setMerchantCategoryRule(merchantNormalized, categoryKey)
         syncMerchantRulesState()
     }
@@ -6284,6 +6291,9 @@ class PassbookViewModel(
         replacingPattern: String? = null,
         replacingMatchMode: PassbookMerchantRuleMatchMode? = null,
     ): PassbookMerchantRuleSaveResult {
+        if (isFinanceMutationBlocked()) {
+            return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.NO_ACTIONS_CONFIGURED)
+        }
         val result =
             customCategoryStore.saveMerchantRule(
                 pattern = pattern,
@@ -6305,6 +6315,9 @@ class PassbookViewModel(
         replacingPattern: String? = null,
         replacingMatchMode: PassbookMerchantRuleMatchMode? = null,
     ): PassbookMerchantRuleSaveResult {
+        if (isFinanceMutationBlocked()) {
+            return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.NO_ACTIONS_CONFIGURED)
+        }
         val result =
             customCategoryStore.saveMerchantRule(
                 pattern = pattern,
@@ -6323,6 +6336,7 @@ class PassbookViewModel(
         pattern: String,
         matchMode: PassbookMerchantRuleMatchMode,
     ): Boolean {
+        if (isFinanceMutationBlocked()) return false
         val deleted = customCategoryStore.deleteMerchantRule(pattern, matchMode)
         if (deleted) {
             syncMerchantRulesState()
@@ -6334,18 +6348,21 @@ class PassbookViewModel(
         pattern: String,
         matchMode: PassbookMerchantRuleMatchMode,
         categoryKey: PassbookCategoryKey,
-    ): Int =
-        applyMerchantRuleRetroactively(
+    ): Int {
+        if (isFinanceMutationBlocked()) return 0
+        return applyMerchantRuleRetroactively(
             pattern = pattern,
             matchMode = matchMode,
             actions = PassbookMerchantRuleActions(categoryKey = categoryKey.targetOrNull),
         )
+    }
 
     fun applyMerchantRuleRetroactively(
         pattern: String,
         matchMode: PassbookMerchantRuleMatchMode,
         actions: PassbookMerchantRuleActions,
     ): Int {
+        if (isFinanceMutationBlocked()) return 0
         val currentState = _uiState.value
         val preview =
             PassbookMerchantRuleEngine.computeMatchPreview(
@@ -6427,6 +6444,7 @@ class PassbookViewModel(
         merchantKey: String,
         lifecycleState: PassbookCommitmentLifecycleState,
     ) {
+        if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.setLifecycleState(merchantKey, lifecycleState)
         syncRecurringCommitmentOverrides()
     }
@@ -6435,6 +6453,7 @@ class PassbookViewModel(
         merchantKey: String,
         remainingInstallments: Int?,
     ) {
+        if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.setRemainingInstallments(merchantKey, remainingInstallments)
         syncRecurringCommitmentOverrides()
     }
@@ -6443,6 +6462,7 @@ class PassbookViewModel(
         merchantKey: String,
         cadenceOverride: PassbookRecurringCadence?,
     ) {
+        if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.setCadenceOverride(merchantKey, cadenceOverride)
         syncRecurringCommitmentOverrides()
     }
@@ -6452,6 +6472,7 @@ class PassbookViewModel(
         lifecycleState: PassbookCommitmentLifecycleState,
         remainingInstallments: Int?,
     ) {
+        if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.updateCommitmentOverride(
             merchantKey = merchantKey,
             lifecycleState = lifecycleState,
@@ -6466,6 +6487,7 @@ class PassbookViewModel(
         remainingInstallments: Int?,
         cadenceOverride: PassbookRecurringCadence?,
     ) {
+        if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.updateCommitmentOverride(
             merchantKey = merchantKey,
             lifecycleState = lifecycleState,
@@ -6476,6 +6498,7 @@ class PassbookViewModel(
     }
 
     fun clearRecurringCommitmentOverride(merchantKey: String) {
+        if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.clearOverride(merchantKey)
         syncRecurringCommitmentOverrides()
     }
@@ -6519,11 +6542,13 @@ class PassbookViewModel(
     }
 
     fun saveManualRecurringTemplate(template: ManualRecurringTemplate) {
+        if (isFinanceMutationBlocked()) return
         manualRecurringStore.upsertTemplate(template)
         syncManualRecurringStateAndProcessDue()
     }
 
     fun deleteManualRecurringTemplate(templateId: String) {
+        if (isFinanceMutationBlocked()) return
         manualRecurringStore.deleteTemplate(templateId)
         syncManualRecurringStateAndProcessDue()
     }
@@ -6532,6 +6557,7 @@ class PassbookViewModel(
         templateId: String,
         lifecycleState: PassbookCommitmentLifecycleState,
     ) {
+        if (isFinanceMutationBlocked()) return
         manualRecurringStore.setLifecycleState(templateId, lifecycleState)
         syncManualRecurringStateAndProcessDue()
     }
@@ -7733,6 +7759,7 @@ class PassbookViewModel(
         transactionId: String,
         billedInrOverridePaise: Long?,
     ) {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.setBilledInrOverride(
             transactionId = transactionId,
             billedInrOverridePaise = billedInrOverridePaise,
@@ -7743,6 +7770,7 @@ class PassbookViewModel(
         currencyCode: String,
         rateMicroInrPerUnit: Long,
     ) {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.setOfflineFxRate(
             currencyCode = currencyCode,
             rateMicroInrPerUnit = rateMicroInrPerUnit,
@@ -7750,6 +7778,7 @@ class PassbookViewModel(
     }
 
     fun removeOfflineFxRate(currencyCode: String) {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.removeOfflineFxRate(currencyCode = currencyCode)
     }
 
@@ -7757,15 +7786,15 @@ class PassbookViewModel(
         accountId: String,
         hidden: Boolean,
     ) {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.setAccountHidden(accountId = accountId, hidden = hidden)
     }
 
     fun restoreAllHiddenAccounts() {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.restoreAllHiddenAccounts()
-        if (!isFinanceCurrentlyLocked() && !_uiState.value.isFinanceLocked) {
-            netWorthStore.restoreAllHiddenManualAccounts()
-            syncNetWorthStateAndRecordSnapshot()
-        }
+        netWorthStore.restoreAllHiddenManualAccounts()
+        syncNetWorthStateAndRecordSnapshot()
     }
 
     @Suppress("LongParameterList")
@@ -7845,6 +7874,7 @@ class PassbookViewModel(
         accountId: String,
         nickname: String,
     ) {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.setAccountNickname(accountId = accountId, nickname = nickname)
     }
 
@@ -7852,6 +7882,7 @@ class PassbookViewModel(
         openingBalancePaise: Long,
         effectiveDateEpochMillis: Long,
     ) {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.setCashWalletOpeningBalance(
             openingBalancePaise = openingBalancePaise,
             effectiveDateEpochMillis = effectiveDateEpochMillis,
@@ -7859,6 +7890,7 @@ class PassbookViewModel(
     }
 
     fun clearCashWalletOpeningBalance() {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.clearCashWalletOpeningBalance()
     }
 
@@ -7867,6 +7899,7 @@ class PassbookViewModel(
         totalCreditLimitPaise: Long?,
         billingCycleDay: Int?,
     ) {
+        if (isFinanceMutationBlocked()) return
         val normalizedLimit = totalCreditLimitPaise?.takeIf { it > 0L }
         val normalizedCycleDay =
             billingCycleDay?.takeIf {
@@ -7875,7 +7908,9 @@ class PassbookViewModel(
         val repo = repository
         if (repo != null) {
             viewModelScope.launch {
+                if (isFinanceMutationBlocked()) return@launch
                 withContext(ioDispatcher) {
+                    if (isFinanceMutationBlocked()) return@withContext
                     repo.updateAccountCreditCardConfig(
                         accountId = accountId,
                         totalCreditLimitPaise = normalizedLimit,
@@ -7886,6 +7921,7 @@ class PassbookViewModel(
             return
         }
         viewModelScope.launch(defaultDispatcher) {
+            if (isFinanceMutationBlocked()) return@launch
             val currentBase = baseSummaryFlow.value
             val updatedAccounts =
                 currentBase.summary.accounts.map { account ->
@@ -7911,7 +7947,7 @@ class PassbookViewModel(
                         account
                     }
                 }
-            if (updatedAccounts != currentBase.summary.accounts) {
+            if (!isFinanceMutationBlocked() && updatedAccounts != currentBase.summary.accounts) {
                 publishBaseSummaryWithLocalAdjustments(
                     baseSummary = currentBase.summary.copy(accounts = updatedAccounts),
                     referenceTimeMillis = currentBase.referenceTimeMillis,
@@ -7927,6 +7963,7 @@ class PassbookViewModel(
         debitTransactionId: String,
         appliedAmountPaise: Long,
     ) {
+        if (isFinanceMutationBlocked()) return
         val currentTransactions = _uiState.value.summary.allTransactions
         val refundTxn = currentTransactions.firstOrNull { it.id == refundTransactionId }
         val debitTxn = currentTransactions.firstOrNull { it.id == debitTransactionId }
@@ -7944,6 +7981,7 @@ class PassbookViewModel(
         refundTransactionId: String,
         debitTransactionId: String,
     ) {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.unlinkRefund(
             refundTransactionId = refundTransactionId,
             debitTransactionId = debitTransactionId,
@@ -7983,6 +8021,7 @@ class PassbookViewModel(
     }
 
     fun setFinancialMonthStartDay(startDay: Int) {
+        if (isFinanceMutationBlocked()) return
         val normalized = SmsDateFormatter.normalizeFinancialMonthStartDay(startDay)
         localMetadataStore.setFinancialMonthStartDay(normalized)
         _uiState.update { current ->
@@ -9536,6 +9575,7 @@ class PassbookViewModel(
         newState: FinancialTransactionState,
         newMerchantName: String?,
     ) {
+        if (isFinanceMutationBlocked()) return
         val existingAmountOverride = _uiState.value.userOverrides[transactionId]?.overriddenAmountPaise
         applyTransactionOverride(
             transactionId = transactionId,
@@ -9551,11 +9591,13 @@ class PassbookViewModel(
         newMerchantName: String?,
         overriddenAmountPaise: Long?,
     ) {
+        if (isFinanceMutationBlocked()) return
         if (isManualCashTransactionId(transactionId)) {
             applyManualCashOverride(transactionId, newState, newMerchantName)
             return
         }
         viewModelScope.launch(defaultDispatcher) {
+            if (isFinanceMutationBlocked()) return@launch
             applySmsTransactionOverride(transactionId, newState, newMerchantName, overriddenAmountPaise)
         }
     }
@@ -9565,6 +9607,7 @@ class PassbookViewModel(
         newState: FinancialTransactionState,
         newMerchantName: String?,
     ) {
+        if (isFinanceMutationBlocked()) return
         val existing =
             localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == transactionId }
                 ?: return
@@ -9583,18 +9626,21 @@ class PassbookViewModel(
         newMerchantName: String?,
         overriddenAmountPaise: Long?,
     ) {
+        if (isFinanceMutationBlocked()) return
         val current = _uiState.value
         val now = current.referenceTimeMillis
         val normalizedAmountOverride = overriddenAmountPaise?.takeIf { it > 0L }
-        val override =
-            UserTransactionOverride(
-                transactionId = transactionId,
-                overriddenState = newState,
-                overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
-                updatedAtEpochMillis = now,
-                overriddenAmountPaise = normalizedAmountOverride,
+        val nextOverrides =
+            current.userOverrides + (
+                transactionId to
+                    UserTransactionOverride(
+                        transactionId = transactionId,
+                        overriddenState = newState,
+                        overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
+                        updatedAtEpochMillis = now,
+                        overriddenAmountPaise = normalizedAmountOverride,
+                    )
             )
-        val nextOverrides = current.userOverrides + (transactionId to override)
         val repo = repository
         val validSnapshot = latestPersistedSnapshot?.takeIf { it.transactions.isNotEmpty() || current.summary.allTransactions.isEmpty() }
         val overrideResult =
@@ -9609,19 +9655,14 @@ class PassbookViewModel(
                 now = now,
                 monthLabelOverride = timeConfigFlow.value.monthLabelOverride,
             )
+        if (isFinanceMutationBlocked()) return
         val nextBaseSummary = overrideResult.summary
         if (repo != null) {
             latestPersistedSnapshot =
-                PersistedLedgerSnapshot(
-                    transactions = nextBaseSummary.allTransactions,
-                    accounts = nextBaseSummary.accounts,
-                    reminders = nextBaseSummary.syncedReminders,
-                    overrides = nextOverrides,
-                    recurringCadenceHistory = validSnapshot?.recurringCadenceHistory.orEmpty(),
-                    activeCycleTransactions = validSnapshot?.activeCycleTransactions,
-                    activeCycleReferenceTimeMillis = validSnapshot?.activeCycleReferenceTimeMillis,
-                    forecastTransactions = validSnapshot?.forecastTransactions,
-                    forecastRecurringCadenceHistory = validSnapshot?.forecastRecurringCadenceHistory,
+                buildOverriddenPersistedSnapshot(
+                    nextBaseSummary = nextBaseSummary,
+                    nextOverrides = nextOverrides,
+                    validSnapshot = validSnapshot,
                 )
         }
         publishBaseSummaryWithLocalAdjustments(
@@ -9642,6 +9683,23 @@ class PassbookViewModel(
         )
     }
 
+    private fun buildOverriddenPersistedSnapshot(
+        nextBaseSummary: MonthlyPassbookSummary,
+        nextOverrides: Map<String, UserTransactionOverride>,
+        validSnapshot: PersistedLedgerSnapshot?,
+    ): PersistedLedgerSnapshot =
+        PersistedLedgerSnapshot(
+            transactions = nextBaseSummary.allTransactions,
+            accounts = nextBaseSummary.accounts,
+            reminders = nextBaseSummary.syncedReminders,
+            overrides = nextOverrides,
+            recurringCadenceHistory = validSnapshot?.recurringCadenceHistory.orEmpty(),
+            activeCycleTransactions = validSnapshot?.activeCycleTransactions,
+            activeCycleReferenceTimeMillis = validSnapshot?.activeCycleReferenceTimeMillis,
+            forecastTransactions = validSnapshot?.forecastTransactions,
+            forecastRecurringCadenceHistory = validSnapshot?.forecastRecurringCadenceHistory,
+        )
+
     @Suppress("LongParameterList")
     private suspend fun persistSmsOverrideIfNeeded(
         repo: OfflinePassbookRepository?,
@@ -9653,8 +9711,9 @@ class PassbookViewModel(
         overrideResult: OverriddenSummaryResult,
         nextBaseSummary: MonthlyPassbookSummary,
     ) {
-        if (repo == null) return
+        if (repo == null || isFinanceMutationBlocked()) return
         withContext(ioDispatcher) {
+            if (isFinanceMutationBlocked()) return@withContext
             repo.saveUserOverride(
                 transactionId = transactionId,
                 newState = newState,
@@ -9759,7 +9818,7 @@ class PassbookViewModel(
         rule: CustomSmsParserRule,
         onResult: (CustomSmsParserRuleSaveResult) -> Unit = {},
     ) {
-        if (_uiState.value.isFinanceLocked) return
+        if (isFinanceMutationBlocked()) return
         val ruleRepo = customSmsParserRuleRepository
         if (ruleRepo == null) {
             val sanitized = rule.sanitized()
@@ -9777,10 +9836,12 @@ class PassbookViewModel(
             return
         }
         viewModelScope.launch {
+            if (isFinanceMutationBlocked()) return@launch
             val result =
                 withContext(ioDispatcher) {
+                    if (isFinanceMutationBlocked()) return@withContext null
                     ruleRepo.saveRule(rule)
-                }
+                } ?: return@launch
             if (result is CustomSmsParserRuleSaveResult.Saved) {
                 refreshCustomSmsDiagnostics()
             }
@@ -9792,7 +9853,7 @@ class PassbookViewModel(
         ruleId: String,
         enabled: Boolean,
     ) {
-        if (_uiState.value.isFinanceLocked) return
+        if (isFinanceMutationBlocked()) return
         val ruleRepo = customSmsParserRuleRepository
         if (ruleRepo == null) {
             val updated =
@@ -9805,7 +9866,9 @@ class PassbookViewModel(
             return
         }
         viewModelScope.launch {
+            if (isFinanceMutationBlocked()) return@launch
             withContext(ioDispatcher) {
+                if (isFinanceMutationBlocked()) return@withContext
                 ruleRepo.setRuleEnabled(ruleId = ruleId, enabled = enabled)
             }
             refreshCustomSmsDiagnostics()
@@ -9813,7 +9876,7 @@ class PassbookViewModel(
     }
 
     fun deleteCustomSmsParserRule(ruleId: String) {
-        if (_uiState.value.isFinanceLocked) return
+        if (isFinanceMutationBlocked()) return
         val ruleRepo = customSmsParserRuleRepository
         if (ruleRepo == null) {
             val updated = _uiState.value.customSmsParserRules.filterNot { it.ruleId == ruleId }
@@ -9823,7 +9886,9 @@ class PassbookViewModel(
             return
         }
         viewModelScope.launch {
+            if (isFinanceMutationBlocked()) return@launch
             withContext(ioDispatcher) {
+                if (isFinanceMutationBlocked()) return@withContext
                 ruleRepo.deleteRule(ruleId)
             }
             refreshCustomSmsDiagnostics()
