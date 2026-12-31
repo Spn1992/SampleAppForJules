@@ -19,8 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -134,34 +132,12 @@ internal fun OfferDetailSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(
-                    onClick = onToggleBookmark,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(OffersTestTags.SHEET_BOOKMARK_BUTTON),
-                ) {
-                    Icon(
-                        imageVector =
-                            if (offer.isBookmarked) {
-                                Icons.Filled.Bookmark
-                            } else {
-                                Icons.Outlined.BookmarkBorder
-                            },
-                        contentDescription =
-                            if (offer.isBookmarked) {
-                                stringResource(R.string.offers_bookmark_remove_cd, offer.merchantDisplayName)
-                            } else {
-                                stringResource(R.string.offers_bookmark_save_cd, offer.merchantDisplayName)
-                            },
-                        tint =
-                            if (offer.isBookmarked) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                    )
-                }
+                OfferBookmarkIconButton(
+                    isBookmarked = offer.isBookmarked,
+                    merchantDisplayName = offer.merchantDisplayName,
+                    onToggleBookmark = onToggleBookmark,
+                    modifier = Modifier.testTag(OffersTestTags.SHEET_BOOKMARK_BUTTON),
+                )
                 IconButton(
                     onClick = onDismissSheet,
                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
