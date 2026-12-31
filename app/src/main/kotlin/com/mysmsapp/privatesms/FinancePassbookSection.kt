@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
@@ -282,7 +283,7 @@ internal fun FinancePassbookSection(
     focusedTransactionId: String? = null,
     onFocusedTransactionConsumed: () -> Unit = {},
     onDraftIouReminderSms: ((String) -> Unit)? = null,
-    onShareIouSummary: ((String) -> Unit)? = null,
+    onShareIouSummary: ((String) -> ActivityLaunchResult)? = null,
     passbookViewModel: PassbookViewModel = hiltViewModel(),
     passbookReceiptViewModel: PassbookReceiptAttachmentViewModel? = null,
 ) {

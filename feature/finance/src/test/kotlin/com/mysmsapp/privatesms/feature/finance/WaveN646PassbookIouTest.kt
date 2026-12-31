@@ -1587,17 +1587,19 @@ class WaveN646PassbookIouAccessibilityTest {
         val summary = PassbookIouCalculator.evaluateLedger(entries, emptyList())
         val counterparty = summary.counterparties.single()
 
-        val smsDraft = PassbookIouTextFormatter.formatCounterpartyReminderSms(counterparty)
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        val smsDraft = PassbookIouTextFormatter.formatCounterpartyReminderSms(resources, counterparty)
         assertTrue(smsDraft.contains("₹1,500"))
         assertFalse(smsDraft.contains("123456789012"))
 
-        val counterpartyText = PassbookIouTextFormatter.formatCounterpartySummaryText(counterparty)
+        val counterpartyText = PassbookIouTextFormatter.formatCounterpartySummaryText(resources, counterparty)
         assertTrue(counterpartyText.contains("₹1,500"))
         assertFalse(counterpartyText.contains("123456789012"))
         assertFalse(counterpartyText.contains("987654321098"))
 
         val splitText =
             PassbookIouTextFormatter.formatBillSplitSummaryText(
+                resources = resources,
                 merchantName = "Cafe 112233445566",
                 totalAmountPaise = 300_000L,
                 currencyCode = "INR",

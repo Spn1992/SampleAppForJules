@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,8 +44,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -74,6 +77,8 @@ object PassbookSplitBillTestTags {
     const val PERSISTENCE_ERROR = "passbook_split_persistence_error"
     const val SAVE_BUTTON = "passbook_split_save_button"
     const val SHARE_SPLIT_BUTTON = "passbook_split_share_button"
+    const val SHARE_MASKED_NOTICE = "passbook_split_share_masked_notice"
+    const val SHARE_ERROR = "passbook_split_share_error"
     const val CLEAR_BUTTON = "passbook_split_clear_button"
     const val CANCEL_BUTTON = "passbook_split_cancel_button"
     const val UNSAVED_CHANGES_DIALOG = "passbook_split_unsaved_changes_dialog"
@@ -119,9 +124,14 @@ internal fun PassbookSplitBillSheet(
         allowDeleteSettledIouIds: Set<String>,
     ) -> PassbookSplitBatchSaveResult,
     onClearSplit: (allowDeleteSettledIouIds: Set<String>) -> PassbookSplitBatchSaveResult,
-    onShareSplitSummary: ((String) -> Unit)? = null,
+    onShareSplitSummary: ((String) -> ActivityLaunchResult)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
+
+    val resources = LocalResources.current
+    var shareErrorResId by remember(transaction.id, hideBalances) {
+        mutableStateOf<Int?>(null)
+    }
 
     val currencyCode = PassbookIouCalculator.normalizeCurrencyCode(transaction.currencyCode)
     val currencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(currencyCode).trim()
@@ -620,40 +630,58 @@ internal fun PassbookSplitBillSheet(
                 )
             }
 
-            if (onShareSplitSummary != null && !hideBalances && calculationResult is PassbookSplitCalculationResult.Valid) {
-                PrivateSmsOutlinedButton(
-                    onClick = {
-                        if (!hideBalances) {
-                            val summaryItems =
-                                calculationResult.counterpartyAllocations.map { alloc ->
-                                    PassbookSplitSummaryItem(
-                                        counterpartyName = alloc.counterpartyName,
-                                        amountPaise = alloc.amountPaise,
+            if (onShareSplitSummary != null && calculationResult is PassbookSplitCalculationResult.Valid) {
+                if (hideBalances) {
+                    PassbookIouMaskedActionsNotice(
+                        text = stringResource(R.string.passbook_split_share_masked_notice),
+                        modifier = Modifier.testTag(PassbookSplitBillTestTags.SHARE_MASKED_NOTICE),
+                    )
+                } else {
+                    PrivateSmsOutlinedButton(
+                        onClick = {
+                            if (!hideBalances) {
+                                val summaryItems =
+                                    calculationResult.counterpartyAllocations.map { alloc ->
+                                        PassbookSplitSummaryItem(
+                                            counterpartyName = alloc.counterpartyName,
+                                            amountPaise = alloc.amountPaise,
+                                        )
+                                    }
+                                val selfSharePaise =
+                                    (totalAmountPaise - summaryItems.sumOf { it.amountPaise }).coerceAtLeast(0L)
+                                val shareText =
+                                    PassbookIouTextFormatter.formatBillSplitDraftSummaryText(
+                                        resources = resources,
+                                        merchantName = transaction.merchantDisplayName,
+                                        totalAmountPaise = totalAmountPaise,
+                                        currencyCode = currencyCode,
+                                        items = summaryItems,
+                                        selfSharePaise = selfSharePaise,
+                                        splitMode = splitMode,
+                                        note = noteInput.trim().takeIf { it.isNotEmpty() },
                                     )
-                                }
-                            val selfSharePaise =
-                                (totalAmountPaise - summaryItems.sumOf { it.amountPaise }).coerceAtLeast(0L)
-                            val shareText =
-                                PassbookIouTextFormatter.formatBillSplitDraftSummaryText(
-                                    merchantName = transaction.merchantDisplayName,
-                                    totalAmountPaise = totalAmountPaise,
-                                    currencyCode = currencyCode,
-                                    items = summaryItems,
-                                    selfSharePaise = selfSharePaise,
-                                    splitMode = splitMode,
-                                    note = noteInput.trim().takeIf { it.isNotEmpty() },
-                                )
-                            onShareSplitSummary(shareText)
-                        }
-                    },
-                    enabled = !hideBalances,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookSplitBillTestTags.SHARE_SPLIT_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_detail_split_share_cta))
+                                shareErrorResId = passbookIouShareErrorResId(onShareSplitSummary(shareText))
+                            }
+                        },
+                        enabled = !hideBalances,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookSplitBillTestTags.SHARE_SPLIT_BUTTON),
+                    ) {
+                        Text(stringResource(R.string.passbook_detail_split_share_cta))
+                    }
+                    shareErrorResId?.let { errorResId ->
+                        AccessibleInlineStatusText(
+                            text = stringResource(errorResId),
+                            tone = AccessibleInlineStatusTone.Error,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag(PassbookSplitBillTestTags.SHARE_ERROR),
+                        )
+                    }
                 }
             }
 
