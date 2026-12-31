@@ -170,7 +170,8 @@ class BillPassbookTransactionLinkTest {
                         .getOrElse(SemanticsProperties.ContentDescription) { emptyList() }
                         .any { it == expectedA11yLabel }
                 },
-            ).performClick()
+            ).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .performClick()
         composeRule.waitForIdle()
 
         assertEquals(listOf("txn-cc-4821"), openedTransactionIds)
