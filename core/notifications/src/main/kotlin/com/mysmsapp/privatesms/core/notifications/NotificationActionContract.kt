@@ -46,6 +46,7 @@ object NotificationActionContract {
     const val EXTRA_MESSAGE_URI = "com.mysmsapp.privatesms.extra.NOTIFICATION_MESSAGE_URI"
     const val EXTRA_SCHEDULE_UUID = "com.mysmsapp.privatesms.extra.NOTIFICATION_SCHEDULE_UUID"
     const val EXTRA_REMINDER_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_REMINDER_ID"
+    const val EXTRA_REMINDER_TYPE = "com.mysmsapp.privatesms.extra.NOTIFICATION_REMINDER_TYPE"
     const val EXTRA_SNOOZE_DURATION_MILLIS = "com.mysmsapp.privatesms.extra.NOTIFICATION_SNOOZE_DURATION_MILLIS"
     const val EXTRA_MUTE_DURATION_MILLIS = "com.mysmsapp.privatesms.extra.NOTIFICATION_MUTE_DURATION_MILLIS"
 

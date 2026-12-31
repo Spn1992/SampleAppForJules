@@ -820,6 +820,15 @@ class DirectBootScheduleCoordinator(
         }
     }
 
+    suspend fun isBillReminder(reminderId: String): Boolean {
+        if (reminderId.isBlank()) return false
+        return withContext(ioDispatcher) {
+            if (!userUnlockedChecker.isUserUnlocked()) return@withContext false
+            val reminder = reminderDaoProvider.get().getReminderWithSchedules(reminderId)?.reminder
+            reminder?.reminderType == ReminderType.BILL.name
+        }
+    }
+
     /**
      * Marks a reminder as [ReminderStatus.COMPLETED] on [ioDispatcher] (or advances a recurring
      * reminder to its next future occurrence and re-arms a single pending trigger) and reconciles

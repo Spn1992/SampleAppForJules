@@ -152,14 +152,14 @@ internal fun lockAppSessionsOnBackground(
             shouldCancelAllNotifications = true
         }
     }
-    var shouldCancelBudgetAlertNotifications = false
+    var shouldCancelFinanceNotifications = false
     financeAuthSessionManager?.let { authManager ->
         authManager.lockSessionOnBackground()
         if (!shouldCancelAllNotifications && authManager.isFinanceLocked()) {
-            shouldCancelBudgetAlertNotifications = true
+            shouldCancelFinanceNotifications = true
         }
     }
-    if (!shouldCancelAllNotifications && !shouldCancelBudgetAlertNotifications) {
+    if (!shouldCancelAllNotifications && !shouldCancelFinanceNotifications) {
         return null
     }
     return backgroundSessionNotificationCancelScope.launch(notificationCancelDispatcher) {
@@ -167,8 +167,9 @@ internal fun lockAppSessionsOnBackground(
             val dispatcher = smsNotificationDispatcherProvider()
             if (shouldCancelAllNotifications) {
                 dispatcher?.cancelAllActiveNotifications()
-            } else if (shouldCancelBudgetAlertNotifications) {
+            } else if (shouldCancelFinanceNotifications) {
                 dispatcher?.cancelActiveBudgetAlertNotifications()
+                dispatcher?.cancelActiveBillReminderNotifications()
             }
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable

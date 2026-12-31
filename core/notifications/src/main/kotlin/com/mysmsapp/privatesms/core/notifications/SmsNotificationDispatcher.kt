@@ -393,6 +393,8 @@ interface SmsNotificationDispatcher {
 
     fun cancelActiveBudgetAlertNotifications() = Unit
 
+    fun cancelActiveBillReminderNotifications() = Unit
+
     @Suppress("LongParameterList")
     suspend fun notifyDiscreetVaultMessageSuspend(
         threadId: Long? = null,
@@ -1912,6 +1914,10 @@ class AndroidSmsNotificationDispatcher private constructor(
 
     override fun cancelActiveBudgetAlertNotifications() {
         BudgetAlertNotificationHelper.cancelActiveBudgetAlertNotifications(context)
+    }
+
+    override fun cancelActiveBillReminderNotifications() {
+        ScheduleNotificationHelper.cancelActiveBillReminderNotifications(context)
     }
 
     @Suppress("LongParameterList", "ReturnCount")
