@@ -13,12 +13,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -28,8 +33,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -293,5 +300,125 @@ class ScheduleSendBottomSheetUpgradeTest {
 
         composeRule.onNodeWithText(expectedUs, substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(expectedFr, substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `ScheduleSendBottomSheet validation error live region merges error text`() {
+        val tags = ScheduleSendSheetTestTags.Default
+        var errorText by mutableStateOf<String?>("Pick a future time")
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduleSendBottomSheet(
+                    selectedPreset = ScheduleSendPreset.CUSTOM,
+                    customScheduledEpochMillis = 1_800_000_000_000L,
+                    simAndPartSummary = "SIM 1 · 1 SMS",
+                    canScheduleExactAlarms = true,
+                    onSelectPreset = {},
+                    onAdjustCustomSchedule = { _, _ -> },
+                    onSetCustomScheduleEpochMillis = {},
+                    onConfirmClick = {},
+                    onCancelClick = {},
+                    validationError = errorText,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val errorNode = composeRule.onNodeWithTag(tags.validationError)
+        errorNode
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertTextEquals("Pick a future time")
+
+        composeRule.runOnIdle { errorText = "Time must be in the future" }
+        composeRule.waitForIdle()
+
+        errorNode
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertTextEquals("Time must be in the future")
+    }
+
+    @Test
+    fun `ScheduleSendPresetRow exposes radio semantics without redundant selected suffix in contentDescription`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val selectedSuffix = app.getString(R.string.schedule_send_preset_selected_suffix)
+        val tags = ScheduleSendSheetTestTags.Default
+        val preCutoffMillis =
+            ZonedDateTime.of(2026, 8, 20, 14, 0, 0, 0, ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val customMillis =
+            ZonedDateTime.of(2026, 8, 22, 9, 30, 0, 0, ZoneId.systemDefault()).toInstant().toEpochMilli()
+        var selectedPreset by mutableStateOf(ScheduleSendPreset.LATER_TODAY)
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduleSendBottomSheet(
+                    selectedPreset = selectedPreset,
+                    customScheduledEpochMillis = customMillis,
+                    simAndPartSummary = "SIM 1 · 1 SMS",
+                    canScheduleExactAlarms = true,
+                    onSelectPreset = { selectedPreset = it },
+                    onAdjustCustomSchedule = { _, _ -> },
+                    onSetCustomScheduleEpochMillis = {},
+                    onConfirmClick = {},
+                    onCancelClick = {},
+                    nowEpochMillis = preCutoffMillis,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val laterTodaySelectedCd =
+            assertPresetRowSemantics(tags.presetLaterToday, true, "Later today", selectedSuffix)
+        val tomorrowUnselectedCd =
+            assertPresetRowSemantics(tags.presetTomorrowMorning, false, "Tomorrow morning", selectedSuffix)
+        assertPresetRowSemantics(tags.presetCustom, false, "Pick date & time", selectedSuffix)
+
+        composeRule.onNodeWithTag(tags.presetTomorrowMorning).performClick()
+        composeRule.waitForIdle()
+
+        val laterTodayUnselectedCd =
+            assertPresetRowSemantics(tags.presetLaterToday, false, "Later today", selectedSuffix)
+        val tomorrowSelectedCd =
+            assertPresetRowSemantics(tags.presetTomorrowMorning, true, "Tomorrow morning", selectedSuffix)
+        assertEquals(laterTodaySelectedCd, laterTodayUnselectedCd)
+        assertEquals(tomorrowUnselectedCd, tomorrowSelectedCd)
+
+        composeRule.onNodeWithTag(tags.presetCustom).performClick()
+        composeRule.waitForIdle()
+
+        assertPresetRowSemantics(tags.presetCustom, true, "Pick date & time", selectedSuffix)
+    }
+
+    private fun assertPresetRowSemantics(
+        tag: String,
+        expectedSelected: Boolean,
+        expectedLabelSubstring: String,
+        selectedSuffix: String,
+    ): String {
+        val node = composeRule.onNodeWithTag(tag)
+        node.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        if (expectedSelected) {
+            node.assertIsSelected()
+        } else {
+            node.assertIsNotSelected()
+        }
+        val contentDescription =
+            node
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(separator = " ")
+                .orEmpty()
+        assertTrue(
+            "Expected contentDescription '$contentDescription' to include '$expectedLabelSubstring'",
+            contentDescription.contains(expectedLabelSubstring),
+        )
+        assertFalse(
+            "Expected contentDescription '$contentDescription' not to include redundant '$selectedSuffix'",
+            contentDescription.contains(selectedSuffix, ignoreCase = true),
+        )
+        return contentDescription
     }
 }

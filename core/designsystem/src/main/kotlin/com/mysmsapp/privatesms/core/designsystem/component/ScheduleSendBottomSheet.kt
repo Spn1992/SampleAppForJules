@@ -559,7 +559,9 @@ fun ScheduleSendBottomSheet(
                             Modifier
                                 .fillMaxWidth()
                                 .testTag(testTags.validationError)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -991,16 +993,12 @@ private fun ScheduleSendPresetRow(
             colors.surfaceContainerLowest
         }
     val iconTint = if (selected) colors.primary else colors.onSurfaceVariant
-    val selectedSuffix = stringResource(R.string.schedule_send_preset_selected_suffix)
     val description =
         buildString {
             append(label)
             if (trailingTime.isNotBlank()) {
                 append(", ")
                 append(trailingTime)
-            }
-            if (selected) {
-                append(selectedSuffix)
             }
         }
 
