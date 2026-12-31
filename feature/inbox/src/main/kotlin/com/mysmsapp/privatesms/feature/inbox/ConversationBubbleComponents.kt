@@ -578,7 +578,7 @@ private fun OutboundFailedRetryButton(
 
 @Composable
 @Suppress("LongParameterList")
-private fun OutboundFailedActionRow(
+internal fun OutboundFailedActionRow(
     messageId: String,
     canRetry: Boolean,
     alternateSim: ActiveSimSlot?,
@@ -603,6 +603,8 @@ private fun OutboundFailedActionRow(
             val editCd = stringResource(R.string.inbox_edit_failed_cd)
             TextButton(
                 onClick = onEditClick,
+                enabled = canRetry,
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier =
                     Modifier
@@ -613,14 +615,12 @@ private fun OutboundFailedActionRow(
                 Icon(
                     imageVector = Icons.Outlined.Edit,
                     contentDescription = null,
-                    tint = colors.error,
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = stringResource(R.string.inbox_edit_failed_cta),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.error,
                 )
             }
         }

@@ -6894,6 +6894,8 @@ class LiveConversationViewModel(
 
     fun onStartEditFailedMessage(target: EditingFailedMessageTarget) {
         val uri = runCatching { target.providerUri.toUri() }.getOrNull() ?: return
+        val retryKey = uri.toString()
+        if (retryKey in inFlightRetryUris || target.providerUri in inFlightRetryUris) return
         if (parseMmsIdFromProviderUri(uri) != null) return
         val snapshot = _uiState.value
         if (snapshot.mmsMetaByMessageId[target.messageId] != null) return
@@ -6923,8 +6925,10 @@ class LiveConversationViewModel(
     }
 
     private fun clearEditingFailedMessageIfNoLongerFailed() {
-        val activeEditing = _uiState.value.editingFailedMessage ?: return
-        val refreshedMeta = _uiState.value.outboundMetaByMessageId[activeEditing.messageId]
+        val snapshot = _uiState.value
+        if (snapshot.isSendingReply) return
+        val activeEditing = snapshot.editingFailedMessage ?: return
+        val refreshedMeta = snapshot.outboundMetaByMessageId[activeEditing.messageId]
         if (refreshedMeta?.status != OutboundMessageStatus.FAILED) {
             clearEditingFailedMessageAndRestoreDraft()
         }
@@ -6962,6 +6966,8 @@ class LiveConversationViewModel(
         draft: String,
     ) {
         if (draft.isBlank() || snapshot.isSendingReply) return
+        val normalizedUri = runCatching { editingTarget.providerUri.toUri().toString() }.getOrDefault(editingTarget.providerUri)
+        if (normalizedUri in inFlightRetryUris || editingTarget.providerUri in inFlightRetryUris) return
         if (!snapshot.isSmsRoleHeld) {
             showDefaultSmsRoleRequiredError()
             return
@@ -6970,7 +6976,6 @@ class LiveConversationViewModel(
             snapshot.selectedSubscriptionId.takeIf {
                 it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0
             }
-        clearEditingFailedMessageAndRestoreDraft()
         retryFailedMessageInternal(
             providerUriString = editingTarget.providerUri,
             subIdOverride = subIdOverride,
@@ -8309,6 +8314,7 @@ class LiveConversationViewModel(
             return
         }
 
+        val isEditedRetry = bodyOverride != null
         launchTrackedSingleRetry(
             retryKey = retryKey,
             onBeforeLaunch = {
@@ -8317,9 +8323,29 @@ class LiveConversationViewModel(
                     status = OutboundMessageStatus.SENDING,
                     failureDetails = null,
                     statusMessage = null,
+                    isSendingReplyOverride = if (isEditedRetry) true else null,
                 )
             },
         ) {
+            executeTrackedSmsRetry(
+                uri = uri,
+                retryKey = retryKey,
+                subIdOverride = subIdOverride,
+                bodyOverride = bodyOverride,
+                recipient = recipient,
+            )
+        }
+    }
+
+    private suspend fun executeTrackedSmsRetry(
+        uri: Uri,
+        retryKey: String,
+        subIdOverride: Int?,
+        bodyOverride: String?,
+        recipient: String,
+    ) {
+        val isEditedRetry = bodyOverride != null
+        try {
             val result =
                 runCatching {
                     withContext(ioDispatcher) {
@@ -8336,6 +8362,15 @@ class LiveConversationViewModel(
                         reason = error.message.orEmpty(),
                     )
                 }
+            if (isEditedRetry) {
+                _uiState.update { it.copy(isSendingReply = false) }
+                val bodyPersisted =
+                    result is OutboundSmsResult.Sent ||
+                        (result is OutboundSmsResult.Failed && result.persistedBodyOverride)
+                if (bodyPersisted && isEditingProviderUri(retryKey)) {
+                    clearEditingFailedMessageAndRestoreDraft()
+                }
+            }
             if (result is OutboundSmsResult.Failed) {
                 val failureMessage =
                     resolveSmsFailureDetailsMessage(result.failureDetails)
@@ -8351,7 +8386,16 @@ class LiveConversationViewModel(
                 refreshThreadFromTelephony(recipient, boundThreadId)
             }
             backgroundInboxSorter?.refreshInboxIfAuthorized()
+        } finally {
+            if (isEditedRetry && _uiState.value.isSendingReply) {
+                _uiState.update { it.copy(isSendingReply = false) }
+            }
         }
+    }
+
+    private fun isEditingProviderUri(retryKey: String): Boolean {
+        val activeUri = _uiState.value.editingFailedMessage?.providerUri ?: return false
+        return activeUri == retryKey || runCatching { activeUri.toUri().toString() }.getOrNull() == retryKey
     }
 
     private fun updateSmsOutboundRetryStatus(
@@ -8359,6 +8403,7 @@ class LiveConversationViewModel(
         status: OutboundMessageStatus,
         failureDetails: SmsSendFailureDetails?,
         statusMessage: String?,
+        isSendingReplyOverride: Boolean? = null,
     ) {
         _uiState.update { current ->
             val updatedOutbound = current.outboundMetaByMessageId.toMutableMap()
@@ -8381,6 +8426,7 @@ class LiveConversationViewModel(
             current.copy(
                 outboundMetaByMessageId = if (changed) updatedOutbound else current.outboundMetaByMessageId,
                 mmsStatusMessage = statusMessage,
+                isSendingReply = isSendingReplyOverride ?: current.isSendingReply,
             )
         }
     }
