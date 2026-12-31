@@ -112,8 +112,7 @@ open class DeliveryReminderReconciler(
     ): List<DeliveryReminderReconciliationMatch> {
         if (openReminders.isEmpty() || confirmations.isEmpty()) return emptyList()
 
-        val preparedReminders = prepareEligibleReminders(openReminders)
-        if (preparedReminders.isEmpty()) return emptyList()
+        val reminderIndex = prepareEligibleReminderIndex(openReminders) ?: return emptyList()
 
         val sortedConfirmations =
             confirmations.sortedWith(
@@ -125,7 +124,7 @@ open class DeliveryReminderReconciler(
 
         for (confirmation in sortedConfirmations) {
             val (matchedReminder, reason) =
-                findUniqueMatch(preparedReminders, confirmation, matchedReminderIds) ?: continue
+                findUniqueMatch(reminderIndex, confirmation, matchedReminderIds) ?: continue
             if (isBlockedByUserOverride(matchedReminder, confirmation.timestampEpochMillis)) {
                 continue
             }
@@ -139,15 +138,41 @@ open class DeliveryReminderReconciler(
         return matches
     }
 
-    private fun prepareEligibleReminders(openReminders: List<OpenDeliveryReminderCandidate>): List<PreparedDeliveryReminder> =
-        openReminders.mapNotNull { reminder ->
-            if (!isEligibleOpenDeliveryReminder(reminder)) return@mapNotNull null
-            PreparedDeliveryReminder(
-                reminder = reminder,
-                normalizedTrackingRef = normalizeDeliveryTrackingRef(reminder.referenceCode),
-                normalizedProvider = normalizeDeliveryProviderKey(reminder.providerName, allowGeneric = false),
-            )
+    private fun prepareEligibleReminderIndex(openReminders: List<OpenDeliveryReminderCandidate>): PreparedDeliveryReminderIndex? {
+        val remindersByTrackingRef = HashMap<String, MutableList<PreparedDeliveryReminder>>()
+        val remindersByProvider = HashMap<String, MutableList<PreparedDeliveryReminder>>()
+        val untrackedRemindersByProvider = HashMap<String, MutableList<PreparedDeliveryReminder>>()
+
+        for (reminder in openReminders) {
+            if (!isEligibleOpenDeliveryReminder(reminder)) continue
+            val trackingRef = normalizeDeliveryTrackingRef(reminder.referenceCode)
+            val provider = normalizeDeliveryProviderKey(reminder.providerName, allowGeneric = false)
+            if (trackingRef == null && provider == null) continue
+
+            val prepared =
+                PreparedDeliveryReminder(
+                    reminder = reminder,
+                    normalizedTrackingRef = trackingRef,
+                    normalizedProvider = provider,
+                )
+            if (trackingRef != null) {
+                remindersByTrackingRef.getOrPut(trackingRef) { mutableListOf() }.add(prepared)
+            }
+            if (provider != null) {
+                remindersByProvider.getOrPut(provider) { mutableListOf() }.add(prepared)
+                if (trackingRef == null) {
+                    untrackedRemindersByProvider.getOrPut(provider) { mutableListOf() }.add(prepared)
+                }
+            }
         }
+
+        if (remindersByTrackingRef.isEmpty() && remindersByProvider.isEmpty()) return null
+        return PreparedDeliveryReminderIndex(
+            remindersByTrackingRef = remindersByTrackingRef,
+            remindersByProvider = remindersByProvider,
+            untrackedRemindersByProvider = untrackedRemindersByProvider,
+        )
+    }
 
     protected open fun parseDeliveredConfirmation(candidate: DeliverySmsCandidate): ParsedDeliveryConfirmation? {
         if (candidate.isPhishingFlagged) return null
@@ -181,14 +206,14 @@ open class DeliveryReminderReconciler(
     }
 
     private fun findUniqueMatch(
-        preparedReminders: List<PreparedDeliveryReminder>,
+        reminderIndex: PreparedDeliveryReminderIndex,
         confirmation: ParsedDeliveryConfirmation,
         matchedReminderIds: Set<String>,
     ): Pair<OpenDeliveryReminderCandidate, DeliveryReconciliationMatchReason>? {
         if (confirmation.normalizedTrackingRef != null) {
             val trackingMatch =
                 findUniqueTrackingMatch(
-                    preparedReminders = preparedReminders,
+                    reminderIndex = reminderIndex,
                     confirmation = confirmation,
                     matchedReminderIds = matchedReminderIds,
                 )
@@ -199,7 +224,7 @@ open class DeliveryReminderReconciler(
 
         val courierFallback =
             findUniqueCourierFallbackMatch(
-                preparedReminders = preparedReminders,
+                reminderIndex = reminderIndex,
                 confirmation = confirmation,
                 matchedReminderIds = matchedReminderIds,
             )
@@ -207,16 +232,16 @@ open class DeliveryReminderReconciler(
     }
 
     private fun findUniqueTrackingMatch(
-        preparedReminders: List<PreparedDeliveryReminder>,
+        reminderIndex: PreparedDeliveryReminderIndex,
         confirmation: ParsedDeliveryConfirmation,
         matchedReminderIds: Set<String>,
     ): OpenDeliveryReminderCandidate? {
         val smsTracking = confirmation.normalizedTrackingRef ?: return null
+        val candidates = reminderIndex.remindersByTrackingRef[smsTracking] ?: return null
         var uniqueMatch: OpenDeliveryReminderCandidate? = null
-        for (prepared in preparedReminders) {
+        for (prepared in candidates) {
             val reminder = prepared.reminder
             if (reminder.reminderId in matchedReminderIds) continue
-            if (prepared.normalizedTrackingRef != smsTracking) continue
             if (!isWithinDeliveryWindow(reminder, confirmation.timestampEpochMillis)) continue
             if (
                 confirmation.normalizedProvider != null &&
@@ -232,20 +257,23 @@ open class DeliveryReminderReconciler(
     }
 
     private fun findUniqueCourierFallbackMatch(
-        preparedReminders: List<PreparedDeliveryReminder>,
+        reminderIndex: PreparedDeliveryReminderIndex,
         confirmation: ParsedDeliveryConfirmation,
         matchedReminderIds: Set<String>,
     ): OpenDeliveryReminderCandidate? {
         val smsProvider = confirmation.normalizedProvider ?: return null
         val smsHasExplicitTracking = confirmation.normalizedTrackingRef != null
+        val candidates =
+            if (smsHasExplicitTracking) {
+                reminderIndex.untrackedRemindersByProvider[smsProvider]
+            } else {
+                reminderIndex.remindersByProvider[smsProvider]
+            } ?: return null
         var uniqueMatch: OpenDeliveryReminderCandidate? = null
-        for (prepared in preparedReminders) {
+        for (prepared in candidates) {
             val reminder = prepared.reminder
             if (reminder.reminderId in matchedReminderIds) continue
-            if (prepared.normalizedProvider != smsProvider) continue
             if (!isWithinDeliveryWindow(reminder, confirmation.timestampEpochMillis)) continue
-            // Never complete a differently tracked order when the delivered SMS explicitly specifies another tracking ref.
-            if (smsHasExplicitTracking && prepared.normalizedTrackingRef != null) continue
             if (uniqueMatch != null) return null
             uniqueMatch = reminder
         }
@@ -266,6 +294,12 @@ open class DeliveryReminderReconciler(
         val reminder: OpenDeliveryReminderCandidate,
         val normalizedTrackingRef: String?,
         val normalizedProvider: String?,
+    )
+
+    private class PreparedDeliveryReminderIndex(
+        val remindersByTrackingRef: Map<String, List<PreparedDeliveryReminder>>,
+        val remindersByProvider: Map<String, List<PreparedDeliveryReminder>>,
+        val untrackedRemindersByProvider: Map<String, List<PreparedDeliveryReminder>>,
     )
 
     companion object {
