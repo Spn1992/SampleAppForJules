@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,7 @@ class AwayModePreferencesStore private constructor(
     private val appMetadataDao: AppMetadataDao,
     private val isUserUnlocked: () -> Boolean,
     private val settingsParser: (Map<String, String>) -> AwayModeSettings,
+    observerDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val replyLogMutex = Mutex()
     private val settingsCache =
@@ -46,15 +48,18 @@ class AwayModePreferencesStore private constructor(
             appMetadataDao = appMetadataDao,
             isUserUnlocked = ::isUserUnlockedSafely,
             settingsParser = settingsParser,
+            observerDispatcher = observerDispatcher,
         )
 
     constructor(
         appMetadataDao: AppMetadataDao,
         isUserUnlocked: () -> Boolean = { true },
+        observerDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         appMetadataDao = appMetadataDao,
         isUserUnlocked = isUserUnlocked,
         settingsParser = Companion::parseSettings,
+        observerDispatcher = observerDispatcher,
     )
 
     @Inject
@@ -72,10 +77,12 @@ class AwayModePreferencesStore private constructor(
         isUserUnlocked: () -> Boolean = { true },
         settingsParser: (Map<String, String>) -> AwayModeSettings,
         @Suppress("UNUSED_PARAMETER") parserTestMarker: Int = 0,
+        observerDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         appMetadataDao = appMetadataDao,
         isUserUnlocked = isUserUnlocked,
         settingsParser = settingsParser,
+        observerDispatcher = observerDispatcher,
     )
 
     fun observeSettings(): Flow<AwayModeSettings> =
@@ -808,6 +815,7 @@ private class AwayModeSettingsCache(
     private val appMetadataDao: AppMetadataDao,
     private val isUserUnlocked: () -> Boolean,
     private val settingsParser: (Map<String, String>) -> AwayModeSettings,
+    observerDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private data class CachedAwayModeSettings(
         val valuesByKey: Map<String, String>,
@@ -819,7 +827,7 @@ private class AwayModeSettingsCache(
     private val cachedSettings = AtomicReference<CachedAwayModeSettings?>(null)
     private val observerJob = AtomicReference<Job?>(null)
     private val observerScope =
-        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })
+        CoroutineScope(SupervisorJob() + observerDispatcher + CoroutineExceptionHandler { _, _ -> })
     private var cacheGeneration: Long = 0L
 
     suspend fun getOrLoad(): AwayModeSettings {
