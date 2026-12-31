@@ -448,4 +448,87 @@ class PassbookRecurringRenewalNotificationHelperTest {
                 java.util.Locale.setDefault(previousLocale)
             }
         }
+
+    @Test
+    fun `cancelAllRenewalNotifications clears active renewal notifications while preserving unrelated bills notifications`() =
+        runTest {
+            val helper =
+                PassbookRecurringRenewalNotificationHelper(
+                    context = app,
+                    vaultAuthSessionManager = unlockedVaultManager(),
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS),
+                    passbookPrivacyPreferencesStore = fakePassbookPrivacyStore(hideBalancesDefault = false),
+                )
+            helper.ensureChannelsRegistered()
+
+            val unrelatedBill =
+                NotificationCompat
+                    .Builder(app, ScheduleNotificationHelper.CHANNEL_BILLS)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat)
+                    .setContentTitle("Water bill")
+                    .setContentText("Due next week")
+                    .build()
+            notificationManager.notify(9_002, unrelatedBill)
+
+            assertTrue(
+                helper.postRenewalNotification(
+                    PassbookRecurringRenewalNotificationPayload(
+                        commitmentKey = "detected:netflix",
+                        merchantDisplayName = "Netflix",
+                        amountPaise = 64_900L,
+                        dueLocalDateIso = "2026-12-30",
+                        daysUntilDue = 1,
+                    ),
+                ),
+            )
+            assertTrue(
+                helper.postRenewalNotification(
+                    PassbookRecurringRenewalNotificationPayload(
+                        commitmentKey = "detected:spotify",
+                        merchantDisplayName = "Spotify",
+                        amountPaise = 11_900L,
+                        dueLocalDateIso = "2026-12-31",
+                        daysUntilDue = 2,
+                    ),
+                ),
+            )
+            assertEquals(3, notificationManager.activeNotifications.size)
+
+            helper.cancelAllRenewalNotifications()
+
+            val remaining = notificationManager.activeNotifications
+            assertEquals(1, remaining.size)
+            assertEquals(
+                "Water bill",
+                remaining
+                    .single()
+                    .notification
+                    .extras
+                    .getCharSequence(Notification.EXTRA_TITLE)
+                    ?.toString(),
+            )
+        }
+
+    @Test
+    fun `postRenewalNotification returns false without posting when commitmentKey is blank`() =
+        runTest {
+            val helper =
+                PassbookRecurringRenewalNotificationHelper(
+                    context = app,
+                    vaultAuthSessionManager = unlockedVaultManager(),
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS),
+                    passbookPrivacyPreferencesStore = fakePassbookPrivacyStore(hideBalancesDefault = false),
+                )
+            val blankPayload =
+                PassbookRecurringRenewalNotificationPayload(
+                    commitmentKey = "   ",
+                    merchantDisplayName = "Netflix",
+                    amountPaise = 64_900L,
+                    dueLocalDateIso = "2026-12-30",
+                    daysUntilDue = 1,
+                )
+
+            assertFalse(helper.postRenewalNotification(blankPayload))
+            assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+        }
 }

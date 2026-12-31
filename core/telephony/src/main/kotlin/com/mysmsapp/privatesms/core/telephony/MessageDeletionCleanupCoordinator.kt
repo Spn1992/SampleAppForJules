@@ -28,25 +28,7 @@ class MessageDeletionCleanupCoordinator(
     private val passbookPurger: (suspend (canonicalIds: List<String>) -> Unit)? = null,
     private val offerPurger: (suspend (canonicalIds: List<String>) -> Unit)? = null,
     private val isUserUnlocked: () -> Boolean = { true },
-    private val threadReminderPurger: (suspend (threadIds: List<Long>) -> Unit)? = null,
 ) {
-    /**
-     * Cleans up thread-bound derived reminders for deleted [threadIds].
-     */
-    suspend fun cleanupDeletedThreads(threadIds: Collection<Long>) {
-        if (threadIds.isEmpty()) return
-        val normalizedThreadIds =
-            threadIds
-                .asSequence()
-                .filter { it > 0L }
-                .distinct()
-                .toList()
-        if (normalizedThreadIds.isEmpty()) return
-        if (threadReminderPurger != null && isUserUnlocked()) {
-            threadReminderPurger.invoke(normalizedThreadIds)
-        }
-    }
-
     /**
      * Cleans up derived message state for the supplied [canonicalMessageIds] (`sms:<id>`, `mms:<id>`).
      *
