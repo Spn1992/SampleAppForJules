@@ -2,20 +2,29 @@ package com.mysmsapp.privatesms.feature.offers
 
 import android.app.Application
 import android.os.Build
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
@@ -238,12 +247,22 @@ class WaveN1289MerchantGroupedOffersTest {
         composeRule.onNodeWithTag(OffersTestTags.VIEW_MODE_BY_MERCHANT).assertIsSelected()
         composeRule.onNodeWithTag(OffersTestTags.VIEW_MODE_GRID).assertIsNotSelected()
 
-        // Merchant headers render with >= 48dp touch target, count badges, and Expanded TalkBack state
-        composeRule
-            .onNodeWithTag(OffersTestTags.merchantHeader("swiggy"))
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        // Merchant headers render with Heading semantics, >= 48dp touch target, count badges, and Expanded TalkBack state
+        val swiggyHeaderNode =
+            composeRule
+                .onNodeWithTag(OffersTestTags.merchantHeader("swiggy"))
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+                .fetchSemanticsNode()
+        val swiggyHeaderTexts =
+            swiggyHeaderNode.config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        assertTrue("Expected merchant name in merged header text: $swiggyHeaderTexts", "Swiggy" in swiggyHeaderTexts)
+        assertFalse("Decorative avatar initial must not leak into merged header text: $swiggyHeaderTexts", "S" in swiggyHeaderTexts)
         composeRule
             .onNodeWithTag(OffersTestTags.merchantCountBadge("swiggy"), useUnmergedTree = true)
             .assertIsDisplayed()
@@ -320,11 +339,82 @@ class WaveN1289MerchantGroupedOffersTest {
         composeRule
             .onNodeWithTag(OffersTestTags.brandFilterCountBadge("swiggy"), useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithText("4", useUnmergedTree = true).assertIsDisplayed()
+            .assert(hasContentDescription("4 offers"))
         composeRule
             .onNodeWithTag(OffersTestTags.brandFilterCountBadge("zomato"), useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+            .assert(hasContentDescription("1 offer"))
+
+        val swiggyChipNode = composeRule.onNodeWithTag(OffersTestTags.brandFilterChip("swiggy")).fetchSemanticsNode()
+        val swiggyChipTexts =
+            swiggyChipNode.config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        val swiggyChipCds = swiggyChipNode.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertFalse("Merged Swiggy chip must not expose raw duplicate count text: $swiggyChipTexts", "4" in swiggyChipTexts)
+        assertTrue("Merged Swiggy chip should announce plural count: $swiggyChipCds", swiggyChipCds.any { "4 offers" in it })
+
+        val zomatoChipNode = composeRule.onNodeWithTag(OffersTestTags.brandFilterChip("zomato")).fetchSemanticsNode()
+        val zomatoChipTexts =
+            zomatoChipNode.config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        val zomatoChipCds = zomatoChipNode.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertFalse("Merged Zomato chip must not expose raw duplicate count text: $zomatoChipTexts", "1" in zomatoChipTexts)
+        assertTrue("Merged Zomato chip should announce plural count: $zomatoChipCds", zomatoChipCds.any { "1 offer" in it })
+    }
+
+    @Test
+    fun `merchant group header reflows without clipping at 200 percent font scale on 320dp width`() {
+        val state = longMerchantReflowState(nowMillis = nowMillis, expiryMillis = inFiveDaysMillis)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        OffersScreen(
+                            state = state,
+                            onBackClick = {},
+                            onQueryChange = {},
+                            onSelectFilter = {},
+                            onSelectOffer = {},
+                            onCopyCode = {},
+                            onMarkAsUsed = {},
+                            onMarkAsActive = {},
+                            onDismissOffer = {},
+                            onOpenSourceSms = { _, _ -> },
+                            onRetryError = {},
+                            onDismissError = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val headerNode = composeRule.onNodeWithTag(OffersTestTags.merchantHeader("coffee"))
+        headerNode
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val headerBounds = headerNode.getUnclippedBoundsInRoot()
+        val badgeBounds =
+            composeRule
+                .onNodeWithTag(OffersTestTags.merchantCountBadge("coffee"), useUnmergedTree = true)
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Count badge right edge (${badgeBounds.right}) must fit within header bounds (${headerBounds.right})",
+            badgeBounds.right <= headerBounds.right + 1.dp,
+        )
+        assertTrue(
+            "Header height (${headerBounds.bottom - headerBounds.top}) should scale cleanly at 200% font scale",
+            (headerBounds.bottom - headerBounds.top) >= 68.dp,
+        )
     }
 
     private fun mountOffersRoute(): OffersViewModel {
@@ -436,4 +526,44 @@ class WaveN1289MerchantGroupedOffersTest {
             predicate()
         }
     }
+}
+
+private fun longMerchantReflowState(
+    nowMillis: Long,
+    expiryMillis: Long,
+): OffersUiState {
+    val longMerchant = "Super Long Neighborhood Coffee Roasters & Bakery"
+    val offer =
+        OfferCardItem(
+            offerId = "long-1",
+            sourceSmsId = "sms:long-1",
+            senderAddress = "AD-COFFEE",
+            merchantNormalized = "coffee",
+            merchantDisplayName = longMerchant,
+            merchantInitial = "S",
+            couponCode = "BREW20",
+            discountSummary = "20% off",
+            expiryEpochMillis = expiryMillis,
+            expiryLabel = "Expires in 5d",
+            isExpiringTonight = false,
+            isExpiringSoon = false,
+            isUsed = false,
+            sourceBodyPreview = "20% off with BREW20",
+            receivedAtEpochMillis = nowMillis - 10_000L,
+        )
+    return OffersUiState(
+        isLoading = false,
+        visibleOffers = listOf(offer),
+        viewMode = OffersViewMode.BY_MERCHANT,
+        merchantGroups =
+            listOf(
+                OfferMerchantGroup(
+                    merchantKey = "coffee",
+                    displayName = longMerchant,
+                    merchantInitial = "S",
+                    offers = listOf(offer),
+                    isExpanded = true,
+                ),
+            ),
+    )
 }

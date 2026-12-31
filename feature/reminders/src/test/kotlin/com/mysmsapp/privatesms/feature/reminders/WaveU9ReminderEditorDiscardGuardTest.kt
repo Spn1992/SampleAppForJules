@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -132,5 +133,32 @@ class WaveU9ReminderEditorDiscardGuardTest {
         composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("reminder_editor_discard_confirm_button").performClick()
         assertEquals(2, dismissCount)
+    }
+
+    @Test
+    fun reminderEditorBottomSheet_discardConfirmDialogSurvivesSavedInstanceStateRestore() {
+        val fixedNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
+        val restorationTester = StateRestorationTester(composeRule)
+
+        restorationTester.setContent {
+            MySmsTheme {
+                ReminderEditorBottomSheet(
+                    sheetTitle = "New Reminder",
+                    initialTitle = "",
+                    initialType = ReminderType.CUSTOM,
+                    nowProvider = { fixedNow },
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("new_reminder_title_input").performTextInput("Draft reminder")
+        composeRule.onNodeWithTag("new_reminder_close_button").performClick()
+        composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertIsDisplayed()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertIsDisplayed()
     }
 }

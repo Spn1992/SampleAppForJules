@@ -72,6 +72,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +92,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -107,6 +110,8 @@ import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.ContactAvatar
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuardState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -334,8 +339,8 @@ fun OffersScreen(
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var activeSnackbarJob by remember { mutableStateOf<Job?>(null) }
-    var showBrandPickerSheet by remember { mutableStateOf(false) }
-    var showClearExpiredConfirmDialog by remember { mutableStateOf(false) }
+    var showBrandPickerSheet by rememberSaveable { mutableStateOf(false) }
+    var showClearExpiredConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     val showTransientSnackbar: (String) -> Unit = { message ->
         activeSnackbarJob?.cancel()
@@ -781,6 +786,42 @@ private enum class OfferUnsubscribeRetryAction {
     CLEAR_OPT_OUT,
 }
 
+private val OfferDealUrlAssessmentSaver: Saver<OfferDealUrlAssessment?, Any> =
+    Saver(
+        save = { assessment ->
+            assessment?.let { value ->
+                ArrayList<String>(4 + value.riskSignals.size).apply {
+                    add(value.normalizedUrl)
+                    add(value.displayUrl)
+                    add(value.destinationHost)
+                    add(value.riskLevel.name)
+                    value.riskSignals.forEach { signal -> add(signal.name) }
+                }
+            }
+        },
+        restore = { raw ->
+            val values = raw as? List<*> ?: return@Saver null
+            val normalizedUrl = values.getOrNull(0) as? String ?: return@Saver null
+            val displayUrl = values.getOrNull(1) as? String ?: return@Saver null
+            val destinationHost = values.getOrNull(2) as? String ?: return@Saver null
+            val riskLevelName = values.getOrNull(3) as? String ?: return@Saver null
+            val riskLevel =
+                OfferDealUrlRiskLevel.entries.firstOrNull { it.name == riskLevelName } ?: return@Saver null
+            val riskSignals =
+                values.drop(4).mapNotNull { entry ->
+                    val name = entry as? String ?: return@mapNotNull null
+                    OfferDealUrlRiskSignal.entries.firstOrNull { it.name == name }
+                }
+            OfferDealUrlAssessment(
+                normalizedUrl = normalizedUrl,
+                displayUrl = displayUrl,
+                destinationHost = destinationHost,
+                riskSignals = riskSignals,
+                riskLevel = riskLevel,
+            )
+        },
+    )
+
 @Composable
 @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 private fun OfferDetailSheetHost(
@@ -808,17 +849,28 @@ private fun OfferDetailSheetHost(
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    var isSchedulingReminder by remember { mutableStateOf(false) }
-    var reminderSuccessMessage by remember { mutableStateOf<String?>(null) }
-    var reminderErrorMessage by remember { mutableStateOf<String?>(null) }
-    var reminderPermissionDenied by remember { mutableStateOf(false) }
-    var pendingDealUrlAssessment by remember { mutableStateOf<OfferDealUrlAssessment?>(null) }
-    var dealLinkErrorMessage by remember { mutableStateOf<String?>(null) }
-    var showUnsubscribeConfirmDialog by remember { mutableStateOf(false) }
-    var pendingReenableOptOutRecord by remember { mutableStateOf<PromoOptOutRecord?>(null) }
-    var isUnsubscribing by remember { mutableStateOf(false) }
-    var unsubscribeErrorMessage by remember { mutableStateOf<String?>(null) }
-    var unsubscribeRetryAction by remember { mutableStateOf<OfferUnsubscribeRetryAction?>(null) }
+    var isSchedulingReminder by remember(selectedOffer.offerId) { mutableStateOf(false) }
+    var reminderSuccessMessage by rememberSaveable(selectedOffer.offerId) { mutableStateOf<String?>(null) }
+    var reminderErrorMessage by rememberSaveable(selectedOffer.offerId) { mutableStateOf<String?>(null) }
+    var reminderPermissionDenied by rememberSaveable(selectedOffer.offerId) { mutableStateOf(false) }
+    var pendingDealUrlAssessment by
+        rememberSaveable(selectedOffer.offerId, stateSaver = OfferDealUrlAssessmentSaver) {
+            mutableStateOf<OfferDealUrlAssessment?>(null)
+        }
+    var dealLinkErrorMessage by rememberSaveable(selectedOffer.offerId) { mutableStateOf<String?>(null) }
+    var showUnsubscribeConfirmDialog by rememberSaveable(selectedOffer.offerId) { mutableStateOf(false) }
+    var pendingReenableOptOutModeName by rememberSaveable(selectedOffer.offerId) { mutableStateOf<String?>(null) }
+    var isUnsubscribing by remember(selectedOffer.offerId) { mutableStateOf(false) }
+    var unsubscribeErrorMessage by rememberSaveable(selectedOffer.offerId) { mutableStateOf<String?>(null) }
+    var unsubscribeRetryActionName by rememberSaveable(selectedOffer.offerId) { mutableStateOf<String?>(null) }
+    val unsubscribeRetryAction =
+        unsubscribeRetryActionName?.let { name ->
+            OfferUnsubscribeRetryAction.entries.firstOrNull { it.name == name }
+        }
+    val pendingReenableOptOutMode =
+        pendingReenableOptOutModeName?.let { name ->
+            PromoOptOutMode.entries.firstOrNull { it.name == name }
+        }
     var localOptOutOverrides by remember { mutableStateOf<Map<String, PromoOptOutRecord?>>(emptyMap()) }
     val currentResolveOfferStopSim by rememberUpdatedState(resolveOfferStopSim)
     var resolvedStopSimTarget by
@@ -834,20 +886,6 @@ private fun OfferDetailSheetHost(
                     if (throwable is CancellationException) throw throwable
                     null
                 }
-    }
-
-    LaunchedEffect(selectedOffer.offerId) {
-        reminderSuccessMessage = null
-        reminderErrorMessage = null
-        reminderPermissionDenied = false
-        isSchedulingReminder = false
-        pendingDealUrlAssessment = null
-        dealLinkErrorMessage = null
-        showUnsubscribeConfirmDialog = false
-        pendingReenableOptOutRecord = null
-        isUnsubscribing = false
-        unsubscribeErrorMessage = null
-        unsubscribeRetryAction = null
     }
     val senderKey = PromoOptOutClassifier.normalizeSenderKey(selectedOffer.senderAddress)
     val effectiveOptOutRecord =
@@ -922,7 +960,7 @@ private fun OfferDetailSheetHost(
     val performPersistStopSentOptOut: () -> Unit = {
         if (!isUnsubscribing) {
             unsubscribeErrorMessage = null
-            unsubscribeRetryAction = null
+            unsubscribeRetryActionName = null
             val sender = selectedOffer.senderAddress
             isUnsubscribing = true
             scope.launch {
@@ -933,7 +971,7 @@ private fun OfferDetailSheetHost(
                     } else {
                         unsubscribeErrorMessage =
                             resources.getString(R.string.offers_unsubscribe_stop_sent_storage_error)
-                        unsubscribeRetryAction = OfferUnsubscribeRetryAction.PERSIST_STOP_SENT
+                        unsubscribeRetryActionName = OfferUnsubscribeRetryAction.PERSIST_STOP_SENT.name
                     }
                 } finally {
                     isUnsubscribing = false
@@ -946,7 +984,7 @@ private fun OfferDetailSheetHost(
         if (!isUnsubscribing) {
             showUnsubscribeConfirmDialog = false
             unsubscribeErrorMessage = null
-            unsubscribeRetryAction = null
+            unsubscribeRetryActionName = null
             val sender = selectedOffer.senderAddress
             val sourceSmsId = selectedOffer.sourceSmsId
             val resolvedSubscriptionId = resolvedStopSimTarget?.subscriptionId
@@ -971,12 +1009,12 @@ private fun OfferDetailSheetHost(
                             } else {
                                 unsubscribeErrorMessage =
                                     resources.getString(R.string.offers_unsubscribe_stop_sent_storage_error)
-                                unsubscribeRetryAction = OfferUnsubscribeRetryAction.PERSIST_STOP_SENT
+                                unsubscribeRetryActionName = OfferUnsubscribeRetryAction.PERSIST_STOP_SENT.name
                             }
                         }
                         is PromoStopSendResult.Failed -> {
                             unsubscribeErrorMessage = result.resolveUserMessage(resources)
-                            unsubscribeRetryAction = OfferUnsubscribeRetryAction.SEND_STOP_SMS
+                            unsubscribeRetryActionName = OfferUnsubscribeRetryAction.SEND_STOP_SMS.name
                         }
                     }
                 } finally {
@@ -990,7 +1028,7 @@ private fun OfferDetailSheetHost(
         if (!isUnsubscribing) {
             showUnsubscribeConfirmDialog = false
             unsubscribeErrorMessage = null
-            unsubscribeRetryAction = null
+            unsubscribeRetryActionName = null
             val sender = selectedOffer.senderAddress
             isUnsubscribing = true
             scope.launch {
@@ -1001,7 +1039,7 @@ private fun OfferDetailSheetHost(
                     } else {
                         unsubscribeErrorMessage =
                             resources.getString(R.string.offers_unsubscribe_local_mute_storage_error)
-                        unsubscribeRetryAction = OfferUnsubscribeRetryAction.PERSIST_LOCAL_MUTE
+                        unsubscribeRetryActionName = OfferUnsubscribeRetryAction.PERSIST_LOCAL_MUTE.name
                     }
                 } finally {
                     isUnsubscribing = false
@@ -1012,9 +1050,9 @@ private fun OfferDetailSheetHost(
 
     val performReenableAlerts: () -> Unit = {
         if (!isUnsubscribing) {
-            pendingReenableOptOutRecord = null
+            pendingReenableOptOutModeName = null
             unsubscribeErrorMessage = null
-            unsubscribeRetryAction = null
+            unsubscribeRetryActionName = null
             val sender = selectedOffer.senderAddress
             isUnsubscribing = true
             scope.launch {
@@ -1025,7 +1063,7 @@ private fun OfferDetailSheetHost(
                     } else {
                         unsubscribeErrorMessage =
                             resources.getString(R.string.offers_unsubscribe_undo_storage_error)
-                        unsubscribeRetryAction = OfferUnsubscribeRetryAction.CLEAR_OPT_OUT
+                        unsubscribeRetryActionName = OfferUnsubscribeRetryAction.CLEAR_OPT_OUT.name
                     }
                 } finally {
                     isUnsubscribing = false
@@ -1119,14 +1157,14 @@ private fun OfferDetailSheetHost(
         isUnsubscribing = isUnsubscribing,
         onRequestUnsubscribe = {
             unsubscribeErrorMessage = null
-            unsubscribeRetryAction = null
+            unsubscribeRetryActionName = null
             showUnsubscribeConfirmDialog = true
         },
         onUndoUnsubscribe = {
             unsubscribeErrorMessage = null
-            unsubscribeRetryAction = null
+            unsubscribeRetryActionName = null
             effectiveOptOutRecord?.let { record ->
-                pendingReenableOptOutRecord = record
+                pendingReenableOptOutModeName = record.mode.name
             }
         },
         onRetryUnsubscribe = {
@@ -1157,14 +1195,13 @@ private fun OfferDetailSheetHost(
         )
     }
 
-    val reenableRecord = pendingReenableOptOutRecord
-    if (reenableRecord != null && effectiveOptOutRecord != null) {
+    if (pendingReenableOptOutMode != null && effectiveOptOutRecord != null) {
         PromoReenableConfirmationDialog(
             senderAddress = selectedOffer.senderAddress,
-            mode = reenableRecord.mode,
+            mode = pendingReenableOptOutMode,
             isBusy = isUnsubscribing,
             onConfirm = performReenableAlerts,
-            onDismiss = { pendingReenableOptOutRecord = null },
+            onDismiss = { pendingReenableOptOutModeName = null },
         )
     }
 
@@ -1551,18 +1588,15 @@ private fun OffersContentGrid(
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val locale = LocalLocale.current.platformLocale
     val effectiveMerchantGroups =
-        remember(state.merchantGroups, state.visibleOffers, state.collapsedMerchantKeys, state.viewMode, locale) {
-            if (state.merchantGroups.isNotEmpty()) {
-                state.merchantGroups
-            } else if (state.viewMode == OffersViewMode.BY_MERCHANT && state.visibleOffers.isNotEmpty()) {
-                OffersUiStateMapper.groupOffersByMerchant(
-                    offers = state.visibleOffers,
-                    collapsedMerchantKeys = state.collapsedMerchantKeys,
-                    locale = locale,
-                )
-            } else {
-                emptyList()
-            }
+        remember(
+            state.merchantGroups,
+            state.expiringTonightFeatured,
+            state.visibleOffers,
+            state.collapsedMerchantKeys,
+            state.viewMode,
+            locale,
+        ) {
+            resolveEffectiveMerchantGroups(state = state, locale = locale)
         }
 
     LazyVerticalGrid(
@@ -1659,6 +1693,25 @@ private fun OffersContentGrid(
             },
         )
     }
+}
+
+private fun resolveEffectiveMerchantGroups(
+    state: OffersUiState,
+    locale: Locale,
+): List<OfferMerchantGroup> {
+    if (state.merchantGroups.isNotEmpty()) return state.merchantGroups
+    if (state.viewMode != OffersViewMode.BY_MERCHANT) return emptyList()
+    val allOffers =
+        buildList {
+            state.expiringTonightFeatured?.let { add(it) }
+            addAll(state.visibleOffers)
+        }.distinctBy { it.offerId }
+    if (allOffers.isEmpty()) return emptyList()
+    return OffersUiStateMapper.groupOffersByMerchant(
+        offers = allOffers,
+        collapsedMerchantKeys = state.collapsedMerchantKeys,
+        locale = locale,
+    )
 }
 
 @Composable
@@ -1779,56 +1832,67 @@ private fun MerchantGroupHeader(
                     onClickLabel = toggleActionLabel,
                     onClick = onToggleExpand,
                 ).semantics {
+                    heading()
                     stateDescription = stateLabel
                 }.testTag(OffersTestTags.merchantHeader(group.merchantKey)),
     ) {
-        Row(
+        AdaptiveHeaderRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier =
-                    Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(avatarBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = group.merchantInitial,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = avatarFg,
-                )
-            }
-            Text(
-                text = group.displayName,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.testTag(OffersTestTags.merchantCountBadge(group.merchantKey)),
-            ) {
-                Text(
-                    text = offerCountLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
-            Icon(
-                imageVector = if (group.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+            horizontalSpacing = 10.dp,
+            verticalSpacing = 8.dp,
+            titleContent = { titleModifier ->
+                Row(
+                    modifier = titleModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ContactAvatar(
+                        initials = group.merchantInitial,
+                        photoUri = null,
+                        baseSize = 34.dp,
+                        maxFontScale = 2f,
+                        maxDimensionPx = 68,
+                        initialsTextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        containerColor = avatarBg,
+                        contentColor = avatarFg,
+                    )
+                    Text(
+                        text = group.displayName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+            },
+            trailingContent = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.testTag(OffersTestTags.merchantCountBadge(group.merchantKey)),
+                    ) {
+                        Text(
+                            text = offerCountLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Icon(
+                        imageVector = if (group.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -1850,7 +1914,7 @@ internal fun LazyGridScope.offersGridItems(
     merchantGroups: List<OfferMerchantGroup> = emptyList(),
     merchantHeaderContent: @Composable LazyGridItemScope.(Int, OfferMerchantGroup) -> Unit = { _, _ -> },
 ) {
-    if (featuredOffer != null) {
+    if (featuredOffer != null && viewMode != OffersViewMode.BY_MERCHANT) {
         item(
             key = "featured_${featuredOffer.offerId}",
             span = { GridItemSpan(maxLineSpan) },
