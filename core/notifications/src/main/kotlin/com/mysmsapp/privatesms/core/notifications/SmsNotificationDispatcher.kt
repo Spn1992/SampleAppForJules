@@ -2981,23 +2981,20 @@ class AndroidSmsNotificationDispatcher private constructor(
                 }
             NotificationActionSlotOption.MARK_AS_READ ->
                 buildMarkAsReadAction(notificationId = notificationId, sender = sender, threadId = threadId)
-            NotificationActionSlotOption.MUTE ->
-                if (isNonOtpChannel && hasConversationTarget) {
-                    buildMuteConversationAction(
-                        notificationId = notificationId,
-                        sender = sender,
-                        threadId = threadId,
-                        muteDurationMillis = normalized.defaultMuteDuration.durationMillis,
-                    )
-                } else {
-                    null
-                }
-            NotificationActionSlotOption.ARCHIVE ->
-                if (isNonOtpChannel && hasConversationTarget) {
-                    buildArchiveConversationAction(notificationId = notificationId, sender = sender, threadId = threadId)
-                } else {
-                    null
-                }
+            NotificationActionSlotOption.MUTE,
+            NotificationActionSlotOption.SNOOZE,
+            NotificationActionSlotOption.ARCHIVE,
+            NotificationActionSlotOption.BLOCK_SENDER,
+            ->
+                buildNonOtpConversationSlotAction(
+                    slotAction = slotAction,
+                    normalized = normalized,
+                    notificationId = notificationId,
+                    isNonOtpChannel = isNonOtpChannel,
+                    hasConversationTarget = hasConversationTarget,
+                    sender = sender,
+                    threadId = threadId,
+                )
             NotificationActionSlotOption.DELETE ->
                 messageUri?.let { uri ->
                     buildDeleteAction(
@@ -3007,13 +3004,52 @@ class AndroidSmsNotificationDispatcher private constructor(
                         messageUri = uri,
                     )
                 }
+            NotificationActionSlotOption.NONE -> null
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun buildNonOtpConversationSlotAction(
+        slotAction: NotificationActionSlotOption,
+        normalized: NotificationActionSlotsConfig,
+        notificationId: Int,
+        isNonOtpChannel: Boolean,
+        hasConversationTarget: Boolean,
+        sender: String,
+        threadId: Long?,
+    ): NotificationCompat.Action? {
+        if (!isNonOtpChannel) return null
+        return when (slotAction) {
+            NotificationActionSlotOption.MUTE ->
+                if (hasConversationTarget) {
+                    buildMuteConversationAction(
+                        notificationId = notificationId,
+                        sender = sender,
+                        threadId = threadId,
+                        muteDurationMillis = normalized.defaultMuteDuration.durationMillis,
+                    )
+                } else {
+                    null
+                }
+            NotificationActionSlotOption.SNOOZE ->
+                if (hasConversationTarget) {
+                    buildSnoozeConversationAction(notificationId = notificationId, sender = sender, threadId = threadId)
+                } else {
+                    null
+                }
+            NotificationActionSlotOption.ARCHIVE ->
+                if (hasConversationTarget) {
+                    buildArchiveConversationAction(notificationId = notificationId, sender = sender, threadId = threadId)
+                } else {
+                    null
+                }
             NotificationActionSlotOption.BLOCK_SENDER ->
-                if (isNonOtpChannel && sender.isNotBlank()) {
+                if (sender.isNotBlank()) {
                     buildBlockSenderAction(notificationId = notificationId, sender = sender, threadId = threadId)
                 } else {
                     null
                 }
-            NotificationActionSlotOption.NONE -> null
+            else -> null
         }
     }
 
@@ -3428,6 +3464,43 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    private fun buildSnoozeConversationAction(
+        notificationId: Int,
+        sender: String,
+        threadId: Long?,
+        snoozeDurationMillis: Long = NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
+    ): NotificationCompat.Action {
+        val snoozeIntent =
+            Intent(NotificationActionContract.ACTION_SNOOZE_CONVERSATION).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+                putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(
+                    NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS,
+                    NotificationActionContract.resolveSnoozeDurationMillis(snoozeDurationMillis),
+                )
+            }
+        val snoozePendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_SNOOZE_CONVERSATION),
+                snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_popup_reminder,
+                context.getString(R.string.notification_action_snooze),
+                snoozePendingIntent,
+            ).setShowsUserInterface(false)
+            .build()
+    }
+
     private fun buildArchiveConversationAction(
         notificationId: Int,
         sender: String,
@@ -3797,6 +3870,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_MUTE_CONVERSATION = 7
         private const val ACTION_SALT_ARCHIVE_CONVERSATION = 8
         private const val ACTION_SALT_DISMISS_NOTIFICATION = 9
+        private const val ACTION_SALT_SNOOZE_CONVERSATION = 10
         private val NOTIFICATION_ACTION_SLOT_KEYS =
             listOf(
                 NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1,

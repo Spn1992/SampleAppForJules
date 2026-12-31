@@ -648,6 +648,58 @@ class NotificationActionSlotsSettingsTest {
             )
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Snooze slot option renders in picker, updates preview without mute duration, and persists`() =
+        runTest {
+            var config by mutableStateOf(NotificationActionSlotsConfig.DEFAULT)
+            composeRule.setContent {
+                MySmsTheme {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        SettingsNotificationActionSlotsSection(
+                            config = config,
+                            onSelectSlotAction = { slotIndex, action ->
+                                config = config.assignSlot(slotIndex, action).config
+                            },
+                            onSelectShadeMuteDuration = {},
+                            onResetToDefaults = {},
+                        )
+                    }
+                }
+            }
+
+            composeRule
+                .onNodeWithTag(SettingsTestTags.notificationActionSlotRow(2))
+                .performScrollTo()
+                .performClick()
+            composeRule
+                .onNodeWithTag(SettingsTestTags.notificationActionSlotOption(2, NotificationActionSlotOption.SNOOZE))
+                .performScrollTo()
+                .assertTextContains("Snooze", substring = true)
+                .performClick()
+            composeRule.waitForIdle()
+
+            composeRule
+                .onNodeWithTag(
+                    SettingsTestTags.notificationActionPreviewButton(2, NotificationActionSlotOption.SNOOZE),
+                    useUnmergedTree = true,
+                ).performScrollTo()
+                .assertIsDisplayed()
+            composeRule
+                .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_MUTE_DURATION_SECTION)
+                .assertDoesNotExist()
+
+            val viewModel = createSettingsViewModel(UnconfinedTestDispatcher(testScheduler))
+            viewModel.onSelectNotificationActionSlot(2, NotificationActionSlotOption.SNOOZE)
+            assertEquals(
+                "Notification button 3 set to Snooze.",
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
+            val persisted = SettingsExperiencePreferencesStore(db.appMetadataDao()).observePreferences().first()
+            assertEquals(NotificationActionSlotOption.SNOOZE, persisted.notificationActionSlots.slot3)
+        }
+
     private fun createSettingsViewModel(ioDispatcher: kotlinx.coroutines.CoroutineDispatcher): SettingsViewModel {
         val onboarding =
             object : OnboardingStateStore {

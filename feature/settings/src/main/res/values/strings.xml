@@ -1072,6 +1072,7 @@
     <string name="settings_notification_actions_option_reply">Reply</string>
     <string name="settings_notification_actions_option_mark_as_read">Mark as read</string>
     <string name="settings_notification_actions_option_mute">Mute</string>
+    <string name="settings_notification_actions_option_snooze">Snooze</string>
     <string name="settings_notification_actions_option_archive">Archive</string>
     <string name="settings_notification_actions_option_delete">Delete</string>
     <string name="settings_notification_actions_option_block_sender">Block sender</string>

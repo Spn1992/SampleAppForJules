@@ -289,6 +289,92 @@ class NotificationActionSlotsAndDispatcherTest {
             }
         }
 
+    @Test
+    fun `dispatcher renders configured Snooze slot with 1h reminder extras`() =
+        runTest {
+            assertEquals(
+                NotificationActionSlotOption.SNOOZE,
+                NotificationActionSlotOption.fromStorageValueOrNull("snooze"),
+            )
+            assertEquals(
+                listOf(
+                    NotificationActionSlotOption.REPLY,
+                    NotificationActionSlotOption.MARK_AS_READ,
+                    NotificationActionSlotOption.DELETE,
+                ),
+                NotificationActionSlotsConfig.DEFAULT.orderedSlots,
+            )
+            persistSlots(
+                slot1 = NotificationActionSlotOption.REPLY,
+                slot2 = NotificationActionSlotOption.SNOOZE,
+                slot3 = NotificationActionSlotOption.MARK_AS_READ,
+            )
+            val dispatcher = createDispatcher()
+            try {
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/inbox/505"),
+                    sender = "+15550000505",
+                    body = "Can we talk later?",
+                    subId = 1,
+                    threadId = 505L,
+                    senderDisplayName = "Asha",
+                    category = SmsCategory.PERSONAL,
+                )
+                val notification = findNotificationByTitle("Asha")
+                assertEquals(listOf("Reply", "Snooze", "Mark as read"), notification.actionTitles())
+                val snoozeShadow = shadowOf(notification.actions[1].actionIntent)
+                assertTrue((snoozeShadow.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
+                assertEquals(NotificationActionContract.ACTION_SNOOZE_CONVERSATION, snoozeShadow.savedIntent.action)
+                assertEquals(505L, snoozeShadow.savedIntent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L))
+                assertEquals("+15550000505", snoozeShadow.savedIntent.getStringExtra(NotificationActionContract.EXTRA_SENDER))
+                assertTrue(snoozeShadow.savedIntent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1) > 0)
+                assertEquals(
+                    NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
+                    snoozeShadow.savedIntent.getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+                )
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
+        }
+
+    @Test
+    fun `Snooze slot omits action for missing targets and keeps OTP actions unchanged`() =
+        runTest {
+            persistSlots(
+                slot1 = NotificationActionSlotOption.REPLY,
+                slot2 = NotificationActionSlotOption.SNOOZE,
+                slot3 = NotificationActionSlotOption.MARK_AS_READ,
+            )
+            val dispatcher = createDispatcher()
+            try {
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/inbox/506"),
+                    sender = "   ",
+                    body = "No target",
+                    subId = 1,
+                    threadId = -1L,
+                    senderDisplayName = "UnknownTarget",
+                    category = SmsCategory.PERSONAL,
+                )
+                assertFalse(findNotificationByTitle("UnknownTarget").actionTitles().contains("Snooze"))
+
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/inbox/507"),
+                    sender = "VM-BANK-S",
+                    body = "Your login OTP is 492817.",
+                    subId = 1,
+                    threadId = 507L,
+                    senderDisplayName = "OtpBank",
+                )
+                assertEquals(
+                    listOf("Copy OTP", "Copy & Delete", "Mark as read"),
+                    findNotificationByTitle("OtpBank").actionTitles(),
+                )
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
+        }
+
     private suspend fun persistSlots(
         slot1: NotificationActionSlotOption,
         slot2: NotificationActionSlotOption,
