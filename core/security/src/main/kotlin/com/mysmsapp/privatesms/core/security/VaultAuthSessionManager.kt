@@ -51,12 +51,14 @@ class VaultAuthSessionManager(
     private var lastVaultActivityMillis: Long = 0L
     private var lastAppActivityMillis: Long = 0L
     private var persistedAppLockEnabled: Boolean = false
+    private var persistedBiometricUnlockEnabled: Boolean = true
     private var persistedInactivityTimeoutMillis: Long = inactivityTimeoutMillis
     private var persistedHideVaultEntryPoints: Boolean = false
     private var storedDecoySalt: ByteArray? = null
     private var storedDecoyPinHash: ByteArray? = null
     private var storedDecoyIterations: Int = pbkdf2Iterations
     private var appLockMutatedBeforeHydration: Boolean = false
+    private var biometricUnlockMutatedBeforeHydration: Boolean = false
     private var timeoutMutatedBeforeHydration: Boolean = false
     private var hideVaultEntryMutatedBeforeHydration: Boolean = false
     private var decoyPinMutatedBeforeHydration: Boolean = false
@@ -77,6 +79,9 @@ class VaultAuthSessionManager(
 
     private val _isAppLockEnabled = MutableStateFlow(false)
     val isAppLockEnabled: StateFlow<Boolean> = _isAppLockEnabled.asStateFlow()
+
+    private val _isBiometricUnlockEnabled = MutableStateFlow(true)
+    val isBiometricUnlockEnabled: StateFlow<Boolean> = _isBiometricUnlockEnabled.asStateFlow()
 
     private val _isAppUnlocked = MutableStateFlow(false)
     val isAppUnlocked: StateFlow<Boolean> = _isAppUnlocked.asStateFlow()
@@ -142,6 +147,20 @@ class VaultAuthSessionManager(
                 sessionUnlockedBeforeHydration = true
             }
             _isAppUnlocked.value = true
+        }
+    }
+
+    fun setBiometricUnlockEnabled(enabled: Boolean) {
+        sessionCore.mutateDomainAndEnqueueWrite {
+            if (!enabled) {
+                check(!sessionCore.hasReadErrorLocked && sessionCore.hasPinMaterialLocked) {
+                    "Set up a Vault PIN before disabling biometric unlock."
+                }
+            }
+            persistedBiometricUnlockEnabled = enabled
+            if (!sessionCore.isHydratedOnceLocked) {
+                biometricUnlockMutatedBeforeHydration = true
+            }
         }
     }
 
@@ -643,12 +662,14 @@ class VaultAuthSessionManager(
             lastVaultActivityMillis = 0L
             lastAppActivityMillis = 0L
             persistedAppLockEnabled = false
+            persistedBiometricUnlockEnabled = true
             persistedInactivityTimeoutMillis = defaultInactivityTimeoutMillis
             persistedHideVaultEntryPoints = false
             clearDecoyPinMaterialLocked()
             pinConfigurationAuthorized = false
             if (!sessionCore.isHydratedOnceLocked) {
                 appLockMutatedBeforeHydration = true
+                biometricUnlockMutatedBeforeHydration = true
                 timeoutMutatedBeforeHydration = true
                 hideVaultEntryMutatedBeforeHydration = true
                 decoyPinMutatedBeforeHydration = true
@@ -696,12 +717,16 @@ class VaultAuthSessionManager(
                 decoySaltBase64 = storedDecoySalt?.let { encoder.encodeToString(it) },
                 decoyPinHashBase64 = storedDecoyPinHash?.let { encoder.encodeToString(it) },
                 decoyPbkdf2Iterations = storedDecoyIterations,
+                biometricUnlockEnabled = persistedBiometricUnlockEnabled,
             )
         }
 
         override fun onHydratedFailureLocked() {
             if (!appLockMutatedBeforeHydration) {
                 persistedAppLockEnabled = true
+            }
+            if (!biometricUnlockMutatedBeforeHydration) {
+                persistedBiometricUnlockEnabled = true
             }
             if (!decoyPinMutatedBeforeHydration) {
                 clearDecoyPinMaterialLocked()
@@ -718,6 +743,14 @@ class VaultAuthSessionManager(
         ) {
             if (!appLockMutatedBeforeHydration) {
                 persistedAppLockEnabled = hasReadError || record.appLockEnabled
+            }
+            if (!biometricUnlockMutatedBeforeHydration) {
+                persistedBiometricUnlockEnabled =
+                    if (hasReadError || !record.isPinConfigured) {
+                        true
+                    } else {
+                        record.biometricUnlockEnabled
+                    }
             }
             if (!timeoutMutatedBeforeHydration) {
                 val keepCustomDefault =
@@ -767,6 +800,7 @@ class VaultAuthSessionManager(
         override fun onStatePublishedLocked(hasReadError: Boolean) {
             // Fail closed: storage/decryption read errors must never reset isAppLockEnabled to false.
             _isAppLockEnabled.value = hasReadError || persistedAppLockEnabled
+            _isBiometricUnlockEnabled.value = hasReadError || persistedBiometricUnlockEnabled
             _inactivityTimeoutMillis.value = persistedInactivityTimeoutMillis
             _isHideVaultEntryPointsEnabled.value = persistedHideVaultEntryPoints
             _isDecoyPinConfigured.value = !hasReadError && hasDecoyPinMaterialLocked
