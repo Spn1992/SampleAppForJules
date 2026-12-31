@@ -82,10 +82,10 @@ jobs:
           ./scripts/ci/verify_branch_protection.sh
           ./scripts/ci/verify_branch_protection.sh --self-test
 
-  build-debug-apks:
+  verify-isolation-gates:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,7 +95,25 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, and assemble debug APKs
+      - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, and network isolation
+        env:
+          BUILD_TRACK: isolation
+        run: ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
+
+  build-debug-apks:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Assemble debug APKs
         env:
           BUILD_TRACK: debug
         run: ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
@@ -430,6 +448,8 @@ jobs:
 
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
+        with:
+          cache-read-only: ${{ github.event.repository != null && github.ref_name != github.event.repository.default_branch }}
 
       - name: Run release Android Lint
         env:
@@ -458,8 +478,6 @@ jobs:
 
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
-        with:
-          cache-read-only: ${{ github.event.repository != null && github.ref_name != github.event.repository.default_branch }}
 
       - name: Cache verified security scanner (osv-scanner)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -523,6 +541,7 @@ jobs:
     if: ${{ !cancelled() && github.event.action != 'closed' }}
     needs:
       - quick-checks
+      - verify-isolation-gates
       - build-debug-apks
       - build-standard-release-apk
       - build-offline-release-apk
@@ -537,6 +556,7 @@ jobs:
       - name: Verify all parallel CI jobs succeeded
         env:
           QUICK_CHECKS_RESULT: ${{ needs.quick-checks.result }}
+          VERIFY_ISOLATION_GATES_RESULT: ${{ needs.verify-isolation-gates.result }}
           BUILD_DEBUG_APKS_RESULT: ${{ needs.build-debug-apks.result }}
           BUILD_STANDARD_RELEASE_APK_RESULT: ${{ needs.build-standard-release-apk.result }}
           BUILD_OFFLINE_RELEASE_APK_RESULT: ${{ needs.build-offline-release-apk.result }}
@@ -547,6 +567,7 @@ jobs:
           INSTRUMENTED_SIDELOAD_MATRIX_RESULT: ${{ needs.instrumented-sideload-matrix.result }}
         run: |
           echo "quick-checks: $QUICK_CHECKS_RESULT"
+          echo "verify-isolation-gates: $VERIFY_ISOLATION_GATES_RESULT"
           echo "build-debug-apks: $BUILD_DEBUG_APKS_RESULT"
           echo "build-standard-release-apk: $BUILD_STANDARD_RELEASE_APK_RESULT"
           echo "build-offline-release-apk: $BUILD_OFFLINE_RELEASE_APK_RESULT"
@@ -568,6 +589,7 @@ jobs:
             SIDELOAD_MATRIX_OK="true"
           fi
           if [ "$QUICK_CHECKS_RESULT" != "success" ] || \
+             [ "$VERIFY_ISOLATION_GATES_RESULT" != "success" ] || \
              [ "$BUILD_DEBUG_APKS_RESULT" != "success" ] || \
              [ "$BUILD_STANDARD_RELEASE_APK_RESULT" != "success" ] || \
              [ "$OFFLINE_RELEASE_OK" != "true" ] || \

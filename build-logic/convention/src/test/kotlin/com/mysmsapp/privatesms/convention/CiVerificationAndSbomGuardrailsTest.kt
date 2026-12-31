@@ -749,9 +749,22 @@ class CiVerificationAndSbomGuardrailsTest {
 
     private fun assertParallelCiApkTracks(script: String) {
         val buildTrackBody = extractShellFunctionBody(script, "run_build_track_stage")
+        val isolationBranch = buildTrackBody.substringAfter("isolation)").substringBefore(";;")
+        val debugBranch = buildTrackBody.substringAfter("debug)").substringBefore(";;")
         assertTrue(
-            buildTrackBody.contains("debug)") && buildTrackBody.contains("run_isolation_checks"),
-            "run_build_track_stage() debug track must run isolation checks and debug APK assembly",
+            buildTrackBody.contains("isolation)") &&
+                isolationBranch.contains("run_isolation_checks") &&
+                !isolationBranch.contains("assemble"),
+            "run_build_track_stage() isolation track must run only run_isolation_checks without APK assembly",
+        )
+        assertTrue(
+            buildTrackBody.contains("debug)") &&
+                !debugBranch.contains("run_isolation_checks") &&
+                debugBranch.contains(":app:assembleStandardDebug") &&
+                debugBranch.contains(":app:assembleOfflineDebug") &&
+                debugBranch.contains(":app:assembleOfflineDebugAndroidTest") &&
+                debugBranch.contains(":app:assembleStandardDebugAndroidTest"),
+            "run_build_track_stage() debug track must assemble debug and non-PR androidTest APKs without isolation checks",
         )
         assertTrue(
             buildTrackBody.contains("standard-release)") &&
@@ -766,6 +779,11 @@ class CiVerificationAndSbomGuardrailsTest {
             "run_build_track_stage() offline-release track must assemble offlineRelease and verifyOfflineNative16KbAlignment",
         )
 
+        assertOfflineNativeAlignmentTask()
+        assertParallelCiApkWorkflowJobs()
+    }
+
+    private fun assertOfflineNativeAlignmentTask() {
         val rootGradle = File(repoRoot, "build.gradle.kts").readText()
         val offlineAlignBlock =
             rootGradle
@@ -782,19 +800,30 @@ class CiVerificationAndSbomGuardrailsTest {
                 offlineAlignBlock.contains("expectedApkCount.set(1)"),
             "verifyOfflineNative16KbAlignment must scope strictly to offlineRelease APK and nativeAlignmentAudit",
         )
+    }
 
+    private fun assertParallelCiApkWorkflowJobs() {
         val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
         assertFalse(
             ciWorkflow.contains("  build-and-sign-apks:"),
             "ci.yml must replace monolithic build-and-sign-apks with parallel APK build jobs",
         )
+        val isolationJob = extractWorkflowJobBlock(ciWorkflow, "verify-isolation-gates")
         val debugJob = extractWorkflowJobBlock(ciWorkflow, "build-debug-apks")
         val standardReleaseJob = extractWorkflowJobBlock(ciWorkflow, "build-standard-release-apk")
         val offlineReleaseJob = extractWorkflowJobBlock(ciWorkflow, "build-offline-release-apk")
         assertTrue(
-            debugJob.contains("BUILD_TRACK: debug") &&
+            isolationJob.contains("timeout-minutes: 35") &&
+                isolationJob.contains("BUILD_TRACK: isolation") &&
+                isolationJob.contains("./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2") &&
+                !isolationJob.contains("cache-read-only:"),
+            "verify-isolation-gates must use 35m timeout, read-only cache, and --stage build --max-workers=2 with BUILD_TRACK: isolation",
+        )
+        assertTrue(
+            debugJob.contains("timeout-minutes: 35") &&
+                debugJob.contains("BUILD_TRACK: debug") &&
                 debugJob.contains("./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2"),
-            "build-debug-apks must invoke verify_gradle_gates.sh --stage build --max-workers=2 with BUILD_TRACK: debug",
+            "build-debug-apks must use 35m timeout and invoke verify_gradle_gates.sh --stage build --max-workers=2 with BUILD_TRACK: debug",
         )
         assertTrue(
             standardReleaseJob.contains("BUILD_TRACK: standard-release") &&

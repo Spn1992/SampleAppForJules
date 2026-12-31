@@ -9,12 +9,13 @@ set -euo pipefail
 # gradle/verification-metadata.xml.
 #
 # Usage:
-#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track debug|standard-release|offline-release] [--static-track lint|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 #
 # Examples:
 #   ./scripts/ci/verify_gradle_gates.sh
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --pr --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track isolation --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track debug --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track standard-release --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track offline-release --max-workers=2
@@ -46,7 +47,7 @@ GRADLE_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track debug|standard-release|offline-release] [--static-track lint|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 
 Stages:
   build          Run architecture, dependency, bytecode, manifest, and network isolation
@@ -55,7 +56,7 @@ Stages:
                  runs verifyStandardNative16KbAlignment alongside standardRelease
                  (preserving standardDebug, offlineDebug, and standardRelease).
                  When --build-track / BUILD_TRACK is set, runs only that scoped build track
-                 (debug, standard-release, or offline-release) for parallel CI jobs.
+                 (isolation, debug, standard-release, or offline-release) for parallel CI jobs.
   release-build  Run architecture, dependency, bytecode, manifest, and network isolation
                  gates, assemble serialized release APKs, and verify 16 KB alignment
                  (without debug or AndroidTest APKs).
@@ -75,7 +76,8 @@ Stages:
 Options:
   --build-track TRACK
                     Run only the named build track during --stage build (can also be set
-                    via BUILD_TRACK). Valid tracks: debug, standard-release, offline-release.
+                    via BUILD_TRACK). Valid tracks: isolation, debug, standard-release,
+                    offline-release.
   --static-track TRACK
                     Run only the named static track during --stage static (can also be set
                     via STATIC_TRACK). Valid tracks: lint, quality-and-sbom.
@@ -111,7 +113,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --build-track)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --build-track (expected debug, standard-release, or offline-release)" >&2
+        echo "Missing value for --build-track (expected isolation, debug, standard-release, or offline-release)" >&2
         exit 2
       fi
       BUILD_TRACK="$2"
@@ -212,13 +214,16 @@ run_serialized_release_assembly() {
 run_build_track_stage() {
   local track="$1"
   case "$track" in
+    isolation)
+      run_isolation_checks
+      ;;
     debug)
       if [[ "$PR_MODE" == "true" ]]; then
-        run_isolation_checks \
+        run_gradle \
           :app:assembleStandardDebug \
           :app:assembleOfflineDebug
       else
-        run_isolation_checks \
+        run_gradle \
           :app:assembleStandardDebug \
           :app:assembleOfflineDebug \
           :app:assembleOfflineDebugAndroidTest \
@@ -236,7 +241,7 @@ run_build_track_stage() {
         verifyOfflineNative16KbAlignment
       ;;
     *)
-      echo "Invalid --build-track / BUILD_TRACK '$track' (expected debug, standard-release, or offline-release)" >&2
+      echo "Invalid --build-track / BUILD_TRACK '$track' (expected isolation, debug, standard-release, or offline-release)" >&2
       exit 2
       ;;
   esac
