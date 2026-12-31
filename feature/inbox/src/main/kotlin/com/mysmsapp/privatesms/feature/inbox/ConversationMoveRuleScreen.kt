@@ -564,6 +564,7 @@ data class ConversationMoveUiState(
     val selectedSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val hasReadPhoneStatePermission: Boolean = false,
     val showSimPermissionRationale: Boolean = false,
+    val askSimEveryTimeEnabled: Boolean = false,
     val isSendingReply: Boolean = false,
     val smsSendDelaySeconds: Int = 0,
     val enterKeySendsMessage: Boolean = false,
