@@ -2317,6 +2317,29 @@ class BackupSettingsViewModel
             }
         }
 
+        fun onPlaintextExportOrphanedDestination(onDeleteEmptyDestination: (() -> Unit)? = null) {
+            deleteEmptyPlaintextDestinationAsync(onDeleteEmptyDestination)
+            activePlaintextPreviewCountJob?.cancel()
+            activePlaintextPrecheckJob?.cancel()
+            plaintextConversationPickerJob?.cancel()
+            lastValidatedPlaintextPreviewCount = null
+            authGate.revokePlaintextExport()
+            _uiState.update {
+                resetPlaintextConversationPickerState(it).copy(
+                    showPlaintextExportDialog = false,
+                    isCountingPlaintextExportMatches = false,
+                    plaintextExportPreviewCount = null,
+                    statusMessage =
+                        resources.resolveString(
+                            R.string.backup_plaintext_export_interrupted_error,
+                            "Unencrypted export could not be resumed. Please try again.",
+                        ),
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.PlaintextExport,
+                )
+            }
+        }
+
         fun onOpenPlaintextExportDialog(show: Boolean) {
             if (!show) {
                 activePlaintextPreviewCountJob?.cancel()
@@ -2409,6 +2432,13 @@ class BackupSettingsViewModel
             }
         }
 
+        private fun deleteEmptyPlaintextDestinationAsync(onDeleteEmptyDestination: (() -> Unit)?) {
+            if (onDeleteEmptyDestination == null) return
+            viewModelScope.launch(effectiveIoDispatcher) {
+                runCatching { onDeleteEmptyDestination.invoke() }
+            }
+        }
+
         private fun rejectPlaintextExportAuthRequired() {
             plaintextConversationPickerJob?.cancel()
             authGate.revokePlaintextExport()
@@ -2437,19 +2467,25 @@ class BackupSettingsViewModel
             includeMmsMedia: Boolean = true,
             includedThreadIds: Set<Long> = emptySet(),
         ) {
-            if (_uiState.value.isExportingPlaintext) return
+            if (_uiState.value.isExportingPlaintext) {
+                deleteEmptyPlaintextDestinationAsync(onDeleteEmptyDestination)
+                return
+            }
             activePlaintextPreviewCountJob?.cancel()
             activePlaintextPrecheckJob?.cancel()
             if (isFinanceLockBlockingPlaintextExport() || !authGate.isPlaintextExportAuthorized) {
+                deleteEmptyPlaintextDestinationAsync(onDeleteEmptyDestination)
                 rejectPlaintextExportAuthRequired()
                 return
             }
             if (includeVaultAndTrash && !isRealVaultExportAuthorizedForStream()) {
+                deleteEmptyPlaintextDestinationAsync(onDeleteEmptyDestination)
                 rejectPlaintextVaultExport()
                 return
             }
             val preservedAcrossPicker = authGate.isRealVaultPreservedForPickerStop
             if (!authGate.consumePlaintextExport()) {
+                deleteEmptyPlaintextDestinationAsync(onDeleteEmptyDestination)
                 rejectPlaintextExportAuthRequired()
                 return
             }

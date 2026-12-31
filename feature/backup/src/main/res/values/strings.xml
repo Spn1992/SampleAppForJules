@@ -523,6 +523,7 @@
     <string name="backup_auth_required_passphrase_error">Verify your identity before changing the backup passphrase.</string>
     <string name="backup_auth_required_saved_key_error">Verify your identity before unlocking with this device\'s saved backup key.</string>
     <string name="backup_auth_required_plaintext_export_error">Verify your identity before exporting unencrypted messages.</string>
+    <string name="backup_plaintext_export_interrupted_error">Unencrypted export could not be resumed. Please try again.</string>
     <string name="backup_auth_required_drive_delete_error">Verify your identity before deleting cloud backups from Google Drive.</string>
     <string name="backup_auth_required_saf_delete_error">Verify your identity before deleting local backups from your backup folder.</string>
     <string name="backup_xml_open_file_error">Could not open selected backup file</string>
