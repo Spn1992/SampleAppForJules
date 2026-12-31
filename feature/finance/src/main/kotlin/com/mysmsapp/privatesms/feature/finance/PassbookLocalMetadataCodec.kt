@@ -423,6 +423,7 @@ internal object PassbookLocalMetadataCodec {
                     last4 = item.last4,
                     counterpartyAccountId = item.counterpartyAccountId,
                     adjustsManualNetWorthBalance = item.adjustsManualNetWorthBalance,
+                    currencyCode = item.currencyCode,
                 )
             },
         )
@@ -463,6 +464,7 @@ internal object PassbookLocalMetadataCodec {
                         sourceAccountId = accountId,
                     ),
                 adjustsManualNetWorthBalance = wire.adjustsManualNetWorthBalance,
+                currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(wire.currencyCode),
             )
         }
 
@@ -533,6 +535,7 @@ internal object PassbookLocalMetadataCodec {
                     accountId = checkpoint.accountId,
                     lastReconciledAtEpochMillis = checkpoint.lastReconciledAtEpochMillis,
                     lastReconciledBalancePaise = checkpoint.lastReconciledBalancePaise,
+                    currencyCode = checkpoint.currencyCode,
                 )
             },
         )
@@ -546,6 +549,7 @@ internal object PassbookLocalMetadataCodec {
                         accountId = wire.accountId,
                         lastReconciledAtEpochMillis = wire.lastReconciledAtEpochMillis,
                         lastReconciledBalancePaise = wire.lastReconciledBalancePaise,
+                        currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(wire.currencyCode),
                     )
             }
 

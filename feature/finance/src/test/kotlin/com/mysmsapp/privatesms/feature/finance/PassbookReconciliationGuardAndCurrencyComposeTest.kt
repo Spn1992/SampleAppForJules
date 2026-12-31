@@ -248,7 +248,7 @@ class PassbookReconciliationGuardAndCurrencyComposeTest {
             }
         }
 
-        composeRule.onNodeWithText("$10,000.00", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("$8,000.00", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Balanced ($0.00)", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("-$2,000.00", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Balanced (¥0)", substring = true, useUnmergedTree = true).assertIsDisplayed()
@@ -382,7 +382,13 @@ class PassbookReconciliationGuardAndCurrencyComposeTest {
                 mapOf(
                     "t1" to TransactionAnnotation("t1", reconciliationStatus = TransactionReconciliationStatus.CLEARED),
                 ),
-            checkpoint = AccountReconciliationCheckpoint("hdfc_1234", 1000L, 10_000_00L),
+            checkpoint =
+                AccountReconciliationCheckpoint(
+                    accountId = "hdfc_1234",
+                    lastReconciledAtEpochMillis = 1000L,
+                    lastReconciledBalancePaise = 10_000_00L,
+                    currencyCode = currencyCode,
+                ),
             cashWalletOpeningBalance = null,
         )
     }

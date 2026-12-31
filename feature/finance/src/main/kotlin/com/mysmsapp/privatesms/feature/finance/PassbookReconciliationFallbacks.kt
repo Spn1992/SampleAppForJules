@@ -139,11 +139,14 @@ internal fun executeCompleteAccountReconciliationFallback(
         PassbookReconciliationCalculator.computeSummary(
             account = account,
             allTransactions = state.summary.allTransactions,
-            annotations = store.annotations.value,
-            checkpoint = store.reconciliationCheckpoints.value[accountId],
+            annotations = state.transactionAnnotations + store.annotations.value,
+            checkpoint =
+                store.reconciliationCheckpoints.value[accountId]
+                    ?: state.reconciliationCheckpoints[accountId],
             cashWalletOpeningBalance = state.cashWalletOpeningBalance,
-            offlineFxRates = store.offlineFxRates.value,
+            offlineFxRates = state.offlineFxRates + store.offlineFxRates.value,
         )
+    if (reconSummary.hasBlockedClearedForeignTransactions) return
     val now = state.referenceTimeMillis
     if (reconSummary.clearedUnlockedTransactionIds.isNotEmpty()) {
         store.batchSetReconciliationStatus(
@@ -156,6 +159,7 @@ internal fun executeCompleteAccountReconciliationFallback(
         accountId = accountId,
         reconciledAtEpochMillis = now,
         reconciledBalancePaise = statementBalancePaise,
+        currencyCode = reconSummary.currencyCode,
     )
 }
 
@@ -171,6 +175,19 @@ internal fun executeCreateReconciliationAdjustmentFallback(
     }
     val direction = PassbookReconciliationCalculator.adjustmentDirectionForDifference(differencePaise) ?: return null
     val account = (state.summary.accounts + state.hiddenAccounts).firstOrNull { it.accountId == accountId } ?: return null
+    val store = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
+    val reconSummary =
+        PassbookReconciliationCalculator.computeSummary(
+            account = account,
+            allTransactions = state.summary.allTransactions,
+            annotations = state.transactionAnnotations + store.annotations.value,
+            checkpoint =
+                store.reconciliationCheckpoints.value[accountId]
+                    ?: state.reconciliationCheckpoints[accountId],
+            cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+            offlineFxRates = state.offlineFxRates + store.offlineFxRates.value,
+        )
+    if (reconSummary.hasBlockedClearedForeignTransactions) return null
     val entry =
         ManualCashExpense(
             merchantName = context.getString(R.string.passbook_reconcile_adjustment_merchant),
@@ -184,8 +201,8 @@ internal fun executeCreateReconciliationAdjustmentFallback(
             institution = account.institution,
             accountKind = account.accountKind,
             last4 = account.last4,
+            currencyCode = reconSummary.currencyCode,
         )
-    val store = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
     store.upsertManualCashExpense(entry)
     store.batchSetReconciliationStatus(setOf(entry.id), TransactionReconciliationStatus.CLEARED)
     return entry.id
