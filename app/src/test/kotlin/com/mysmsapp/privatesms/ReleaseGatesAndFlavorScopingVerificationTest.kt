@@ -849,18 +849,11 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             ciJobs.contains("  build-and-sign-apks:\n"),
             "ci.yml must replace monolithic build-and-sign-apks with parallel APK build jobs",
         )
-        val debugBuildJob = extractWorkflowJobBlock(ciJobs, "build-debug-apks")
+        assertVerifyIsolationGatesAndDebugBuildJobs(ciJobs)
         val standardReleaseJob = extractWorkflowJobBlock(ciJobs, "build-standard-release-apk")
         val offlineReleaseJob = extractWorkflowJobBlock(ciJobs, "build-offline-release-apk")
         val buildAndVerifyJob = extractWorkflowJobBlock(ciJobs, "build-and-verify")
 
-        assertTrue(
-            debugBuildJob.contains("name: apk-standard-debug") &&
-                debugBuildJob.contains("name: apk-offline-debug") &&
-                debugBuildJob.contains("name: apk-offline-debug-androidTest") &&
-                debugBuildJob.contains("name: sha256sums-debug-ci-ephemeral"),
-            "build-debug-apks must upload debug APKs, androidTest APK, and debug checksum artifact",
-        )
         assertTrue(
             standardReleaseJob.contains("name: apk-standard-ci-ephemeral") &&
                 standardReleaseJob.contains("name: sha256sums-standard-release-ci-ephemeral"),
@@ -884,6 +877,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val buildAndVerifyNeeds = buildAndVerifyJob.substringAfter("needs:").substringBefore("runs-on:")
         listOf(
             "quick-checks",
+            "verify-isolation-gates",
             "build-debug-apks",
             "build-standard-release-apk",
             "build-offline-release-apk",
@@ -903,7 +897,42 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         )
     }
 
+    private fun assertVerifyIsolationGatesAndDebugBuildJobs(ciJobs: String) {
+        val isolationJob = extractWorkflowJobBlock(ciJobs, "verify-isolation-gates")
+        assertTrue(
+            isolationJob.contains("if: github.event.action != 'closed'"),
+            "verify-isolation-gates must skip closed pull_request events",
+        )
+        assertTrue(
+            isolationJob.contains("timeout-minutes: 35"),
+            "verify-isolation-gates must set timeout-minutes: 35",
+        )
+        assertTrue(
+            isolationJob.contains("BUILD_TRACK: isolation") &&
+                isolationJob.contains("./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2"),
+            "verify-isolation-gates must run verify_gradle_gates.sh --stage build --max-workers=2 with BUILD_TRACK: isolation",
+        )
+        assertFalse(
+            isolationJob.contains("cache-read-only:"),
+            "verify-isolation-gates must inherit the default read-only Gradle cache setting",
+        )
+        val debugBuildJob = extractWorkflowJobBlock(ciJobs, "build-debug-apks")
+        assertTrue(
+            debugBuildJob.contains("timeout-minutes: 35") &&
+                debugBuildJob.contains("name: apk-standard-debug") &&
+                debugBuildJob.contains("name: apk-offline-debug") &&
+                debugBuildJob.contains("name: apk-offline-debug-androidTest") &&
+                debugBuildJob.contains("name: sha256sums-debug-ci-ephemeral"),
+            "build-debug-apks must set timeout-minutes: 35 and upload debug APKs, androidTest APK, and debug checksum artifact",
+        )
+    }
+
     private fun assertBuildAndVerifySideloadMatrixGate(buildAndVerifyJob: String) {
+        assertTrue(
+            buildAndVerifyJob.contains("VERIFY_ISOLATION_GATES_RESULT: \${{ needs.verify-isolation-gates.result }}") &&
+                buildAndVerifyJob.contains("""[ "${'$'}VERIFY_ISOLATION_GATES_RESULT" != "success" ]"""),
+            "build-and-verify must validate VERIFY_ISOLATION_GATES_RESULT == success",
+        )
         assertTrue(
             buildAndVerifyJob.contains("ANDROID_LINT_RESULT: \${{ needs.android-lint.result }}") &&
                 buildAndVerifyJob.contains("""[ "${'$'}ANDROID_LINT_RESULT" != "success" ]"""),
@@ -998,16 +1027,16 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         }
 
         assertEquals(
-            setOf("ci.yml:static-analysis-and-sbom"),
+            setOf("ci.yml:android-lint"),
             cacheWriterJobs.keys,
-            "Only ci.yml:static-analysis-and-sbom may override cache-read-only across .github/workflows/",
+            "Only ci.yml:android-lint may override cache-read-only across .github/workflows/",
         )
         val defaultBranchGuard = "github.event.repository != null && github.ref_name != github.event.repository.default_branch"
         assertTrue(
             cacheWriterJobs
-                .getValue("ci.yml:static-analysis-and-sbom")
+                .getValue("ci.yml:android-lint")
                 .contains("cache-read-only: \${{ $defaultBranchGuard }}"),
-            "ci.yml:static-analysis-and-sbom must restrict Gradle cache writes to the default branch",
+            "ci.yml:android-lint must restrict Gradle cache writes to the default branch",
         )
 
         assertCiNoAvdCacheAndScopedCachePruning()
@@ -1195,13 +1224,21 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             lintJob.contains("name: android-lint-reports") && lintJob.contains("**/build/reports/lint-results*"),
             "ci.yml android-lint must upload lint outputs as android-lint-reports",
         )
-        assertFalse(lintJob.contains("cache-read-only:"), "ci.yml android-lint must remain read-only")
+        val defaultBranchGuard = "github.event.repository != null && github.ref_name != github.event.repository.default_branch"
+        assertTrue(
+            lintJob.contains("cache-read-only: \${{ $defaultBranchGuard }}"),
+            "ci.yml android-lint must be the default-branch Gradle cache writer",
+        )
     }
 
     private fun assertCiStaticJobDecouplesOsvScanner() {
         val ciJobs = parseWorkflowJobs(File(repoRoot, ".github/workflows/ci.yml"))
         assertCiAndroidLintJob(ciJobs)
         val staticJob = ciJobs.getValue("static-analysis-and-sbom")
+        assertFalse(
+            staticJob.contains("cache-read-only:"),
+            "ci.yml static-analysis-and-sbom must remain read-only",
+        )
         val steps = extractWorkflowStepBlocks(staticJob)
         val staticGateStep =
             steps.single { it.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2") }

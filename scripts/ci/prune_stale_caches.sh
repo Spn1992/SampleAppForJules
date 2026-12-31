@@ -4,7 +4,7 @@ set -euo pipefail
 # Prunes stale GitHub Actions caches for this repository:
 #   - Lingering AVD snapshot caches (avd-*-google_apis-x86_64)
 #   - Non-writer and non-default-branch gradle-home-v2|* caches
-#   - Older default-branch static-analysis-and-sbom gradle-home-v2|* commit generations (retains 2 newest)
+#   - Older default-branch android-lint gradle-home-v2|* commit generations (retains 2 newest)
 #   - Non-default-branch setup-gradle split caches (gradle-<bucket>-vN-<32hex>)
 #   - Older default-branch setup-gradle split caches per bucket (retains 2 newest by last_accessed_at/created_at)
 #   - Duplicate PR security-scanners-* caches already present on the default branch
@@ -70,7 +70,7 @@ caches = [
     if isinstance(c, dict) and "id" in c
 ]
 
-writer_re = re.compile(r"^gradle-home-v2\|[^|]+\|static-analysis-and-sbom(?:\[|-|$)")
+writer_re = re.compile(r"^gradle-home-v2\|[^|]+\|android-lint(?:\[|-|$)")
 sha_re = re.compile(r"-([0-9a-f]{40})$")
 avd_re = re.compile(r"^avd-.*-google_apis-x86_64$")
 split_gradle_re = re.compile(
@@ -226,7 +226,7 @@ run_self_test() {
   cat > "$fixture" <<'JSON'
 [
   {
-    "total_count": 19,
+    "total_count": 20,
     "actions_caches": [
       {
         "id": 1,
@@ -244,28 +244,28 @@ run_self_test() {
       },
       {
         "id": 3,
-        "key": "gradle-home-v2|Linux-X64|static-analysis-and-sbom-2222222222222222222222222222222222222222",
+        "key": "gradle-home-v2|Linux-X64|android-lint-2222222222222222222222222222222222222222",
         "ref": "refs/pull/42/merge",
         "created_at": "2026-12-20T03:00:00Z",
         "last_accessed_at": "2026-12-20T03:00:00Z"
       },
       {
         "id": 4,
-        "key": "gradle-home-v2|Linux-X64|static-analysis-and-sbom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "gradle-home-v2|Linux-X64|android-lint-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "ref": "refs/heads/main",
         "created_at": "2026-12-22T03:00:00Z",
         "last_accessed_at": "2026-12-22T03:00:00Z"
       },
       {
         "id": 5,
-        "key": "gradle-home-v2|Linux-X64|static-analysis-and-sbom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "key": "gradle-home-v2|Linux-X64|android-lint-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "ref": "refs/heads/main",
         "created_at": "2026-12-21T03:00:00Z",
         "last_accessed_at": "2026-12-21T03:00:00Z"
       },
       {
         "id": 6,
-        "key": "gradle-home-v2|Linux-X64|static-analysis-and-sbom-cccccccccccccccccccccccccccccccccccccccc",
+        "key": "gradle-home-v2|Linux-X64|android-lint-cccccccccccccccccccccccccccccccccccccccc",
         "ref": "refs/heads/main",
         "created_at": "2026-12-19T03:00:00Z",
         "last_accessed_at": "2026-12-19T03:00:00Z"
@@ -315,7 +315,7 @@ run_self_test() {
     ]
   },
   {
-    "total_count": 19,
+    "total_count": 20,
     "actions_caches": [
       {
         "id": 13,
@@ -365,6 +365,13 @@ run_self_test() {
         "ref": "refs/pull/42/merge",
         "created_at": "2026-12-18T01:00:00Z",
         "last_accessed_at": "2026-12-18T01:00:00Z"
+      },
+      {
+        "id": 20,
+        "key": "gradle-home-v2|Linux-X64|static-analysis-and-sbom-dddddddddddddddddddddddddddddddddddddddd",
+        "ref": "refs/heads/main",
+        "created_at": "2026-12-22T04:00:00Z",
+        "last_accessed_at": "2026-12-22T04:00:00Z"
       }
     ]
   }
@@ -374,7 +381,7 @@ JSON
   local plan_out
   plan_out="$(plan_deletions "main" "$fixture")"
 
-  local expected_ids="1 2 3 6 7 8 11 12 17"
+  local expected_ids="1 2 3 6 7 8 11 12 17 20"
   local actual_ids
   actual_ids="$(printf '%s\n' "$plan_out" | awk -F'\t' '{print $1}' | xargs)"
   if [[ "$actual_ids" != "$expected_ids" ]]; then
@@ -392,6 +399,7 @@ JSON
   printf '%s\n' "$plan_out" | grep -Fq $'11\told-split-gradle\t' || { echo "SELF-TEST FAILED: missing old-split-gradle (11)" >&2; return 1; }
   printf '%s\n' "$plan_out" | grep -Fq $'12\told-split-gradle\t' || { echo "SELF-TEST FAILED: missing old-split-gradle (12)" >&2; return 1; }
   printf '%s\n' "$plan_out" | grep -Fq $'17\tduplicate-pr-scanner\t' || { echo "SELF-TEST FAILED: missing duplicate-pr-scanner" >&2; return 1; }
+  printf '%s\n' "$plan_out" | grep -Fq $'20\tnon-writer-gradle\trefs/heads/main\tgradle-home-v2|Linux-X64|static-analysis-and-sbom-dddddddddddddddddddddddddddddddddddddddd' || { echo "SELF-TEST FAILED: missing legacy static-analysis-and-sbom non-writer-gradle" >&2; return 1; }
 
   # 3. Live-mode mocked gh tests: HTTP 404 delete race tolerance, gh api list failure, and empty response
   local mock_bin="${tmp_root}/bin"
@@ -443,7 +451,7 @@ MOCK
   printf '%s\n' "$live_out" | grep -Fq "Deleted cache 1 [lingering-avd]" || { echo "SELF-TEST FAILED: expected cache 1 deletion log" >&2; return 1; }
   local logged_deletes
   logged_deletes="$(xargs < "$deleted_log")"
-  if [[ "$logged_deletes" != "1 3 6 7 8 11 12 17" ]]; then
+  if [[ "$logged_deletes" != "1 3 6 7 8 11 12 17 20" ]]; then
     echo "SELF-TEST FAILED: unexpected mocked delete IDs '${logged_deletes}'" >&2
     return 1
   fi
