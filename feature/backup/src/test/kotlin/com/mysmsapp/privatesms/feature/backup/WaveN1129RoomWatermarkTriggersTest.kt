@@ -16,6 +16,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.BackupWatermarkCategory
 import com.mysmsapp.privatesms.core.database.BackupWatermarkTriggerSchema
+import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -241,20 +242,65 @@ class WaveN1129RoomWatermarkTriggersTest {
     }
 
     @Test
-    fun versionPrefixBump_v3DiffersFromLegacyV2PrefixForFailOpenUpgrade() =
+    fun versionPrefixBump_v4DiffersFromLegacyV3PrefixForFailOpenUpgrade() =
         runBlocking {
-            assertEquals("lightweight-watermark-v3", StreamingDeviceBackupLightweightSupport.LIGHTWEIGHT_WATERMARK_VERSION)
+            assertEquals("lightweight-watermark-v4", StreamingDeviceBackupLightweightSupport.LIGHTWEIGHT_WATERMARK_VERSION)
             val baseMs = 1_742_000_000_000L
             smsProvider.rows.add(1L to baseMs)
             val dataSource = StreamingDeviceBackupDataSource(application, database, null, null, baseMs)
-            val v3Hash = requireNotNull(dataSource.computeLightweightChangeWatermark(BackupContentSelection()))
-            // Legacy v2 watermark hashed "lightweight-watermark-v2" + full datasets, so v3 never collides
-            val syntheticLegacyV2 =
+            val v4Hash = requireNotNull(dataSource.computeLightweightChangeWatermark(BackupContentSelection()))
+            // Legacy v3 watermark hashed "lightweight-watermark-v3", so v4 fails open for one scheduled backup
+            val syntheticLegacyV3 =
                 MessageDigest
                     .getInstance("SHA-256")
-                    .digest("lightweight-watermark-v2".toByteArray(Charsets.UTF_8))
+                    .digest("lightweight-watermark-v3".toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it) }
-            assertNotEquals(syntheticLegacyV2, v3Hash)
+            assertNotEquals(syntheticLegacyV3, v4Hash)
+        }
+
+    @Test
+    fun customSmsParserRuleMutations_changeLightweightWatermarkOnlyWhenFinanceIncluded() =
+        runBlocking {
+            val baseMs = 1_743_000_000_000L
+            smsProvider.rows.add(1L to baseMs)
+            val dataSource = StreamingDeviceBackupDataSource(application, database, null, null, baseMs)
+            val withFinance = BackupContentSelection(includeFinance = true)
+            val withoutFinance = BackupContentSelection(includeFinance = false)
+
+            val financeBefore = requireNotNull(dataSource.computeLightweightChangeWatermark(withFinance))
+            val nonFinanceBefore = requireNotNull(dataSource.computeLightweightChangeWatermark(withoutFinance))
+
+            val rule =
+                CustomSmsParserRuleEntity(
+                    ruleId = "custom_rule_wm_1",
+                    senderPattern = "COOPBK*",
+                    senderMatchMode = "WILDCARD_GLOB",
+                    debitKeywordsJson = "[\"debited\"]",
+                    creditKeywordsJson = "[\"credited\"]",
+                    customCurrencyTokensJson = "[\"INR\"]",
+                    amountTokenIndex = null,
+                    accountKind = "BANK_ACCOUNT",
+                    enabled = true,
+                    createdAtEpochMillis = baseMs,
+                    updatedAtEpochMillis = baseMs,
+                )
+            database.customSmsParserRuleDao().upsert(rule)
+            val financeAfterInsert = requireNotNull(dataSource.computeLightweightChangeWatermark(withFinance))
+            val nonFinanceAfterInsert = requireNotNull(dataSource.computeLightweightChangeWatermark(withoutFinance))
+            assertNotEquals("INSERT on custom_sms_parser_rules must advance finance watermark", financeBefore, financeAfterInsert)
+            assertEquals("INSERT must not change watermark when includeFinance=false", nonFinanceBefore, nonFinanceAfterInsert)
+
+            database.customSmsParserRuleDao().setEnabled("custom_rule_wm_1", enabled = false, updatedAtEpochMillis = baseMs + 1_000L)
+            val financeAfterUpdate = requireNotNull(dataSource.computeLightweightChangeWatermark(withFinance))
+            val nonFinanceAfterUpdate = requireNotNull(dataSource.computeLightweightChangeWatermark(withoutFinance))
+            assertNotEquals("UPDATE on custom_sms_parser_rules must advance finance watermark", financeAfterInsert, financeAfterUpdate)
+            assertEquals("UPDATE must not change watermark when includeFinance=false", nonFinanceBefore, nonFinanceAfterUpdate)
+
+            database.customSmsParserRuleDao().deleteById("custom_rule_wm_1")
+            val financeAfterDelete = requireNotNull(dataSource.computeLightweightChangeWatermark(withFinance))
+            val nonFinanceAfterDelete = requireNotNull(dataSource.computeLightweightChangeWatermark(withoutFinance))
+            assertNotEquals("DELETE on custom_sms_parser_rules must advance finance watermark", financeAfterUpdate, financeAfterDelete)
+            assertEquals("DELETE must not change watermark when includeFinance=false", nonFinanceBefore, nonFinanceAfterDelete)
         }
 
     @Test
@@ -544,6 +590,7 @@ class WaveN1129RoomWatermarkTriggersTest {
                 "imported_financial_transactions" to BackupWatermarkCategory.FINANCE,
                 "passbook_receipt_attachments" to BackupWatermarkCategory.FINANCE,
                 "smart_reminders" to BackupWatermarkCategory.FINANCE,
+                "custom_sms_parser_rules" to BackupWatermarkCategory.FINANCE,
                 "message_meta" to BackupWatermarkCategory.VAULT_TRASH,
                 "archived_sms_envelope" to BackupWatermarkCategory.VAULT_TRASH,
                 "archived_mms_pdu" to BackupWatermarkCategory.VAULT_TRASH,

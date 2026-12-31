@@ -23,7 +23,7 @@ internal data class TelephonyWatermarkSummary(
 )
 
 internal object StreamingDeviceBackupLightweightSupport {
-    internal const val LIGHTWEIGHT_WATERMARK_VERSION = "lightweight-watermark-v3"
+    internal const val LIGHTWEIGHT_WATERMARK_VERSION = "lightweight-watermark-v4"
     private val MMS_ID_PROJECTION = arrayOf(Telephony.Mms._ID)
     private val MMS_DATE_PROJECTION = arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE)
 
