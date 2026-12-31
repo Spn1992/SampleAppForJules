@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -55,6 +56,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
 import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimate
 import java.util.Locale
@@ -88,6 +90,14 @@ object BackupWaveU2TestTags {
     const val EXPORT_PLAINTEXT_MATCH_COUNT_LOADING = "backup_export_plaintext_match_count_loading"
     const val EXPORT_PLAINTEXT_MATCH_COUNT = "backup_export_plaintext_match_count"
     const val EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE = "backup_export_plaintext_zero_match_notice"
+    const val EXPORT_PLAINTEXT_CONVERSATIONS_ROW = "backup_export_plaintext_conversations_row"
+    const val EXPORT_PLAINTEXT_CONVERSATIONS_CHOOSE_BTN = "backup_export_plaintext_conversations_choose_btn"
+    const val EXPORT_PLAINTEXT_CONVERSATION_PICKER_SHEET = "backup_export_plaintext_conversation_picker_sheet"
+    const val EXPORT_PLAINTEXT_CONVERSATION_SEARCH_INPUT = "backup_export_plaintext_conversation_search_input"
+    const val EXPORT_PLAINTEXT_CONVERSATION_ALL_BTN = "backup_export_plaintext_conversation_all_btn"
+    const val EXPORT_PLAINTEXT_CONVERSATION_APPLY_BTN = "backup_export_plaintext_conversation_apply_btn"
+    const val EXPORT_PLAINTEXT_CONVERSATION_ERROR_BOX = "backup_export_plaintext_conversation_error_box"
+    const val EXPORT_PLAINTEXT_CONVERSATION_RETRY_BTN = "backup_export_plaintext_conversation_retry_btn"
 }
 
 @Composable
@@ -359,6 +369,20 @@ internal fun PlaintextExportConfirmationDialog(
     matchedMessageCount: Int? = null,
     isCountingMatches: Boolean = false,
     onPreviewCriteriaChanged: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
+    selectedThreadIds: Set<Long> = emptySet(),
+    onOpenConversationPicker: ((Boolean) -> Unit)? = null,
+    onPreviewCriteriaWithConversationsChanged: (
+        (PlaintextExportFormat, Boolean, ExportDateRangeFilter, Set<Long>) -> Unit
+    )? = null,
+    onConfirmWithConversations: (
+        (
+            format: PlaintextExportFormat,
+            includeVaultAndTrash: Boolean,
+            dateRange: ExportDateRangeFilter,
+            includeMmsMedia: Boolean,
+            includedThreadIds: Set<Long>,
+        ) -> Unit
+    )? = null,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
@@ -376,8 +400,17 @@ internal fun PlaintextExportConfirmationDialog(
     val effectiveIncludeMmsMedia = selectedFormat == PlaintextExportFormat.XML && includeMmsMedia
     val canConfirmExport = !isCountingMatches && (matchedMessageCount == null || matchedMessageCount > 0)
 
-    LaunchedEffect(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) {
-        onPreviewCriteriaChanged?.invoke(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange)
+    LaunchedEffect(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange, selectedThreadIds) {
+        if (onPreviewCriteriaWithConversationsChanged != null) {
+            onPreviewCriteriaWithConversationsChanged(
+                selectedFormat,
+                effectiveIncludeVaultAndTrash,
+                selectedDateRange,
+                selectedThreadIds,
+            )
+        } else {
+            onPreviewCriteriaChanged?.invoke(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange)
+        }
     }
 
     DestructiveActionConfirmDialog(
@@ -386,12 +419,22 @@ internal fun PlaintextExportConfirmationDialog(
         confirmLabel = stringResource(R.string.backup_export_plaintext_confirm_btn),
         cancelLabel = stringResource(R.string.backup_cancel),
         onConfirm = {
-            onConfirm(
-                selectedFormat,
-                effectiveIncludeVaultAndTrash,
-                selectedDateRange,
-                effectiveIncludeMmsMedia,
-            )
+            if (onConfirmWithConversations != null) {
+                onConfirmWithConversations(
+                    selectedFormat,
+                    effectiveIncludeVaultAndTrash,
+                    selectedDateRange,
+                    effectiveIncludeMmsMedia,
+                    selectedThreadIds,
+                )
+            } else {
+                onConfirm(
+                    selectedFormat,
+                    effectiveIncludeVaultAndTrash,
+                    selectedDateRange,
+                    effectiveIncludeMmsMedia,
+                )
+            }
         },
         onDismiss = onDismiss,
         confirmEnabled = canConfirmExport,
@@ -446,59 +489,19 @@ internal fun PlaintextExportConfirmationDialog(
                 }
 
                 if (showVaultExportControls) {
-                    HorizontalDivider()
-
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .toggleable(
-                                    value = effectiveIncludeVaultAndTrash,
-                                    enabled = canExportRealVault,
-                                    role = Role.Checkbox,
-                                    onValueChange = { checked ->
-                                        if (canExportRealVault) {
-                                            includeVaultAndTrash = checked
-                                        }
-                                    },
-                                ).testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = effectiveIncludeVaultAndTrash,
-                            onCheckedChange = null,
-                            enabled = canExportRealVault,
-                            colors =
-                                CheckboxDefaults.colors(
-                                    checkedColor = extendedColors.primaryAction.container,
-                                    checkmarkColor = extendedColors.primaryAction.content,
-                                    uncheckedColor = extendedColors.controlBorder,
-                                ),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.backup_export_plaintext_include_vault),
-                            style = MaterialTheme.typography.bodySmall,
-                            color =
-                                if (canExportRealVault) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                        )
-                    }
-
-                    if (!canExportRealVault) {
-                        Text(
-                            text = stringResource(R.string.backup_export_plaintext_unlock_vault_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_VAULT_LOCKED_HINT),
-                        )
-                    }
+                    PlaintextExportVaultToggleSection(
+                        effectiveIncludeVaultAndTrash = effectiveIncludeVaultAndTrash,
+                        canExportRealVault = canExportRealVault,
+                        onIncludeVaultChange = { includeVaultAndTrash = it },
+                    )
                 }
+
+                HorizontalDivider()
+
+                PlaintextConversationFilterRow(
+                    selectedThreadIds = selectedThreadIds,
+                    onOpenConversationPicker = { onOpenConversationPicker?.invoke(effectiveIncludeVaultAndTrash) },
+                )
 
                 HorizontalDivider()
 
@@ -507,15 +510,188 @@ internal fun PlaintextExportConfirmationDialog(
                     onFilterChange = { selectedDateRange = it },
                 )
 
-                ExportMatchCountBanner(
+                PlaintextMatchCountSection(
                     matchedMessageCount = matchedMessageCount,
                     isCountingMatches = isCountingMatches,
-                    loadingTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING,
-                    zeroMatchTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE,
-                    matchCountTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT,
+                    hasConversationFilter = selectedThreadIds.isNotEmpty(),
+                    hasDateFilter = !selectedDateRange.isUnfiltered,
                 )
             }
         },
+    )
+}
+
+@Composable
+private fun PlaintextExportVaultToggleSection(
+    effectiveIncludeVaultAndTrash: Boolean,
+    canExportRealVault: Boolean,
+    onIncludeVaultChange: (Boolean) -> Unit,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    HorizontalDivider()
+
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .toggleable(
+                    value = effectiveIncludeVaultAndTrash,
+                    enabled = canExportRealVault,
+                    role = Role.Checkbox,
+                    onValueChange = { checked ->
+                        if (canExportRealVault) {
+                            onIncludeVaultChange(checked)
+                        }
+                    },
+                ).testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = effectiveIncludeVaultAndTrash,
+            onCheckedChange = null,
+            enabled = canExportRealVault,
+            colors =
+                CheckboxDefaults.colors(
+                    checkedColor = extendedColors.primaryAction.container,
+                    checkmarkColor = extendedColors.primaryAction.content,
+                    uncheckedColor = extendedColors.controlBorder,
+                ),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.backup_export_plaintext_include_vault),
+            style = MaterialTheme.typography.bodySmall,
+            color =
+                if (canExportRealVault) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+        )
+    }
+
+    if (!canExportRealVault) {
+        Text(
+            text = stringResource(R.string.backup_export_plaintext_unlock_vault_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_VAULT_LOCKED_HINT),
+        )
+    }
+}
+
+@Composable
+private fun PlaintextConversationFilterRow(
+    selectedThreadIds: Set<Long>,
+    onOpenConversationPicker: () -> Unit,
+) {
+    val selectedCount = selectedThreadIds.size
+    val conversationsSubtitle =
+        if (selectedCount == 0) {
+            stringResource(R.string.backup_scope_conversations_all)
+        } else {
+            pluralStringResource(
+                R.plurals.backup_scope_conversations_selected,
+                selectedCount,
+                selectedCount,
+            )
+        }
+    ConversationFilterSummaryRow(
+        title = stringResource(R.string.backup_scope_conversations_title),
+        subtitle = conversationsSubtitle,
+        buttonLabel = stringResource(R.string.backup_scope_conversations_choose_btn),
+        buttonTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATIONS_CHOOSE_BTN,
+        onClick = onOpenConversationPicker,
+        modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATIONS_ROW),
+    )
+}
+
+@Composable
+private fun PlaintextMatchCountSection(
+    matchedMessageCount: Int?,
+    isCountingMatches: Boolean,
+    hasConversationFilter: Boolean,
+    hasDateFilter: Boolean,
+) {
+    val zeroMatchNotice =
+        when {
+            hasConversationFilter && hasDateFilter ->
+                stringResource(R.string.backup_export_plaintext_zero_match_conversations_and_date)
+            hasConversationFilter ->
+                stringResource(R.string.backup_export_plaintext_zero_match_conversations)
+            else ->
+                stringResource(
+                    com.mysmsapp.privatesms.core.designsystem.R.string.export_match_count_zero_notice,
+                )
+        }
+    ExportMatchCountBanner(
+        matchedMessageCount = matchedMessageCount,
+        isCountingMatches = isCountingMatches,
+        zeroMatchText = zeroMatchNotice,
+        loadingTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING,
+        zeroMatchTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE,
+        matchCountTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT,
+    )
+}
+
+@Composable
+internal fun PlaintextConversationPickerSheet(
+    conversations: List<BackupConversationSummary>,
+    selectedThreadIds: Set<Long>,
+    searchQuery: String,
+    isLoading: Boolean,
+    onUpdateSearchQuery: (String) -> Unit,
+    onApplySelection: (Set<Long>) -> Unit,
+    onDismiss: () -> Unit,
+    errorMessage: String? = null,
+    onRetry: (() -> Unit)? = null,
+) {
+    ConversationSelectionPickerSheet(
+        items = conversations,
+        selectedKeys = selectedThreadIds,
+        itemKey = { it.threadId },
+        matchesQuery = { item, query ->
+            item.displayLabel.lowercase(Locale.ROOT).contains(query) ||
+                item.address.lowercase(Locale.ROOT).contains(query)
+        },
+        itemTitle = { it.displayLabel },
+        itemDetail = { conversation ->
+            pluralStringResource(
+                R.plurals.backup_scope_conversation_message_count,
+                conversation.messageCount,
+                conversation.messageCount,
+            )
+        },
+        searchQuery = searchQuery,
+        onUpdateSearchQuery = onUpdateSearchQuery,
+        onApplySelection = onApplySelection,
+        onDismiss = onDismiss,
+        tags =
+            ConversationSelectionPickerTags(
+                sheetTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_PICKER_SHEET,
+                searchInputTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_SEARCH_INPUT,
+                itemTagPrefix = "plaintext_export_conversation_item_",
+                allButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_ALL_BTN,
+                applyButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_APPLY_BTN,
+                errorBoxTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_ERROR_BOX,
+                retryButtonTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONVERSATION_RETRY_BTN,
+            ),
+        copy =
+            ConversationSelectionPickerCopy(
+                title = stringResource(R.string.backup_scope_conversation_picker_title),
+                subtitle = stringResource(R.string.backup_export_plaintext_conversation_picker_subtitle),
+                searchLabel = stringResource(R.string.backup_scope_conversation_search_label),
+                emptyText = stringResource(R.string.backup_scope_conversation_empty),
+                allButtonLabel = stringResource(R.string.backup_scope_conversation_all_btn),
+                applyButtonLabel = stringResource(R.string.backup_scope_conversation_apply_btn),
+                loadingText = stringResource(R.string.backup_scope_conversation_loading),
+                retryButtonLabel = stringResource(R.string.backup_status_retry),
+            ),
+        isLoading = isLoading,
+        errorMessage = errorMessage,
+        onRetry = onRetry,
     )
 }
 

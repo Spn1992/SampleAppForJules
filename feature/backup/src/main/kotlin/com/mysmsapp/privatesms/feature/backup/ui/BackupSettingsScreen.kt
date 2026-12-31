@@ -576,6 +576,7 @@ fun BackupSettingsRoute(
                         DocumentsContract.deleteDocument(appContentResolver, targetUri)
                     },
                     includeMmsMedia = request.includeMmsMedia,
+                    includedThreadIds = request.includedThreadIds,
                 )
             } else {
                 viewModel.onCancelPlaintextExportAuth()
@@ -746,14 +747,20 @@ fun BackupSettingsRoute(
             canExportRealVault = canExportRealVault,
             showVaultPlaintextExportOption = showVaultPlaintextExportOption,
             onDismissPlaintextExportDialog = viewModel::onCancelPlaintextExportAuth,
-            onUpdatePlaintextExportPreview = viewModel::onUpdatePlaintextExportPreview,
-            onConfirmPlaintextExportWithOptions = { format, includeVaultAndTrash, dateRange, includeMmsMedia ->
+            onOpenPlaintextConversationPicker = viewModel::onOpenPlaintextConversationPicker,
+            onDismissPlaintextConversationPicker = viewModel::onDismissPlaintextConversationPicker,
+            onRetryLoadPlaintextConversations = viewModel::onRetryLoadPlaintextConversations,
+            onUpdatePlaintextConversationSearchQuery = viewModel::onUpdatePlaintextConversationSearchQuery,
+            onApplyPlaintextSelectedConversations = viewModel::onApplyPlaintextSelectedConversations,
+            onUpdatePlaintextExportPreviewWithConversations = viewModel::onUpdatePlaintextExportPreview,
+            onConfirmPlaintextExportWithConversations = { format, includeVaultAndTrash, dateRange, includeMmsMedia, includedThreadIds ->
                 val effectiveIncludeVault =
                     includeVaultAndTrash && canExportRealVault && showVaultPlaintextExportOption
                 viewModel.onConfirmPlaintextExportWithPrecheck(
                     format = format,
                     includeVaultAndTrash = effectiveIncludeVault,
                     dateRange = dateRange,
+                    includedThreadIds = includedThreadIds,
                     onReadyToLaunchPicker = {
                         pendingPlaintextExport =
                             PendingPlaintextExportRequest(
@@ -761,6 +768,7 @@ fun BackupSettingsRoute(
                                 includeVaultAndTrash = effectiveIncludeVault,
                                 dateRange = dateRange,
                                 includeMmsMedia = includeMmsMedia,
+                                includedThreadIds = includedThreadIds,
                             )
                         isLaunchingPlaintextExportPicker = true
                         createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
@@ -1098,10 +1106,21 @@ fun BackupSettingsScreen(
     canExportRealVault: Boolean = false,
     showVaultPlaintextExportOption: Boolean = true,
     onDismissPlaintextExportDialog: () -> Unit = {},
+    onOpenPlaintextConversationPicker: (Boolean) -> Unit = {},
+    onDismissPlaintextConversationPicker: () -> Unit = {},
+    onRetryLoadPlaintextConversations: () -> Unit = {},
+    onUpdatePlaintextConversationSearchQuery: (String) -> Unit = {},
+    onApplyPlaintextSelectedConversations: (Set<Long>) -> Unit = {},
     onUpdatePlaintextExportPreview: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
+    onUpdatePlaintextExportPreviewWithConversations: (
+        (PlaintextExportFormat, Boolean, ExportDateRangeFilter, Set<Long>) -> Unit
+    )? = null,
     onConfirmPlaintextExport: (PlaintextExportFormat, Boolean) -> Unit = { _, _ -> },
     onConfirmPlaintextExportWithDateRange: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
     onConfirmPlaintextExportWithOptions: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter, Boolean) -> Unit)? = null,
+    onConfirmPlaintextExportWithConversations: (
+        (PlaintextExportFormat, Boolean, ExportDateRangeFilter, Boolean, Set<Long>) -> Unit
+    )? = null,
     onCancelPlaintextExport: () -> Unit = {},
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
@@ -1825,6 +1844,24 @@ fun BackupSettingsScreen(
             matchedMessageCount = state.plaintextExportPreviewCount,
             isCountingMatches = state.isCountingPlaintextExportMatches,
             onPreviewCriteriaChanged = onUpdatePlaintextExportPreview,
+            selectedThreadIds = state.plaintextExportIncludedThreadIds,
+            onOpenConversationPicker = onOpenPlaintextConversationPicker,
+            onPreviewCriteriaWithConversationsChanged = onUpdatePlaintextExportPreviewWithConversations,
+            onConfirmWithConversations = onConfirmPlaintextExportWithConversations,
+        )
+    }
+
+    if (state.showPlaintextConversationPickerSheet) {
+        PlaintextConversationPickerSheet(
+            conversations = state.plaintextAvailableConversations,
+            selectedThreadIds = state.plaintextExportIncludedThreadIds,
+            searchQuery = state.plaintextConversationSearchQuery,
+            isLoading = state.isLoadingPlaintextConversations,
+            errorMessage = state.plaintextConversationLoadError,
+            onRetry = onRetryLoadPlaintextConversations,
+            onUpdateSearchQuery = onUpdatePlaintextConversationSearchQuery,
+            onApplySelection = onApplyPlaintextSelectedConversations,
+            onDismiss = onDismissPlaintextConversationPicker,
         )
     }
 }
@@ -1834,6 +1871,7 @@ private data class PendingPlaintextExportRequest(
     val includeVaultAndTrash: Boolean,
     val dateRange: ExportDateRangeFilter,
     val includeMmsMedia: Boolean = true,
+    val includedThreadIds: Set<Long> = emptySet(),
 )
 
 internal fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean =

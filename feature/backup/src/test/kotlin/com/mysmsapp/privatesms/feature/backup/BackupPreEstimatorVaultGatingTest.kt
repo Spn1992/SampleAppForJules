@@ -270,7 +270,7 @@ class BackupPreEstimatorVaultGatingTest {
                     nowEpochMs: Long,
                 ): BackupPreEstimate = BackupPreEstimate(smsCount = if (vaultUnlocked.get()) 4 else 2)
 
-                override suspend fun listConversations(): List<BackupConversationSummary> =
+                override suspend fun listConversations(includeVaultAndTrash: Boolean): List<BackupConversationSummary> =
                     if (vaultUnlocked.get()) {
                         listOf(
                             BackupConversationSummary(INBOX_THREAD_ID, "Inbox", "+14155550101", 1, NOW_MS),
