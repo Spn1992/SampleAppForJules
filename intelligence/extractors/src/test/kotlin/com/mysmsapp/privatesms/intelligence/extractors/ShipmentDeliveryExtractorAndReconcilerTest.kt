@@ -376,18 +376,137 @@ class ShipmentDeliveryExtractorAndReconcilerTest {
         assertTrue(reconciler.reconcileParsed(ineligible, validConfirmations).isEmpty())
     }
 
-    private fun sms(
-        id: String,
-        sender: String,
-        body: String,
-        timestampMillis: Long,
-        isPhishing: Boolean = false,
-    ): DeliverySmsCandidate =
-        DeliverySmsCandidate(
-            smsId = id,
-            sender = sender,
-            body = body,
-            timestampEpochMillis = timestampMillis,
-            isPhishingFlagged = isPhishing,
+    @Test
+    fun `reconcileParsed preserves untracked fallback, ambiguous ties, cross-courier guards, and override order`() {
+        val trackedAmazon = reminder("rem-amz-tracked", "Amazon", "Track AWB111111", anchorMillis, dayMs)
+        val untrackedAmazon = reminder("rem-amz-untracked", "Amazon", null, anchorMillis, dayMs)
+        val dupTrackingOne = reminder("rem-dup-1", "Delhivery", "Track DLH999999", anchorMillis, dayMs)
+        val dupTrackingTwo = reminder("rem-dup-2", "Delhivery", "Track DLH999999", anchorMillis, dayMs)
+        val crossCourier = reminder("rem-bluedart", "Blue Dart", "Track BD555555", anchorMillis, dayMs)
+        val overriddenFlipkart =
+            reminder("rem-flp-override", "Flipkart", "Track FLP777777", anchorMillis, dayMs)
+                .copy(userModifiedAtEpochMillis = anchorMillis + dayMs + 5_000L)
+
+        val validTs = anchorMillis + dayMs + 1_000L
+        val confirmations =
+            listOf(
+                // Explicit non-matching tracking ref must ignore trackedAmazon and match untrackedAmazon.
+                ParsedDeliveryConfirmation("sms:1", validTs, "amazon", "AWB888888"),
+                // Ambiguous duplicate tracking ref must not match either reminder.
+                ParsedDeliveryConfirmation("sms:2", validTs + 100L, "delhivery", "DLH999999"),
+                // Cross-courier mismatch on tracking ref must be rejected.
+                ParsedDeliveryConfirmation("sms:3", validTs + 200L, "amazon", "BD555555"),
+                // Earlier confirmation is blocked by userModifiedAtEpochMillis; later one after override succeeds.
+                ParsedDeliveryConfirmation("sms:4-late", anchorMillis + dayMs + 10_000L, "flipkart", "FLP777777"),
+                ParsedDeliveryConfirmation("sms:4-early", validTs, "flipkart", "FLP777777"),
+            )
+
+        val matches =
+            reconciler.reconcileParsed(
+                openReminders =
+                    listOf(
+                        trackedAmazon,
+                        untrackedAmazon,
+                        dupTrackingOne,
+                        dupTrackingTwo,
+                        crossCourier,
+                        overriddenFlipkart,
+                    ),
+                confirmations = confirmations,
+            )
+
+        assertEquals(
+            listOf(
+                DeliveryReminderReconciliationMatch(
+                    reminderId = "rem-amz-untracked",
+                    matchReason = DeliveryReconciliationMatchReason.SINGLE_OPEN_COURIER_FALLBACK,
+                ),
+                DeliveryReminderReconciliationMatch(
+                    reminderId = "rem-flp-override",
+                    matchReason = DeliveryReconciliationMatchReason.TRACKING_REFERENCE,
+                ),
+            ),
+            matches,
         )
+    }
+
+    @Test
+    fun `reconcileParsed scales linearly across hundreds of open reminders and confirmations`() {
+        val trackedCount = 500
+        val reminders =
+            buildList(trackedCount + 6) {
+                for (i in 0 until trackedCount) {
+                    val provider = if (i % 2 == 0) "Amazon" else "Delhivery"
+                    add(reminder("rem-trk-$i", provider, "Track AWB${100_000 + i}", anchorMillis, dayMs))
+                }
+                add(reminder("rem-flp-single", "Flipkart", null, anchorMillis, dayMs))
+                add(reminder("rem-bd-ambig-1", "Blue Dart", null, anchorMillis, dayMs))
+                add(reminder("rem-bd-ambig-2", "Blue Dart", null, anchorMillis, dayMs))
+                add(reminder("rem-ecom-single", "Ecom Express", null, anchorMillis, dayMs))
+            }
+
+        val validTs = anchorMillis + dayMs + 3_600_000L
+        val confirmations =
+            buildList(trackedCount + 4) {
+                for (i in trackedCount - 1 downTo 0) {
+                    val provider = if (i % 2 == 0) "amazon" else "delhivery"
+                    add(ParsedDeliveryConfirmation("sms:trk-$i", validTs + i, provider, "AWB${100_000 + i}"))
+                }
+                add(ParsedDeliveryConfirmation("sms:flp-fallback", validTs + trackedCount + 1, "flipkart", null))
+                add(ParsedDeliveryConfirmation("sms:bd-ambig", validTs + trackedCount + 2, "bluedart", null))
+                add(ParsedDeliveryConfirmation("sms:ecom-explicit", validTs + trackedCount + 3, "ecomexpress", "ECM999999"))
+                add(ParsedDeliveryConfirmation("sms:unmatched", validTs + trackedCount + 4, "amazon", "AWB999999"))
+            }
+
+        val startNanos = System.nanoTime()
+        val matches = reconciler.reconcileParsed(reminders, confirmations)
+        val elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L
+
+        assertEquals(trackedCount + 2, matches.size)
+        for (i in 0 until trackedCount) {
+            assertEquals("rem-trk-$i", matches[i].reminderId)
+            assertEquals(DeliveryReconciliationMatchReason.TRACKING_REFERENCE, matches[i].matchReason)
+        }
+        assertEquals(
+            DeliveryReminderReconciliationMatch("rem-flp-single", DeliveryReconciliationMatchReason.SINGLE_OPEN_COURIER_FALLBACK),
+            matches[trackedCount],
+        )
+        assertEquals(
+            DeliveryReminderReconciliationMatch("rem-ecom-single", DeliveryReconciliationMatchReason.SINGLE_OPEN_COURIER_FALLBACK),
+            matches[trackedCount + 1],
+        )
+        assertTrue(elapsedMillis < 2_000L, "Expected indexed reconciliation to finish well under 2s, took ${elapsedMillis}ms")
+    }
 }
+
+private fun reminder(
+    id: String,
+    provider: String,
+    referenceCode: String?,
+    anchorMillis: Long,
+    dayMs: Long,
+): OpenDeliveryReminderCandidate =
+    OpenDeliveryReminderCandidate(
+        reminderId = id,
+        status = ReminderStatus.ACTIVE,
+        title = "$provider Package Delivery",
+        providerName = provider,
+        referenceCode = referenceCode,
+        eventEpochMillis = anchorMillis + dayMs,
+        deliverySmsTimestampEpochMillis = anchorMillis,
+    )
+
+private fun sms(
+    id: String,
+    sender: String,
+    body: String,
+    timestampMillis: Long,
+    isPhishing: Boolean = false,
+): DeliverySmsCandidate =
+    DeliverySmsCandidate(
+        smsId = id,
+        sender = sender,
+        body = body,
+        timestampEpochMillis = timestampMillis,
+        isPhishingFlagged = isPhishing,
+    )
