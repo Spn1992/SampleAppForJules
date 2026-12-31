@@ -209,20 +209,12 @@ private fun ArchiveViewerAttachmentList(
     onLoadAttachmentPreview: (suspend (String) -> Bitmap?)?,
     onOpenPhotoLightbox: ((List<ArchiveAttachmentMetadata>, Int) -> Unit)?,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    val chipContainerColor =
-        if (isIncoming) {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        } else {
-            extended.outboundAttachment.container
-        }
-    val chipContentColor =
-        if (isIncoming) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            extended.outboundAttachment.content
-        }
-    val chipBorderColor = if (isIncoming) null else extended.outboundAttachmentBorder
+    val cardColors =
+        resolveArchiveAttachmentCardColors(
+            isIncoming = isIncoming,
+            colorScheme = MaterialTheme.colorScheme,
+            extendedColors = LocalPrivateSmsExtendedColors.current,
+        )
     val previewablePhotos =
         remember(attachments) {
             attachments.filter { attachment ->
@@ -243,21 +235,22 @@ private fun ArchiveViewerAttachmentList(
                     attachment = attachment,
                     mediaKey = mediaKey,
                     locale = locale,
-                    containerColor = chipContainerColor,
-                    contentColor = chipContentColor,
-                    borderColor = chipBorderColor,
+                    containerColor = cardColors.containerColor,
+                    contentColor = cardColors.contentColor,
+                    borderColor = cardColors.borderColor,
                     onLoadPreview = onLoadAttachmentPreview,
                     onClick = {
                         onOpenPhotoLightbox?.invoke(previewablePhotos, photoIndex)
                     },
+                    accentColor = cardColors.accentColor,
                 )
             } else {
                 ArchiveAttachmentMetadataChip(
                     attachment = attachment,
                     locale = locale,
-                    containerColor = chipContainerColor,
-                    contentColor = chipContentColor,
-                    borderColor = chipBorderColor,
+                    containerColor = cardColors.containerColor,
+                    contentColor = cardColors.contentColor,
+                    borderColor = cardColors.borderColor,
                 )
             }
         }

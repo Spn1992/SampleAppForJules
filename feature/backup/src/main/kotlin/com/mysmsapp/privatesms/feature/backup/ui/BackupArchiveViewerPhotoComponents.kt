@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +58,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPhotoLightb
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
@@ -75,6 +77,34 @@ private sealed interface ArchiveThumbnailLoadState {
     data object Failed : ArchiveThumbnailLoadState
 }
 
+internal data class ArchiveAttachmentCardColors(
+    val containerColor: Color,
+    val contentColor: Color,
+    val accentColor: Color,
+    val borderColor: Color?,
+)
+
+internal fun resolveArchiveAttachmentCardColors(
+    isIncoming: Boolean,
+    colorScheme: ColorScheme,
+    extendedColors: PrivateSmsExtendedColors,
+): ArchiveAttachmentCardColors =
+    if (isIncoming) {
+        ArchiveAttachmentCardColors(
+            containerColor = colorScheme.surfaceContainerLowest,
+            contentColor = colorScheme.onSurface,
+            accentColor = extendedColors.accentForeground,
+            borderColor = null,
+        )
+    } else {
+        ArchiveAttachmentCardColors(
+            containerColor = extendedColors.outboundAttachment.container,
+            contentColor = extendedColors.outboundAttachment.content,
+            accentColor = extendedColors.outboundAttachment.content,
+            borderColor = extendedColors.outboundAttachmentBorder,
+        )
+    }
+
 @Suppress("LongParameterList")
 @Composable
 internal fun ArchiveAttachmentImageThumbnailCard(
@@ -86,6 +116,7 @@ internal fun ArchiveAttachmentImageThumbnailCard(
     borderColor: Color?,
     onLoadPreview: suspend (String) -> Bitmap?,
     onClick: () -> Unit,
+    accentColor: Color = contentColor,
 ) {
     var retryAttempt by remember(mediaKey) { mutableIntStateOf(0) }
     val loadState by produceState<ArchiveThumbnailLoadState>(
@@ -112,6 +143,7 @@ internal fun ArchiveAttachmentImageThumbnailCard(
                 locale = locale,
                 containerColor = containerColor,
                 contentColor = contentColor,
+                accentColor = accentColor,
                 borderColor = borderColor,
                 onRetry = { retryAttempt += 1 },
             )
@@ -139,7 +171,7 @@ internal fun ArchiveAttachmentImageThumbnailCard(
                         variant = AccessibleProgressIndicatorVariant.Circular,
                         modifier = Modifier.size(28.dp),
                         strokeWidth = 3.dp,
-                        color = LocalPrivateSmsExtendedColors.current.accentForeground,
+                        color = accentColor,
                     )
                 }
             }
@@ -213,6 +245,7 @@ private fun ArchiveAttachmentThumbnailRetryCard(
     contentColor: Color,
     borderColor: Color?,
     onRetry: () -> Unit,
+    accentColor: Color = contentColor,
 ) {
     val primary = attachment.fileName.ifBlank { attachment.contentType }
     val sizeText =
@@ -234,7 +267,6 @@ private fun ArchiveAttachmentThumbnailRetryCard(
     val retryActionLabel = stringResource(R.string.backup_viewer_photo_thumbnail_retry_action)
     val retryLabel = stringResource(R.string.backup_viewer_photo_thumbnail_retry_label)
     val relaxLineCaps = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
-    val accentColor = LocalPrivateSmsExtendedColors.current.accentForeground
 
     Surface(
         color = containerColor,
