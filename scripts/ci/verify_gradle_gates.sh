@@ -9,7 +9,7 @@ set -euo pipefail
 # gradle/verification-metadata.xml.
 #
 # Usage:
-#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track debug|standard-release|offline-release] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track debug|standard-release|offline-release] [--static-track lint|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 #
 # Examples:
 #   ./scripts/ci/verify_gradle_gates.sh
@@ -24,26 +24,29 @@ set -euo pipefail
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --shard app-standard --pr --skip-roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage static --static-track lint --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage static --static-track quality-and-sbom --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --dry-run
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 STAGE="all"
-# .github/workflows/ci.yml relies on GITHUB_EVENT_NAME=pull_request auto-detection, BUILD_TRACK, SKIP_ROBORAZZI=true, and UNIT_TEST_SHARD
+# .github/workflows/ci.yml relies on GITHUB_EVENT_NAME=pull_request auto-detection, BUILD_TRACK, STATIC_TRACK, SKIP_ROBORAZZI=true, and UNIT_TEST_SHARD
 # so the exact `./scripts/ci/verify_gradle_gates.sh --stage {build,test,static} --max-workers=2` invocations asserted by ReleaseGatesAndFlavorScopingVerificationTest remain intact.
 PR_MODE="false"
 if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
   PR_MODE="true"
 fi
 BUILD_TRACK="${BUILD_TRACK:-}"
+STATIC_TRACK="${STATIC_TRACK:-}"
 SKIP_ROBORAZZI="${SKIP_ROBORAZZI:-false}"
 UNIT_TEST_SHARD="${UNIT_TEST_SHARD:-}"
 GRADLE_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track debug|standard-release|offline-release] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track debug|standard-release|offline-release] [--static-track lint|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 
 Stages:
   build          Run architecture, dependency, bytecode, manifest, and network isolation
@@ -65,13 +68,17 @@ Stages:
   roborazzi      Verify committed Roborazzi golden screenshots only (scoped with -ProborazziOnly=true).
   static         Run release Android Lint (lintRelease and lintStandardRelease in --pr mode;
                  all 3 lint tasks otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM
-                 generation.
+                 generation. When --static-track / STATIC_TRACK is set, runs only that scoped
+                 static track (lint or quality-and-sbom) for parallel CI/release jobs.
   all            Run build, test, and static stages in order (default).
 
 Options:
   --build-track TRACK
                     Run only the named build track during --stage build (can also be set
                     via BUILD_TRACK). Valid tracks: debug, standard-release, offline-release.
+  --static-track TRACK
+                    Run only the named static track during --stage static (can also be set
+                    via STATIC_TRACK). Valid tracks: lint, quality-and-sbom.
   --pr              Enable pull_request CI optimizations (auto-enabled when
                     GITHUB_EVENT_NAME=pull_request).
   --full            Force full verification even if GITHUB_EVENT_NAME=pull_request.
@@ -112,6 +119,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --build-track=*)
       BUILD_TRACK="${1#*=}"
+      shift
+      ;;
+    --static-track)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --static-track (expected lint or quality-and-sbom)" >&2
+        exit 2
+      fi
+      STATIC_TRACK="$2"
+      shift 2
+      ;;
+    --static-track=*)
+      STATIC_TRACK="${1#*=}"
       shift
       ;;
     --pr)
@@ -488,27 +507,21 @@ run_test_stage() {
   fi
 }
 
-run_static_stage() {
-  local -a code_quality_tasks
+run_static_lint_tasks() {
   if [[ "$PR_MODE" == "true" ]]; then
-    code_quality_tasks=(
-      lintRelease
+    run_gradle \
+      lintRelease \
       lintStandardRelease
-      detekt
-      verifyDetektBaseline
-      spotlessCheck
-    )
   else
-    code_quality_tasks=(
-      lintRelease
-      lintStandardRelease
+    run_gradle \
+      lintRelease \
+      lintStandardRelease \
       lintOfflineRelease
-      detekt
-      verifyDetektBaseline
-      spotlessCheck
-    )
   fi
+}
 
+run_static_quality_and_sbom_phases() {
+  local -a code_quality_tasks=("$@")
   local -a supply_chain_tasks=(
     :app:licensee
     generateReleaseCycloneDxSbom
@@ -530,6 +543,54 @@ run_static_stage() {
     fi
     return "$supply_chain_rc"
   fi
+}
+
+run_static_track_stage() {
+  local track="$1"
+  case "$track" in
+    lint)
+      run_static_lint_tasks
+      ;;
+    quality-and-sbom)
+      run_static_quality_and_sbom_phases \
+        detekt \
+        verifyDetektBaseline \
+        spotlessCheck
+      ;;
+    *)
+      echo "Invalid --static-track / STATIC_TRACK '$track' (expected lint or quality-and-sbom)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+run_static_stage() {
+  if [[ -n "$STATIC_TRACK" ]]; then
+    run_static_track_stage "$STATIC_TRACK"
+    return
+  fi
+
+  local -a code_quality_tasks
+  if [[ "$PR_MODE" == "true" ]]; then
+    code_quality_tasks=(
+      lintRelease
+      lintStandardRelease
+      detekt
+      verifyDetektBaseline
+      spotlessCheck
+    )
+  else
+    code_quality_tasks=(
+      lintRelease
+      lintStandardRelease
+      lintOfflineRelease
+      detekt
+      verifyDetektBaseline
+      spotlessCheck
+    )
+  fi
+
+  run_static_quality_and_sbom_phases "${code_quality_tasks[@]}"
 }
 
 case "$STAGE" in

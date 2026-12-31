@@ -267,6 +267,33 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  verify-android-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Run release Android Lint
+        env:
+          STATIC_TRACK: lint
+        run: ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
+
+      - name: Upload Android Lint reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-lint-reports
+          path: |
+            **/build/reports/lint-results*
+          if-no-files-found: ignore
+          retention-days: 14
+
   verify-static-and-sbom:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -294,7 +321,9 @@ jobs:
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only osv-scanner
 
-      - name: Run release Android Lint, Detekt, Spotless, license reports, and CycloneDX SBOM generation
+      - name: Run Detekt, Spotless, license reports, and CycloneDX SBOM generation
+        env:
+          STATIC_TRACK: quality-and-sbom
         run: |
           set -euo pipefail
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
@@ -312,6 +341,16 @@ jobs:
             --sbom app/build/reports/sbom/standardRelease.cdx.json \
             --sbom app/build/reports/sbom/offlineRelease.cdx.json
 
+      - name: Upload static analysis reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: static-analysis-reports
+          path: |
+            build/reports/detekt/**
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload CycloneDX SBOMs for signing and packaging job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -327,6 +366,7 @@ jobs:
       - verify-quick-and-version
       - verify-unit-tests
       - verify-roborazzi-tests
+      - verify-android-lint
       - verify-static-and-sbom
     runs-on: ubuntu-latest
     environment: release

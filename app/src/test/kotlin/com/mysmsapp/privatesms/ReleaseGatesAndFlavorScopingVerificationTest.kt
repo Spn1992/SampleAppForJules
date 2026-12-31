@@ -385,6 +385,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val verifyQuick = extractWorkflowJobBlock(jobsSection, "verify-quick-and-version")
         val verifyUnitTests = extractWorkflowJobBlock(jobsSection, "verify-unit-tests")
         val verifyRoborazziTests = extractWorkflowJobBlock(jobsSection, "verify-roborazzi-tests")
+        val verifyAndroidLint = extractWorkflowJobBlock(jobsSection, "verify-android-lint")
         val verifyStaticAndSbom = extractWorkflowJobBlock(jobsSection, "verify-static-and-sbom")
         val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
 
@@ -392,6 +393,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "verify-quick-and-version" to verifyQuick,
             "verify-unit-tests" to verifyUnitTests,
             "verify-roborazzi-tests" to verifyRoborazziTests,
+            "verify-android-lint" to verifyAndroidLint,
             "verify-static-and-sbom" to verifyStaticAndSbom,
             "publish-release" to publishRelease,
         ).forEach { (jobName, jobBody) ->
@@ -410,9 +412,15 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verifyRoborazziTests.contains("./.github/actions/setup-android-gradle"))
         assertTrue(verifyRoborazziTests.contains("./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2"))
         assertTrue(verifyRoborazziTests.contains("name: roborazzi-diffs"))
+        assertTrue(verifyAndroidLint.contains("./.github/actions/setup-android-gradle"))
+        assertTrue(verifyAndroidLint.contains("STATIC_TRACK: lint"))
+        assertTrue(verifyAndroidLint.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
+        assertTrue(verifyAndroidLint.contains("name: android-lint-reports"))
         assertTrue(verifyStaticAndSbom.contains("./.github/actions/setup-android-gradle"))
+        assertTrue(verifyStaticAndSbom.contains("STATIC_TRACK: quality-and-sbom"))
         assertTrue(verifyStaticAndSbom.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
         assertTrue(verifyStaticAndSbom.contains("osv-scanner") && verifyStaticAndSbom.contains("name: release-sboms"))
+        assertTrue(verifyStaticAndSbom.contains("name: static-analysis-reports"))
         assertFalse(release.contains("actions/setup-java"), "release.yml must reuse ./.github/actions/setup-android-gradle")
         assertFalse(release.contains("android-actions/setup-android"), "release.yml must reuse ./.github/actions/setup-android-gradle")
         assertFalse(release.contains("./gradlew"), "release.yml must delegate Gradle invocations to verify_gradle_gates.sh")
@@ -426,14 +434,8 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
 
         val signNeeds = signAndPackage.substringAfter("needs:").substringBefore("runs-on:")
-        listOf(
-            "verify-quick-and-version",
-            "verify-unit-tests",
-            "verify-roborazzi-tests",
-            "verify-static-and-sbom",
-        ).forEach { dep ->
-            assertTrue(signNeeds.contains(dep), "sign-and-package must depend on '$dep'")
-        }
+        listOf("verify-quick-and-version", "verify-unit-tests", "verify-roborazzi-tests", "verify-android-lint", "verify-static-and-sbom")
+            .forEach { dep -> assertTrue(signNeeds.contains(dep), "sign-and-package must depend on '$dep'") }
 
         listOf(
             "secrets.RELEASE_KEYSTORE_BASE64",
@@ -887,11 +889,10 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "build-offline-release-apk",
             "unit-tests",
             "roborazzi-tests",
+            "android-lint",
             "static-analysis-and-sbom",
             "instrumented-sideload-matrix",
-        ).forEach { dep ->
-            assertTrue(buildAndVerifyNeeds.contains(dep), "build-and-verify must depend on '$dep'")
-        }
+        ).forEach { dep -> assertTrue(buildAndVerifyNeeds.contains(dep), "build-and-verify must depend on '$dep'") }
         assertBuildAndVerifySideloadMatrixGate(buildAndVerifyJob)
         assertTrue(
             buildAndVerifyJob.contains("name: sha256sums-debug-ci-ephemeral") &&
@@ -903,6 +904,11 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     }
 
     private fun assertBuildAndVerifySideloadMatrixGate(buildAndVerifyJob: String) {
+        assertTrue(
+            buildAndVerifyJob.contains("ANDROID_LINT_RESULT: \${{ needs.android-lint.result }}") &&
+                buildAndVerifyJob.contains("""[ "${'$'}ANDROID_LINT_RESULT" != "success" ]"""),
+            "build-and-verify must validate ANDROID_LINT_RESULT == success",
+        )
         assertTrue(
             buildAndVerifyJob.contains("INSTRUMENTED_SIDELOAD_MATRIX_RESULT: \${{ needs.instrumented-sideload-matrix.result }}"),
             "build-and-verify must bind INSTRUMENTED_SIDELOAD_MATRIX_RESULT from needs.instrumented-sideload-matrix.result",
@@ -1137,11 +1143,14 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     private fun assertStaticStageDecoupledInVerifyScript() {
         val verifyScript = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
         val staticFn = verifyScript.substringAfter("run_static_stage() {").substringBefore("\n}\n")
-        val runGradleCalls = Regex("""\brun_gradle\b""").findAll(staticFn).count()
+        val qualityAndSbomFn =
+            verifyScript.substringAfter("run_static_quality_and_sbom_phases() {").substringBefore("\n}\n")
+        val staticTrackFn = verifyScript.substringAfter("run_static_track_stage() {").substringBefore("\n}\n")
+        val runGradleCalls = Regex("""\brun_gradle\b""").findAll(qualityAndSbomFn).count()
         assertEquals(
             2,
             runGradleCalls,
-            "run_static_stage must invoke run_gradle separately for code-quality and supply-chain phases",
+            "run_static_quality_and_sbom_phases must invoke run_gradle separately for code-quality and supply-chain phases",
         )
         listOf(
             "lintRelease",
@@ -1150,27 +1159,56 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "detekt",
             "verifyDetektBaseline",
             "spotlessCheck",
-            ":app:licensee",
-            "generateReleaseCycloneDxSbom",
         ).forEach { task ->
             assertTrue(staticFn.contains(task), "run_static_stage must include $task")
         }
         assertTrue(
-            staticFn.contains("|| quality_rc=\$?") && staticFn.contains("|| supply_chain_rc=\$?"),
-            "run_static_stage must capture exit codes for both phases safely under set -e",
+            staticFn.contains("run_static_track_stage") && staticFn.contains("run_static_quality_and_sbom_phases"),
+            "run_static_stage must support STATIC_TRACK delegation and decoupled quality/supply-chain execution",
         )
         assertTrue(
-            staticFn.contains("return \"\$quality_rc\"") && staticFn.contains("return \"\$supply_chain_rc\""),
-            "run_static_stage must aggregate and return a non-zero exit code if either phase fails",
+            staticTrackFn.contains("lint)") && staticTrackFn.contains("quality-and-sbom)"),
+            "run_static_track_stage must support lint and quality-and-sbom tracks",
         )
+        listOf(":app:licensee", "generateReleaseCycloneDxSbom").forEach { task ->
+            assertTrue(qualityAndSbomFn.contains(task), "run_static_quality_and_sbom_phases must include $task")
+        }
+        assertTrue(
+            qualityAndSbomFn.contains("|| quality_rc=\$?") && qualityAndSbomFn.contains("|| supply_chain_rc=\$?"),
+            "run_static_quality_and_sbom_phases must capture exit codes for both phases safely under set -e",
+        )
+        assertTrue(
+            qualityAndSbomFn.contains("return \"\$quality_rc\"") && qualityAndSbomFn.contains("return \"\$supply_chain_rc\""),
+            "run_static_quality_and_sbom_phases must aggregate and return a non-zero exit code if either phase fails",
+        )
+    }
+
+    private fun assertCiAndroidLintJob(ciJobs: Map<String, String>) {
+        val lintJob = ciJobs.getValue("android-lint")
+        assertTrue(lintJob.contains("timeout-minutes: 40"), "ci.yml android-lint must set timeout-minutes: 40")
+        assertTrue(lintJob.contains("STATIC_TRACK: lint"), "ci.yml android-lint must set STATIC_TRACK: lint")
+        assertTrue(
+            lintJob.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"),
+            "ci.yml android-lint must run verify_gradle_gates.sh --stage static --max-workers=2",
+        )
+        assertTrue(
+            lintJob.contains("name: android-lint-reports") && lintJob.contains("**/build/reports/lint-results*"),
+            "ci.yml android-lint must upload lint outputs as android-lint-reports",
+        )
+        assertFalse(lintJob.contains("cache-read-only:"), "ci.yml android-lint must remain read-only")
     }
 
     private fun assertCiStaticJobDecouplesOsvScanner() {
         val ciJobs = parseWorkflowJobs(File(repoRoot, ".github/workflows/ci.yml"))
+        assertCiAndroidLintJob(ciJobs)
         val staticJob = ciJobs.getValue("static-analysis-and-sbom")
         val steps = extractWorkflowStepBlocks(staticJob)
         val staticGateStep =
             steps.single { it.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2") }
+        assertTrue(
+            staticGateStep.contains("STATIC_TRACK: quality-and-sbom"),
+            "ci.yml static-analysis-and-sbom must set STATIC_TRACK: quality-and-sbom",
+        )
         assertFalse(
             staticGateStep.contains("osv-scanner"),
             "ci.yml static-analysis-and-sbom must not couple osv-scanner inside the fail-fast static Gradle step",
@@ -1201,6 +1239,13 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "ci.yml offlineRelease osv-scanner step must verify licensee and SBOM outputs",
         )
 
+        val staticReportsStep = steps.single { it.contains("name: static-analysis-reports") }
+        assertTrue(
+            staticReportsStep.contains("build/reports/detekt/**") &&
+                !staticReportsStep.contains("lint-results*"),
+            "ci.yml static-analysis-reports must upload Detekt reports without colliding with android-lint-reports",
+        )
+
         val uploadStep = steps.single { it.contains("name: licensee-and-sbom-reports") }
         assertTrue(
             uploadStep.contains("if: \${{ !cancelled() }}"),
@@ -1210,10 +1255,26 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
     private fun assertReleaseStaticJobDecouplesOsvScanner() {
         val releaseJobs = parseWorkflowJobs(File(repoRoot, ".github/workflows/release.yml"))
+        val verifyLintJob = releaseJobs.getValue("verify-android-lint")
+        assertTrue(verifyLintJob.contains("timeout-minutes: 40"), "release.yml verify-android-lint must set timeout-minutes: 40")
+        assertTrue(verifyLintJob.contains("STATIC_TRACK: lint"), "release.yml verify-android-lint must set STATIC_TRACK: lint")
+        assertTrue(
+            verifyLintJob.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"),
+            "release.yml verify-android-lint must run verify_gradle_gates.sh --stage static --max-workers=2",
+        )
+        assertTrue(
+            verifyLintJob.contains("name: android-lint-reports") && verifyLintJob.contains("**/build/reports/lint-results*"),
+            "release.yml verify-android-lint must upload lint outputs as android-lint-reports",
+        )
+
         val verifyStaticJob = releaseJobs.getValue("verify-static-and-sbom")
         val steps = extractWorkflowStepBlocks(verifyStaticJob)
         val staticGateStep =
             steps.single { it.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2") }
+        assertTrue(
+            staticGateStep.contains("STATIC_TRACK: quality-and-sbom"),
+            "release.yml verify-static-and-sbom must set STATIC_TRACK: quality-and-sbom",
+        )
         assertFalse(
             staticGateStep.contains("osv-scanner"),
             "release.yml verify-static-and-sbom must not couple osv-scanner inside the fail-fast static Gradle step",
@@ -1235,6 +1296,13 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             combinedScans.contains("standardRelease.cdx.json") &&
                 combinedScans.contains("offlineRelease.cdx.json"),
             "release.yml osv-scanner verification must scan both standardRelease and offlineRelease SBOMs",
+        )
+
+        val staticReportsStep = steps.single { it.contains("name: static-analysis-reports") }
+        assertTrue(
+            staticReportsStep.contains("build/reports/detekt/**") &&
+                !staticReportsStep.contains("lint-results*"),
+            "release.yml static-analysis-reports must upload Detekt reports without colliding with android-lint-reports",
         )
 
         val uploadStep = steps.single { it.contains("name: release-sboms") }
