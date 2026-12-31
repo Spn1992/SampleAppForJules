@@ -2327,7 +2327,8 @@ class MainActivity : FragmentActivity() {
                                         onUnlockFinanceClick = launchRemindersFinanceUnlock,
                                         isAppLockEnabled = isAppLockRequired,
                                         onLockAppNow = {
-                                            lockAppSessionsOnBackground(
+                                            SensitiveClipboardCopier.clearTrackedSensitiveClipboard(this@MainActivity)
+                                            lockAppSessionsImmediately(
                                                 vaultAuthSessionManager =
                                                     if (::vaultAuthSessionManager.isInitialized) {
                                                         vaultAuthSessionManager.get()

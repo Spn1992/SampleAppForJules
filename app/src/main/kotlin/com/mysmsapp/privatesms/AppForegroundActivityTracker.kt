@@ -135,15 +135,51 @@ internal fun handleActivityStopSessionLock(
 }
 
 /**
- * Locks [VaultAuthSessionManager] and [FinanceAuthSessionManager] synchronously and offloads
- * cancellation of active sensitive notifications onto a process-scoped background coroutine when
- * Whole-App Lock or Finance Lock is active.
+ * Locks [VaultAuthSessionManager] and [FinanceAuthSessionManager] synchronously—clearing any
+ * active Finance external picker grace window—and offloads cancellation of active sensitive
+ * notifications onto a process-scoped background coroutine when Whole-App Lock or Finance Lock
+ * is active. Intended for explicit manual "Lock app now" actions.
+ */
+internal fun lockAppSessionsImmediately(
+    vaultAuthSessionManager: VaultAuthSessionManager?,
+    financeAuthSessionManager: FinanceAuthSessionManager?,
+    smsNotificationDispatcherProvider: () -> SmsNotificationDispatcher?,
+    notificationCancelDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Job? =
+    lockAppSessions(
+        vaultAuthSessionManager = vaultAuthSessionManager,
+        financeAuthSessionManager = financeAuthSessionManager,
+        smsNotificationDispatcherProvider = smsNotificationDispatcherProvider,
+        notificationCancelDispatcher = notificationCancelDispatcher,
+        ignoreExternalPickerGrace = true,
+    )
+
+/**
+ * Locks [VaultAuthSessionManager] and [FinanceAuthSessionManager] synchronously (preserving any
+ * active Finance external picker grace window) and offloads cancellation of active sensitive
+ * notifications onto a process-scoped background coroutine when Whole-App Lock or Finance Lock
+ * is active.
  */
 internal fun lockAppSessionsOnBackground(
     vaultAuthSessionManager: VaultAuthSessionManager?,
     financeAuthSessionManager: FinanceAuthSessionManager?,
     smsNotificationDispatcherProvider: () -> SmsNotificationDispatcher?,
     notificationCancelDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Job? =
+    lockAppSessions(
+        vaultAuthSessionManager = vaultAuthSessionManager,
+        financeAuthSessionManager = financeAuthSessionManager,
+        smsNotificationDispatcherProvider = smsNotificationDispatcherProvider,
+        notificationCancelDispatcher = notificationCancelDispatcher,
+        ignoreExternalPickerGrace = false,
+    )
+
+private fun lockAppSessions(
+    vaultAuthSessionManager: VaultAuthSessionManager?,
+    financeAuthSessionManager: FinanceAuthSessionManager?,
+    smsNotificationDispatcherProvider: () -> SmsNotificationDispatcher?,
+    notificationCancelDispatcher: CoroutineDispatcher,
+    ignoreExternalPickerGrace: Boolean,
 ): Job? {
     var shouldCancelAllNotifications = false
     vaultAuthSessionManager?.let { authManager ->
@@ -154,7 +190,11 @@ internal fun lockAppSessionsOnBackground(
     }
     var shouldCancelFinanceNotifications = false
     financeAuthSessionManager?.let { authManager ->
-        authManager.lockSessionOnBackground()
+        if (ignoreExternalPickerGrace) {
+            authManager.lockSession()
+        } else {
+            authManager.lockSessionOnBackground()
+        }
         if (!shouldCancelAllNotifications && authManager.isFinanceLocked()) {
             shouldCancelFinanceNotifications = true
         }

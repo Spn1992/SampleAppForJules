@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
@@ -1091,7 +1092,10 @@ private fun VaultDestinationContent(
                 vaultMessages = vaultMessages,
                 isLoading = observedData.isVaultEntitiesLoading,
                 onNavigateBack = { onNavigateTo(VaultSettingsDestination.HUB) },
-                onLockVaultNow = { authSessionManager.lockVaultSession() },
+                onLockVaultNow = {
+                    SensitiveClipboardCopier.clearTrackedSensitiveClipboard(context)
+                    authSessionManager.lockVaultSession()
+                },
                 onRequestBiometricUnlock = onLaunchBiometric,
                 onUnvaultMessageToInbox = { id ->
                     authSessionManager.onVaultUserInteraction()
