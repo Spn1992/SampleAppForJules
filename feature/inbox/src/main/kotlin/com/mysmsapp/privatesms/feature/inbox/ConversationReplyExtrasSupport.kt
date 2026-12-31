@@ -40,6 +40,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -50,13 +51,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenu
 import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenuTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import kotlinx.coroutines.CancellationException
@@ -165,15 +167,18 @@ internal fun ConversationReplyExtrasSection(
 }
 
 @Composable
-internal fun EditingFailedMessageBanner(
-    target: EditingFailedMessageTarget,
+internal fun ReplyContextBanner(
+    headerText: String,
+    bodyText: String,
+    accentColor: Color,
+    dismissContentDescription: String,
+    bannerTestTag: String,
+    dismissButtonTestTag: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
-    val headerText = stringResource(R.string.inbox_edit_failed_banner_title)
-    val dismissCd = stringResource(R.string.inbox_edit_failed_cancel_cd)
 
     Surface(
         color = colors.surfaceContainerHigh,
@@ -182,7 +187,7 @@ internal fun EditingFailedMessageBanner(
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag("conversation_edit_failed_banner"),
+                .testTag(bannerTestTag),
     ) {
         Row(
             modifier =
@@ -199,7 +204,7 @@ internal fun EditingFailedMessageBanner(
                         .width(3.dp)
                         .fillMaxHeight()
                         .clip(MaterialTheme.shapes.extraSmall)
-                        .background(colors.error),
+                        .background(accentColor),
             )
             Column(
                 modifier =
@@ -214,16 +219,16 @@ internal fun EditingFailedMessageBanner(
                     text = headerText,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.error,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    color = accentColor,
+                    maxLines = adaptiveMaxLines(standardMaxLines = 1),
+                    overflow = adaptiveTextOverflow(),
                 )
                 Text(
-                    text = target.originalBody,
+                    text = bodyText,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = adaptiveMaxLines(standardMaxLines = 2),
+                    overflow = adaptiveTextOverflow(),
                 )
             }
             IconButton(
@@ -231,16 +236,34 @@ internal fun EditingFailedMessageBanner(
                 modifier =
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("conversation_edit_failed_dismiss_button"),
+                        .testTag(dismissButtonTestTag),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = dismissCd,
+                    contentDescription = dismissContentDescription,
                     tint = colors.onSurfaceVariant,
                 )
             }
         }
     }
+}
+
+@Composable
+internal fun EditingFailedMessageBanner(
+    target: EditingFailedMessageTarget,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ReplyContextBanner(
+        headerText = stringResource(R.string.inbox_edit_failed_banner_title),
+        bodyText = target.originalBody,
+        accentColor = MaterialTheme.colorScheme.error,
+        dismissContentDescription = stringResource(R.string.inbox_edit_failed_cancel_cd),
+        bannerTestTag = "conversation_edit_failed_banner",
+        dismissButtonTestTag = "conversation_edit_failed_dismiss_button",
+        onDismiss = onDismiss,
+        modifier = modifier,
+    )
 }
 
 internal enum class PendingInboxContactAction {
