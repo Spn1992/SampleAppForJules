@@ -6579,9 +6579,19 @@ private fun TransactionDetailOverlay(
 
     val activeUnsavedAction = pendingUnsavedAction
     if (activeUnsavedAction != null) {
-        TransactionDetailUnsavedChangesDialog(
+        PassbookUnsavedChangesDialog(
             canSave = canSaveDetailChanges,
-            validationIssues = unsavedValidationIssues,
+            hasValidationIssues = unsavedValidationIssues.isNotEmpty(),
+            validBodyText = stringResource(R.string.passbook_detail_unsaved_body),
+            invalidBodyText = stringResource(R.string.passbook_detail_unsaved_invalid_body),
+            testTags =
+                PassbookUnsavedChangesDialogTestTags(
+                    dialog = "detail_unsaved_changes_dialog",
+                    validationIssues = "detail_unsaved_validation_issues",
+                    keepEditingButton = "detail_unsaved_keep_editing_button",
+                    saveButton = "detail_unsaved_save_button",
+                    discardButton = "detail_unsaved_discard_button",
+                ),
             onKeepEditing = {
                 pendingUnsavedAction = null
                 if (!canSaveDetailChanges) {
@@ -6621,9 +6631,9 @@ private fun TransactionDetailOverlay(
                     }
                 }
             },
-            onSaveAndContinue = {
+            onSave = {
                 if (!canSaveDetailChanges) {
-                    return@TransactionDetailUnsavedChangesDialog
+                    return@PassbookUnsavedChangesDialog
                 }
                 pendingUnsavedAction = null
                 when (activeUnsavedAction) {
@@ -6657,7 +6667,15 @@ private fun TransactionDetailOverlay(
                     }
                 }
             },
-        )
+        ) {
+            unsavedValidationIssues.forEach { issue ->
+                Text(
+                    text = "• $issue",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
     }
 }
 
@@ -7552,88 +7570,6 @@ private fun TransactionDetailStickyFooter(
             }
         }
     }
-}
-
-@Composable
-private fun TransactionDetailUnsavedChangesDialog(
-    canSave: Boolean,
-    validationIssues: List<String>,
-    onKeepEditing: () -> Unit,
-    onDiscard: () -> Unit,
-    onSaveAndContinue: () -> Unit,
-) {
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag("detail_unsaved_changes_dialog"),
-        onDismissRequest = onKeepEditing,
-        title = stringResource(R.string.passbook_detail_unsaved_title),
-        text = {
-            if (canSave || validationIssues.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.passbook_detail_unsaved_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("detail_unsaved_validation_issues"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.passbook_detail_unsaved_invalid_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    validationIssues.forEach { issue ->
-                        Text(
-                            text = "• $issue",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        },
-        neutralButton = {
-            TextButton(
-                onClick = onKeepEditing,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("detail_unsaved_keep_editing_button"),
-            ) {
-                Text(stringResource(R.string.passbook_detail_unsaved_keep_editing))
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onSaveAndContinue,
-                enabled = canSave,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("detail_unsaved_save_button"),
-            ) {
-                Text(stringResource(R.string.passbook_detail_unsaved_save))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDiscard,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("detail_unsaved_discard_button"),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_detail_unsaved_discard),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-    )
 }
 
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")

@@ -214,6 +214,7 @@ class WaveN1052PassbookBillSplitReliabilityAndReconciliationTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(PassbookSplitBillTestTags.UNSAVED_CHANGES_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.UNSAVED_VALIDATION_ISSUES).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookSplitBillTestTags.UNSAVED_SAVE_BUTTON).assertIsNotEnabled()
 
         // Keep editing closes dialog and preserves draft.
@@ -227,6 +228,7 @@ class WaveN1052PassbookBillSplitReliabilityAndReconciliationTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookSplitBillTestTags.CANCEL_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag(PassbookSplitBillTestTags.UNSAVED_VALIDATION_ISSUES).assertCountEquals(0)
         composeRule.onNodeWithTag(PassbookSplitBillTestTags.UNSAVED_SAVE_BUTTON).assertIsEnabled().performClick()
         composeRule.waitForIdle()
         assertEquals(1, saveCount)

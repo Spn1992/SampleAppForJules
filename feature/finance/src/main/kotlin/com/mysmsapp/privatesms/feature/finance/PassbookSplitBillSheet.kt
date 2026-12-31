@@ -47,7 +47,6 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
@@ -78,6 +77,7 @@ object PassbookSplitBillTestTags {
     const val CLEAR_BUTTON = "passbook_split_clear_button"
     const val CANCEL_BUTTON = "passbook_split_cancel_button"
     const val UNSAVED_CHANGES_DIALOG = "passbook_split_unsaved_changes_dialog"
+    const val UNSAVED_VALIDATION_ISSUES = "passbook_split_unsaved_validation_issues"
     const val UNSAVED_KEEP_EDITING_BUTTON = "passbook_split_unsaved_keep_editing_button"
     const val UNSAVED_DISCARD_BUTTON = "passbook_split_unsaved_discard_button"
     const val UNSAVED_SAVE_BUTTON = "passbook_split_unsaved_save_button"
@@ -758,20 +758,40 @@ internal fun PassbookSplitBillSheet(
     }
 
     if (showUnsavedChangesDialog) {
-        SplitBillUnsavedChangesDialog(
+        val validationError = formattedValidationError
+        PassbookUnsavedChangesDialog(
             canSave = calculationResult is PassbookSplitCalculationResult.Valid,
-            validationError = formattedValidationError,
-            hideBalances = hideBalances,
+            hasValidationIssues = validationError != null,
+            validBodyText = stringResource(R.string.passbook_split_unsaved_body),
+            invalidBodyText = stringResource(R.string.passbook_split_unsaved_invalid_body),
+            testTags =
+                PassbookUnsavedChangesDialogTestTags(
+                    dialog = PassbookSplitBillTestTags.UNSAVED_CHANGES_DIALOG,
+                    validationIssues = PassbookSplitBillTestTags.UNSAVED_VALIDATION_ISSUES,
+                    keepEditingButton = PassbookSplitBillTestTags.UNSAVED_KEEP_EDITING_BUTTON,
+                    saveButton = PassbookSplitBillTestTags.UNSAVED_SAVE_BUTTON,
+                    discardButton = PassbookSplitBillTestTags.UNSAVED_DISCARD_BUTTON,
+                ),
             onKeepEditing = { showUnsavedChangesDialog = false },
             onDiscard = {
                 showUnsavedChangesDialog = false
                 onDismiss()
             },
-            onSaveAndClose = {
+            onSave = {
                 showUnsavedChangesDialog = false
                 attemptSaveSplit()
             },
-        )
+        ) {
+            if (validationError != null) {
+                PassbookMaskedText(
+                    visualText = "• ${validationError.visualText}",
+                    spokenText = validationError.spokenText,
+                    isMasked = hideBalances && validationError.spokenText != validationError.visualText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
     }
 }
 
@@ -812,87 +832,6 @@ private data class SplitPersistenceError(
                 stringResource(resId)
             }
         }
-}
-
-@Suppress("LongParameterList")
-@Composable
-private fun SplitBillUnsavedChangesDialog(
-    canSave: Boolean,
-    validationError: FormattedValidationError?,
-    hideBalances: Boolean,
-    onKeepEditing: () -> Unit,
-    onDiscard: () -> Unit,
-    onSaveAndClose: () -> Unit,
-) {
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag(PassbookSplitBillTestTags.UNSAVED_CHANGES_DIALOG),
-        onDismissRequest = onKeepEditing,
-        title = stringResource(R.string.passbook_detail_unsaved_title),
-        text = {
-            if (canSave || validationError == null) {
-                Text(
-                    text = stringResource(R.string.passbook_split_unsaved_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.passbook_split_unsaved_invalid_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    PassbookMaskedText(
-                        visualText = "• ${validationError.visualText}",
-                        spokenText = validationError.spokenText,
-                        isMasked = hideBalances && validationError.spokenText != validationError.visualText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        neutralButton = {
-            TextButton(
-                onClick = onKeepEditing,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookSplitBillTestTags.UNSAVED_KEEP_EDITING_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_detail_unsaved_keep_editing))
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onSaveAndClose,
-                enabled = canSave,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookSplitBillTestTags.UNSAVED_SAVE_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_detail_unsaved_save))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDiscard,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookSplitBillTestTags.UNSAVED_DISCARD_BUTTON),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_detail_unsaved_discard),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-    )
 }
 
 @Composable
