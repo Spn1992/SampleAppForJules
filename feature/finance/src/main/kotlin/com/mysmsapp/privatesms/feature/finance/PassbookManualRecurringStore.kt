@@ -485,9 +485,11 @@ private fun ManualRecurringTemplate.toEntity(): PassbookManualRecurringTemplateE
         lastProcessedDueDateIso = lastProcessedDueDate?.toString(),
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
+        reminderEnabled = reminderEnabled,
+        reminderLeadDays = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(reminderLeadDays),
     )
 
-private fun PassbookManualRecurringTemplateEntity.toDomainOrNull(): ManualRecurringTemplate? {
+fun PassbookManualRecurringTemplateEntity.toDomainOrNull(): ManualRecurringTemplate? {
     val parsedStart = parseIsoLocalDateOrNull(startDateIso) ?: return null
     val parsedDirection =
         TransactionDirection.entries.firstOrNull { it.name.equals(direction.trim(), ignoreCase = true) }
@@ -518,6 +520,8 @@ private fun PassbookManualRecurringTemplateEntity.toDomainOrNull(): ManualRecurr
         lastProcessedDueDate = parseIsoLocalDateOrNull(lastProcessedDueDateIso),
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
+        reminderEnabled = reminderEnabled,
+        reminderLeadDays = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(reminderLeadDays),
     )
 }
 

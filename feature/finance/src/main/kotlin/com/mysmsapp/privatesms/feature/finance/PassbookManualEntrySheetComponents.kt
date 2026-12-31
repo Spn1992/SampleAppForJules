@@ -271,6 +271,8 @@ internal fun buildActiveManualRecurringTemplate(
     endDate: LocalDate?,
     remainingCount: Int?,
     postingMode: PassbookManualRecurringPostingMode,
+    reminderEnabled: Boolean = true,
+    reminderLeadDays: Int? = null,
 ): ManualRecurringTemplate =
     ManualRecurringTemplate(
         merchantName = merchantName.trim(),
@@ -285,4 +287,6 @@ internal fun buildActiveManualRecurringTemplate(
         remainingCount = remainingCount,
         postingMode = postingMode,
         lifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
+        reminderEnabled = reminderEnabled,
+        reminderLeadDays = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(reminderLeadDays),
     )

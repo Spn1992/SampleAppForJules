@@ -89,4 +89,14 @@
     <string name="notification_budget_alert_exceeded_body">Over budget by %1$s (%2$s spent of %3$s).</string>
     <string name="notification_budget_alert_redacted_title">Budget alert</string>
     <string name="notification_budget_alert_redacted_body">Unlock to view monthly budget alert.</string>
+
+    <!-- Proactive Passbook recurring renewal reminder notification labels -->
+    <string name="notification_recurring_renewal_redacted_title">Upcoming renewal reminder</string>
+    <string name="notification_recurring_renewal_redacted_body">Unlock to view upcoming renewal details.</string>
+    <string name="notification_recurring_renewal_due_today_title">%1$s renews today</string>
+    <string name="notification_recurring_renewal_due_tomorrow_title">%1$s renews tomorrow</string>
+    <string name="notification_recurring_renewal_due_in_days_title">%1$s renews in %2$d days</string>
+    <string name="notification_recurring_renewal_due_today_body">%1$s due today. Tap to review in Passbook.</string>
+    <string name="notification_recurring_renewal_due_tomorrow_body">%1$s due tomorrow. Tap to review in Passbook.</string>
+    <string name="notification_recurring_renewal_due_in_days_body">%1$s due in %2$d days. Tap to review in Passbook.</string>
 </resources>
