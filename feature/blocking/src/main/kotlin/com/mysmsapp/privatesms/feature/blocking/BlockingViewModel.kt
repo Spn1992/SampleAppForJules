@@ -71,6 +71,17 @@ sealed interface BlockingTextResource {
         val pushedCount: Int,
         val pushFailedCount: Int,
     ) : BlockingTextResource
+
+    data class StarterPackAppliedSummary(
+        val packId: StarterSpamPackId,
+        val addedRulesCount: Int,
+        val duplicateCount: Int,
+    ) : BlockingTextResource
+
+    data class StarterPackUndone(
+        val packId: StarterSpamPackId,
+        val removedRulesCount: Int,
+    ) : BlockingTextResource
 }
 
 data class PendingSenderBlockUndo(
@@ -91,6 +102,16 @@ data class PendingBulkDeleteRulesUndo(
 ) {
     val count: Int
         get() = deletedRules.size
+}
+
+data class PendingStarterPackUndo(
+    val packId: StarterSpamPackId,
+    val insertedRuleIds: List<String>,
+    val bannerMessage: String? = null,
+    val bannerRes: BlockingTextResource? = null,
+) {
+    val count: Int
+        get() = insertedRuleIds.size
 }
 
 enum class BlockingTab {
@@ -281,6 +302,8 @@ sealed interface BlockingOverlayState {
         val statusBannerRes: BlockingTextResource? = null,
         val statusBannerIsError: Boolean = false,
     ) : BlockingOverlayState
+
+    data object StarterSpamPacks : BlockingOverlayState
 }
 
 data class BlockingUiState(
@@ -326,6 +349,9 @@ data class BlockingUiState(
     val isRuleSelectionMode: Boolean = false,
     val pendingBulkDeleteRulesUndo: PendingBulkDeleteRulesUndo? = null,
     val isUndoingBulkDeleteRules: Boolean = false,
+    val pendingStarterPackUndo: PendingStarterPackUndo? = null,
+    val isUndoingStarterPack: Boolean = false,
+    val applyingStarterPackId: StarterSpamPackId? = null,
 ) {
     val activeSenderBlockUndo: PendingSenderBlockUndo?
         get() =
@@ -341,6 +367,17 @@ data class BlockingUiState(
         get() =
             pendingBulkDeleteRulesUndo?.takeIf { undo ->
                 undo.deletedRules.isNotEmpty() &&
+                    statusBannerMessage != null &&
+                    !statusBannerIsError &&
+                    statusBannerTransfer == null &&
+                    (undo.bannerMessage == null || statusBannerMessage == undo.bannerMessage) &&
+                    (undo.bannerRes == null || statusBannerRes == undo.bannerRes)
+            }
+
+    val activeStarterPackUndo: PendingStarterPackUndo?
+        get() =
+            pendingStarterPackUndo?.takeIf { undo ->
+                undo.insertedRuleIds.isNotEmpty() &&
                     statusBannerMessage != null &&
                     !statusBannerIsError &&
                     statusBannerTransfer == null &&
@@ -3444,6 +3481,8 @@ class BlockingViewModel(
                 isUndoingSenderBlock = false,
                 pendingBulkDeleteRulesUndo = null,
                 isUndoingBulkDeleteRules = false,
+                pendingStarterPackUndo = null,
+                isUndoingStarterPack = false,
             )
         }
     }
@@ -3871,6 +3910,177 @@ class BlockingViewModel(
         if (selectedRuleIds.isEmpty()) return emptySet()
         val visibleIds = visibleRules.mapTo(HashSet(visibleRules.size)) { it.ruleId }
         return selectedRuleIds.filterTo(LinkedHashSet()) { it in visibleIds }
+    }
+
+    fun openStarterSpamPacks() {
+        _uiState.update { current ->
+            if (current.isBlocklistTransferInProgress || current.applyingStarterPackId != null) {
+                return@update current
+            }
+            current.copy(activeOverlay = BlockingOverlayState.StarterSpamPacks)
+        }
+    }
+
+    fun dismissStarterSpamPacks() {
+        _uiState.update { current ->
+            if (current.activeOverlay !is BlockingOverlayState.StarterSpamPacks) return@update current
+            if (current.applyingStarterPackId != null) return@update current
+            current.copy(activeOverlay = BlockingOverlayState.None)
+        }
+    }
+
+    fun applyStarterSpamPack(packId: StarterSpamPackId) {
+        val snapshot = _uiState.value
+        if (snapshot.applyingStarterPackId != null || snapshot.isBlocklistTransferInProgress) return
+        val pack = StarterSpamPacks.findById(packId)
+        _uiState.update { it.copy(applyingStarterPackId = packId) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    val parsed = StarterSpamPacks.toParsedBlocklistImport(pack)
+                    repository.applyBlocklistImport(
+                        parsed = parsed,
+                        mode = BlocklistImportMode.MERGE,
+                        nowEpochMillis = nowMillisProvider(),
+                    )
+                }
+            }.onSuccess { result ->
+                onStarterPackApplied(packId, result)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                onStarterPackApplyFailed()
+            }
+        }
+    }
+
+    private fun onStarterPackApplied(
+        packId: StarterSpamPackId,
+        result: BlocklistImportApplyResult,
+    ) {
+        invalidateDraftPreviewSnapshot()
+        val bannerRes =
+            BlockingTextResource.StarterPackAppliedSummary(
+                packId = packId,
+                addedRulesCount = result.appliedRulesCount,
+                duplicateCount = result.duplicateCount,
+            )
+        val bannerText = formatStarterPackAppliedFallback(packId, result)
+        val pendingUndo =
+            result.insertedRuleIds
+                .takeIf { it.isNotEmpty() }
+                ?.let { insertedIds ->
+                    PendingStarterPackUndo(
+                        packId = packId,
+                        insertedRuleIds = insertedIds,
+                        bannerMessage = bannerText,
+                        bannerRes = bannerRes,
+                    )
+                }
+        _uiState.update { current ->
+            current.copy(
+                applyingStarterPackId = null,
+                activeOverlay =
+                    if (current.activeOverlay is BlockingOverlayState.StarterSpamPacks) {
+                        BlockingOverlayState.None
+                    } else {
+                        current.activeOverlay
+                    },
+                statusBannerMessage = bannerText,
+                statusBannerRes = bannerRes,
+                statusBannerTransfer = null,
+                statusBannerIsError = false,
+                pendingSenderBlockUndo = null,
+                pendingBulkDeleteRulesUndo = null,
+                pendingStarterPackUndo = pendingUndo,
+                isUndoingStarterPack = false,
+            )
+        }
+    }
+
+    private fun onStarterPackApplyFailed() {
+        _uiState.update { current ->
+            current.copy(
+                applyingStarterPackId = null,
+                activeOverlay =
+                    if (current.activeOverlay is BlockingOverlayState.StarterSpamPacks) {
+                        BlockingOverlayState.None
+                    } else {
+                        current.activeOverlay
+                    },
+                statusBannerMessage = "Could not apply starter spam pack. Please try again.",
+                statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_starter_pack_apply),
+                statusBannerTransfer = null,
+                statusBannerIsError = true,
+                pendingStarterPackUndo = null,
+                isUndoingStarterPack = false,
+            )
+        }
+    }
+
+    fun undoLastStarterPackApply() {
+        val snapshot = _uiState.value
+        val pending = snapshot.activeStarterPackUndo ?: return
+        if (snapshot.isUndoingStarterPack) return
+        _uiState.update { it.copy(isUndoingStarterPack = true) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.removeRules(pending.insertedRuleIds)
+                }
+            }.onSuccess { result ->
+                invalidateDraftPreviewSnapshot()
+                val removedCount = result.deletedRules.size.takeIf { it > 0 } ?: pending.count
+                val bannerRes =
+                    BlockingTextResource.StarterPackUndone(
+                        packId = pending.packId,
+                        removedRulesCount = removedCount,
+                    )
+                val rulesLabel = if (removedCount == 1) "1 block rule" else "$removedCount block rules"
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Undid starter pack: removed $rulesLabel.",
+                        statusBannerRes = bannerRes,
+                        statusBannerTransfer = null,
+                        statusBannerIsError = false,
+                        pendingStarterPackUndo = null,
+                        isUndoingStarterPack = false,
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Could not undo starter spam pack. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_starter_pack_undo),
+                        statusBannerTransfer = null,
+                        statusBannerIsError = true,
+                        pendingStarterPackUndo = null,
+                        isUndoingStarterPack = false,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun formatStarterPackAppliedFallback(
+        packId: StarterSpamPackId,
+        result: BlocklistImportApplyResult,
+    ): String {
+        val packLabel = packId.name.lowercase(Locale.ROOT).replace('_', ' ')
+        val addedLabel =
+            if (result.appliedRulesCount == 1) "1 block rule" else "${result.appliedRulesCount} block rules"
+        val dupLabel =
+            if (result.duplicateCount == 1) "1 duplicate" else "${result.duplicateCount} duplicates"
+        return when {
+            result.appliedRulesCount > 0 && result.duplicateCount > 0 ->
+                "Applied $packLabel: added $addedLabel, skipped $dupLabel."
+
+            result.appliedRulesCount > 0 ->
+                "Applied $packLabel: added $addedLabel."
+
+            else ->
+                "$packLabel already active: skipped $dupLabel."
+        }
     }
 
     companion object {
