@@ -4,17 +4,28 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -25,6 +36,7 @@ import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -205,6 +217,228 @@ class PassbookDuplicateMergeComposeTest {
             viewModel.uiState.value.duplicateCandidatePairs
                 .isEmpty(),
         )
+    }
+
+    @Test
+    fun hiddenBalances_exposesSpokenHiddenLabelsAndContextualButtonSemanticsWithoutAmountLeak() {
+        val (viewModel, _, _) = createViewModelWithManualAndSmsDuplicate()
+        val pair =
+            viewModel.uiState.value.duplicateCandidatePairs
+                .single()
+        val expectedDate = PassbookDateFormatters.formatDayMonth(pair.keptTransaction.occurredAtEpochMillis)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookDuplicateReviewSheet(
+                    pairs = listOf(pair),
+                    annotations = emptyMap(),
+                    hideBalances = true,
+                    onMergePair = { _, _ -> },
+                    onDismissPair = { _, _ -> },
+                    onDismissSheet = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val hiddenAmountNodes =
+            composeRule
+                .onAllNodesWithContentDescription("Amount hidden", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+        assertEquals(2, hiddenAmountNodes.size)
+        composeRule.onNodeWithText("450", substring = true).assertDoesNotExist()
+
+        val mergeDesc =
+            composeRule
+                .onNodeWithTag(PassbookBulkSelectionTestTags.duplicateReviewMergeButtonTag(pair.pairKey))
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertTrue("Expected label-first Merge description, got: $mergeDesc", mergeDesc.startsWith("Merge, "))
+        assertTrue(mergeDesc.contains("Swiggy"))
+        assertTrue(mergeDesc.contains(expectedDate))
+        assertTrue(mergeDesc.contains("Bank SMS"))
+        assertTrue(mergeDesc.contains("Manual entry"))
+        assertFalse("Must not leak currency amount when hideBalances=true: $mergeDesc", mergeDesc.contains("450"))
+
+        val dismissDesc =
+            composeRule
+                .onNodeWithTag(PassbookBulkSelectionTestTags.duplicateReviewDismissButtonTag(pair.pairKey))
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertTrue(
+            "Expected label-first Not a duplicate description, got: $dismissDesc",
+            dismissDesc.startsWith("Not a duplicate, "),
+        )
+        assertTrue(dismissDesc.contains("Swiggy"))
+        assertFalse("Must not leak currency amount when hideBalances=true: $dismissDesc", dismissDesc.contains("450"))
+    }
+
+    @Test
+    fun detailMergeCandidateSheet_hiddenBalancesUsesSpokenLabelAndContextualMergeSemantics() {
+        val (viewModel, _, _) = createViewModelWithManualAndSmsDuplicate()
+        val smsTxn =
+            viewModel.uiState.value.summary.settledActivity
+                .first { !it.id.startsWith(MANUAL_CASH_ID_PREFIX) }
+        val expectedDate = PassbookDateFormatters.formatDayMonth(smsTxn.occurredAtEpochMillis)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookDetailMergeCandidateSheet(
+                    candidates =
+                        listOf(
+                            PassbookDetailMergeCandidate(
+                                transaction = smsTxn,
+                                isFuzzyMatch = true,
+                                matchReason = PassbookDuplicateMatchReason.FUZZY_MATCH,
+                            ),
+                        ),
+                    hideBalances = true,
+                    onSelectCandidate = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithContentDescription("Amount hidden, $expectedDate", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("450", substring = true).assertDoesNotExist()
+
+        val mergeDesc =
+            composeRule
+                .onNodeWithTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(smsTxn.id))
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertTrue("Expected label-first Merge description, got: $mergeDesc", mergeDesc.startsWith("Merge, "))
+        assertTrue(mergeDesc.contains("Swiggy"))
+        assertTrue(mergeDesc.contains(expectedDate))
+        assertTrue(mergeDesc.contains("Bank SMS"))
+        assertFalse("Must not leak currency amount when hideBalances=true: $mergeDesc", mergeDesc.contains("450"))
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h844dp-xxhdpi", fontScale = 2.0f)
+    fun duplicateComponents_reflowAndStackWithoutTruncationAt200PercentFontScaleAnd320dp() {
+        val (viewModel, _, _) = createViewModelWithManualAndSmsDuplicate()
+        val basePair =
+            viewModel.uiState.value.duplicateCandidatePairs
+                .single()
+        val longMerchant = "Swiggy Gourmet Express Delivery Bangalore South"
+        val pair =
+            basePair.copy(
+                keptTransaction = basePair.keptTransaction.copy(merchantDisplayName = longMerchant),
+                droppedTransaction = basePair.droppedTransaction.copy(merchantDisplayName = longMerchant),
+            )
+        var showReviewSheet by mutableStateOf(false)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(320.dp)) {
+                    PassbookDuplicateReviewBanner(2, { showReviewSheet = true }, {})
+                }
+                if (showReviewSheet) {
+                    PassbookDuplicateReviewSheet(
+                        pairs = listOf(pair),
+                        annotations = emptyMap(),
+                        hideBalances = false,
+                        onMergePair = { _, _ -> },
+                        onDismissPair = { _, _ -> },
+                        onDismissSheet = { showReviewSheet = false },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bannerTitleBounds =
+            composeRule.onNodeWithText("2 possible duplicates found", substring = true).getUnclippedBoundsInRoot()
+        val bannerReviewTag = PassbookBulkSelectionTestTags.DUPLICATE_BANNER_REVIEW_BUTTON
+        val bannerReviewBounds =
+            composeRule.onNodeWithTag(bannerReviewTag).assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+        assertTrue("Banner Review CTA must reflow below title", bannerReviewBounds.top >= bannerTitleBounds.bottom)
+
+        composeRule.onNodeWithTag(bannerReviewTag).performClick()
+        composeRule.waitForIdle()
+
+        val keepBounds = composeRule.onNodeWithText("Keep").getUnclippedBoundsInRoot()
+        val removeBounds = composeRule.onNodeWithText("Merge & remove").getUnclippedBoundsInRoot()
+        assertTrue("Side cards must stack vertically", removeBounds.top >= keepBounds.bottom)
+
+        val mergeTag = PassbookBulkSelectionTestTags.duplicateReviewMergeButtonTag(pair.pairKey)
+        val dismissTag = PassbookBulkSelectionTestTags.duplicateReviewDismissButtonTag(pair.pairKey)
+        composeRule.onNodeWithTag(dismissTag).performScrollTo().assertHeightIsAtLeast(48.dp)
+        val mergeBounds = composeRule.onNodeWithTag(mergeTag).assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+        val dismissBounds = composeRule.onNodeWithTag(dismissTag).getUnclippedBoundsInRoot()
+        assertTrue("Pair action buttons must stack vertically", dismissBounds.top >= mergeBounds.bottom)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h844dp-xxhdpi", fontScale = 2.0f)
+    fun detailMergeCandidateSheet_andBulkPreview_reflowCleanlyAndOmitDismissSlot() {
+        val (viewModel, _, _) = createViewModelWithManualAndSmsDuplicate()
+        val pair =
+            viewModel.uiState.value.duplicateCandidatePairs
+                .single()
+        val longMerchant = "Swiggy Gourmet Express Delivery Bangalore South"
+        val candidateTxn = pair.keptTransaction.copy(merchantDisplayName = longMerchant)
+        val candidate = PassbookDetailMergeCandidate(candidateTxn, isFuzzyMatch = false, matchReason = null)
+        var showDetailSheet by mutableStateOf(false)
+
+        composeRule.setContent {
+            MySmsTheme {
+                if (!showDetailSheet) {
+                    PassbookDuplicateReviewSheet(
+                        pairs = listOf(pair),
+                        annotations = emptyMap(),
+                        hideBalances = false,
+                        showDismissPairAction = false,
+                        onMergePair = { _, _ -> },
+                        onDismissPair = { _, _ -> },
+                        onDismissSheet = {},
+                    )
+                } else {
+                    PassbookDetailMergeCandidateSheet(
+                        candidates = listOf(candidate),
+                        hideBalances = false,
+                        onSelectCandidate = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.duplicateReviewDismissButtonTag(pair.pairKey)).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.duplicateReviewMergeButtonTag(pair.pairKey))
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+
+        composeRule.runOnUiThread { showDetailSheet = true }
+        composeRule.waitForIdle()
+
+        val merchantBounds = composeRule.onNodeWithText(longMerchant).getUnclippedBoundsInRoot()
+        val candidateMergeBounds =
+            composeRule
+                .onNodeWithTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(candidateTxn.id))
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        assertTrue("Candidate Merge button must stack below merchant text", candidateMergeBounds.top >= merchantBounds.bottom)
     }
 
     private fun createViewModelWithManualAndSmsDuplicate(): Triple<PassbookViewModel, ManualCashExpense, String> {
