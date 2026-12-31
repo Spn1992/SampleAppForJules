@@ -471,6 +471,32 @@
     </plurals>
     <string name="widget_bills_overdue_count_overflow_cd">More than 99 overdue bills</string>
 
+    <!-- Static launcher shortcuts -->
+    <string name="shortcut_passbook_add_cash_short_label">Add Cash</string>
+    <string name="shortcut_passbook_add_cash_long_label">Add Cash to Passbook</string>
+    <string name="shortcut_passbook_add_cash_disabled_message">Add Cash shortcut is unavailable</string>
+
+    <!-- Home screen Passbook quick-add widget -->
+    <string name="widget_passbook_quick_add_label">Passbook Quick Add</string>
+    <string name="widget_passbook_quick_add_description">Quickly log cash expenses and view monthly cash spend in Passbook.</string>
+    <string name="widget_passbook_quick_add_title">Passbook</string>
+    <string name="widget_passbook_add_cash_action">Add Cash</string>
+    <string name="widget_passbook_add_cash_action_cd">Add cash expense in Passbook</string>
+    <string name="widget_passbook_locked_title">Passbook locked</string>
+    <string name="widget_passbook_locked_subtitle">Tap to unlock Passbook</string>
+    <string name="widget_passbook_balances_hidden_title">Balances hidden</string>
+    <string name="widget_passbook_balances_hidden_subtitle">Tap Add Cash to log a cash expense</string>
+    <string name="widget_passbook_load_error_title">Unable to load Passbook</string>
+    <string name="widget_passbook_load_error_subtitle">Tap to open Passbook</string>
+    <string name="widget_passbook_empty_title">No cash entries this month</string>
+    <string name="widget_passbook_empty_subtitle">Tap Add Cash to log a cash expense</string>
+    <string name="widget_passbook_month_cash_spend_label">Cash spend this month</string>
+    <string name="widget_passbook_month_cash_spend_cd">Cash spend this month %1$s</string>
+    <plurals name="widget_passbook_cash_entries_count">
+        <item quantity="one">%1$d cash entry this month</item>
+        <item quantity="other">%1$d cash entries this month</item>
+    </plurals>
+
     <!-- Disguised launcher activity-alias labels -->
     <string name="launcher_alias_calculator_label">Calculator</string>
     <string name="launcher_alias_notes_label">Notes</string>

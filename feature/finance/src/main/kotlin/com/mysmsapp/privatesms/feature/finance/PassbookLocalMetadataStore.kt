@@ -291,6 +291,8 @@ interface PassbookLocalMetadataStore {
     val reconciliationCheckpoints: StateFlow<Map<String, AccountReconciliationCheckpoint>>
         get() = EMPTY_RECONCILIATION_CHECKPOINTS_FLOW
 
+    suspend fun awaitHydration() {}
+
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
     fun upsertManualCashExpenses(expenses: List<ManualCashExpense>) {
@@ -983,6 +985,10 @@ class RoomPassbookLocalMetadataStore(
             },
             waitForJob = migrationJob,
         )
+    }
+
+    override suspend fun awaitHydration() {
+        coordinator.awaitPendingWrites()
     }
 
     internal suspend fun awaitPendingWrites() {

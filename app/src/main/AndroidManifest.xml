@@ -63,6 +63,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <!-- Neutral disguised launcher presets (disabled by default, toggled via LauncherAliasManager) -->
@@ -256,6 +259,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/upcoming_bills_widget_info" />
+        </receiver>
+
+        <!-- Home screen Passbook Quick Add App Widget (zero new permissions) -->
+        <receiver
+            android:name=".PassbookQuickAddWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_passbook_quick_add_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/passbook_quick_add_widget_info" />
         </receiver>
 
         <!-- Disable default WorkManagerInitializer so PrivateSmsApplication provides BackupWorkerFactory -->

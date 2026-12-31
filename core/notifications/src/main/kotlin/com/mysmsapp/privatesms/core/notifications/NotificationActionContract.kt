@@ -57,6 +57,7 @@ object NotificationActionContract {
     const val DESTINATION_REMINDERS = "reminders"
     const val DESTINATION_SCHEDULER = "scheduler"
     const val DESTINATION_PASSBOOK = "passbook"
+    const val DESTINATION_PASSBOOK_ADD_CASH = "passbook_add_cash"
     const val DESTINATION_VAULT_DISCREET = "vault_discreet"
     const val DESTINATION_BACKUP_SETTINGS = "backup_settings"
 
