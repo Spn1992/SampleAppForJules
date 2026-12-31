@@ -200,7 +200,8 @@
     <string name="reminders_calendar_empty_day_body">Tap another highlighted date or show the full month.</string>
     <string name="reminders_calendar_empty_month_title">No reminders in %1$s</string>
     <string name="reminders_calendar_empty_month_body">Use the month arrows to check other months or tap New Reminder to add one.</string>
-    <string name="reminders_open_passbook_transaction_cd">Open Passbook transaction for %1$s</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_passbook_provenance_badge label. -->
+    <string name="reminders_open_passbook_transaction_cd">Auto-matched via Passbook, open Passbook transaction for %1$s</string>
     <string name="reminder_bill_payment_open_passbook_action">Open in Passbook</string>
     <string name="reminder_bill_payment_source_manual_linked">Manual · Linked to Passbook</string>
     <string name="reminder_bill_payment_link_section_title">Link Passbook transaction</string>
