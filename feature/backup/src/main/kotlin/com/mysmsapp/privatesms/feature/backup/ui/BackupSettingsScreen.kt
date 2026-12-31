@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -101,6 +102,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -788,6 +790,7 @@ fun BackupSettingsRoute(
                     skipScheduledIfUnchanged = draft.skipScheduledIfUnchanged,
                     requiresBatteryNotLow = draft.requiresBatteryNotLow,
                     requiresDeviceIdle = draft.requiresDeviceIdle,
+                    dayOfWeek = draft.dayOfWeek,
                 )
             },
             onToggleChargingOnly = viewModel::onToggleChargingOnly,
@@ -2300,6 +2303,14 @@ internal fun BackupScheduleDialog(
     var draftWifiOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.wifiOnlyForDriveMirror) }
     var draftHourOfDay by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.hourOfDay) }
     var draftMinute by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.minute) }
+    var draftDayOfWeek by remember(scheduleConfig) {
+        mutableIntStateOf(
+            scheduleConfig.dayOfWeek.coerceIn(
+                BackupScheduleConfig.MIN_DAY_OF_WEEK,
+                BackupScheduleConfig.MAX_DAY_OF_WEEK,
+            ),
+        )
+    }
     var draftSkipUnchanged by remember(scheduleConfig) { mutableStateOf(scheduleConfig.skipScheduledIfUnchanged) }
     var showTimePickerDialog by remember { mutableStateOf(false) }
     var showDiscardConfirmDialog by remember(scheduleConfig) { mutableStateOf(false) }
@@ -2313,6 +2324,7 @@ internal fun BackupScheduleDialog(
             requiresDeviceIdle = draftRequiresDeviceIdle,
             wifiOnlyForDriveMirror = draftWifiOnly,
             skipScheduledIfUnchanged = draftSkipUnchanged,
+            dayOfWeek = draftDayOfWeek,
         )
     val hasUnsavedChanges = draftConfig != scheduleConfig
     val requestDismiss: () -> Unit = {
@@ -2373,6 +2385,14 @@ internal fun BackupScheduleDialog(
                             }
                         }
                     }
+                }
+
+                if (draftFrequency == ScheduleFrequency.WEEKLY) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    BackupScheduleWeekdaySelector(
+                        selectedDayOfWeek = draftDayOfWeek,
+                        onSelectDayOfWeek = { draftDayOfWeek = it },
+                    )
                 }
 
                 if (draftFrequency != ScheduleFrequency.MANUAL) {
@@ -3796,6 +3816,90 @@ private fun ScheduleSkipUnchangedToggleRow(
     )
 }
 
+@Composable
+private fun BackupScheduleWeekdaySelector(
+    selectedDayOfWeek: Int,
+    onSelectDayOfWeek: (Int) -> Unit,
+) {
+    val locale = LocalLocale.current.platformLocale
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .testTag("schedule_weekday_selector"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.backup_schedule_weekday_label),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            java.time.DayOfWeek.entries.forEach { day ->
+                val isSelected = selectedDayOfWeek == day.value
+                val fullName = day.getDisplayName(java.time.format.TextStyle.FULL, locale)
+                val shortName = day.getDisplayName(java.time.format.TextStyle.SHORT, locale)
+                Surface(
+                    shape = CircleShape,
+                    color =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                    border =
+                        BorderStroke(
+                            width = 1.dp,
+                            color =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                        ),
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(CircleShape)
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                onClick = { onSelectDayOfWeek(day.value) },
+                            ).semantics {
+                                contentDescription = fullName
+                            }.testTag("schedule_weekday_${day.name.lowercase(Locale.ROOT)}"),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                    ) {
+                        Text(
+                            text = shortName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun formatBackupScheduleBaseSummary(
     config: BackupScheduleConfig,
     is24Hour: Boolean,
@@ -3813,6 +3917,18 @@ private fun formatBackupScheduleBaseSummary(
             locale = locale,
         )
     val frequencyLabel = resources?.getString(config.frequency.labelRes()) ?: config.frequency.label
+    if (config.frequency == ScheduleFrequency.WEEKLY) {
+        val dayName =
+            java.time.DayOfWeek
+                .of(
+                    config.dayOfWeek.coerceIn(
+                        BackupScheduleConfig.MIN_DAY_OF_WEEK,
+                        BackupScheduleConfig.MAX_DAY_OF_WEEK,
+                    ),
+                ).getDisplayName(java.time.format.TextStyle.FULL, locale)
+        return resources?.getString(R.string.backup_schedule_summary_weekly, frequencyLabel, dayName, timeFormatted)
+            ?: "$frequencyLabel on $dayName at $timeFormatted"
+    }
     return resources?.getString(R.string.backup_schedule_summary_scheduled, frequencyLabel, timeFormatted)
         ?: "$frequencyLabel at $timeFormatted"
 }

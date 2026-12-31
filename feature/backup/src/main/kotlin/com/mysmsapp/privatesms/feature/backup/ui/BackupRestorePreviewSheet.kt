@@ -319,9 +319,39 @@ private fun RestorePreviewDatasetToggles(
     isRestoring: Boolean,
     onSelectionChange: (RestoreContentSelection) -> Unit,
 ) {
+    val smsSubtitleOverride =
+        if (preview.totalMessageCount > 0 && preview.hasDuplicateClassification) {
+            val effectiveTotal =
+                if (selection.hasMessageFilter) {
+                    preview.estimatedSelectedMessageCount(selection, includeProtected = true)
+                } else {
+                    preview.totalMessageCount
+                }
+            val effectiveNew =
+                if (selection.hasMessageFilter) {
+                    preview.estimatedSelectedNewMessageCount(selection, includeProtected = true)
+                } else {
+                    preview.newMessageCount
+                }
+            val effectiveDuplicates =
+                if (selection.hasMessageFilter) {
+                    preview.estimatedSelectedDuplicateMessageCount(selection, includeProtected = true)
+                } else {
+                    preview.duplicateMessageCount
+                }
+            stringResource(
+                R.string.backup_restore_preview_sms_breakdown,
+                effectiveTotal,
+                effectiveNew,
+                effectiveDuplicates,
+            )
+        } else {
+            null
+        }
     RestorePreviewDatasetToggleRow(
         title = stringResource(R.string.backup_restore_preview_sms_title),
         count = preview.totalMessageCount,
+        subtitleOverride = smsSubtitleOverride,
         checked = selection.includeSms,
         enabled = !isRestoring && preview.totalMessageCount > 0,
         testTag = "restore_preview_toggle_sms",
@@ -687,13 +717,15 @@ private fun RestorePreviewDatasetToggleRow(
     enabled: Boolean,
     testTag: String,
     onCheckedChange: (Boolean) -> Unit,
+    subtitleOverride: String? = null,
 ) {
     val subtitle =
-        if (count > 0) {
-            stringResource(R.string.backup_restore_preview_item_count, count)
-        } else {
-            stringResource(R.string.backup_restore_preview_empty_count)
-        }
+        subtitleOverride
+            ?: if (count > 0) {
+                stringResource(R.string.backup_restore_preview_item_count, count)
+            } else {
+                stringResource(R.string.backup_restore_preview_empty_count)
+            }
     PrivateSmsToggleRow(
         title = title,
         subtitle = subtitle,

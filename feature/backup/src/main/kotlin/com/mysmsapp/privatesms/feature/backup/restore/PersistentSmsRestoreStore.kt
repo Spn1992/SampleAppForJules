@@ -418,6 +418,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 hasSmsConflictInIndex(activeIndex, record)
             }
 
+        override suspend fun classifySmsForPreview(record: SmsMessageRecord): SmsPreviewMatchStatus =
+            withRestoreIoContext {
+                val activeIndex = index ?: buildStreamingSessionIndex().also { index = it }
+                classifySmsForPreviewInIndex(activeIndex, record)
+            }
+
         override suspend fun mergeSmsBatch(
             batch: List<SmsMessageRecord>,
             conflictPolicy: ConflictResolutionPolicy,
@@ -1918,22 +1924,36 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         )
     }
 
+    override suspend fun classifySmsForPreview(record: SmsMessageRecord): SmsPreviewMatchStatus =
+        withRestoreIoContext {
+            classifySmsForPreviewInIndex(getOrCreateSessionIndex(), record)
+        }
+
     override suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean =
         withRestoreIoContext {
             hasSmsConflictInIndex(getOrCreateSessionIndex(), record)
         }
 
+    private fun classifySmsForPreviewInIndex(
+        index: SmsRestoreSessionIndex,
+        record: SmsMessageRecord,
+    ): SmsPreviewMatchStatus {
+        val fp = MessageDeduplicator.messageFingerprint(record)
+        if (index.providerIdByFingerprint.containsKey(fp)) {
+            return SmsPreviewMatchStatus.EXACT_DUPLICATE
+        }
+        val slotKey = MessageDeduplicator.slotIdentityKey(record)
+        return if (index.providerIdBySlot.containsKey(slotKey)) {
+            SmsPreviewMatchStatus.SLOT_CONFLICT
+        } else {
+            SmsPreviewMatchStatus.NEW
+        }
+    }
+
     private fun hasSmsConflictInIndex(
         index: SmsRestoreSessionIndex,
         record: SmsMessageRecord,
-    ): Boolean {
-        val fp = MessageDeduplicator.messageFingerprint(record)
-        if (index.providerIdByFingerprint.containsKey(fp)) {
-            return false
-        }
-        val slotKey = MessageDeduplicator.slotIdentityKey(record)
-        return index.providerIdBySlot.containsKey(slotKey)
-    }
+    ): Boolean = classifySmsForPreviewInIndex(index, record) == SmsPreviewMatchStatus.SLOT_CONFLICT
 
     override suspend fun currentMessages(): List<SmsMessageRecord> =
         withRestoreIoContext {
