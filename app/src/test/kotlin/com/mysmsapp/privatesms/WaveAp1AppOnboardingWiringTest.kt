@@ -142,10 +142,12 @@ class WaveAp1AppOnboardingWiringTest {
 
     @Test
     fun financePassbookSection_wiresMonthNavigationSearchDirectionAndExportCallbacksToViewModel() {
-        val now = System.currentTimeMillis()
+        // Fixed mid-month timestamp (2025-12-15T12:00:00Z) so `now` and `now - 35 days` always
+        // land in consecutive calendar months regardless of wall-clock date or timezone.
+        val now = 1_765_800_000_000L
         val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
         val viewModel = PassbookViewModel(financeAuthSessionManager = financeAuth)
-        runBlocking { viewModel.ingestMessages(samplePassbookRecords(now)) }
+        runBlocking { viewModel.ingestMessages(samplePassbookRecords(now), referenceTimeMillis = now) }
         val initialMonth = requireNotNull(viewModel.uiState.value.selectedYearMonth)
 
         composeRule.setContent {
