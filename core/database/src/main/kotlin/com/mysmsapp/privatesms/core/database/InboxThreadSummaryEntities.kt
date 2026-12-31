@@ -18,12 +18,15 @@ import kotlinx.coroutines.flow.flow
 @Entity(
     tableName = "inbox_thread_summaries",
     indices = [
-        Index(value = ["thread_id"]),
+        Index(value = ["thread_id", "timestamp_epoch_ms"], orders = [Index.Order.ASC, Index.Order.DESC]),
         Index(value = ["timestamp_epoch_ms"]),
         Index(value = ["timestamp_epoch_ms", "thread_key"], orders = [Index.Order.DESC, Index.Order.ASC]),
         Index(value = ["category"]),
         Index(value = ["custom_folder_name"]),
-        Index(value = ["unread_count", "timestamp_epoch_ms"]),
+        Index(
+            value = ["has_unread", "timestamp_epoch_ms", "thread_key"],
+            orders = [Index.Order.ASC, Index.Order.DESC, Index.Order.ASC],
+        ),
         Index(value = ["sender_address", "timestamp_epoch_ms"], orders = [Index.Order.ASC, Index.Order.DESC]),
         Index(value = ["has_outbound_message", "sender_address"]),
         Index(value = ["latest_message_is_outbound", "sender_address"]),
@@ -69,6 +72,8 @@ data class InboxThreadSummaryEntity(
     val hasOutboundMessage: Boolean? = null,
     @ColumnInfo(name = "failed_message_count", defaultValue = "0")
     val failedMessageCount: Int = 0,
+    @ColumnInfo(name = "has_unread", defaultValue = "0")
+    val hasUnread: Boolean = unreadCount > 0,
 )
 
 /**
@@ -114,8 +119,10 @@ interface InboxThreadSummaryDao {
     suspend fun getUnreadSummaries(): List<UnreadInboxThreadSummaryProjection> =
         getAll()
             .filter { it.unreadCount > 0 && it.senderAddress.isNotBlank() }
-            .sortedByDescending { it.timestampEpochMs }
-            .map { entity ->
+            .sortedWith(
+                compareByDescending<InboxThreadSummaryEntity> { it.timestampEpochMs }
+                    .thenBy { it.threadKey },
+            ).map { entity ->
                 UnreadInboxThreadSummaryProjection(
                     threadKey = entity.threadKey,
                     threadId = entity.threadId,
@@ -127,6 +134,26 @@ interface InboxThreadSummaryDao {
                     unreadCount = entity.unreadCount,
                 )
             }
+
+    suspend fun getUnreadSummaries(limit: Int): List<UnreadInboxThreadSummaryProjection> {
+        if (limit <= 0) return emptyList()
+        return getUnreadSummaries().take(limit)
+    }
+
+    suspend fun getUnreadSummariesBefore(
+        beforeTimestampEpochMs: Long,
+        beforeThreadKey: String,
+        limit: Int,
+    ): List<UnreadInboxThreadSummaryProjection> {
+        if (limit <= 0) return emptyList()
+        return getUnreadSummaries()
+            .asSequence()
+            .filter { summary ->
+                summary.timestampEpochMs < beforeTimestampEpochMs ||
+                    (summary.timestampEpochMs == beforeTimestampEpochMs && summary.threadKey > beforeThreadKey)
+            }.take(limit)
+            .toList()
+    }
 
     suspend fun findUnreadStatusByThreadId(threadId: Long): ThreadUnreadStatusProjection? =
         getAll()
@@ -220,13 +247,13 @@ interface InboxThreadSummaryDao {
         return false
     }
 
-    @Upsert
     suspend fun upsertAll(summaries: List<InboxThreadSummaryEntity>)
 
     @Query(
         """
         UPDATE inbox_thread_summaries
         SET unread_count = :unreadCount,
+            has_unread = CASE WHEN :unreadCount > 0 THEN 1 ELSE 0 END,
             latest_message_is_read = CASE WHEN :unreadCount = 0 THEN 1 ELSE latest_message_is_read END,
             updated_at_epoch_ms = :updatedAtEpochMs
         WHERE thread_key = :threadKey
@@ -295,8 +322,21 @@ interface InboxThreadSummaryDao {
 }
 
 @Dao
-@Suppress("OptionalAbstractKeyword")
+@Suppress("OptionalAbstractKeyword", "TooManyFunctions")
 internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
+    @Upsert
+    abstract suspend fun upsertAllNormalized(summaries: List<InboxThreadSummaryEntity>)
+
+    override suspend fun upsertAll(summaries: List<InboxThreadSummaryEntity>) {
+        if (summaries.isEmpty()) return
+        upsertAllNormalized(
+            summaries.map { summary ->
+                val expectedHasUnread = summary.unreadCount > 0
+                if (summary.hasUnread == expectedHasUnread) summary else summary.copy(hasUnread = expectedHasUnread)
+            },
+        )
+    }
+
     @Query(
         """
         SELECT
@@ -309,12 +349,64 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
             timestamp_epoch_ms,
             unread_count
         FROM inbox_thread_summaries
-        WHERE unread_count > 0
+        WHERE has_unread = 1
+          AND unread_count > 0
           AND TRIM(sender_address) != ''
-        ORDER BY +timestamp_epoch_ms DESC
+        ORDER BY timestamp_epoch_ms DESC, thread_key ASC
         """,
     )
     abstract override suspend fun getUnreadSummaries(): List<UnreadInboxThreadSummaryProjection>
+
+    @Query(
+        """
+        SELECT
+            thread_key,
+            thread_id,
+            latest_message_row_id,
+            latest_message_is_mms,
+            sender_address,
+            snippet,
+            timestamp_epoch_ms,
+            unread_count
+        FROM inbox_thread_summaries
+        WHERE has_unread = 1
+          AND unread_count > 0
+          AND TRIM(sender_address) != ''
+        ORDER BY timestamp_epoch_ms DESC, thread_key ASC
+        LIMIT :limit
+        """,
+    )
+    abstract override suspend fun getUnreadSummaries(limit: Int): List<UnreadInboxThreadSummaryProjection>
+
+    @Query(
+        """
+        SELECT
+            thread_key,
+            thread_id,
+            latest_message_row_id,
+            latest_message_is_mms,
+            sender_address,
+            snippet,
+            timestamp_epoch_ms,
+            unread_count
+        FROM inbox_thread_summaries
+        WHERE has_unread = 1
+          AND unread_count > 0
+          AND TRIM(sender_address) != ''
+          AND timestamp_epoch_ms <= :beforeTimestampEpochMs
+          AND (
+              timestamp_epoch_ms < :beforeTimestampEpochMs
+              OR thread_key > :beforeThreadKey
+          )
+        ORDER BY timestamp_epoch_ms DESC, thread_key ASC
+        LIMIT :limit
+        """,
+    )
+    abstract override suspend fun getUnreadSummariesBefore(
+        beforeTimestampEpochMs: Long,
+        beforeThreadKey: String,
+        limit: Int,
+    ): List<UnreadInboxThreadSummaryProjection>
 
     @Query(
         """
