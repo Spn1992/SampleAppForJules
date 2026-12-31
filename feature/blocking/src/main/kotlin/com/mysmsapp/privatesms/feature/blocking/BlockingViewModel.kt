@@ -1205,6 +1205,19 @@ class BlockingViewModel(
         )
     }
 
+    fun onBlocklistDocumentPickerUnavailable() {
+        val textRes = BlockingTextResource.Plain(R.string.blocking_document_picker_unavailable)
+        _uiState.update { current ->
+            current.copy(
+                isBlocklistTransferInProgress = false,
+                statusBannerMessage = "No file picker app is available on this device.",
+                statusBannerRes = textRes,
+                statusBannerTransfer = null,
+                statusBannerIsError = true,
+            )
+        }
+    }
+
     fun onContactsPermissionForContactPickConsumed() {
         _uiState.update { it.copy(pendingContactsPermissionForContactPick = false) }
     }

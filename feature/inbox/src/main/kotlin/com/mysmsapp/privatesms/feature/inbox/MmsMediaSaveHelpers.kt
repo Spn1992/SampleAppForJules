@@ -14,9 +14,12 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import androidx.core.content.contentValuesOf
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
@@ -582,3 +585,75 @@ private val MIME_EXTENSION_FALLBACKS =
         "text/vcard" to "vcf",
         "application/pdf" to "pdf",
     )
+
+internal inline fun launchLegacySingleMmsSave(
+    part: ThreadMmsPart,
+    setPendingPart: (ThreadMmsPart?) -> Unit,
+    launchDocumentPicker: (String) -> Unit,
+    pickerUnavailableMessage: String,
+    onLaunchFailed: (String) -> Unit,
+): ActivityLaunchResult {
+    setPendingPart(part)
+    val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(part.contentType)
+    val result =
+        SafeActivityLauncher.launchActivityResult {
+            launchDocumentPicker(resolveSaveFilename(part.filename, normalizedMime))
+        }
+    if (!result.isSuccess) {
+        setPendingPart(null)
+        onLaunchFailed(pickerUnavailableMessage)
+    }
+    return result
+}
+
+@Suppress("LongParameterList")
+internal suspend fun launchLegacyBatchMmsExport(
+    parts: List<ThreadMmsPart>,
+    getPendingDeferred: () -> CompletableDeferred<Uri?>?,
+    setPendingDeferred: (CompletableDeferred<Uri?>?) -> Unit,
+    launchSinglePicker: (String) -> Unit,
+    launchZipPicker: (String) -> Unit,
+    pickerUnavailableMessage: String,
+    exportSingle: suspend (ThreadMmsPart, Uri) -> MmsMediaBatchSaveResult,
+    exportZip: suspend (List<ThreadMmsPart>, Uri) -> MmsMediaBatchSaveResult,
+    nowEpochMs: Long = System.currentTimeMillis(),
+): MmsMediaBatchSaveResult {
+    val deferred = CompletableDeferred<Uri?>()
+    getPendingDeferred()?.cancel()
+    setPendingDeferred(deferred)
+    val launchResult =
+        if (parts.size == 1) {
+            val singlePart = parts.first()
+            val normalizedMime =
+                MmsPduStagingStore.normalizeBaseMimeType(singlePart.contentType).ifBlank { "application/octet-stream" }
+            val suggestedFilename = resolveSaveFilename(singlePart.filename, normalizedMime, nowEpochMs = nowEpochMs)
+            SafeActivityLauncher.launchActivityResult {
+                launchSinglePicker(suggestedFilename)
+            }
+        } else {
+            SafeActivityLauncher.launchActivityResult {
+                launchZipPicker("attachments_$nowEpochMs.zip")
+            }
+        }
+    if (!launchResult.isSuccess) {
+        if (getPendingDeferred() === deferred) {
+            setPendingDeferred(null)
+        }
+        deferred.complete(null)
+        return MmsMediaBatchSaveResult(
+            savedCount = 0,
+            failedCount = parts.size,
+            errorMessage = pickerUnavailableMessage,
+            cancelled = false,
+        )
+    }
+    val destinationUri = deferred.await()
+    if (destinationUri == null) {
+        return MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0, cancelled = true)
+    }
+    return if (parts.size == 1) {
+        exportSingle(parts.first(), destinationUri)
+    } else {
+        exportZip(parts, destinationUri)
+    }
+}

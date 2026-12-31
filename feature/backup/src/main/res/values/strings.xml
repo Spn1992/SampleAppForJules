@@ -212,6 +212,7 @@
     <string name="backup_auth_failed_enter_pin">Biometric verification failed. Enter your Vault PIN to continue.</string>
     <string name="backup_auth_failed_verify">Biometric verification failed. Verify your identity to %1$s.</string>
     <string name="backup_drive_no_browser_error">No web browser found to complete Google Drive sign-in</string>
+    <string name="backup_document_picker_unavailable_error">No file picker app is available on this device.</string>
     <string name="backup_auth_incorrect_finance_pin">Incorrect Finance Passbook PIN. Try again.</string>
     <string name="backup_auth_biometric_required_for_finance">Biometric or device screen lock is required while Finance Passbook lock is enabled.</string>
     <string name="backup_auth_incorrect_vault_pin">Incorrect Vault PIN. Try again.</string>

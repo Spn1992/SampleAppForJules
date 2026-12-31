@@ -1793,9 +1793,16 @@ fun ConversationMoveRuleScreen(
                     }
                 }
             } else {
-                pendingLegacySavePart = part
-                val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(part.contentType)
-                createDocumentLauncher.launch(resolveSaveFilename(part.filename, normalizedMime))
+                launchLegacySingleMmsSave(
+                    part = part,
+                    setPendingPart = { pendingLegacySavePart = it },
+                    launchDocumentPicker = { suggestedName -> createDocumentLauncher.launch(suggestedName) },
+                    pickerUnavailableMessage = resources.getString(R.string.inbox_media_save_error_no_document_picker),
+                    onLaunchFailed = { errorMessage ->
+                        localMediaError = errorMessage
+                        onReportMmsStatus(errorMessage)
+                    },
+                )
             }
         } else {
             coroutineScope.launch {
@@ -1827,29 +1834,20 @@ fun ConversationMoveRuleScreen(
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             saveMmsMediaBatchToDevice(context, parts)
         } else {
-            val deferred = CompletableDeferred<Uri?>()
-            pendingLegacyBatchExportUriDeferred?.cancel()
-            pendingLegacyBatchExportUriDeferred = deferred
-            if (parts.size == 1) {
-                val singlePart = parts.first()
-                val normalizedMime =
-                    MmsPduStagingStore.normalizeBaseMimeType(singlePart.contentType).ifBlank { "application/octet-stream" }
-                legacyBatchSingleExportLauncher.launch(resolveSaveFilename(singlePart.filename, normalizedMime))
-                val destinationUri = deferred.await()
-                if (destinationUri == null) {
-                    MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0, cancelled = true)
-                } else {
+            launchLegacyBatchMmsExport(
+                parts = parts,
+                getPendingDeferred = { pendingLegacyBatchExportUriDeferred },
+                setPendingDeferred = { pendingLegacyBatchExportUriDeferred = it },
+                launchSinglePicker = { suggestedName -> legacyBatchSingleExportLauncher.launch(suggestedName) },
+                launchZipPicker = { suggestedName -> legacyBatchZipExportLauncher.launch(suggestedName) },
+                pickerUnavailableMessage = resources.getString(R.string.inbox_media_save_error_no_document_picker),
+                exportSingle = { singlePart, destinationUri ->
                     exportSingleMmsPartToUri(context, singlePart, destinationUri)
-                }
-            } else {
-                legacyBatchZipExportLauncher.launch("attachments_${System.currentTimeMillis()}.zip")
-                val destinationUri = deferred.await()
-                if (destinationUri == null) {
-                    MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0, cancelled = true)
-                } else {
-                    exportMmsPartsToZipUri(context, parts, destinationUri)
-                }
-            }
+                },
+                exportZip = { batchParts, destinationUri ->
+                    exportMmsPartsToZipUri(context, batchParts, destinationUri)
+                },
+            )
         }
     }
 

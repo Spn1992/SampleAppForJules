@@ -88,6 +88,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -287,15 +289,25 @@ fun BlockingRoute(
         onRequestPermanentBulkDeleteQuarantined = viewModel::requestPermanentBulkDeleteQuarantined,
         onDismissBulkDeleteQuarantined = viewModel::dismissBulkDeleteQuarantinedConfirmation,
         onConfirmBulkDeleteQuarantined = viewModel::confirmBulkDeleteQuarantined,
-        onExportBlocklist = { exportBlocklistLauncher.launch(BlocklistTransferCodec.DEFAULT_EXPORT_FILE_NAME) },
+        onExportBlocklist = {
+            launchBlocklistDocumentPicker(
+                launch = { exportBlocklistLauncher.launch(BlocklistTransferCodec.DEFAULT_EXPORT_FILE_NAME) },
+                onFailure = { viewModel.onBlocklistDocumentPickerUnavailable() },
+            )
+        },
         onImportBlocklist = {
-            importBlocklistLauncher.launch(
-                arrayOf(
-                    "application/json",
-                    "text/plain",
-                    "text/csv",
-                    "text/comma-separated-values",
-                ),
+            launchBlocklistDocumentPicker(
+                launch = {
+                    importBlocklistLauncher.launch(
+                        arrayOf(
+                            "application/json",
+                            "text/plain",
+                            "text/csv",
+                            "text/comma-separated-values",
+                        ),
+                    )
+                },
+                onFailure = { viewModel.onBlocklistDocumentPickerUnavailable() },
             )
         },
         onSelectBlocklistImportMode = viewModel::selectBlocklistImportMode,
@@ -2575,4 +2587,15 @@ private fun BlockRulesFilteredEmptyContent(
             }
         }
     }
+}
+
+internal inline fun launchBlocklistDocumentPicker(
+    launch: () -> Unit,
+    onFailure: (ActivityLaunchResult) -> Unit,
+): ActivityLaunchResult {
+    val result = SafeActivityLauncher.launchActivityResult(launch)
+    if (!result.isSuccess) {
+        onFailure(result)
+    }
+    return result
 }

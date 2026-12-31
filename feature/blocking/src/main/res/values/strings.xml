@@ -399,6 +399,7 @@
     <string name="blocking_contact_no_phone_number">Selected contact has no phone number.</string>
     <string name="blocking_contact_permission_required">Contacts permission is required to read this contact\'s phone number.</string>
     <string name="blocking_contact_picker_unavailable">No contacts app found on this device.</string>
+    <string name="blocking_document_picker_unavailable">No file picker app is available on this device.</string>
     <string name="blocking_rules_search_label">Search block rules</string>
     <string name="blocking_rules_search_placeholder">Number, header, keyword, or rule type…</string>
     <string name="blocking_rules_search_clear_cd">Clear block rule search</string>

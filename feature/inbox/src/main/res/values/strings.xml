@@ -65,6 +65,7 @@
     <string name="inbox_media_save_error_use_picker">Use the file picker to choose where to save this attachment.</string>
     <string name="inbox_media_save_error_unavailable_now">Unable to save this attachment right now.</string>
     <string name="inbox_media_save_error_file_unavailable">Unable to save this attachment. The file may no longer be available.</string>
+    <string name="inbox_media_save_error_no_document_picker">No file picker app is available on this device.</string>
     <string name="inbox_media_save_error_access_denied">Unable to access this attachment right now.</string>
     <string name="inbox_media_save_error_generic">Unable to save this attachment.</string>
     <string name="inbox_mms_empty_payload_error">Add a message or attachment before sending.</string>
