@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -779,13 +780,28 @@ internal fun PassbookActivityFiltersBar(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            PassbookActivitySortChip(
-                activitySortOrder = activitySortOrder,
-                onSelectActivitySortOrder = onSelectActivitySortOrder,
+            PassbookDropdownFilterChip(
+                selectedOption = activitySortOrder,
+                defaultOption = PassbookActivitySortOrder.NEWEST_FIRST,
+                options = PassbookActivitySortOrder.entries,
+                chipLabelResId = R.string.passbook_sort_chip_label,
+                chipContextResId = R.string.passbook_sort_chip_cd,
+                chipTestTag = "passbook_activity_sort_chip",
+                optionLabel = { stringResource(it.labelResId) },
+                optionTestTag = { "passbook_sort_option_${it.name}" },
+                onSelectOption = onSelectActivitySortOrder,
             )
-            PassbookReconciliationFilterChip(
-                reconciliationFilter = reconciliationFilter,
-                onSelectReconciliationFilter = onSelectReconciliationFilter,
+            PassbookDropdownFilterChip(
+                selectedOption = reconciliationFilter,
+                defaultOption = PassbookReconciliationFilter.ALL,
+                options = PassbookReconciliationFilter.entries,
+                chipLabelResId = R.string.passbook_reconciliation_filter_chip_label,
+                chipContextResId = R.string.passbook_reconciliation_filter_chip_cd,
+                chipTestTag = PassbookReconciliationTestTags.FILTER_CHIP,
+                optionLabel = { stringResource(it.labelResId) },
+                optionTestTag = PassbookReconciliationTestTags::filterOptionTag,
+                onSelectOption = onSelectReconciliationFilter,
+                menuTestTag = PassbookReconciliationTestTags.FILTER_MENU,
             )
         }
         if (showMultiCurrencySortNote) {
@@ -803,84 +819,25 @@ internal fun PassbookActivityFiltersBar(
 }
 
 @Composable
-private fun PassbookActivitySortChip(
-    activitySortOrder: PassbookActivitySortOrder,
-    onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit,
-) {
-    var sortMenuExpanded by remember { mutableStateOf(false) }
-    val currentSortLabel = stringResource(activitySortOrder.labelResId)
-    val sortChipLabel = stringResource(R.string.passbook_sort_chip_label, currentSortLabel)
-    val sortChipContext = stringResource(R.string.passbook_sort_chip_cd)
-    Box {
-        PrivateSmsFilterChip(
-            selected = activitySortOrder != PassbookActivitySortOrder.NEWEST_FIRST,
-            onClick = { sortMenuExpanded = true },
-            label = { Text(sortChipLabel) },
-            trailingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.ArrowDropDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                )
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .accessibleLabelWithContext(
-                        visibleLabel = sortChipLabel,
-                        supplementalContext = sortChipContext,
-                    ).disclosureState(sortMenuExpanded)
-                    .testTag("passbook_activity_sort_chip"),
-        )
-        DropdownMenu(
-            expanded = sortMenuExpanded,
-            onDismissRequest = { sortMenuExpanded = false },
-        ) {
-            PassbookActivitySortOrder.entries.forEach { option ->
-                val isSelected = option == activitySortOrder
-                DropdownMenuItem(
-                    text = { Text(stringResource(option.labelResId)) },
-                    leadingIcon =
-                        if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    onClick = {
-                        sortMenuExpanded = false
-                        onSelectActivitySortOrder(option)
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics {
-                                role = Role.RadioButton
-                                selected = isSelected
-                            }.testTag("passbook_sort_option_${option.name}"),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PassbookReconciliationFilterChip(
-    reconciliationFilter: PassbookReconciliationFilter,
-    onSelectReconciliationFilter: (PassbookReconciliationFilter) -> Unit,
+private fun <T> PassbookDropdownFilterChip(
+    selectedOption: T,
+    defaultOption: T,
+    options: List<T>,
+    @StringRes chipLabelResId: Int,
+    @StringRes chipContextResId: Int,
+    chipTestTag: String,
+    optionLabel: @Composable (T) -> String,
+    optionTestTag: (T) -> String,
+    onSelectOption: (T) -> Unit,
+    menuTestTag: String? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val currentLabel = stringResource(reconciliationFilter.labelResId)
-    val chipLabel = stringResource(R.string.passbook_reconciliation_filter_chip_label, currentLabel)
-    val chipContext = stringResource(R.string.passbook_reconciliation_filter_chip_cd)
+    val currentLabel = optionLabel(selectedOption)
+    val chipLabel = stringResource(chipLabelResId, currentLabel)
+    val chipContext = stringResource(chipContextResId)
     Box {
         PrivateSmsFilterChip(
-            selected = reconciliationFilter != PassbookReconciliationFilter.ALL,
+            selected = selectedOption != defaultOption,
             onClick = { menuExpanded = true },
             label = { Text(chipLabel) },
             trailingIcon = {
@@ -897,17 +854,22 @@ private fun PassbookReconciliationFilterChip(
                         visibleLabel = chipLabel,
                         supplementalContext = chipContext,
                     ).disclosureState(menuExpanded)
-                    .testTag(PassbookReconciliationTestTags.FILTER_CHIP),
+                    .testTag(chipTestTag),
         )
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
-            modifier = Modifier.testTag(PassbookReconciliationTestTags.FILTER_MENU),
+            modifier =
+                if (menuTestTag != null) {
+                    Modifier.testTag(menuTestTag)
+                } else {
+                    Modifier
+                },
         ) {
-            PassbookReconciliationFilter.entries.forEach { option ->
-                val isSelected = option == reconciliationFilter
+            options.forEach { option ->
+                val isSelected = option == selectedOption
                 DropdownMenuItem(
-                    text = { Text(stringResource(option.labelResId)) },
+                    text = { Text(optionLabel(option)) },
                     leadingIcon =
                         if (isSelected) {
                             {
@@ -922,7 +884,7 @@ private fun PassbookReconciliationFilterChip(
                         },
                     onClick = {
                         menuExpanded = false
-                        onSelectReconciliationFilter(option)
+                        onSelectOption(option)
                     },
                     modifier =
                         Modifier
@@ -930,7 +892,7 @@ private fun PassbookReconciliationFilterChip(
                             .semantics {
                                 role = Role.RadioButton
                                 selected = isSelected
-                            }.testTag(PassbookReconciliationTestTags.filterOptionTag(option)),
+                            }.testTag(optionTestTag(option)),
                 )
             }
         }
