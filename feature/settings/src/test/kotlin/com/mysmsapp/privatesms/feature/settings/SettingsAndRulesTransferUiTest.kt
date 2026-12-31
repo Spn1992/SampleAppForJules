@@ -180,8 +180,7 @@ class SettingsAndRulesTransferUiTest {
     @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h640dp-xxhdpi")
     fun importPreviewSheet_stacksButtonsAtNarrowFontScaleAndHandlesEscapeAndStatus() {
         var dismissCount = 0
-        val isApplying = MutableStateFlow(false)
-        val applyError = MutableStateFlow<String?>("Couldn't read or apply settings & rules. Please try again.")
+        val applyError = "Couldn't read or apply settings & rules. Please try again."
 
         composeRule.setContent {
             val baseDensity = LocalDensity.current
@@ -189,10 +188,10 @@ class SettingsAndRulesTransferUiTest {
                 MySmsTheme {
                     SettingsAndRulesImportPreviewSheet(
                         preview = samplePreparedImport().preview,
-                        isApplying = isApplying.value,
+                        isApplying = false,
                         onConfirm = {},
                         onDismiss = { dismissCount++ },
-                        applyError = applyError.value,
+                        applyError = applyError,
                     )
                 }
             }
