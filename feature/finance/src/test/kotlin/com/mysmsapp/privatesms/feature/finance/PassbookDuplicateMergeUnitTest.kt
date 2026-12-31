@@ -673,6 +673,265 @@ class PassbookDuplicateMergeUnitTest {
         assertTrue("Expected 10k scan under 2000ms, took ${elapsedMillis}ms", elapsedMillis < 2_000L)
     }
 
+    @Suppress("LongMethod")
+    @Test
+    fun viewModel_consecutiveDuplicateMerges_maintainLifoUndoStackAndRestoreInReverseOrder() =
+        runBlocking {
+            val metadataStore = InMemoryPassbookLocalMetadataStore()
+            val viewModel =
+                viewModelTeardown.track(
+                    PassbookViewModel(
+                        financeAuthSessionManager = FinanceAuthSessionManager().apply { setFinanceLockEnabled(false) },
+                        localMetadataStore = metadataStore,
+                        defaultDispatcher = Dispatchers.Main.immediate,
+                        ioDispatcher = Dispatchers.Main.immediate,
+                    ),
+                )
+            val baseTime = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS - 2 * 24 * 60 * 60 * 1000L
+            val smsSwiggy =
+                PassbookSmsRecord(
+                    smsId = "sms_lifo_swiggy",
+                    senderAddress = "HDFCBK",
+                    body = "Spent Rs.450.00 on HDFC Bank Card XX4321 at Swiggy on 28-Nov-26. Avl bal Rs.12,000.00.",
+                    timestampEpochMillis = baseTime,
+                )
+            val smsZomatoA =
+                PassbookSmsRecord(
+                    smsId = "sms_lifo_zomato_a",
+                    senderAddress = "HDFCBK",
+                    body = "Spent Rs.800.00 on HDFC Bank Card XX1234 at Zomato on 27-Nov-26.",
+                    timestampEpochMillis = baseTime - 24 * 60 * 60 * 1000L,
+                )
+            val smsZomatoB =
+                PassbookSmsRecord(
+                    smsId = "sms_lifo_zomato_b",
+                    senderAddress = "HDFCBK",
+                    body = "Rs.800.00 debited from HDFC Card XX1234 at Zomato India on 27-Nov-26. Avl bal Rs.9,200.00.",
+                    timestampEpochMillis = baseTime - 24 * 60 * 60 * 1000L + 5 * 60 * 1000L,
+                )
+            viewModel.ingestMessages(
+                messages = listOf(smsSwiggy, smsZomatoA, smsZomatoB),
+                referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+                monthLabelOverride = "Nov 2026",
+            )
+            ShadowLooper.idleMainLooper()
+
+            val manualSwiggy =
+                ManualCashExpense(
+                    id = "${MANUAL_CASH_ID_PREFIX}lifo_swiggy",
+                    merchantName = "Swiggy",
+                    amountPaise = 45_000L,
+                    occurredAtEpochMillis = baseTime + 15 * 60 * 1000L,
+                    note = "Swiggy manual note",
+                )
+            viewModel.upsertManualCashExpense(manualSwiggy)
+            ShadowLooper.idleMainLooper()
+
+            val initialSpend = viewModel.uiState.value.summary.netSpendPaise
+            val pairs = viewModel.uiState.value.duplicateCandidatePairs
+            assertEquals(2, pairs.size)
+            val pair1 = pairs[0]
+            val pair2 = pairs[1]
+
+            // Merge pair 1
+            val result1 = viewModel.mergeDuplicateTransactions(pair1.keptTransaction.id, pair1.droppedTransaction.id)
+            ShadowLooper.idleMainLooper()
+            assertTrue(result1.isSuccess)
+            val feedback1 = viewModel.uiState.value.pendingBulkActionFeedback
+            assertNotNull(feedback1)
+            assertEquals(1, viewModel.uiState.value.pendingMergeUndoStack.size)
+
+            // Merge pair 2 -> pushes onto LIFO stack instead of overwriting pair 1's undo snapshot
+            val result2 = viewModel.mergeDuplicateTransactions(pair2.keptTransaction.id, pair2.droppedTransaction.id)
+            ShadowLooper.idleMainLooper()
+            assertTrue(result2.isSuccess)
+            val feedback2 = viewModel.uiState.value.pendingBulkActionFeedback
+            assertNotNull(feedback2)
+            assertEquals(2, viewModel.uiState.value.pendingMergeUndoStack.size)
+            assertEquals(
+                feedback2?.id,
+                viewModel.uiState.value.pendingMergeUndoStack
+                    .last()
+                    .id,
+            )
+            assertTrue(
+                viewModel.uiState.value.duplicateCandidatePairs
+                    .isEmpty(),
+            )
+
+            // First undo reverses pair 2 and surfaces pair 1's undo snapshot
+            viewModel.undoBulkAction(feedback2!!.undoAction)
+            ShadowLooper.idleMainLooper()
+            assertEquals(1, viewModel.uiState.value.duplicateCandidatePairs.size)
+            assertEquals(
+                pair2.pairKey,
+                viewModel.uiState.value.duplicateCandidatePairs
+                    .single()
+                    .pairKey,
+            )
+            assertEquals(1, viewModel.uiState.value.pendingMergeUndoStack.size)
+            assertEquals(
+                feedback1?.id,
+                viewModel.uiState.value.pendingBulkActionFeedback
+                    ?.id,
+            )
+
+            // Second undo reverses pair 1 and empties the stack
+            viewModel.undoBulkAction(
+                viewModel.uiState.value.pendingBulkActionFeedback!!
+                    .undoAction,
+            )
+            ShadowLooper.idleMainLooper()
+            assertEquals(2, viewModel.uiState.value.duplicateCandidatePairs.size)
+            assertEquals(initialSpend, viewModel.uiState.value.summary.netSpendPaise)
+            assertTrue(
+                viewModel.uiState.value.pendingMergeUndoStack
+                    .isEmpty(),
+            )
+            assertNull(viewModel.uiState.value.pendingBulkActionFeedback)
+        }
+
+    @Test
+    fun viewModel_mergeDuplicateTransactions_returnsStructuredErrorsOnLockedAndInvalidPairs() =
+        runBlocking {
+            val authManager = FinanceAuthSessionManager().apply { setFinanceLockEnabled(false) }
+            val viewModel =
+                viewModelTeardown.track(
+                    PassbookViewModel(
+                        financeAuthSessionManager = authManager,
+                        localMetadataStore = InMemoryPassbookLocalMetadataStore(),
+                        defaultDispatcher = Dispatchers.Main.immediate,
+                        ioDispatcher = Dispatchers.Main.immediate,
+                    ),
+                )
+
+            val invalidResult = viewModel.mergeDuplicateTransactions("missing_1", "missing_2")
+            ShadowLooper.idleMainLooper()
+            assertFalse(invalidResult.isSuccess)
+            assertEquals(
+                PassbookDuplicateMergeResult.Rejected(PassbookDuplicateMergeRejectionReason.INVALID_OR_UNMERGEABLE_PAIR),
+                invalidResult,
+            )
+            val invalidError = viewModel.uiState.value.pendingDuplicateMergeError
+            assertNotNull(invalidError)
+            assertEquals(PassbookDuplicateMergeRejectionReason.INVALID_OR_UNMERGEABLE_PAIR, invalidError?.reason)
+
+            viewModel.dismissDuplicateMergeError(invalidError!!.id)
+            ShadowLooper.idleMainLooper()
+            assertNull(viewModel.uiState.value.pendingDuplicateMergeError)
+
+            authManager.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+            authManager.lockSession()
+            ShadowLooper.idleMainLooper()
+
+            val lockedResult = viewModel.mergeDuplicateTransactions("any_1", "any_2")
+            ShadowLooper.idleMainLooper()
+            assertEquals(
+                PassbookDuplicateMergeResult.Rejected(PassbookDuplicateMergeRejectionReason.FINANCE_LOCKED),
+                lockedResult,
+            )
+            assertEquals(
+                PassbookDuplicateMergeRejectionReason.FINANCE_LOCKED,
+                viewModel.uiState.value.pendingDuplicateMergeError
+                    ?.reason,
+            )
+        }
+
+    @Suppress("LongMethod")
+    @Test
+    fun viewModel_unmergeDuplicateLink_restoresHiddenSmsDuplicateAfterUndoExpiresAndRespectsLock() =
+        runBlocking {
+            val authManager = FinanceAuthSessionManager().apply { setFinanceLockEnabled(false) }
+            val dao = database.appMetadataDao()
+            val metadataStore =
+                RoomPassbookLocalMetadataStore(
+                    context = context,
+                    appMetadataDao = dao,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            metadataStore.awaitPendingWrites()
+            val viewModel =
+                viewModelTeardown.track(
+                    PassbookViewModel(
+                        financeAuthSessionManager = authManager,
+                        localMetadataStore = metadataStore,
+                        defaultDispatcher = Dispatchers.Main.immediate,
+                        ioDispatcher = Dispatchers.Main.immediate,
+                    ),
+                )
+            val baseTime = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS - 3 * 24 * 60 * 60 * 1000L
+            val smsA =
+                PassbookSmsRecord(
+                    smsId = "sms_unmerge_a",
+                    senderAddress = "HDFCBK",
+                    body = "Spent Rs.800.00 on HDFC Bank Card XX1234 at Zomato on 27-Nov-26.",
+                    timestampEpochMillis = baseTime,
+                )
+            val smsB =
+                PassbookSmsRecord(
+                    smsId = "sms_unmerge_b",
+                    senderAddress = "HDFCBK",
+                    body = "Rs.800.00 debited from HDFC Card XX1234 at Zomato India on 27-Nov-26. Avl bal Rs.9,200.00.",
+                    timestampEpochMillis = baseTime + 5 * 60 * 1000L,
+                )
+            viewModel.ingestMessages(
+                messages = listOf(smsA, smsB),
+                referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+                monthLabelOverride = "Nov 2026",
+            )
+            ShadowLooper.idleMainLooper()
+
+            val pair =
+                viewModel.uiState.value.duplicateCandidatePairs
+                    .single()
+            assertTrue(viewModel.mergeDuplicateTransactions(pair.keptTransaction.id, pair.droppedTransaction.id).isSuccess)
+            metadataStore.awaitPendingWrites()
+            ShadowLooper.idleMainLooper()
+
+            // Dismiss Undo feedback to simulate expired undo window
+            val feedbackId =
+                viewModel.uiState.value.pendingBulkActionFeedback!!
+                    .id
+            viewModel.dismissBulkActionFeedback(feedbackId)
+            ShadowLooper.idleMainLooper()
+            assertNull(viewModel.uiState.value.pendingBulkActionFeedback)
+            assertTrue(
+                viewModel.uiState.value.pendingMergeUndoStack
+                    .isEmpty(),
+            )
+            assertEquals(1, viewModel.uiState.value.summary.settledActivity.size)
+            assertEquals(80_000L, viewModel.uiState.value.summary.netSpendPaise)
+            assertEquals(1, viewModel.uiState.value.mergedDuplicateEntries.size)
+            assertEquals(
+                pair.droppedTransaction.id,
+                viewModel.uiState.value.mergedDuplicateEntries
+                    .single()
+                    .link
+                    .droppedTransactionId,
+            )
+
+            // Finance Lock blocks unmerge
+            authManager.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+            authManager.lockSession()
+            ShadowLooper.idleMainLooper()
+            assertFalse(viewModel.unmergeDuplicateLink(pair.droppedTransaction.id))
+            assertEquals(1, metadataStore.mergedDuplicateLinks.value.size)
+
+            // Unlock and unmerge permanently merged duplicate
+            authManager.setFinanceLockEnabled(enabled = false)
+            ShadowLooper.idleMainLooper()
+            assertTrue(viewModel.unmergeDuplicateLink(pair.droppedTransaction.id))
+            metadataStore.awaitPendingWrites()
+            ShadowLooper.idleMainLooper()
+
+            val restoredState = viewModel.uiState.value
+            assertEquals(2, restoredState.summary.settledActivity.size)
+            assertEquals(160_000L, restoredState.summary.netSpendPaise)
+            assertTrue(restoredState.mergedDuplicateEntries.isEmpty())
+            assertTrue(metadataStore.mergedDuplicateLinks.value.isEmpty())
+            assertEquals(1, restoredState.duplicateCandidatePairs.size)
+        }
+
     @Suppress("LongParameterList")
     private fun sampleTxn(
         id: String,

@@ -185,8 +185,11 @@ class PassbookDuplicateMergeComposeTest {
     }
 
     @Test
-    fun detailManualCashCard_mergeButtonOpensCandidateSheetAndMergesOneTap() {
+    fun detailManualCashCard_mergeButtonOpensCandidateSheetAndRoutesToComparisonPreview() {
         val (viewModel, manualExpense, _) = createViewModelWithManualAndSmsDuplicate()
+        val pair =
+            viewModel.uiState.value.duplicateCandidatePairs
+                .single()
         val smsTxn =
             viewModel.uiState.value.summary.settledActivity
                 .first { !it.id.startsWith(MANUAL_CASH_ID_PREFIX) }
@@ -210,6 +213,24 @@ class PassbookDuplicateMergeComposeTest {
         }
         composeRule
             .onNodeWithTag(candidateTag)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Must route to side-by-side comparison preview instead of merging on one tap
+        assertTrue(
+            "Candidate tap must not merge before preview confirmation",
+            viewModel.uiState.value.manualCashExpenses
+                .any { it.id == manualExpense.id },
+        )
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.DUPLICATE_REVIEW_SHEET).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.MANUAL_REMOVAL_WARNING)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.duplicateReviewMergeButtonTag(pair.pairKey))
+            .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.waitForIdle()
@@ -599,8 +620,16 @@ class PassbookDuplicateMergeComposeTest {
                     onBulkSetExcludedFromSpend = viewModel::bulkSetExcludedFromSpend,
                     onUndoBulkAction = viewModel::undoBulkAction,
                     onDismissBulkActionFeedback = viewModel::dismissBulkActionFeedback,
-                    onMergeDuplicateTransactions = viewModel::mergeDuplicateTransactions,
-                    onDismissDuplicatePair = viewModel::dismissDuplicatePair,
+                    onMergeDuplicateTransactions = { firstId, secondId ->
+                        viewModel.mergeDuplicateTransactions(firstId, secondId)
+                    },
+                    onDismissDuplicatePair = { firstId, secondId ->
+                        viewModel.dismissDuplicatePair(firstId, secondId)
+                    },
+                    onUnmergeDuplicateLink = { droppedId ->
+                        viewModel.unmergeDuplicateLink(droppedId)
+                    },
+                    onDismissDuplicateMergeError = viewModel::dismissDuplicateMergeError,
                 )
             }
         }

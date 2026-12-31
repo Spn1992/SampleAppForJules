@@ -839,6 +839,22 @@
     <string name="passbook_duplicate_remove_manual_badge">Merge &amp; remove</string>
     <string name="passbook_duplicate_hide_secondary_badge">Merge &amp; hide</string>
     <string name="passbook_duplicate_golden_safety_note">Original SMS messages stay untouched in All Messages.</string>
+    <string name="passbook_duplicate_manual_removal_undo_warning">The manual entry will be removed and can only be restored while Undo is available.</string>
+    <string name="passbook_duplicate_undo_dismiss_cd">Dismiss undo bar</string>
+    <string name="passbook_duplicate_error_finance_locked">Unlock Passbook to merge transactions.</string>
+    <string name="passbook_duplicate_error_unmergeable">These transactions can no longer be merged.</string>
+    <string name="passbook_duplicate_error_dismiss_cd">Dismiss error notice</string>
+    <string name="passbook_duplicate_merged_section_title">Merged duplicates</string>
+    <string name="passbook_duplicate_merged_section_subtitle">Hidden bank SMS and imported rows stay linked here so you can restore them anytime.</string>
+    <string name="passbook_duplicate_merged_hidden_fallback">Hidden duplicate transaction</string>
+    <string name="passbook_duplicate_merged_into_label">Merged into %1$s</string>
+    <string name="passbook_duplicate_unmerge_cta">Unmerge</string>
+    <string name="passbook_duplicate_unmerged_snackbar">Merged transaction restored</string>
+    <plurals name="passbook_duplicate_merged_entry_button">
+        <item quantity="one">%1$d merged duplicate</item>
+        <item quantity="other">%1$d merged duplicates</item>
+    </plurals>
+    <string name="passbook_duplicate_merged_entry_review_cta">Manage</string>
     <string name="passbook_duplicate_merge_cta">Merge</string>
     <string name="passbook_duplicate_not_duplicate_cta">Not a duplicate</string>
     <string name="passbook_duplicate_source_sms">Bank SMS</string>

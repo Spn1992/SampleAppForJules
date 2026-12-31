@@ -72,7 +72,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,7 +95,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -144,7 +142,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipGroupScope
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
-import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
@@ -281,6 +278,8 @@ fun PassbookScreen(
     onDismissBulkActionFeedback: ((Long) -> Unit)? = null,
     onMergeDuplicateTransactions: ((String, String) -> Unit)? = null,
     onDismissDuplicatePair: ((String, String) -> Unit)? = null,
+    onUnmergeDuplicateLink: ((String) -> Unit)? = null,
+    onDismissDuplicateMergeError: ((Long) -> Unit)? = null,
     onApplyOverrideWithAmount: ((String, FinancialTransactionState, String?, Long?) -> Unit)? = null,
     onSelectActivityViewMode: ((PassbookActivityViewMode) -> Unit)? = null,
     onToggleCalendarDate: ((LocalDate) -> Unit)? = null,
@@ -371,15 +370,11 @@ fun PassbookScreen(
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
     val resources = LocalResources.current
-    val accessibilityManager = LocalAccessibilityManager.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showBulkCategorySheet by rememberSaveable { mutableStateOf(false) }
     var showBulkTagSheet by rememberSaveable { mutableStateOf(false) }
-    var showDuplicateReviewSheet by rememberSaveable { mutableStateOf(false) }
-    var bulkMergePreviewPair by remember { mutableStateOf<PassbookDuplicateCandidatePair?>(null) }
     var dismissedDuplicateBannerPairKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var detailMergeTargetTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     var localSelectedTransactionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var localSelectionModeActive by rememberSaveable { mutableStateOf(false) }
     var localBulkFeedback by remember { mutableStateOf<PassbookBulkActionFeedback?>(null) }
@@ -1367,95 +1362,39 @@ fun PassbookScreen(
             localSelectionModeActive = visibleIds.isNotEmpty() || localSelectionModeActive
         }
     }
+    val duplicateMergeController =
+        rememberPassbookDuplicateMergeController(
+            isFinanceLocked = state.isFinanceLocked,
+            effectiveState = effectiveState,
+            snackbarHostState = snackbarHostState,
+            localBulkFeedback = localBulkFeedback,
+            onSetLocalBulkFeedback = { localBulkFeedback = it },
+            onNextLocalFeedbackId = {
+                localBulkFeedbackSeq += 1L
+                localBulkFeedbackSeq
+            },
+            onClearLocalSelection = {
+                localSelectedTransactionIds = emptySet()
+                localSelectionModeActive = false
+            },
+            onMergeDuplicateTransactions = onMergeDuplicateTransactions,
+            onDismissDuplicatePair = onDismissDuplicatePair,
+            onUnmergeDuplicateLink = onUnmergeDuplicateLink,
+            onUndoBulkAction = onUndoBulkAction,
+            onDismissBulkActionFeedback = onDismissBulkActionFeedback,
+            onDismissDuplicateMergeError = onDismissDuplicateMergeError,
+            effectiveOnSaveManualCashExpense = effectiveOnSaveManualCashExpense,
+            effectiveOnDeleteManualCashExpense = effectiveOnDeleteManualCashExpense,
+        )
     val effectiveOnClearTransactionSelection: () -> Unit = {
         showBulkCategorySheet = false
         showBulkTagSheet = false
-        bulkMergePreviewPair = null
+        duplicateMergeController.dismissBulkMergePreview()
         if (onClearTransactionSelection != null) {
             onClearTransactionSelection()
         } else {
             localSelectedTransactionIds = emptySet()
             localSelectionModeActive = false
-        }
-    }
-    val effectiveOnMergeDuplicateTransactions: (String, String) -> Unit = { firstId, secondId ->
-        if (!state.isFinanceLocked) {
-            if (onMergeDuplicateTransactions != null) {
-                onMergeDuplicateTransactions(firstId, secondId)
-            } else {
-                val feedback =
-                    executeLocalDuplicateMerge(
-                        firstId = firstId,
-                        secondId = secondId,
-                        allTransactions = effectiveState.summary.allTransactions,
-                        manualCashExpenses = effectiveState.manualCashExpenses,
-                        store = PassbookLocalMetadataStoreRegistry.getOrCreate(context),
-                        overrideStore = PassbookCategoryOverrideStoreRegistry.getOrCreate(context),
-                        onDeleteManualCashExpense = effectiveOnDeleteManualCashExpense,
-                        feedbackId = localBulkFeedbackSeq + 1L,
-                    )
-                if (feedback != null) {
-                    localSelectedTransactionIds = emptySet()
-                    localSelectionModeActive = false
-                    localBulkFeedbackSeq = feedback.id
-                    localBulkFeedback = feedback
-                }
-            }
-        }
-    }
-    val effectiveOnDismissDuplicatePair: (String, String) -> Unit = { firstId, secondId ->
-        if (!state.isFinanceLocked) {
-            if (onDismissDuplicatePair != null) {
-                onDismissDuplicatePair(firstId, secondId)
-            } else {
-                val pairKey = PassbookDuplicateMatcher.canonicalDuplicatePairKey(firstId, secondId)
-                PassbookLocalMetadataStoreRegistry.getOrCreate(context).dismissDuplicatePair(pairKey)
-            }
-        }
-    }
-    val effectiveBulkFeedback = effectiveState.pendingBulkActionFeedback ?: localBulkFeedback
-    LaunchedEffect(effectiveBulkFeedback?.id) {
-        val feedback = effectiveBulkFeedback ?: return@LaunchedEffect
-        val message = formatBulkActionSnackbarMessage(resources, feedback.kind)
-        val undoLabel = resources.getString(R.string.passbook_bulk_undo_action)
-        val result =
-            showAccessibleActionSnackbar(
-                snackbarHostState = snackbarHostState,
-                accessibilityManager = accessibilityManager,
-                message = message,
-                actionLabel = undoLabel,
-            )
-        if (result == SnackbarResult.ActionPerformed) {
-            if (onUndoBulkAction != null) {
-                onUndoBulkAction(feedback.undoAction)
-            } else if (!state.isFinanceLocked) {
-                when (val undo = feedback.undoAction) {
-                    is PassbookBulkUndoAction.CategoryOverrides ->
-                        PassbookCategoryOverrideStoreRegistry
-                            .getOrCreate(context)
-                            .applyCategoryKeyOverrides(undo.priorCategoryKeyOverrides)
-                    is PassbookBulkUndoAction.Annotations ->
-                        PassbookLocalMetadataStoreRegistry
-                            .getOrCreate(context)
-                            .restoreAnnotations(undo.priorAnnotations)
-                    is PassbookBulkUndoAction.Merged ->
-                        executeLocalDuplicateMergeUndo(
-                            undo = undo,
-                            store = PassbookLocalMetadataStoreRegistry.getOrCreate(context),
-                            overrideStore = PassbookCategoryOverrideStoreRegistry.getOrCreate(context),
-                            onSaveManualCashExpense = effectiveOnSaveManualCashExpense,
-                        )
-                    is PassbookBulkUndoAction.ReconciliationStatus ->
-                        PassbookLocalMetadataStoreRegistry
-                            .getOrCreate(context)
-                            .restoreAnnotations(undo.priorAnnotations)
-                }
-            }
-        }
-        if (effectiveState.pendingBulkActionFeedback?.id == feedback.id) {
-            onDismissBulkActionFeedback?.invoke(feedback.id)
-        } else if (localBulkFeedback?.id == feedback.id) {
-            localBulkFeedback = null
         }
     }
     val handleSkipDueManualRecurringOccurrence =
@@ -1469,9 +1408,6 @@ fun PassbookScreen(
         if (state.isFinanceLocked) {
             showBulkCategorySheet = false
             showBulkTagSheet = false
-            showDuplicateReviewSheet = false
-            bulkMergePreviewPair = null
-            detailMergeTargetTransaction = null
             localSelectedTransactionIds = emptySet()
             localSelectionModeActive = false
             activeIouSheet = null
@@ -1855,7 +1791,10 @@ fun PassbookScreen(
                         },
                         onMergeClick = {
                             selectedPairForMerge?.let { pair ->
-                                bulkMergePreviewPair = pair
+                                duplicateMergeController.openMergePreviewPair(
+                                    pair.keptTransaction.id,
+                                    pair.droppedTransaction.id,
+                                )
                             }
                         },
                         onToggleExcludeSpendClick = {
@@ -2317,7 +2256,13 @@ fun PassbookScreen(
                                 hideBalances = hideBalances,
                                 topPadding = 4.dp,
                                 duplicateCandidateCount = visibleDuplicateBannerCount,
-                                onReviewDuplicatesClick = { showDuplicateReviewSheet = true },
+                                mergedDuplicateCount =
+                                    if (!state.isFinanceLocked) {
+                                        duplicateMergeController.effectiveMergedDuplicateEntries.size
+                                    } else {
+                                        0
+                                    },
+                                onReviewDuplicatesClick = duplicateMergeController.openDuplicateReviewSheet,
                                 onDismissDuplicateBannerClick = {
                                     dismissedDuplicateBannerPairKeys =
                                         dismissedDuplicateBannerPairKeys +
@@ -3212,8 +3157,10 @@ fun PassbookScreen(
                 onDeleteManualCash = { expense -> pendingDeleteManualCashExpense = expense },
                 onMergeManualCash = { txn ->
                     onSelectTransaction(null)
-                    detailMergeTargetTransaction = txn
+                    duplicateMergeController.openDetailMergeTarget(txn.id)
                 },
+                mergedDuplicateEntries = duplicateMergeController.effectiveMergedDuplicateEntries,
+                onUnmergeDuplicateLink = duplicateMergeController.onUnmergeDuplicateLink,
                 onApplyOverride = onApplyOverride,
                 onApplyOverrideWithAmount = onApplyOverrideWithAmount,
                 onOpenSourceSms = onOpenSourceSms,
@@ -3271,18 +3218,26 @@ fun PassbookScreen(
                         undoAction = undoAction,
                     )
             },
-            showDuplicateReviewSheet = showDuplicateReviewSheet,
-            onDismissDuplicateReviewSheet = { showDuplicateReviewSheet = false },
+            showDuplicateReviewSheet = duplicateMergeController.showDuplicateReviewSheet,
+            onDismissDuplicateReviewSheet = duplicateMergeController.dismissDuplicateReviewSheet,
             duplicateCandidatePairs = effectiveState.duplicateCandidatePairs,
-            bulkMergePreviewPair = bulkMergePreviewPair,
-            onDismissBulkMergePreview = { bulkMergePreviewPair = null },
-            detailMergeTargetTransaction = detailMergeTargetTransaction,
-            onDismissDetailMergeTarget = { detailMergeTargetTransaction = null },
+            bulkMergePreviewPair = duplicateMergeController.bulkMergePreviewPair,
+            onDismissBulkMergePreview = duplicateMergeController.dismissBulkMergePreview,
+            detailMergeTargetTransaction = duplicateMergeController.detailMergeTargetTransaction,
+            onDismissDetailMergeTarget = duplicateMergeController.dismissDetailMergeTarget,
             allTransactions = summary.allTransactions,
             annotations = effectiveState.transactionAnnotations,
             hideBalances = hideBalances,
-            onMergeDuplicateTransactions = effectiveOnMergeDuplicateTransactions,
-            onDismissDuplicatePair = effectiveOnDismissDuplicatePair,
+            onMergeDuplicateTransactions = duplicateMergeController.onMergeDuplicateTransactions,
+            onDismissDuplicatePair = duplicateMergeController.onDismissDuplicatePair,
+            activeMergeFeedback = duplicateMergeController.activeInSheetMergeFeedback,
+            onUndoMerge = duplicateMergeController.onUndoBulkAction,
+            onDismissMergeFeedback = duplicateMergeController.onDismissBulkActionFeedback,
+            mergeErrorMessage = duplicateMergeController.activeInSheetMergeErrorMessage,
+            onDismissMergeError = duplicateMergeController.onDismissDuplicateMergeError,
+            mergedDuplicateEntries = duplicateMergeController.effectiveMergedDuplicateEntries,
+            onUnmergeDuplicateLink = duplicateMergeController.onUnmergeDuplicateLink,
+            onOpenDetailMergePreview = duplicateMergeController.openMergePreviewPair,
         )
 
         SnackbarHost(
@@ -3435,6 +3390,8 @@ private fun PassbookTransactionDetailHost(
     onEditManualCash: (ManualCashExpense) -> Unit,
     onDeleteManualCash: (ManualCashExpense) -> Unit,
     onMergeManualCash: (FinancialTransaction) -> Unit,
+    mergedDuplicateEntries: List<PassbookMergedDuplicateEntry> = emptyList(),
+    onUnmergeDuplicateLink: ((String) -> Unit)? = null,
     onApplyOverride: (String, FinancialTransactionState, String?) -> Unit,
     onApplyOverrideWithAmount: ((String, FinancialTransactionState, String?, Long?) -> Unit)?,
     onOpenSourceSms: (String) -> Unit,
@@ -3598,6 +3555,11 @@ private fun PassbookTransactionDetailHost(
             selectedManualExpense?.let {
                 { onMergeManualCash(selectedTxn) }
             },
+        mergedDuplicateEntries =
+            remember(mergedDuplicateEntries, selectedTxn.id) {
+                mergedDuplicateEntries.filter { it.link.keptTransactionId == selectedTxn.id }
+            },
+        onUnmergeDuplicateLink = onUnmergeDuplicateLink,
         onDismiss = { onSelectTransaction(null) },
         onSaveOverride = { newState, newMerchant ->
             guardReconciledEdit {
@@ -5811,6 +5773,8 @@ private fun TransactionDetailOverlay(
     onEditManualCash: ((ManualCashExpense) -> Unit)? = null,
     onDeleteManualCash: (() -> Unit)? = null,
     onMergeManualCash: (() -> Unit)? = null,
+    mergedDuplicateEntries: List<PassbookMergedDuplicateEntry> = emptyList(),
+    onUnmergeDuplicateLink: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
     onSaveOverrideWithAmount: ((FinancialTransactionState, String?, Long?) -> Unit)? = null,
@@ -6345,6 +6309,14 @@ private fun TransactionDetailOverlay(
                     transaction = transaction,
                     isEffectivelyMasked = isEffectivelyMasked,
                 )
+
+                if (mergedDuplicateEntries.isNotEmpty() && onUnmergeDuplicateLink != null) {
+                    TransactionDetailMergedDuplicatesCard(
+                        entries = mergedDuplicateEntries,
+                        hideBalances = isEffectivelyMasked,
+                        onUnmergeDuplicateLink = onUnmergeDuplicateLink,
+                    )
+                }
 
                 // Merchant or payee override
                 PrivateSmsLabeledTextField(

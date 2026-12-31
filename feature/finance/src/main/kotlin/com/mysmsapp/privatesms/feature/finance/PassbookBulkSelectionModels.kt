@@ -19,6 +19,15 @@ object PassbookBulkSelectionTestTags {
     const val DUPLICATE_BANNER_REVIEW_BUTTON = "passbook_duplicate_banner_review_btn"
     const val DUPLICATE_BANNER_DISMISS_BUTTON = "passbook_duplicate_banner_dismiss_btn"
     const val DUPLICATE_REVIEW_SHEET = "passbook_duplicate_review_sheet"
+    const val DUPLICATE_REVIEW_UNDO_BANNER = "passbook_duplicate_review_undo_banner"
+    const val DUPLICATE_REVIEW_UNDO_BUTTON = "passbook_duplicate_review_undo_btn"
+    const val DUPLICATE_REVIEW_UNDO_DISMISS_BUTTON = "passbook_duplicate_review_undo_dismiss_btn"
+    const val DUPLICATE_REVIEW_ERROR_BANNER = "passbook_duplicate_review_error_banner"
+    const val DUPLICATE_REVIEW_ERROR_DISMISS_BUTTON = "passbook_duplicate_review_error_dismiss_btn"
+    const val MANUAL_REMOVAL_WARNING = "passbook_duplicate_manual_removal_warning"
+    const val MERGED_DUPLICATES_SECTION = "passbook_merged_duplicates_section"
+    const val MERGED_DUPLICATES_ENTRY_BUTTON = "passbook_merged_duplicates_entry_btn"
+    const val DETAIL_MERGED_DUPLICATES_CARD = "detail_merged_duplicates_card"
     const val DETAIL_MERGE_BUTTON = "detail_merge_cash_button"
     const val DETAIL_MERGE_SHEET = "passbook_detail_merge_sheet"
     const val CATEGORY_SHEET = "passbook_bulk_category_sheet"
@@ -39,7 +48,47 @@ object PassbookBulkSelectionTestTags {
     fun duplicateReviewDismissButtonTag(pairKey: String): String = "passbook_duplicate_review_dismiss_$pairKey"
 
     fun detailMergeCandidateTag(transactionId: String): String = "passbook_detail_merge_candidate_$transactionId"
+
+    fun detailUnmergeButtonTag(droppedTransactionId: String): String = "detail_unmerge_duplicate_$droppedTransactionId"
+
+    fun reviewUnmergeButtonTag(droppedTransactionId: String): String = "passbook_duplicate_review_unmerge_$droppedTransactionId"
 }
+
+/**
+ * Structured rejection reasons when [PassbookViewModel.mergeDuplicateTransactions] cannot proceed.
+ */
+enum class PassbookDuplicateMergeRejectionReason {
+    FINANCE_LOCKED,
+    INVALID_OR_UNMERGEABLE_PAIR,
+}
+
+/**
+ * Structured result returned by [PassbookViewModel.mergeDuplicateTransactions].
+ */
+sealed interface PassbookDuplicateMergeResult {
+    val isSuccess: Boolean
+
+    data class Merged(
+        val keptTransactionId: String,
+        val droppedTransactionId: String,
+    ) : PassbookDuplicateMergeResult {
+        override val isSuccess: Boolean = true
+    }
+
+    data class Rejected(
+        val reason: PassbookDuplicateMergeRejectionReason,
+    ) : PassbookDuplicateMergeResult {
+        override val isSuccess: Boolean = false
+    }
+}
+
+/**
+ * Privacy-safe error feedback payload emitted when a duplicate merge attempt is rejected.
+ */
+data class PassbookDuplicateMergeErrorFeedback(
+    val id: Long,
+    val reason: PassbookDuplicateMergeRejectionReason,
+)
 
 /**
  * Privacy-safe summary of a completed Activity bulk edit used to render confirmation snackbar copy

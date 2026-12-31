@@ -29,6 +29,15 @@ data class PassbookDuplicateMergeLink(
 )
 
 /**
+ * Resolved UI projection of a persisted [PassbookDuplicateMergeLink] for persistent unmerge recovery.
+ */
+data class PassbookMergedDuplicateEntry(
+    val link: PassbookDuplicateMergeLink,
+    val keptTransaction: FinancialTransaction? = null,
+    val droppedTransaction: FinancialTransaction? = null,
+)
+
+/**
  * Candidate duplicate pair detected offline across SMS, manual, and imported Passbook rows.
  * [keptTransaction] is pre-selected via deterministic merge resolution rules.
  */
