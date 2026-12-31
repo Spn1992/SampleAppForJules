@@ -9055,6 +9055,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
     onRemoveOfflineFxRate: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val coroutineScope = rememberCoroutineScope()
     val reconciliationCallbacks = LocalPassbookReconciliationCallbacks.current
     if (showManageAccountsSheet) {
@@ -9193,7 +9194,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
                     snackbarHostState?.let { host ->
                         coroutineScope.launch {
                             host.showSnackbar(
-                                message = context.resources.getString(R.string.passbook_reconcile_snackbar_locked),
+                                message = resources.getString(R.string.passbook_reconcile_snackbar_locked),
                             )
                         }
                     }
@@ -9210,7 +9211,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
                         coroutineScope.launch {
                             host.showSnackbar(
                                 message =
-                                    context.resources.getString(
+                                    resources.getString(
                                         R.string.passbook_reconcile_snackbar_adjustment_created,
                                     ),
                             )

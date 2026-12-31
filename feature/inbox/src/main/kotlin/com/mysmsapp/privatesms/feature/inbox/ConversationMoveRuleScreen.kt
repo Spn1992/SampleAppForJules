@@ -1743,7 +1743,7 @@ fun ConversationMoveRuleScreen(
                     withContext(Dispatchers.Main.immediate) {
                         if (error == null) {
                             reportActionFeedback(
-                                context.resources.getString(
+                                resources.getString(
                                     R.string.inbox_feedback_saved_attachment_format,
                                     targetPart.filename ?: attachmentFallbackLabel,
                                 ),
@@ -1768,7 +1768,7 @@ fun ConversationMoveRuleScreen(
                         when (result) {
                             is MmsMediaSaveResult.Success ->
                                 reportActionFeedback(
-                                    context.resources.getString(
+                                    resources.getString(
                                         R.string.inbox_feedback_saved_to_destination_format,
                                         result.displayName,
                                         result.destinationLabel,
@@ -3012,7 +3012,7 @@ fun ConversationMoveRuleScreen(
                     when {
                         trimmedAddress.isEmpty() ->
                             reportActionFeedback(
-                                context.resources.getString(
+                                resources.getString(
                                     R.string.inbox_feedback_no_phone_number_format,
                                     participant.displayName.orEmpty(),
                                 ),
@@ -3027,7 +3027,7 @@ fun ConversationMoveRuleScreen(
                                 isSensitive = false,
                             )
                             reportActionFeedback(
-                                context.resources.getString(
+                                resources.getString(
                                     R.string.inbox_feedback_copied_address_format,
                                     trimmedAddress,
                                 ),
