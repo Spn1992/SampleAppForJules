@@ -65,13 +65,13 @@ import javax.inject.Provider
 @HiltViewModel
 @Suppress("TooManyFunctions", "LongParameterList")
 class SchedulerViewModel(
-    private val ledgerDao: ScheduledMessageLedgerDao,
+    internal val ledgerDao: ScheduledMessageLedgerDao,
     private val coordinator: DirectBootScheduleCoordinator,
-    private val radioDispatcher: ScheduledSmsRadioDispatcher,
+    internal val radioDispatcher: ScheduledSmsRadioDispatcher,
     private val exactAlarmCapability: ExactAlarmCapability,
-    private val appContext: Context,
+    internal val appContext: Context,
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
-    private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+    internal val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
@@ -131,11 +131,6 @@ class SchedulerViewModel(
         ) : ObservedMessagesState
     }
 
-    private data class SchedulerStatusBannerState(
-        val fallbackMessage: String,
-        val statusDisplay: SchedulerStatusMessage? = null,
-    )
-
     private data class SchedulerActionOverlayState(
         val statusMessage: SchedulerStatusBannerState? = null,
         val errorMessage: SchedulerErrorBannerState? = null,
@@ -147,7 +142,7 @@ class SchedulerViewModel(
         val statusFilter: SchedulerStatusFilter = SchedulerStatusFilter.ALL,
     )
 
-    private val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
+    internal val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
     private val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
     private val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
     private val streamRetryTrigger = MutableStateFlow(0)
@@ -168,7 +163,7 @@ class SchedulerViewModel(
             contactsResolver = contactsResolver,
             displayNameCache = contactDisplayNameCache,
         )
-    private val vaultGuard =
+    internal val vaultGuard =
         ScheduledMessageVaultGuard(
             ledgerDao = ledgerDao,
             vaultAuthSessionManager = vaultAuthSessionManager,
@@ -601,6 +596,37 @@ class SchedulerViewModel(
         )
     }
 
+    @Suppress("LongParameterList")
+    fun onDuplicateScheduledMessage(
+        sourceScheduleUuid: String,
+        scheduledForEpochMillis: Long,
+        bodyText: String? = null,
+        subId: Int? = null,
+        updateSubId: Boolean = false,
+        simLabel: String? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+        recurrenceRule: String? = null,
+        updateRecurrenceRule: Boolean = false,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
+        updateRecurrenceEndRules: Boolean = false,
+    ) = duplicateScheduledMessage(
+        DuplicateScheduledMessageRequest(
+            sourceScheduleUuid = sourceScheduleUuid,
+            scheduledForEpochMillis = scheduledForEpochMillis,
+            bodyText = bodyText,
+            subId = subId,
+            updateSubId = updateSubId,
+            simLabel = simLabel,
+            nowEpochMillis = nowEpochMillis,
+            recurrenceRule = recurrenceRule,
+            updateRecurrenceRule = updateRecurrenceRule,
+            recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+            recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+            updateRecurrenceEndRules = updateRecurrenceEndRules,
+        ),
+    )
+
     fun onRetryLastError() {
         val action =
             lastFailedAction
@@ -643,7 +669,7 @@ class SchedulerViewModel(
 
     fun createRequestExactAlarmIntent(): Intent = exactAlarmCapability.createRequestExactAlarmIntent()
 
-    private fun runAction(
+    internal fun runAction(
         @StringRes errorMessageRes: Int,
         retry: () -> Unit,
         onFinally: () -> Unit = {},
@@ -942,6 +968,19 @@ private fun buildSchedulerResolvedSnapshot(
                                 hasRecurrence = false,
                             ),
                     )
+                editableDetails[bundle.message.scheduleUuid] =
+                    buildActionSheetTarget(
+                        bundle = bundle,
+                        recipientTitle = recipientTitle,
+                        scheduleSubtitle = formattedSentTime,
+                        sentPartCount = sentPartCount,
+                        normalizedRecurrenceRule = normalizedRecurrenceRule,
+                        attachmentCount = attachmentCount,
+                        groupRecipientCount = groupRecipientCount,
+                        isPaused = false,
+                        isPending = false,
+                        isSentHistory = true,
+                    )
             }
         }
     }
@@ -984,6 +1023,7 @@ private fun buildActionSheetTarget(
     groupRecipientCount: Int,
     isPaused: Boolean,
     isPending: Boolean,
+    isSentHistory: Boolean = false,
 ): ScheduledMessageActionSheetTarget =
     ScheduledMessageActionSheetTarget(
         scheduleUuid = bundle.message.scheduleUuid,
@@ -1004,6 +1044,7 @@ private fun buildActionSheetTarget(
         recurrenceCompletedCount = bundle.message.recurrenceCompletedCount ?: 0,
         isPaused = isPaused,
         isPending = isPending,
+        isSentHistory = isSentHistory,
     )
 
 private val SCHEDULER_WHITESPACE_REGEX = Regex("\\s+")

@@ -349,7 +349,7 @@ class SchedulerViewModelStateTransitionsTest {
         }
 
     @Test
-    fun snapshotMapping_populatesEditableDetailsAcrossStatesAndExcludesSent() =
+    fun snapshotMapping_populatesEditableDetailsAcrossStatesIncludingSentHistory() =
         runTest(testDispatcher) {
             val bundles = buildAllStateSnapshotBundles()
             val viewModel = createSnapshotViewModel(bundles.all)
@@ -731,7 +731,10 @@ private fun assertSnapshotEditableDetails(
     assertFalse(sendingTarget.isPaused)
     assertFalse(sendingTarget.isPending)
 
-    assertNull(editableDetailsByUuid[bundles.sentUuid])
+    val sentTarget = editableDetailsByUuid[bundles.sentUuid]!!
+    assertTrue(sentTarget.isSentHistory)
+    assertFalse(sentTarget.isPaused)
+    assertFalse(sentTarget.isPending)
 }
 
 private fun assertAllStateFilterCounts(counts: SchedulerFilterCounts) {
