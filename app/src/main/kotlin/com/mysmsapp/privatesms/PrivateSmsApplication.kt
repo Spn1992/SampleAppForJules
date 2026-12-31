@@ -10,7 +10,12 @@ import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.PassbookRecurringRenewalNotificationHelper
@@ -106,6 +111,12 @@ class PrivateSmsApplication :
     @Inject
     lateinit var passbookLedgerEngine: Lazy<PassbookLedgerEngine>
 
+    @Inject
+    lateinit var reminderScheduleDao: Lazy<ReminderScheduleDao>
+
+    @Inject
+    lateinit var passbookPrivacyPreferencesStore: Lazy<PassbookPrivacyPreferencesStore>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -128,9 +139,12 @@ class PrivateSmsApplication :
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val appLockObserverStarted = AtomicBoolean(false)
+    private val financeLockObserverStarted = AtomicBoolean(false)
     private val inboxThreadsObserverStarted = AtomicBoolean(false)
     private val blockingRulesObserverStarted = AtomicBoolean(false)
     private val previewPrivacyObserverStarted = AtomicBoolean(false)
+    private val upcomingBillsRemindersObserverStarted = AtomicBoolean(false)
+    private val passbookHideBalancesObserverStarted = AtomicBoolean(false)
 
     private val userUnlockedReceiver =
         object : BroadcastReceiver() {
@@ -140,9 +154,11 @@ class PrivateSmsApplication :
             ) {
                 if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
                     startAppLockWidgetObserverIfNeeded()
+                    startFinanceLockWidgetObserverIfNeeded()
                     startInboxThreadsWidgetObserverIfNeeded()
                     startBlockingRulesWidgetObserverIfNeeded()
                     startPreviewPrivacyWidgetObserverIfNeeded()
+                    startUpcomingBillsWidgetObserversIfNeeded()
                     applicationScope.launch(Dispatchers.IO) {
                         if (::onboardingStateStoreProvider.isInitialized) {
                             runCatching { onboardingStateStoreProvider.get() }
@@ -166,6 +182,7 @@ class PrivateSmsApplication :
                             PassbookRecurringRenewalWorker.schedulePeriodicCheck(this@PrivateSmsApplication)
                         }
                         InboxUnreadWidgetProvider.requestRefresh(context)
+                        UpcomingBillsWidgetProvider.requestRefresh(context)
                     }
                     scheduleLegacyBackupTempSweep()
                 }
@@ -209,9 +226,11 @@ class PrivateSmsApplication :
                 }
             }
             startAppLockWidgetObserverIfNeeded()
+            startFinanceLockWidgetObserverIfNeeded()
             startInboxThreadsWidgetObserverIfNeeded()
             startBlockingRulesWidgetObserverIfNeeded()
             startPreviewPrivacyWidgetObserverIfNeeded()
+            startUpcomingBillsWidgetObserversIfNeeded()
         }
         registerUserUnlockedHydrationReceiver()
         registerDataErasureCleanupListener()
@@ -251,6 +270,7 @@ class PrivateSmsApplication :
                     },
             )
             InboxUnreadWidgetProvider.clearWidgetsForErasure(this)
+            UpcomingBillsWidgetProvider.clearWidgetsForErasure(this)
             ConversationShortcutManager.clearAllShortcuts(this)
             if (::launcherAliasManager.isInitialized) {
                 runCatching { launcherAliasManager.get().resetToDefaultForErasure() }
@@ -274,6 +294,7 @@ class PrivateSmsApplication :
                     },
                     onRefreshWidget = {
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     },
                 )
             }.onFailure { throwable ->
@@ -337,6 +358,61 @@ class PrivateSmsApplication :
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
                 previewPrivacyObserverStarted.set(false)
+            }
+        }
+    }
+
+    private fun startFinanceLockWidgetObserverIfNeeded() {
+        if (!::financeAuthSessionManager.isInitialized) return
+        if (!financeLockObserverStarted.compareAndSet(false, true)) return
+        applicationScope.launch {
+            runCatching {
+                collectFinanceLockWidgetRefreshes(
+                    isFinanceLockEnabledFlow = financeAuthSessionManager.get().isFinanceLockEnabled,
+                    onRefreshWidget = {
+                        UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    },
+                )
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                financeLockObserverStarted.set(false)
+            }
+        }
+    }
+
+    private fun startUpcomingBillsWidgetObserversIfNeeded() {
+        if (::reminderScheduleDao.isInitialized && upcomingBillsRemindersObserverStarted.compareAndSet(false, true)) {
+            applicationScope.launch {
+                runCatching {
+                    collectUpcomingBillsWidgetRefreshes(
+                        remindersFlow = reminderScheduleDao.get().observeNonDismissedRemindersWithSchedules(),
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = {
+                            UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        },
+                    )
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    upcomingBillsRemindersObserverStarted.set(false)
+                }
+            }
+        }
+        if (
+            ::passbookPrivacyPreferencesStore.isInitialized &&
+            passbookHideBalancesObserverStarted.compareAndSet(false, true)
+        ) {
+            applicationScope.launch {
+                runCatching {
+                    collectHideBalancesWidgetRefreshes(
+                        hideBalancesFlow = passbookPrivacyPreferencesStore.get().observeHideBalancesDefault(),
+                        onRefreshWidget = {
+                            UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        },
+                    )
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    passbookHideBalancesObserverStarted.set(false)
+                }
             }
         }
     }
@@ -551,6 +627,72 @@ internal suspend fun collectBlockingRulesWidgetRefreshes(
     onRefresh: () -> Unit,
 ) {
     combine(rulesFlow, trustedSendersFlow, ::projectWidgetBlockingStateSignature)
+        .distinctUntilChanged()
+        .drop(1)
+        .debounce(debounceMs)
+        .collect {
+            onRefresh()
+        }
+}
+
+internal data class WidgetUpcomingBillSignature(
+    val reminderId: String,
+    val title: String,
+    val providerName: String?,
+    val eventEpochMillis: Long,
+    val amountPaise: Long?,
+    val remainingAmountPaise: Long?,
+)
+
+internal fun projectWidgetUpcomingBillsSignature(reminders: List<ReminderWithSchedules>): List<WidgetUpcomingBillSignature> =
+    reminders
+        .asSequence()
+        .filter { bundle ->
+            bundle.reminder.status.equals(ReminderStatus.ACTIVE.name, ignoreCase = true) &&
+                bundle.reminder.reminderType.equals(ReminderType.BILL.name, ignoreCase = true)
+        }.map { bundle ->
+            WidgetUpcomingBillSignature(
+                reminderId = bundle.reminder.reminderId,
+                title = bundle.reminder.title,
+                providerName = bundle.reminder.providerName,
+                eventEpochMillis = bundle.reminder.eventEpochMillis,
+                amountPaise = bundle.reminder.amountPaise,
+                remainingAmountPaise = bundle.remainingAmountPaise,
+            )
+        }.toList()
+
+internal suspend fun collectFinanceLockWidgetRefreshes(
+    isFinanceLockEnabledFlow: Flow<Boolean>,
+    onRefreshWidget: () -> Unit,
+) {
+    isFinanceLockEnabledFlow
+        .distinctUntilChanged()
+        .drop(1)
+        .collect {
+            onRefreshWidget()
+        }
+}
+
+internal suspend fun collectHideBalancesWidgetRefreshes(
+    hideBalancesFlow: Flow<Boolean>,
+    onRefreshWidget: () -> Unit,
+) {
+    hideBalancesFlow
+        .distinctUntilChanged()
+        .drop(1)
+        .collect {
+            onRefreshWidget()
+        }
+}
+
+@OptIn(FlowPreview::class)
+internal suspend fun collectUpcomingBillsWidgetRefreshes(
+    remindersFlow: Flow<List<ReminderWithSchedules>>,
+    debounceMs: Long = WIDGET_THREADS_DEBOUNCE_MS,
+    onRefresh: () -> Unit,
+) {
+    remindersFlow
+        .map(::projectWidgetUpcomingBillsSignature)
         .distinctUntilChanged()
         .drop(1)
         .debounce(debounceMs)

@@ -1124,6 +1124,7 @@ class MainActivity : FragmentActivity() {
                     val erasureListener: () -> Unit = {
                         InboxAvatarBitmapCache.clear()
                         InboxUnreadWidgetProvider.clearWidgetsForErasure(this@MainActivity)
+                        UpcomingBillsWidgetProvider.clearWidgetsForErasure(this@MainActivity)
                         ConversationShortcutManager.clearAllShortcuts(this@MainActivity)
                         securityPreferencesStore.clearAll()
                         otpExpiryStore.clearAll()

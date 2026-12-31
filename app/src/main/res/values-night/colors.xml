@@ -8,4 +8,7 @@
     <color name="widget_accent_fg">#003737</color>
     <color name="widget_badge_bg">#005050</color>
     <color name="widget_badge_fg">#97E7E6</color>
+    <color name="widget_overdue_badge_bg">#93000A</color>
+    <color name="widget_overdue_badge_fg">#FFDAD6</color>
+    <color name="widget_overdue_text">#FFB4AB</color>
 </resources>

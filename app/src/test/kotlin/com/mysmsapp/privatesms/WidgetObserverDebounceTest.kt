@@ -8,10 +8,16 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderEntity
+import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.InMemoryFinancePinStore
 import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
@@ -261,6 +267,113 @@ class WidgetObserverDebounceTest {
             assertEquals("Changing Trusted Senders must trigger a debounced widget refresh", 2, refreshCount.get())
 
             observerJob.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun rapidBillReminderUpdatesCoalesceAfterDebounceAndNonBillUpdatesTriggerZeroRefreshes() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            val initialBill = sampleReminderWithSchedules("bill-1", ReminderType.BILL, "Electricity", baseTs, 100_000L)
+            val remindersFlow = MutableStateFlow(listOf(initialBill))
+            val refreshCount = AtomicInteger(0)
+            val observerJob =
+                launch {
+                    collectUpcomingBillsWidgetRefreshes(
+                        remindersFlow = remindersFlow,
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+
+            val travelReminder = sampleReminderWithSchedules("travel-1", ReminderType.TRAVEL, "Flight", baseTs + 10_000L, null)
+            remindersFlow.value = listOf(initialBill, travelReminder)
+            advanceTimeBy(1_000L)
+            runCurrent()
+            assertEquals("Non-bill reminder updates must not refresh upcoming bills widget", 0, refreshCount.get())
+
+            for (i in 1..5) {
+                remindersFlow.value =
+                    listOf(
+                        initialBill.copy(
+                            reminder = initialBill.reminder.copy(amountPaise = 100_000L + i * 1_000L),
+                        ),
+                    )
+                advanceTimeBy(20L)
+                runCurrent()
+            }
+            assertEquals("No refresh should fire before debounce elapses", 0, refreshCount.get())
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("Rapid bill emissions must coalesce into 1 widget refresh", 1, refreshCount.get())
+
+            observerJob.cancel()
+        }
+
+    private fun sampleReminderWithSchedules(
+        id: String,
+        type: ReminderType,
+        title: String,
+        eventEpochMs: Long,
+        amountPaise: Long?,
+    ): ReminderWithSchedules =
+        ReminderWithSchedules(
+            reminder =
+                ReminderEntity(
+                    reminderId = id,
+                    reminderType = type.name,
+                    title = title,
+                    eventEpochMillis = eventEpochMs,
+                    amountPaise = amountPaise,
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = eventEpochMs,
+                    updatedAtEpochMillis = eventEpochMs,
+                ),
+            schedules = emptyList(),
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun financeLockAndHideBalancesChangesImmediatelyTriggerUpcomingBillsWidgetRefresh() =
+        runTest {
+            val financeAuth =
+                FinanceAuthSessionManager(
+                    pinStore = InMemoryFinancePinStore(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                ).apply { setFinanceLockEnabled(false) }
+            val hideBalancesFlow = MutableStateFlow(false)
+            val financeRefreshCount = AtomicInteger(0)
+            val hideBalancesRefreshCount = AtomicInteger(0)
+
+            val financeJob =
+                launch {
+                    collectFinanceLockWidgetRefreshes(
+                        isFinanceLockEnabledFlow = financeAuth.isFinanceLockEnabled,
+                        onRefreshWidget = { financeRefreshCount.incrementAndGet() },
+                    )
+                }
+            val hideJob =
+                launch {
+                    collectHideBalancesWidgetRefreshes(
+                        hideBalancesFlow = hideBalancesFlow,
+                        onRefreshWidget = { hideBalancesRefreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+            assertEquals(0, financeRefreshCount.get())
+            assertEquals(0, hideBalancesRefreshCount.get())
+
+            financeAuth.setFinanceLockEnabled(true)
+            runCurrent()
+            assertEquals("Finance Lock change must immediately refresh widget", 1, financeRefreshCount.get())
+
+            hideBalancesFlow.value = true
+            runCurrent()
+            assertEquals("Hide-balances change must immediately refresh widget", 1, hideBalancesRefreshCount.get())
+
+            financeJob.cancel()
+            hideJob.cancel()
         }
 
     private suspend fun seedUnreadSummaryAndShortcut() {
