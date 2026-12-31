@@ -4,8 +4,13 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +24,7 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
@@ -215,6 +221,111 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
             kotlinx.coroutines.runBlocking { dao.getMessagesByState(MessageStorageState.TRASH_OWNED).isEmpty() }
         }
     }
+
+    @Test
+    fun privateVaultManagementScreen_hidesVaultSettingsTriggerWhenLockedOrInDecoyMode() {
+        var isUnlocked by mutableStateOf(false)
+        var isDecoyMode by mutableStateOf(false)
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                PrivateVaultManagementScreen(
+                    isUnlocked = isUnlocked,
+                    isDecoyMode = isDecoyMode,
+                    vaultMessages = emptyList(),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertDoesNotExist()
+
+        isDecoyMode = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertDoesNotExist()
+    }
+
+    @Test
+    fun privateVaultManagementScreen_vaultSettingsSheetDismissesOnLockAndSelectionMode() {
+        var isUnlocked by mutableStateOf(true)
+        var lockInvocations = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                PrivateVaultManagementScreen(
+                    isUnlocked = isUnlocked,
+                    isDecoyMode = false,
+                    vaultMessages = listOf(sampleVaultMessage()),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onLockVaultNow = {
+                        lockInvocations += 1
+                        isUnlocked = false
+                    },
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_AND_DECOY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("private_vault_settings_btn")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_AND_DECOY_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").performScrollTo().assertIsDisplayed()
+
+        // Locking immediately dismisses the sheet and hides the trigger.
+        composeRule.onNodeWithTag("private_vault_lock_now_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, lockInvocations)
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
+
+        // Re-unlock -> sheet stays closed; entering selection mode dismisses an open sheet.
+        isUnlocked = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("private_vault_select_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
+    }
+
+    private fun sampleVaultMessage(): MessageMetaRecord =
+        MessageMetaRecord(
+            messageMetaId = 101L,
+            threadId = 10L,
+            address = "+15551234567",
+            protocol = MessageProtocol.SMS,
+            providerMessageId = null,
+            storageState = MessageStorageState.VAULT_OWNED,
+            originBeforeTrash = null,
+            timestampMillis = 1_730_000_000_000L,
+            isRead = true,
+            displayTitle = "Private Contact",
+            previewSummary = "Encrypted note",
+            attachmentCount = 0,
+            mmsPhotoCount = 0,
+            trashedAtMillis = null,
+            purgeEligibleAtMillis = null,
+        )
 
     private fun waitForHubHydrated() {
         composeRule.waitUntil(timeoutMillis = 5_000L) {

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.settings
 import android.app.Activity
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -109,11 +111,22 @@ class RecycleBinRetentionWindowUiTest {
         }
 
         composeRule.onNodeWithText("3 messages · Auto-purges in 7 days").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("recycle_bin_retention_selector").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_retention_selector").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("recycle_bin_retention_trigger")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_retention_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_retention_selector").assertIsDisplayed()
         composeRule.onNodeWithTag("recycle_bin_retention_option_7_days").assertIsSelected()
-        composeRule.onNodeWithTag("recycle_bin_retention_option_60_days").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recycle_bin_retention_option_60_days").performClick()
+        composeRule.waitForIdle()
 
         assertEquals(RecycleBinRetentionWindow.DAYS_60, selectedWindow)
+        composeRule.onNodeWithTag("recycle_bin_retention_sheet").assertDoesNotExist()
     }
 
     @Test
@@ -194,7 +207,9 @@ class RecycleBinRetentionWindowUiTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithText("0 messages · Auto-purges in 30 days").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("recycle_bin_retention_option_90_days").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recycle_bin_retention_trigger").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_retention_option_90_days").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             runBlocking { retentionStore.getPreferences().recycleBin == RecycleBinRetentionWindow.DAYS_90 }
