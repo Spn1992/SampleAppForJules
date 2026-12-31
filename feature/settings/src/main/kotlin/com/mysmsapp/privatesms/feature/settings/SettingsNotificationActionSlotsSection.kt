@@ -61,6 +61,7 @@ internal fun NotificationActionSlotOption.labelRes(): Int =
         NotificationActionSlotOption.REPLY -> R.string.settings_notification_actions_option_reply
         NotificationActionSlotOption.MARK_AS_READ -> R.string.settings_notification_actions_option_mark_as_read
         NotificationActionSlotOption.MUTE -> R.string.settings_notification_actions_option_mute
+        NotificationActionSlotOption.SNOOZE -> R.string.settings_notification_actions_option_snooze
         NotificationActionSlotOption.ARCHIVE -> R.string.settings_notification_actions_option_archive
         NotificationActionSlotOption.DELETE -> R.string.settings_notification_actions_option_delete
         NotificationActionSlotOption.BLOCK_SENDER -> R.string.settings_notification_actions_option_block_sender

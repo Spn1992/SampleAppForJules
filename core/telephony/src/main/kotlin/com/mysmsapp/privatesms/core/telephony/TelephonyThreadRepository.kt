@@ -505,6 +505,14 @@ interface TelephonyThreadRepository {
         fallbackAddress: String? = null,
     ): Int = 0
 
+    suspend fun clearDrafts(targets: List<ThreadDraftTarget>): Int {
+        var total = 0
+        for (target in targets) {
+            total += clearDraft(threadId = target.threadId, fallbackAddress = target.fallbackAddress)
+        }
+        return total
+    }
+
     suspend fun loadThreadParticipants(threadId: Long): List<String> = emptyList()
 
     suspend fun loadThreadParticipantsBatch(threadIds: Collection<Long>): Map<Long, List<String>> {
@@ -2688,6 +2696,13 @@ class AndroidTelephonyThreadRepository(
             draftStore.clearDraft(threadId, fallbackAddress)
         }
 
+    override suspend fun clearDrafts(targets: List<ThreadDraftTarget>): Int {
+        if (targets.isEmpty()) return 0
+        return withDraftWriteSuppression {
+            draftStore.clearDrafts(targets)
+        }
+    }
+
     private suspend inline fun <T> withDraftWriteSuppression(crossinline block: suspend () -> T): T {
         draftMutationsInFlight.incrementAndGet()
         return try {
@@ -3442,10 +3457,15 @@ class AndroidTelephonyThreadRepository(
         internal fun normalizeAddressForMatch(address: String): String =
             SenderAddressNormalizer.normalizeForGrouping(address, blankFallback = "")
 
-        private const val BULK_PROVIDER_IN_CHUNK_SIZE = 500
+        internal const val BULK_PROVIDER_IN_CHUNK_SIZE = 500
         private val WHITESPACE_SPLIT_REGEX = Regex("\\s+")
     }
 }
+
+data class ThreadDraftTarget(
+    val threadId: Long,
+    val fallbackAddress: String? = null,
+)
 
 private fun isSmsInFlightForSignature(
     type: Int,

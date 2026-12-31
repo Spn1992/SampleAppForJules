@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.telephony
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.sqlite.SQLiteException
 import android.provider.Telephony
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -103,6 +104,77 @@ internal class TelephonyDraftStore(
                 normalizedFallback = fallbackAddress?.trim().orEmpty(),
             )
         }
+
+    suspend fun clearDrafts(targets: List<ThreadDraftTarget>): Int =
+        withContext(ioDispatcher) {
+            if (targets.isEmpty() || !accessGuard.canAcceptInboundCustody()) {
+                return@withContext 0
+            }
+            val positiveThreadIds = LinkedHashSet<Long>()
+            val fallbackAddresses = LinkedHashSet<String>()
+            for (target in targets) {
+                if (target.threadId > 0L) {
+                    positiveThreadIds += target.threadId
+                } else {
+                    val normalizedFallback = target.fallbackAddress?.trim().orEmpty()
+                    if (normalizedFallback.isNotEmpty()) {
+                        fallbackAddresses += normalizedFallback
+                    }
+                }
+            }
+            if (positiveThreadIds.isEmpty() && fallbackAddresses.isEmpty()) {
+                return@withContext 0
+            }
+            var totalDeleted = 0
+            for (chunk in positiveThreadIds.chunked(AndroidTelephonyThreadRepository.BULK_PROVIDER_IN_CHUNK_SIZE)) {
+                totalDeleted +=
+                    deleteDraftChunk(
+                        column = Telephony.Sms.THREAD_ID,
+                        values = chunk.map(Long::toString),
+                        onFallback = {
+                            chunk.sumOf { threadId ->
+                                clearDraftInternal(threadId = threadId, normalizedFallback = "")
+                            }
+                        },
+                    )
+            }
+            for (chunk in fallbackAddresses.chunked(AndroidTelephonyThreadRepository.BULK_PROVIDER_IN_CHUNK_SIZE)) {
+                totalDeleted +=
+                    deleteDraftChunk(
+                        column = Telephony.Sms.ADDRESS,
+                        values = chunk,
+                        onFallback = {
+                            chunk.sumOf { address ->
+                                clearDraftInternal(threadId = -1L, normalizedFallback = address)
+                            }
+                        },
+                    )
+            }
+            totalDeleted
+        }
+
+    private fun deleteDraftChunk(
+        column: String,
+        values: List<String>,
+        onFallback: () -> Int,
+    ): Int {
+        val placeholders = List(values.size) { "?" }.joinToString(",")
+        val selection = "$column IN ($placeholders) AND ${Telephony.Sms.TYPE} = ?"
+        val draftType = Telephony.Sms.MESSAGE_TYPE_DRAFT.toString()
+        val args =
+            Array(values.size + 1) { idx ->
+                if (idx < values.size) values[idx] else draftType
+            }
+        return runCatching {
+            try {
+                context.contentResolver.delete(Telephony.Sms.CONTENT_URI, selection, args)
+            } catch (_: IllegalArgumentException) {
+                onFallback()
+            } catch (_: SQLiteException) {
+                onFallback()
+            }
+        }.getOrDefault(0)
+    }
 
     private fun resolveEffectiveThreadId(
         threadId: Long,

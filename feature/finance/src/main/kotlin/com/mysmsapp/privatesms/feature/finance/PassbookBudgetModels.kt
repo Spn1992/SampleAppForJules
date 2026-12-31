@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import org.json.JSONObject
 import java.math.BigDecimal
+import java.math.MathContext
 import java.math.RoundingMode
 import java.time.YearMonth
 import java.util.Locale
@@ -252,6 +253,14 @@ object PassbookBudgetCalculator {
         currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
     ): Long? = parseMinorUnitsInput(rawInput = rawInput, currencyCode = currencyCode, allowZero = true)
 
+    fun hasArithmeticExpression(
+        rawInput: String,
+        currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    ): Boolean {
+        val cleaned = stripCurrencyPrefixAndSeparators(rawInput, currencyCode)
+        return PassbookAmountExpressionEvaluator.hasArithmeticOperator(cleaned)
+    }
+
     private fun parseMinorUnitsInput(
         rawInput: String,
         currencyCode: String,
@@ -260,6 +269,14 @@ object PassbookBudgetCalculator {
         val cleaned = stripCurrencyPrefixAndSeparators(rawInput, currencyCode)
         if (cleaned.isEmpty() || cleaned.any { it == 'e' || it == 'E' }) return null
         val maxScale = if (InrCurrencyFormatter.isZeroDecimalCurrency(currencyCode)) 0 else 2
+        if (PassbookAmountExpressionEvaluator.hasArithmeticOperator(cleaned)) {
+            return PassbookAmountExpressionEvaluator.evaluateToMinorUnitsOrNull(
+                cleaned = cleaned,
+                maxScale = maxScale,
+                allowZero = allowZero,
+                maxMinorUnits = MAX_RUPEES_PAISE,
+            )
+        }
         if (maxScale == 0 && cleaned.contains('.')) return null
         val decimal = runCatching { BigDecimal(cleaned) }.getOrNull() ?: return null
         val minSignum = if (allowZero) 0 else 1
@@ -863,5 +880,141 @@ object PassbookBudgetAlertKeys {
             BudgetAlertLevel.WARNING_80 ->
                 lastNotifiedLevel == null || lastNotifiedLevel == BudgetAlertLevel.NORMAL
             BudgetAlertLevel.EXCEEDED_100 -> lastNotifiedLevel != BudgetAlertLevel.EXCEEDED_100
+        }
+}
+
+/**
+ * Pure deterministic [BigDecimal] evaluator for inline Passbook amount expressions supporting
+ * `+`, `-`, `*`, `/`, `×`, `÷`, and `−` with standard operator precedence (`*`/`/` before `+`/`-`,
+ * left-to-right associativity).
+ */
+internal object PassbookAmountExpressionEvaluator {
+    private const val MAX_EXPRESSION_LENGTH = 128
+    private val EXPRESSION_MATH_CONTEXT: MathContext = MathContext.DECIMAL128
+
+    private data class ParsedExpression(
+        val operands: List<BigDecimal>,
+        val operators: List<Char>,
+    )
+
+    fun isArithmeticOperator(ch: Char): Boolean = normalizeOperator(ch) != null
+
+    fun hasArithmeticOperator(cleaned: String): Boolean = cleaned.any(::isArithmeticOperator)
+
+    fun evaluateToMinorUnitsOrNull(
+        cleaned: String,
+        maxScale: Int,
+        allowZero: Boolean,
+        maxMinorUnits: Long,
+    ): Long? {
+        val evaluated = evaluateOrNull(cleaned) ?: return null
+        if (evaluated.signum() < 0) return null
+        val scaled = evaluated.setScale(maxScale, RoundingMode.HALF_UP)
+        val minSignum = if (allowZero) 0 else 1
+        if (scaled.signum() < minSignum) return null
+        val minorUnits =
+            runCatching {
+                scaled.movePointRight(maxScale).longValueExact()
+            }.getOrNull() ?: return null
+        val minValue = if (allowZero) 0L else 1L
+        return minorUnits.takeIf { it in minValue..maxMinorUnits }
+    }
+
+    fun evaluateOrNull(cleaned: String): BigDecimal? {
+        if (cleaned.isEmpty() || cleaned.length > MAX_EXPRESSION_LENGTH) return null
+        if (cleaned.any { it == 'e' || it == 'E' }) return null
+        val parsed = tokenizeOrNull(cleaned) ?: return null
+        val additive = reduceMultiplicativeOrNull(parsed) ?: return null
+        return reduceAdditive(additive)
+    }
+
+    private fun tokenizeOrNull(cleaned: String): ParsedExpression? {
+        val operands = mutableListOf<BigDecimal>()
+        val operators = mutableListOf<Char>()
+        var index = 0
+        while (index < cleaned.length) {
+            val numberStart = index
+            while (index < cleaned.length && !isArithmeticOperator(cleaned[index])) {
+                index++
+            }
+            val operand = parseOperandOrNull(cleaned.substring(numberStart, index)) ?: return null
+            operands.add(operand)
+            if (index >= cleaned.length) break
+            val operator = normalizeOperator(cleaned[index]) ?: return null
+            index++
+            if (index >= cleaned.length || isArithmeticOperator(cleaned[index])) return null
+            operators.add(operator)
+        }
+        return if (operators.isEmpty()) null else ParsedExpression(operands, operators)
+    }
+
+    private fun parseOperandOrNull(token: String): BigDecimal? {
+        if (token.isEmpty() || token == "." || token.endsWith('.')) return null
+        var dotCount = 0
+        for (ch in token) {
+            if (ch == '.') {
+                dotCount++
+                if (dotCount > 1) return null
+            } else if (!ch.isDigit()) {
+                return null
+            }
+        }
+        return runCatching { BigDecimal(token) }.getOrNull()
+    }
+
+    private fun reduceMultiplicativeOrNull(parsed: ParsedExpression): ParsedExpression? {
+        val addOperands = mutableListOf(parsed.operands.first())
+        val addOperators = mutableListOf<Char>()
+        for (i in parsed.operators.indices) {
+            val op = parsed.operators[i]
+            val rhs = parsed.operands[i + 1]
+            when (op) {
+                '*' -> {
+                    val product =
+                        runCatching {
+                            addOperands.last().multiply(rhs, EXPRESSION_MATH_CONTEXT)
+                        }.getOrNull() ?: return null
+                    addOperands[addOperands.lastIndex] = product
+                }
+                '/' -> {
+                    if (rhs.compareTo(BigDecimal.ZERO) == 0) return null
+                    val quotient =
+                        runCatching {
+                            addOperands.last().divide(rhs, EXPRESSION_MATH_CONTEXT)
+                        }.getOrNull() ?: return null
+                    addOperands[addOperands.lastIndex] = quotient
+                }
+                else -> {
+                    addOperators.add(op)
+                    addOperands.add(rhs)
+                }
+            }
+        }
+        return ParsedExpression(addOperands, addOperators)
+    }
+
+    private fun reduceAdditive(parsed: ParsedExpression): BigDecimal? {
+        var total = parsed.operands.first()
+        for (i in parsed.operators.indices) {
+            val rhs = parsed.operands[i + 1]
+            total =
+                runCatching {
+                    if (parsed.operators[i] == '+') {
+                        total.add(rhs, EXPRESSION_MATH_CONTEXT)
+                    } else {
+                        total.subtract(rhs, EXPRESSION_MATH_CONTEXT)
+                    }
+                }.getOrNull() ?: return null
+        }
+        return total
+    }
+
+    private fun normalizeOperator(ch: Char): Char? =
+        when (ch) {
+            '+' -> '+'
+            '-', '−' -> '-'
+            '*', '×' -> '*'
+            '/', '÷' -> '/'
+            else -> null
         }
 }

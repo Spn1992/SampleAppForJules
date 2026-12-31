@@ -4,9 +4,11 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -239,6 +241,7 @@ class WaveN1057ForwardRecentChatsSheetTest {
             val contacts = mockk<ContactsResolver>()
             every { contacts.lookupBatchByPhoneNumbers(any()) } throws SecurityException("READ_CONTACTS denied")
             every { contacts.searchContacts("Dav", any()) } returns listOf(ContactSummary("David", "+15553334444"))
+            coEvery { contacts.searchContactsCancellable(any(), any()) } answers { callOriginal() }
 
             val chats =
                 RecentForwardChatsResolver.loadRecentChats(
@@ -259,6 +262,8 @@ class WaveN1057ForwardRecentChatsSheetTest {
                     query = "Dav",
                     existingChats = chats,
                     contactsResolver = contacts,
+                    vaultedThreadLookupDao = db.vaultTrashDao(),
+                    isPrivateVaultLocked = true,
                     ioDispatcher = Dispatchers.Unconfined,
                 )
             assertEquals(1, contactFallback.size)
@@ -368,6 +373,96 @@ class WaveN1057ForwardRecentChatsSheetTest {
             }
         }
 
+    @Test
+    fun searchAdditionalContacts_filtersVaultedAndPreRegisteredContactsWhenLocked() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            db.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(threadId = 40L, normalizedAddressKey = "+15550000004", lockedAtMillis = baseTs),
+            )
+            VaultPreRegisteredContactsStore(db.appMetadataDao())
+                .registerContact("+1 (555) 000-0077", "PreRegistered Secret", baseTs)
+            val contacts = mockk<ContactsResolver>()
+            every { contacts.searchContacts("a", any()) } returns
+                listOf(
+                    ContactSummary("Alice Public", "+15550000001"),
+                    ContactSummary("Secret Vaulted", "+1 (555) 000-0004"),
+                    ContactSummary("PreRegistered Secret", "+15550000077"),
+                )
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+
+            val lockedResults =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    vaultMembershipResolver = resolver,
+                    isPrivateVaultLocked = true,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertEquals(listOf("+15550000001"), lockedResults.flatMap { it.recipientAddresses })
+
+            val unlockedResults =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    vaultMembershipResolver = resolver,
+                    isPrivateVaultLocked = false,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertEquals(
+                listOf("+15550000001", "+1 (555) 000-0004", "+15550000077"),
+                unlockedResults.flatMap { it.recipientAddresses },
+            )
+        }
+
+    @Test
+    fun searchAdditionalContacts_failsClosedWhenVaultSourceNullOrThrowsAndRethrowsCancellation() =
+        runTest {
+            val contacts = mockk<ContactsResolver>()
+            every { contacts.searchContacts("a", any()) } returns listOf(ContactSummary("Alice", "+15550000001"))
+
+            val nullResolverResults =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    isPrivateVaultLocked = true,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertTrue(nullResolverResults.isEmpty())
+
+            val throwingDao = mockk<VaultTrashDao>()
+            coEvery { throwingDao.getAllVaultedThreads() } throws IllegalStateException("vault db failure")
+            val throwingResults =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    vaultMembershipResolver = VaultMembershipResolver(throwingDao, db.appMetadataDao()),
+                    isPrivateVaultLocked = true,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertTrue(throwingResults.isEmpty())
+
+            val cancellingDao = mockk<VaultedThreadLookupDao>()
+            coEvery { cancellingDao.getAllVaultedThreads() } throws CancellationException("cancelled")
+            try {
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    vaultedThreadLookupDao = cancellingDao,
+                    isPrivateVaultLocked = true,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+                fail("Expected CancellationException to be rethrown")
+            } catch (_: CancellationException) {
+                // Expected
+            }
+        }
+
     private suspend fun loadChatsWithResolver(
         resolver: VaultMembershipResolver?,
         lookupDao: VaultedThreadLookupDao? = null,
@@ -470,6 +565,80 @@ class WaveN1057ForwardRecentChatsSheetTest {
         assertEquals("Share me", newMessagePayload?.body)
         assertEquals(listOf("content://mms/part/1"), newMessagePayload?.attachmentUris)
     }
+
+    @Test
+    fun forwardSheet_debouncesRapidContactSearchKeystrokesAndClearsImmediatelyOnBlank() {
+        val searchQueries = mutableListOf<String>()
+        val davidMatch =
+            ForwardRecentChatItem(
+                threadKey = "contact:15553334444",
+                threadId = -1L,
+                recipientAddresses = listOf("+15553334444"),
+                displayLabel = "David Miller",
+                subtitle = "+15553334444",
+                isGroup = false,
+                timestampEpochMs = 0L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationForwardBottomSheet(
+                    payload = PendingForwardPayload(body = "Forwarded hello", attachmentUris = emptyList()),
+                    onLoadRecentChats = { emptyList() },
+                    onSearchContacts = { query, _ ->
+                        searchQueries += query
+                        if (query.equals("David", ignoreCase = true)) listOf(davidMatch) else emptyList()
+                    },
+                    onSelectChat = { _, _ -> },
+                    onNewMessage = {},
+                    onDismiss = {},
+                    searchDebounceMs = FORWARD_CONTACT_SEARCH_DEBOUNCE_MS,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.mainClock.autoAdvance = false
+        for (ch in listOf("D", "a", "v", "i", "d")) {
+            composeRule.onNodeWithTag(ConversationForwardSheetTestTags.SEARCH_FIELD).performTextInput(ch)
+            composeRule.mainClock.advanceTimeBy(30L)
+        }
+        assertTrue("Expected rapid keystrokes to be debounced before delay elapses", searchQueries.isEmpty())
+
+        composeRule.mainClock.advanceTimeBy(FORWARD_CONTACT_SEARCH_DEBOUNCE_MS + 50L)
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("David"), searchQueries)
+        composeRule.onNodeWithText("David Miller").assertIsDisplayed()
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithTag(ConversationForwardSheetTestTags.SEARCH_FIELD).performTextClearance()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertTrue(composeRule.onAllNodesWithText("David Miller").fetchSemanticsNodes().isEmpty())
+        assertEquals(1, searchQueries.size)
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun resolver_searchAdditionalContacts_rethrowsCancellationException() =
+        runTest {
+            val cancellingContacts = mockk<ContactsResolver>()
+            coEvery { cancellingContacts.searchContactsCancellable(any(), any()) } throws CancellationException("cancelled")
+
+            try {
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "Dav",
+                    existingChats = emptyList(),
+                    contactsResolver = cancellingContacts,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+                fail("Expected CancellationException to be rethrown")
+            } catch (_: CancellationException) {
+                // Expected
+            }
+        }
 
     private fun summaryEntity(
         threadId: Long,

@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferences
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -353,8 +354,9 @@ class PrivateSmsApplication :
         private const val TMP_SUFFIX = ".tmp"
 
         /**
-         * Deletes legacy `verified-restore-*.tmp` and `ciphertext-cache-*.tmp` staging artifacts
-         * and stale ephemeral backup archive viewer SQLCipher databases (`archive_viewer/` and
+         * Deletes legacy `verified-restore-*.tmp` and `ciphertext-cache-*.tmp` staging artifacts,
+         * crash-orphaned `psms-blob-stage-*.tink.tmp` sidecar blob staging files, and stale
+         * ephemeral backup archive viewer SQLCipher databases (`archive_viewer/` and
          * `backup-viewer-*` files) within bounded top-level and backup/viewer staging directories
          * (`restore_staging`, `backup_staging`, and `viewer_staging_*`) without walking unrelated
          * user media trees.
@@ -421,13 +423,20 @@ class PrivateSmsApplication :
                 dirName == BACKUP_STAGING_DIR ||
                 dirName.startsWith(VIEWER_STAGING_DIR_PREFIX)
 
-        private fun isSweepableTempFile(fileName: String): Boolean = isLegacyBackupTempFile(fileName) || isStaleArchiveViewerFile(fileName)
+        private fun isSweepableTempFile(fileName: String): Boolean =
+            isLegacyBackupTempFile(fileName) ||
+                isStaleArchiveViewerFile(fileName) ||
+                isOrphanedSidecarBlobStagingFile(fileName)
 
         internal fun isLegacyBackupTempFile(fileName: String): Boolean =
             fileName.endsWith(TMP_SUFFIX) &&
                 (fileName.startsWith(LEGACY_RESTORE_PREFIX) || fileName.startsWith(CIPHERTEXT_CACHE_PREFIX))
 
         internal fun isStaleArchiveViewerFile(fileName: String): Boolean = fileName.startsWith(ARCHIVE_VIEWER_DB_PREFIX)
+
+        internal fun isOrphanedSidecarBlobStagingFile(fileName: String): Boolean =
+            fileName.startsWith(SidecarBlobCipher.STAGE_TEMP_FILE_PREFIX) &&
+                fileName.endsWith(SidecarBlobCipher.STAGE_TEMP_FILE_SUFFIX)
     }
 }
 

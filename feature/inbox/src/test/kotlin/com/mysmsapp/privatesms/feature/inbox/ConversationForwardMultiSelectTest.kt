@@ -205,6 +205,7 @@ class ConversationForwardMultiSelectTest {
                     isPrivateVaultLocked = false,
                     outboundSmsCustodyHandler = smsHandler,
                     mmsTransportCoordinator = mmsCoordinator,
+                    vaultMembershipResolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()),
                     ioDispatcher = Dispatchers.Unconfined,
                 )
 
@@ -250,6 +251,7 @@ class ConversationForwardMultiSelectTest {
                     isPrivateVaultLocked = false,
                     outboundSmsCustodyHandler = smsHandler,
                     mmsTransportCoordinator = mmsCoordinator,
+                    vaultMembershipResolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()),
                     ioDispatcher = Dispatchers.Unconfined,
                 )
 
@@ -294,6 +296,7 @@ class ConversationForwardMultiSelectTest {
                     outboundSmsCustodyHandler = smsHandler,
                     mmsTransportCoordinator = mmsCoordinator,
                     mmsAttachmentUriLoader = attachmentLoader,
+                    vaultMembershipResolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()),
                     ioDispatcher = Dispatchers.Unconfined,
                 )
 

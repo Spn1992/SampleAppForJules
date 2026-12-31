@@ -6,8 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -44,6 +48,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Locale
+import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -252,5 +257,41 @@ class ScheduleSendBottomSheetUpgradeTest {
             "Expected trailingTime to stack below label at >= 1.3f font scale",
             laterTodayTimeNode.getUnclippedBoundsInRoot().top >= laterTodayNode.getUnclippedBoundsInRoot().bottom,
         )
+    }
+
+    @Test
+    fun `ScheduleSendBottomSheet formats custom schedule summary using LocalLocale and recomposes`() {
+        val customMillis = Instant.parse("2026-05-15T14:30:00Z").toEpochMilli()
+        val expectedFr = ScheduleSendTimeCalculator.formatDateTime(customMillis, locale = Locale.FRANCE)
+        val expectedUs = ScheduleSendTimeCalculator.formatDateTime(customMillis, locale = Locale.US)
+        assertNotEquals(expectedFr, expectedUs)
+
+        var localeTag by mutableStateOf("fr-FR")
+        composeRule.setContent {
+            CompositionLocalProvider(LocalProvidableLocaleList provides ComposeLocaleList(localeTag)) {
+                MySmsTheme {
+                    ScheduleSendBottomSheet(
+                        selectedPreset = ScheduleSendPreset.CUSTOM,
+                        customScheduledEpochMillis = customMillis,
+                        simAndPartSummary = "SIM 1 · 1 SMS",
+                        canScheduleExactAlarms = true,
+                        onSelectPreset = {},
+                        onAdjustCustomSchedule = { _, _ -> },
+                        onSetCustomScheduleEpochMillis = {},
+                        onConfirmClick = {},
+                        onCancelClick = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedFr, substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.runOnIdle { localeTag = "en-US" }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedUs, substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedFr, substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 }

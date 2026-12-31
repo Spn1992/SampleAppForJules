@@ -158,13 +158,7 @@ class InMemoryPassbookCustomCategoryStore(
         )
     override val merchantPatternRules: StateFlow<List<PassbookMerchantPatternRule>> = _merchantPatternRules.asStateFlow()
 
-    override fun addCustomCategory(rawLabel: String): PassbookCustomCategoryCreateResult =
-        addCustomCategory(
-            rawLabel = rawLabel,
-            groupId = PassbookDefaultCategoryGroups.OTHER_ID,
-            iconKey = DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
-            colorToken = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
-        )
+    override fun addCustomCategory(rawLabel: String): PassbookCustomCategoryCreateResult = addCustomCategoryWithDefaults(rawLabel)
 
     override fun addCustomCategory(
         rawLabel: String,
@@ -173,26 +167,21 @@ class InMemoryPassbookCustomCategoryStore(
         colorToken: String,
     ): PassbookCustomCategoryCreateResult =
         synchronized(lock) {
-            val validation = validateNewCustomCategory(rawLabel, _customCategories.value)
-            if (validation != null) {
-                return@synchronized PassbookCustomCategoryCreateResult.Invalid(validation)
-            }
-            val now = clockMillis()
-            val normalizedLabel = normalizeCustomCategoryLabel(rawLabel)
-            val resolvedGroupId = resolveValidCategoryGroupId(groupId, _customCategoryGroups.value)
-            val created =
-                PassbookCustomCategory(
-                    id = generateUniqueCustomCategoryId(normalizedLabel, _customCategories.value, idGenerator),
-                    label = normalizedLabel,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
-                    groupId = resolvedGroupId,
-                    iconKey = normalizeCategoryVisualToken(iconKey) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
-                    colorToken = normalizeCategoryVisualToken(colorToken) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
-                    sortOrder = _customCategories.value.size,
+            val applied =
+                applyAddCustomCategory(
+                    existingCategories = _customCategories.value,
+                    existingGroups = _customCategoryGroups.value,
+                    rawLabel = rawLabel,
+                    groupId = groupId,
+                    iconKey = iconKey,
+                    colorToken = colorToken,
+                    clockMillis = clockMillis,
+                    idGenerator = idGenerator,
                 )
-            _customCategories.value = _customCategories.value + created
-            PassbookCustomCategoryCreateResult.Created(created)
+            if (applied.result is PassbookCustomCategoryCreateResult.Created) {
+                _customCategories.value = applied.categories
+            }
+            applied.result
         }
 
     override fun addCategoryGroup(
@@ -201,25 +190,19 @@ class InMemoryPassbookCustomCategoryStore(
         colorToken: String,
     ): PassbookCategoryGroupSaveResult =
         synchronized(lock) {
-            val validation = validateNewCategoryGroup(rawLabel, _customCategoryGroups.value)
-            if (validation != null) {
-                return@synchronized PassbookCategoryGroupSaveResult.Invalid(validation)
-            }
-            val now = clockMillis()
-            val normalizedLabel = normalizeCategoryGroupLabel(rawLabel)
-            val created =
-                PassbookCategoryGroup(
-                    id = generateUniqueCategoryGroupId(normalizedLabel, _customCategoryGroups.value, idGenerator),
-                    label = normalizedLabel,
-                    iconKey = normalizeCategoryVisualToken(iconKey) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
-                    colorToken = normalizeCategoryVisualToken(colorToken) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
-                    sortOrder = PassbookDefaultCategoryGroups.ALL.size + _customCategoryGroups.value.size,
-                    isBuiltIn = false,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
+            val applied =
+                applyAddCategoryGroup(
+                    existingGroups = _customCategoryGroups.value,
+                    rawLabel = rawLabel,
+                    iconKey = iconKey,
+                    colorToken = colorToken,
+                    clockMillis = clockMillis,
+                    idGenerator = idGenerator,
                 )
-            _customCategoryGroups.value = _customCategoryGroups.value + created
-            PassbookCategoryGroupSaveResult.Saved(created)
+            if (applied.result is PassbookCategoryGroupSaveResult.Saved) {
+                _customCategoryGroups.value = applied.groups
+            }
+            applied.result
         }
 
     override fun renameCategoryGroup(
@@ -313,18 +296,14 @@ class InMemoryPassbookCustomCategoryStore(
         categoryKey: PassbookCategoryKey,
         replacingPattern: String?,
         replacingMatchMode: PassbookMerchantRuleMatchMode?,
-    ): PassbookMerchantRuleSaveResult {
-        val targetCategory =
-            categoryKey.targetOrNull
-                ?: return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.INVALID_CATEGORY)
-        return saveMerchantRule(
+    ): PassbookMerchantRuleSaveResult =
+        saveCategoryMerchantRule(
             pattern = pattern,
             matchMode = matchMode,
-            actions = PassbookMerchantRuleActions(categoryKey = targetCategory),
+            categoryKey = categoryKey,
             replacingPattern = replacingPattern,
             replacingMatchMode = replacingMatchMode,
         )
-    }
 
     override fun saveMerchantRule(
         pattern: String,
@@ -466,13 +445,7 @@ class RoomPassbookCustomCategoryStore(
         coordinator.awaitPendingWrites()
     }
 
-    override fun addCustomCategory(rawLabel: String): PassbookCustomCategoryCreateResult =
-        addCustomCategory(
-            rawLabel = rawLabel,
-            groupId = PassbookDefaultCategoryGroups.OTHER_ID,
-            iconKey = DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
-            colorToken = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
-        )
+    override fun addCustomCategory(rawLabel: String): PassbookCustomCategoryCreateResult = addCustomCategoryWithDefaults(rawLabel)
 
     override fun addCustomCategory(
         rawLabel: String,
@@ -481,37 +454,27 @@ class RoomPassbookCustomCategoryStore(
         colorToken: String,
     ): PassbookCustomCategoryCreateResult =
         coordinator.withLock {
-            val validation = validateNewCustomCategory(rawLabel, _customCategories.value)
-            if (validation != null) {
-                return@withLock PassbookCustomCategoryCreateResult.Invalid(validation)
-            }
-            val now = clockMillis()
-            val normalizedLabel = normalizeCustomCategoryLabel(rawLabel)
-            val resolvedGroupId =
-                if (!isHydrated) {
-                    normalizeCategoryGroupId(groupId) ?: PassbookDefaultCategoryGroups.OTHER_ID
-                } else {
-                    resolveValidCategoryGroupId(groupId, _customCategoryGroups.value)
-                }
-            val created =
-                PassbookCustomCategory(
-                    id = generateUniqueCustomCategoryId(normalizedLabel, _customCategories.value, idGenerator),
-                    label = normalizedLabel,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
-                    groupId = resolvedGroupId,
-                    iconKey = normalizeCategoryVisualToken(iconKey) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
-                    colorToken = normalizeCategoryVisualToken(colorToken) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
-                    sortOrder = _customCategories.value.size,
+            val applied =
+                applyAddCustomCategory(
+                    existingCategories = _customCategories.value,
+                    existingGroups = _customCategoryGroups.value,
+                    rawLabel = rawLabel,
+                    groupId = groupId,
+                    iconKey = iconKey,
+                    colorToken = colorToken,
+                    clockMillis = clockMillis,
+                    idGenerator = idGenerator,
+                    validateGroupMembership = isHydrated,
                 )
-            val nextCategories = _customCategories.value + created
-            _customCategories.value = nextCategories
-            if (!isHydrated) {
-                pendingMutations.addLast(CustomCategoryMutation.AddCustomCategory(created))
-            } else {
-                schedulePersistCategoriesOnlyLocked(nextCategories, _customCategoryGroups.value)
+            if (applied.result is PassbookCustomCategoryCreateResult.Created) {
+                _customCategories.value = applied.categories
+                if (!isHydrated) {
+                    pendingMutations.addLast(CustomCategoryMutation.AddCustomCategory(applied.result.category))
+                } else {
+                    schedulePersistCategoriesOnlyLocked(applied.categories, _customCategoryGroups.value)
+                }
             }
-            PassbookCustomCategoryCreateResult.Created(created)
+            applied.result
         }
 
     override fun addCategoryGroup(
@@ -520,31 +483,24 @@ class RoomPassbookCustomCategoryStore(
         colorToken: String,
     ): PassbookCategoryGroupSaveResult =
         coordinator.withLock {
-            val validation = validateNewCategoryGroup(rawLabel, _customCategoryGroups.value)
-            if (validation != null) {
-                return@withLock PassbookCategoryGroupSaveResult.Invalid(validation)
-            }
-            val now = clockMillis()
-            val normalizedLabel = normalizeCategoryGroupLabel(rawLabel)
-            val created =
-                PassbookCategoryGroup(
-                    id = generateUniqueCategoryGroupId(normalizedLabel, _customCategoryGroups.value, idGenerator),
-                    label = normalizedLabel,
-                    iconKey = normalizeCategoryVisualToken(iconKey) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
-                    colorToken = normalizeCategoryVisualToken(colorToken) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
-                    sortOrder = PassbookDefaultCategoryGroups.ALL.size + _customCategoryGroups.value.size,
-                    isBuiltIn = false,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
+            val applied =
+                applyAddCategoryGroup(
+                    existingGroups = _customCategoryGroups.value,
+                    rawLabel = rawLabel,
+                    iconKey = iconKey,
+                    colorToken = colorToken,
+                    clockMillis = clockMillis,
+                    idGenerator = idGenerator,
                 )
-            val nextGroups = _customCategoryGroups.value + created
-            _customCategoryGroups.value = nextGroups
-            if (!isHydrated) {
-                pendingMutations.addLast(CustomCategoryMutation.AddCategoryGroup(created))
-            } else {
-                schedulePersistCategoriesOnlyLocked(_customCategories.value, nextGroups)
+            if (applied.result is PassbookCategoryGroupSaveResult.Saved) {
+                _customCategoryGroups.value = applied.groups
+                if (!isHydrated) {
+                    pendingMutations.addLast(CustomCategoryMutation.AddCategoryGroup(applied.result.group))
+                } else {
+                    schedulePersistCategoriesOnlyLocked(_customCategories.value, applied.groups)
+                }
             }
-            PassbookCategoryGroupSaveResult.Saved(created)
+            applied.result
         }
 
     override fun renameCategoryGroup(
@@ -705,18 +661,14 @@ class RoomPassbookCustomCategoryStore(
         categoryKey: PassbookCategoryKey,
         replacingPattern: String?,
         replacingMatchMode: PassbookMerchantRuleMatchMode?,
-    ): PassbookMerchantRuleSaveResult {
-        val targetCategory =
-            categoryKey.targetOrNull
-                ?: return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.INVALID_CATEGORY)
-        return saveMerchantRule(
+    ): PassbookMerchantRuleSaveResult =
+        saveCategoryMerchantRule(
             pattern = pattern,
             matchMode = matchMode,
-            actions = PassbookMerchantRuleActions(categoryKey = targetCategory),
+            categoryKey = categoryKey,
             replacingPattern = replacingPattern,
             replacingMatchMode = replacingMatchMode,
         )
-    }
 
     override fun saveMerchantRule(
         pattern: String,
@@ -1367,6 +1319,122 @@ private fun generateUniqueCategoryGroupId(
         counter += 1
     }
     return "${candidate}_$counter"
+}
+
+private fun PassbookCustomCategoryStore.addCustomCategoryWithDefaults(rawLabel: String): PassbookCustomCategoryCreateResult =
+    addCustomCategory(
+        rawLabel = rawLabel,
+        groupId = PassbookDefaultCategoryGroups.OTHER_ID,
+        iconKey = DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
+        colorToken = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
+    )
+
+private fun PassbookCustomCategoryStore.saveCategoryMerchantRule(
+    pattern: String,
+    matchMode: PassbookMerchantRuleMatchMode,
+    categoryKey: PassbookCategoryKey,
+    replacingPattern: String?,
+    replacingMatchMode: PassbookMerchantRuleMatchMode?,
+): PassbookMerchantRuleSaveResult {
+    val targetCategory =
+        categoryKey.targetOrNull
+            ?: return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.INVALID_CATEGORY)
+    return saveMerchantRule(
+        pattern = pattern,
+        matchMode = matchMode,
+        actions = PassbookMerchantRuleActions(categoryKey = targetCategory),
+        replacingPattern = replacingPattern,
+        replacingMatchMode = replacingMatchMode,
+    )
+}
+
+private data class AddCustomCategoryOutcome(
+    val categories: List<PassbookCustomCategory>,
+    val result: PassbookCustomCategoryCreateResult,
+)
+
+@Suppress("LongParameterList")
+private fun applyAddCustomCategory(
+    existingCategories: List<PassbookCustomCategory>,
+    existingGroups: List<PassbookCategoryGroup>,
+    rawLabel: String,
+    groupId: String,
+    iconKey: String,
+    colorToken: String,
+    clockMillis: () -> Long,
+    idGenerator: () -> String,
+    validateGroupMembership: Boolean = true,
+): AddCustomCategoryOutcome {
+    val validation = validateNewCustomCategory(rawLabel, existingCategories)
+    if (validation != null) {
+        return AddCustomCategoryOutcome(
+            categories = existingCategories,
+            result = PassbookCustomCategoryCreateResult.Invalid(validation),
+        )
+    }
+    val now = clockMillis()
+    val normalizedLabel = normalizeCustomCategoryLabel(rawLabel)
+    val resolvedGroupId =
+        if (validateGroupMembership) {
+            resolveValidCategoryGroupId(groupId, existingGroups)
+        } else {
+            normalizeCategoryGroupId(groupId) ?: PassbookDefaultCategoryGroups.OTHER_ID
+        }
+    val created =
+        PassbookCustomCategory(
+            id = generateUniqueCustomCategoryId(normalizedLabel, existingCategories, idGenerator),
+            label = normalizedLabel,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+            groupId = resolvedGroupId,
+            iconKey = normalizeCategoryVisualToken(iconKey) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
+            colorToken = normalizeCategoryVisualToken(colorToken) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
+            sortOrder = existingCategories.size,
+        )
+    return AddCustomCategoryOutcome(
+        categories = existingCategories + created,
+        result = PassbookCustomCategoryCreateResult.Created(created),
+    )
+}
+
+private data class AddCategoryGroupOutcome(
+    val groups: List<PassbookCategoryGroup>,
+    val result: PassbookCategoryGroupSaveResult,
+)
+
+@Suppress("LongParameterList")
+private fun applyAddCategoryGroup(
+    existingGroups: List<PassbookCategoryGroup>,
+    rawLabel: String,
+    iconKey: String,
+    colorToken: String,
+    clockMillis: () -> Long,
+    idGenerator: () -> String,
+): AddCategoryGroupOutcome {
+    val validation = validateNewCategoryGroup(rawLabel, existingGroups)
+    if (validation != null) {
+        return AddCategoryGroupOutcome(
+            groups = existingGroups,
+            result = PassbookCategoryGroupSaveResult.Invalid(validation),
+        )
+    }
+    val now = clockMillis()
+    val normalizedLabel = normalizeCategoryGroupLabel(rawLabel)
+    val created =
+        PassbookCategoryGroup(
+            id = generateUniqueCategoryGroupId(normalizedLabel, existingGroups, idGenerator),
+            label = normalizedLabel,
+            iconKey = normalizeCategoryVisualToken(iconKey) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
+            colorToken = normalizeCategoryVisualToken(colorToken) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
+            sortOrder = PassbookDefaultCategoryGroups.ALL.size + existingGroups.size,
+            isBuiltIn = false,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+    return AddCategoryGroupOutcome(
+        groups = existingGroups + created,
+        result = PassbookCategoryGroupSaveResult.Saved(created),
+    )
 }
 
 private data class RenameCategoryGroupOutcome(

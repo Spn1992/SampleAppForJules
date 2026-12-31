@@ -11,6 +11,7 @@ enum class NotificationActionSlotOption(
     REPLY(storageValue = "REPLY"),
     MARK_AS_READ(storageValue = "MARK_AS_READ"),
     MUTE(storageValue = "MUTE"),
+    SNOOZE(storageValue = "SNOOZE"),
     ARCHIVE(storageValue = "ARCHIVE"),
     DELETE(storageValue = "DELETE"),
     BLOCK_SENDER(storageValue = "BLOCK_SENDER"),

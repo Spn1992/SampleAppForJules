@@ -7,6 +7,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
@@ -15,6 +17,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
@@ -85,6 +88,7 @@ class ConversationForwardFanOutDispatcherTest {
                     subId = 1,
                     isPrivateVaultLocked = false,
                     outboundSmsCustodyHandler = smsHandler,
+                    vaultMembershipResolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()),
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                     maxConcurrentTargets = 2,
                 )
@@ -164,6 +168,7 @@ class ConversationForwardFanOutDispatcherTest {
                             subId = 1,
                             isPrivateVaultLocked = false,
                             outboundSmsCustodyHandler = smsHandler,
+                            vaultMembershipResolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()),
                             ioDispatcher = StandardTestDispatcher(testScheduler),
                             maxConcurrentTargets = 2,
                         )
@@ -202,6 +207,7 @@ class ConversationForwardFanOutDispatcherTest {
                         checkedSubIds += effectiveSubId
                         true
                     },
+                    vaultMembershipResolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()),
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
 
@@ -228,6 +234,7 @@ class ConversationForwardFanOutDispatcherTest {
                         carrierCheckCalls.incrementAndGet()
                         false
                     },
+                    vaultMembershipResolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()),
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
 
@@ -245,6 +252,7 @@ class ConversationForwardFanOutDispatcherTest {
             val attachmentLoader = mockPhotoAttachmentLoader()
             val singleTargets = listOf(smsChat(1), smsChat(2))
 
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
             val smsResult =
                 ConversationForwardFanOutDispatcher.dispatch(
                     targets = singleTargets,
@@ -258,6 +266,7 @@ class ConversationForwardFanOutDispatcherTest {
                         carrierCheckCalls.incrementAndGet()
                         true
                     },
+                    vaultMembershipResolver = resolver,
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             val mmsResult =
@@ -274,6 +283,7 @@ class ConversationForwardFanOutDispatcherTest {
                         carrierCheckCalls.incrementAndGet()
                         true
                     },
+                    vaultMembershipResolver = resolver,
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
 
@@ -311,7 +321,7 @@ class ConversationForwardFanOutDispatcherTest {
                 )
             val noCoordinatorResult =
                 ConversationForwardFanOutDispatcher.dispatch(
-                    targets = targets,
+                    targets = listOf(smsChat(1), smsChat(2), groupChat(5, "+15550000005", "+15550000006")),
                     body = "No coordinator",
                     attachmentUris = emptyList(),
                     subId = 1,
@@ -322,6 +332,7 @@ class ConversationForwardFanOutDispatcherTest {
                         carrierCheckCalls.incrementAndGet()
                         true
                     },
+                    vaultMembershipResolver = resolver,
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
 
@@ -330,6 +341,140 @@ class ConversationForwardFanOutDispatcherTest {
             assertEquals(2, noCoordinatorResult.sentCount)
             assertEquals(1, noCoordinatorResult.failedCount)
             assertEquals(0, carrierCheckCalls.get())
+        }
+
+    @Test
+    fun dispatch_routesUnlockedSingleRecipientVaultMmsThroughVaultCustodyWithoutPublicMmsWrite() =
+        runTest {
+            vaultThread(threadId = 4L, address = "+15550000004")
+            VaultPreRegisteredContactsStore(db.appMetadataDao())
+                .registerContact("+15550000005", "PreRegistered Secret", 1_760_000_000_000L)
+            val smsHandler = mockk<OutboundSmsCustodyHandler>()
+            coEvery { smsHandler.sendVaultMmsSuspend(any(), any(), any(), any(), any(), any(), any()) } returns
+                OutboundSmsResult.Sent(listOf(Uri.parse("content://vault/mms/1")))
+            val mmsCoordinator = mockSuccessMmsCoordinator()
+            val searchTarget =
+                ForwardRecentChatItem("contact:+15550000005", -1L, listOf("+15550000005"), "PreRegistered Secret")
+
+            val result =
+                ConversationForwardFanOutDispatcher.dispatch(
+                    targets = listOf(smsChat(1), smsChat(4), searchTarget),
+                    body = "Secret photo",
+                    attachmentUris = listOf("content://mms/part/42"),
+                    subId = 2,
+                    isPrivateVaultLocked = false,
+                    outboundSmsCustodyHandler = smsHandler,
+                    mmsTransportCoordinator = mmsCoordinator,
+                    mmsAttachmentUriLoader = mockPhotoAttachmentLoader(),
+                    vaultMembershipResolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+
+            assertEquals(ForwardFanOutResult(totalCount = 3, sentCount = 3, failedCount = 0), result)
+            coVerify(exactly = 1) {
+                smsHandler.sendVaultMmsSuspend(4L, "+15550000004", "Contact 4", "Secret photo", any(), 2, any())
+            }
+            coVerify(exactly = 1) {
+                smsHandler.sendVaultMmsSuspend(0L, "+15550000005", "PreRegistered Secret", "Secret photo", any(), 2, any())
+            }
+            coVerify(exactly = 1) {
+                mmsCoordinator.sendMultimediaMessageSuspend(match { it.recipients == listOf("+15550000001") }, any())
+            }
+            coVerify(exactly = 0) {
+                mmsCoordinator.sendMultimediaMessageSuspend(
+                    match { "+15550000004" in it.recipients || "+15550000005" in it.recipients },
+                    any(),
+                )
+            }
+        }
+
+    @Test
+    fun dispatch_blocksUnlockedGroupMmsWithVaultedMemberAndPreservesUnlockedVaultSms() =
+        runTest {
+            vaultThread(threadId = 40L, address = "+15550000004")
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+            val smsHandler = mockSuccessSmsHandler()
+            val mmsCoordinator = mockSuccessMmsCoordinator()
+            val carrierCheckCalls = AtomicInteger(0)
+
+            val result =
+                ConversationForwardFanOutDispatcher.dispatch(
+                    targets = listOf(smsChat(4), groupChat(2, "+15550000002", "+15550000004")),
+                    body = "Unlocked vault sms and group",
+                    attachmentUris = emptyList(),
+                    subId = 1,
+                    isPrivateVaultLocked = false,
+                    outboundSmsCustodyHandler = smsHandler,
+                    mmsTransportCoordinator = mmsCoordinator,
+                    isGroupMmsCarrierSupported = {
+                        carrierCheckCalls.incrementAndGet()
+                        true
+                    },
+                    vaultMembershipResolver = resolver,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+
+            assertEquals(ForwardFanOutResult(totalCount = 2, sentCount = 1, failedCount = 1, blockedByVaultCount = 1), result)
+            assertEquals(0, carrierCheckCalls.get())
+            coVerify(exactly = 1) {
+                smsHandler.sendAndPersistSmsSuspend(listOf("+15550000004"), "Unlocked vault sms and group", 1, any())
+            }
+            coVerify(exactly = 0) { mmsCoordinator.sendMultimediaMessageSuspend(any(), any()) }
+            coVerify(exactly = 0) { smsHandler.sendVaultMmsSuspend(any(), any(), any(), any(), any(), any(), any()) }
+        }
+
+    @Test
+    fun dispatch_blocksVaultedMmsWhenLockedAndFailsClosedOnSnapshotFailure() =
+        runTest {
+            vaultThread(threadId = 4L, address = "+15550000004")
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+            val smsHandler = mockSuccessSmsHandler()
+            val mmsCoordinator = mockSuccessMmsCoordinator()
+
+            val locked =
+                ConversationForwardFanOutDispatcher.dispatch(
+                    targets = listOf(smsChat(1), smsChat(4), groupChat(6, "+15550000002", "+15550000004")),
+                    body = "Locked photo",
+                    attachmentUris = listOf("content://mms/part/1"),
+                    subId = 1,
+                    isPrivateVaultLocked = true,
+                    outboundSmsCustodyHandler = smsHandler,
+                    mmsTransportCoordinator = mmsCoordinator,
+                    mmsAttachmentUriLoader = mockPhotoAttachmentLoader(),
+                    vaultMembershipResolver = resolver,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+            assertEquals(ForwardFanOutResult(totalCount = 3, sentCount = 1, failedCount = 2, blockedByVaultCount = 2), locked)
+
+            val throwingDao = mockk<VaultTrashDao>()
+            coEvery { throwingDao.getAllVaultedThreads() } throws IllegalStateException("vault db failure")
+            val unlockedNull =
+                ConversationForwardFanOutDispatcher.dispatch(
+                    targets = listOf(smsChat(1), smsChat(4)),
+                    body = "Fail closed",
+                    attachmentUris = emptyList(),
+                    subId = 1,
+                    isPrivateVaultLocked = false,
+                    outboundSmsCustodyHandler = smsHandler,
+                    vaultMembershipResolver = null,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+            val unlockedThrowing =
+                ConversationForwardFanOutDispatcher.dispatch(
+                    targets = listOf(smsChat(1), smsChat(4)),
+                    body = "Fail closed",
+                    attachmentUris = emptyList(),
+                    subId = 1,
+                    isPrivateVaultLocked = false,
+                    outboundSmsCustodyHandler = smsHandler,
+                    vaultMembershipResolver = VaultMembershipResolver(throwingDao, db.appMetadataDao()),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+            val expectedFailClosed = ForwardFanOutResult(totalCount = 2, sentCount = 0, failedCount = 2, blockedByVaultCount = 2)
+            assertEquals(expectedFailClosed, unlockedNull)
+            assertEquals(expectedFailClosed, unlockedThrowing)
+            coVerify(exactly = 0) { smsHandler.sendAndPersistSmsSuspend(any(), any(), any(), any()) }
+            coVerify(exactly = 0) { smsHandler.sendVaultMmsSuspend(any(), any(), any(), any(), any(), any(), any()) }
         }
 
     private suspend fun vaultThread(

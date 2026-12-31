@@ -92,6 +92,32 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_RECENT_SENDER_LIMIT,
     ): List<ProviderBackedRecentSenderProjection>
 
+    @Query(QUERY_PROVIDER_BACKED_SENDERS_BY_NORMALIZED_ADDRESSES_SQL)
+    suspend fun getProviderBackedSendersByNormalizedAddresses(
+        normalizedAddresses: List<String>,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
+        limit: Int = DEFAULT_RECENT_SENDER_LIMIT,
+    ): List<ProviderBackedRecentSenderProjection>
+
+    @Query(QUERY_PROVIDER_BACKED_SENDERS_FALLBACK_SQL)
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedSendersFallback(
+        contactLikePattern: String,
+        digitLikePattern: String? = null,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
+        scanLimit: Int = DEFAULT_FALLBACK_SENDER_SCAN_LIMIT,
+        limit: Int = DEFAULT_RECENT_SENDER_LIMIT,
+    ): List<ProviderBackedRecentSenderProjection>
+
+    @Query(HAS_PROVIDER_BACKED_MESSAGES_BEYOND_SCAN_LIMIT_SQL)
+    suspend fun hasProviderBackedMessagesBeyondScanLimit(
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
+        scanLimit: Int = DEFAULT_RECENT_SENDER_SCAN_LIMIT,
+    ): Boolean
+
     @Query(SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
@@ -2116,6 +2142,7 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         """
 
         const val DEFAULT_RECENT_SENDER_SCAN_LIMIT = 250
+        const val DEFAULT_FALLBACK_SENDER_SCAN_LIMIT = 2_500
         const val DEFAULT_RECENT_SENDER_LIMIT = 20
 
         internal const val QUERY_RECENT_PROVIDER_BACKED_SENDERS_SQL =
@@ -2135,32 +2162,124 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
                 m.timestamp_millis
             FROM message_meta AS m
             WHERE m.storage_state = 'PROVIDER_BACKED'
+              AND TRIM(m.address) != ''
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM vaulted_thread_rule AS v
+                  WHERE v.thread_id = m.thread_id
+                     OR (m.normalized_address != '' AND v.normalized_address_key = m.normalized_address)
+              )
+              AND (
+                  :hasExcludedVaultAddresses = 0
+                  OR m.normalized_address NOT IN (:excludedVaultAddresses)
+              )
             ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
             LIMIT :scanLimit
         ) AS recent
-        WHERE TRIM(recent.address) != ''
-          AND NOT EXISTS (
-              SELECT 1
-              FROM vaulted_thread_rule AS v
-              WHERE v.thread_id = recent.thread_id
-                 OR (recent.normalized_address != '' AND v.normalized_address_key = recent.normalized_address)
-          )
-          AND (
-              :hasExcludedVaultAddresses = 0
-              OR recent.normalized_address NOT IN (:excludedVaultAddresses)
-          )
-          AND (
-              :contactLikePattern IS NULL
-              OR recent.display_title LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
-              OR recent.address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
-              OR recent.normalized_address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
-          )
+        WHERE (
+            :contactLikePattern IS NULL
+            OR recent.display_title LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+            OR recent.address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+            OR recent.normalized_address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+        )
         GROUP BY CASE
             WHEN recent.normalized_address != '' THEN recent.normalized_address
             ELSE LOWER(TRIM(recent.address))
         END
         ORDER BY latest_timestamp_millis DESC
         LIMIT :limit
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_SENDERS_BY_NORMALIZED_ADDRESSES_SQL =
+            """
+        SELECT
+            m.thread_id AS thread_id,
+            m.address AS address,
+            m.normalized_address AS normalized_address,
+            m.display_title AS display_title,
+            MAX(m.timestamp_millis) AS latest_timestamp_millis
+        FROM message_meta AS m
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.normalized_address IN (:normalizedAddresses)
+          AND TRIM(m.address) != ''
+          AND NOT EXISTS (
+              SELECT 1
+              FROM vaulted_thread_rule AS v
+              WHERE v.thread_id = m.thread_id
+                 OR (m.normalized_address != '' AND v.normalized_address_key = m.normalized_address)
+          )
+          AND (
+              :hasExcludedVaultAddresses = 0
+              OR m.normalized_address NOT IN (:excludedVaultAddresses)
+          )
+        GROUP BY m.normalized_address
+        ORDER BY latest_timestamp_millis DESC
+        LIMIT :limit
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_SENDERS_FALLBACK_SQL =
+            """
+        SELECT
+            recent.thread_id AS thread_id,
+            recent.address AS address,
+            recent.normalized_address AS normalized_address,
+            recent.display_title AS display_title,
+            MAX(recent.timestamp_millis) AS latest_timestamp_millis
+        FROM (
+            SELECT
+                m.thread_id,
+                m.address,
+                m.normalized_address,
+                m.display_title,
+                m.timestamp_millis
+            FROM message_meta AS m
+            WHERE m.storage_state = 'PROVIDER_BACKED'
+              AND TRIM(m.address) != ''
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM vaulted_thread_rule AS v
+                  WHERE v.thread_id = m.thread_id
+                     OR (m.normalized_address != '' AND v.normalized_address_key = m.normalized_address)
+              )
+              AND (
+                  :hasExcludedVaultAddresses = 0
+                  OR m.normalized_address NOT IN (:excludedVaultAddresses)
+              )
+            ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+            LIMIT :scanLimit
+        ) AS recent
+        WHERE recent.display_title LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+           OR recent.address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+           OR recent.normalized_address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+           OR (:digitLikePattern IS NOT NULL AND recent.normalized_address LIKE :digitLikePattern ESCAPE '\' COLLATE NOCASE)
+        GROUP BY CASE
+            WHEN recent.normalized_address != '' THEN recent.normalized_address
+            ELSE LOWER(TRIM(recent.address))
+        END
+        ORDER BY latest_timestamp_millis DESC
+        LIMIT :limit
+        """
+
+        internal const val HAS_PROVIDER_BACKED_MESSAGES_BEYOND_SCAN_LIMIT_SQL =
+            """
+        SELECT EXISTS(
+            SELECT 1
+            FROM message_meta AS m
+            WHERE m.storage_state = 'PROVIDER_BACKED'
+              AND TRIM(m.address) != ''
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM vaulted_thread_rule AS v
+                  WHERE v.thread_id = m.thread_id
+                     OR (m.normalized_address != '' AND v.normalized_address_key = m.normalized_address)
+              )
+              AND (
+                  :hasExcludedVaultAddresses = 0
+                  OR m.normalized_address NOT IN (:excludedVaultAddresses)
+              )
+            ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+            LIMIT 1 OFFSET :scanLimit
+        )
         """
     }
 }

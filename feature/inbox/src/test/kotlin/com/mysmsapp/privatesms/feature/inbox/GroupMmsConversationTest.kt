@@ -13,16 +13,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -674,6 +686,16 @@ class GroupMmsConversationTest {
         assertEquals(listOf("+14155550101"), calledNumbers)
     }
 
+    @Test
+    fun `Group participant row supports keyboard focus disclosure state and menu activation while self row stays non-focusable`() {
+        assertGroupParticipantRowKeyboardFlow(composeRule, buildSampleGroupUiStateWithLookupKeys())
+    }
+
+    @Test
+    fun `Group participant self row is non-focusable and omits button role and disclosure state`() {
+        assertGroupParticipantSelfRowNonFocusable(composeRule, buildSampleGroupUiStateWithLookupKeys())
+    }
+
     private fun buildSampleGroupUiStateWithLookupKeys(): ConversationMoveUiState =
         GroupMmsTestFakes.buildSampleGroupUiStateWithLookupKeys(scopedInboxRepository)
 
@@ -703,6 +725,86 @@ class GroupMmsConversationTest {
             mmsAttachmentPreparer = MmsAttachmentPreparer(),
             ioDispatcher = Dispatchers.Unconfined,
         )
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun assertGroupParticipantRowKeyboardFlow(
+    composeRule: ComposeContentTestRule,
+    baseState: ConversationMoveUiState,
+) {
+    val sampleState = baseState.copy(activeSheetMode = ActiveSheetMode.GROUP_PARTICIPANTS)
+    val messagedAddresses = mutableListOf<String>()
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    instrumentation.setInTouchMode(false)
+    try {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = sampleState,
+                        onMessageParticipant = { messagedAddresses += it.address },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val participantRow = composeRule.onNodeWithTag("group_participant_row_0")
+        participantRow
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .requestFocus()
+        composeRule.waitForIdle()
+        participantRow.assertIsFocused()
+
+        participantRow.performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_action_menu_0").assertIsDisplayed()
+        participantRow.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+
+        composeRule
+            .onNodeWithTag("group_participant_menu_message_0")
+            .assertIsDisplayed()
+            .requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_menu_message_0").performKeyInput { pressKey(Key.Escape) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_action_menu_0").assertDoesNotExist()
+        participantRow.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+    } finally {
+        instrumentation.setInTouchMode(true)
+    }
+
+    composeRule.onNodeWithTag("group_participant_message_0").performClick()
+    composeRule.waitForIdle()
+    assertEquals(listOf("+14155550101"), messagedAddresses)
+}
+
+private fun assertGroupParticipantSelfRowNonFocusable(
+    composeRule: ComposeContentTestRule,
+    sampleState: ConversationMoveUiState,
+) {
+    composeRule.setContent {
+        MySmsTheme(darkTheme = false) {
+            Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                ConversationMoveRuleScreen(state = sampleState)
+            }
+        }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+    composeRule.waitForIdle()
+
+    val selfRow = composeRule.onNodeWithTag("group_participant_row_3")
+    selfRow
+        .assertIsDisplayed()
+        .assertHasNoClickAction()
+        .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused))
+    val selfConfig = selfRow.fetchSemanticsNode().config
+    assertFalse(SemanticsProperties.Role in selfConfig)
+    assertFalse(SemanticsProperties.StateDescription in selfConfig)
 }
 
 private object GroupMmsTestFakes {

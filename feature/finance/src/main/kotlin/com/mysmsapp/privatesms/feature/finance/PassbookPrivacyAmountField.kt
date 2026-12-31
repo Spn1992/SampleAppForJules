@@ -1,7 +1,12 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -9,22 +14,39 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+
+internal object PassbookAmountCalculatorTestTags {
+    const val OPERATOR_BAR = "passbook_amount_calc_bar"
+    const val OPERATOR_ADD = "passbook_amount_calc_add"
+    const val OPERATOR_SUBTRACT = "passbook_amount_calc_subtract"
+    const val OPERATOR_MULTIPLY = "passbook_amount_calc_multiply"
+    const val OPERATOR_DIVIDE = "passbook_amount_calc_divide"
+    const val OPERATOR_EVALUATE = "passbook_amount_calc_evaluate"
+    const val PREVIEW = "passbook_amount_calc_preview"
+}
 
 internal sealed interface PassbookOptionalAmountResolution {
     data class Valid(
@@ -78,6 +100,17 @@ internal class PassbookPrivacyAmountState(
     val isShowingPrivacyHint: Boolean
         get() = isMasked && text.isBlank() && (!hasUserEdited || pendingMaskedPaise != null)
 
+    val hasArithmeticExpression: Boolean
+        get() =
+            !isShowingPrivacyHint &&
+                PassbookBudgetCalculator.hasArithmeticExpression(
+                    rawInput = text,
+                    currencyCode = currencyCode,
+                )
+
+    val evaluatedExpressionPaise: Long?
+        get() = if (hasArithmeticExpression) parseInputToPaise(text) else null
+
     val isDirty: Boolean
         get() =
             if (pendingMaskedPaise != null) {
@@ -93,6 +126,33 @@ internal class PassbookPrivacyAmountState(
         pendingMaskedPaise = null
         text = next
         hasUserEdited = true
+    }
+
+    fun appendOperator(operator: Char): Boolean {
+        if (!PassbookAmountExpressionEvaluator.isArithmeticOperator(operator)) return false
+        if (isShowingPrivacyHint) return false
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty() || trimmed.endsWith('.')) return false
+        val nextText =
+            if (PassbookAmountExpressionEvaluator.isArithmeticOperator(trimmed.last())) {
+                if (trimmed.last() == operator) return false
+                trimmed.dropLast(1) + operator
+            } else {
+                "$trimmed$operator"
+            }
+        pendingMaskedPaise = null
+        text = nextText
+        hasUserEdited = true
+        return true
+    }
+
+    fun evaluateExpressionInPlace(): Boolean {
+        if (isShowingPrivacyHint) return false
+        val evaluated = evaluatedExpressionPaise ?: return false
+        pendingMaskedPaise = null
+        text = formatPaise(evaluated)
+        hasUserEdited = true
+        return true
     }
 
     fun applySuggestedPaise(paise: Long) {
@@ -133,17 +193,7 @@ internal class PassbookPrivacyAmountState(
         if (!hasUserEdited && savedPaise != null) {
             return savedPaise
         }
-        return if (allowZero) {
-            PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
-                rawInput = text,
-                currencyCode = currencyCode,
-            )
-        } else {
-            PassbookBudgetCalculator.parseRupeeInputToPaise(
-                rawInput = text,
-                currencyCode = currencyCode,
-            )
-        }
+        return parseInputToPaise(text)
     }
 
     fun resolveOptionalPaise(): PassbookOptionalAmountResolution {
@@ -157,24 +207,26 @@ internal class PassbookPrivacyAmountState(
         if (trimmed.isEmpty()) {
             return PassbookOptionalAmountResolution.Valid(null)
         }
-        val parsed =
-            if (allowZero) {
-                PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
-                    rawInput = trimmed,
-                    currencyCode = currencyCode,
-                )
-            } else {
-                PassbookBudgetCalculator.parseRupeeInputToPaise(
-                    rawInput = trimmed,
-                    currencyCode = currencyCode,
-                )
-            }
+        val parsed = parseInputToPaise(trimmed)
         return if (parsed != null) {
             PassbookOptionalAmountResolution.Valid(parsed)
         } else {
             PassbookOptionalAmountResolution.Invalid
         }
     }
+
+    private fun parseInputToPaise(rawInput: String): Long? =
+        if (allowZero) {
+            PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
+                rawInput = rawInput,
+                currencyCode = currencyCode,
+            )
+        } else {
+            PassbookBudgetCalculator.parseRupeeInputToPaise(
+                rawInput = rawInput,
+                currencyCode = currencyCode,
+            )
+        }
 
     private fun formatPaise(paise: Long): String =
         if (allowZero) {
@@ -281,8 +333,40 @@ internal fun PassbookPrivacyAmountField(
         errorSpokenMessage != null && errorMessage != null && errorSpokenMessage != errorMessage
     val normalizedError = errorMessage?.takeIf { it.isNotBlank() }
     val resolvedSpokenError = errorSpokenMessage?.takeIf { it.isNotBlank() } ?: normalizedError
+    var isFocused by remember { mutableStateOf(false) }
+    val evaluatedPaise = if (normalizedError == null) state.evaluatedExpressionPaise else null
+    val formattedPreviewAmount =
+        evaluatedPaise?.let { paise ->
+            InrCurrencyFormatter.formatAmount(
+                amountMinorUnits = paise,
+                currencyCode = state.currencyCode,
+            )
+        }
+    val previewSupportingText =
+        formattedPreviewAmount?.let { formatted ->
+            stringResource(R.string.passbook_amount_calc_preview, formatted)
+        }
+    val previewSpokenText =
+        formattedPreviewAmount?.let { formatted ->
+            stringResource(R.string.passbook_amount_calc_preview_cd, formatted)
+        }
+    val resolvedSupportingText =
+        when {
+            previewSupportingText != null -> previewSupportingText
+            showPrivacyHint -> privacyHint
+            else -> null
+        }
+    val resolvedSupportingTextModifier =
+        if (previewSpokenText != null) {
+            Modifier
+                .testTag(PassbookAmountCalculatorTestTags.PREVIEW)
+                .semantics { contentDescription = previewSpokenText }
+        } else {
+            Modifier
+        }
+    val showCalculatorBar = enabled && (isFocused || state.hasArithmeticExpression)
 
-    Box(modifier = containerModifier) {
+    Column(modifier = containerModifier) {
         PrivateSmsLabeledTextField(
             value = state.text,
             onValueChange = { next ->
@@ -304,7 +388,8 @@ internal fun PassbookPrivacyAmountField(
                     null
                 },
             enabled = enabled,
-            supportingText = if (showPrivacyHint) privacyHint else null,
+            supportingText = resolvedSupportingText,
+            supportingTextModifier = resolvedSupportingTextModifier,
             errorMessage = normalizedError,
             errorSpokenMessage = if (normalizedError != null) resolvedSpokenError else null,
             errorContent =
@@ -335,9 +420,132 @@ internal fun PassbookPrivacyAmountField(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .onFocusChanged { focusState -> isFocused = focusState.isFocused }
                     .let { base ->
                         if (inputTestTag != null) base.testTag(inputTestTag) else base
                     },
         )
+        if (showCalculatorBar) {
+            PassbookAmountCalculatorBar(
+                canEvaluate = state.evaluatedExpressionPaise != null,
+                onOperatorClick = { op ->
+                    if (state.appendOperator(op)) {
+                        onUserValueChange?.invoke()
+                    }
+                },
+                onEvaluateClick = {
+                    if (state.evaluateExpressionInPlace()) {
+                        onUserValueChange?.invoke()
+                    }
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PassbookAmountCalculatorBar(
+    canEvaluate: Boolean,
+    onOperatorClick: (Char) -> Unit,
+    onEvaluateClick: () -> Unit,
+) {
+    FlowRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .testTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PassbookAmountCalculatorButton(
+            symbol = "+",
+            contentDescription = stringResource(R.string.passbook_amount_calc_add_cd),
+            testTag = PassbookAmountCalculatorTestTags.OPERATOR_ADD,
+            onClick = { onOperatorClick('+') },
+        )
+        PassbookAmountCalculatorButton(
+            symbol = "−",
+            contentDescription = stringResource(R.string.passbook_amount_calc_subtract_cd),
+            testTag = PassbookAmountCalculatorTestTags.OPERATOR_SUBTRACT,
+            onClick = { onOperatorClick('-') },
+        )
+        PassbookAmountCalculatorButton(
+            symbol = "×",
+            contentDescription = stringResource(R.string.passbook_amount_calc_multiply_cd),
+            testTag = PassbookAmountCalculatorTestTags.OPERATOR_MULTIPLY,
+            onClick = { onOperatorClick('×') },
+        )
+        PassbookAmountCalculatorButton(
+            symbol = "÷",
+            contentDescription = stringResource(R.string.passbook_amount_calc_divide_cd),
+            testTag = PassbookAmountCalculatorTestTags.OPERATOR_DIVIDE,
+            onClick = { onOperatorClick('÷') },
+        )
+        PassbookAmountCalculatorButton(
+            symbol = "=",
+            contentDescription = stringResource(R.string.passbook_amount_calc_evaluate_cd),
+            testTag = PassbookAmountCalculatorTestTags.OPERATOR_EVALUATE,
+            enabled = canEvaluate,
+            isProminent = true,
+            onClick = onEvaluateClick,
+        )
+    }
+}
+
+@Composable
+private fun PassbookAmountCalculatorButton(
+    symbol: String,
+    contentDescription: String,
+    testTag: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    isProminent: Boolean = false,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor =
+        when {
+            !enabled -> colorScheme.surfaceContainerLow
+            isProminent -> colorScheme.primary
+            else -> PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor()
+        }
+    val contentColor =
+        when {
+            !enabled -> colorScheme.onSurface.copy(alpha = 0.38f)
+            isProminent -> colorScheme.onPrimary
+            else -> PrivateSmsInteractiveSurfaceDefaults.tonalContentColor()
+        }
+    val border =
+        when {
+            !enabled -> PrivateSmsInteractiveSurfaceDefaults.border()
+            isProminent -> PrivateSmsInteractiveSurfaceDefaults.prominentBorder()
+            else -> PrivateSmsInteractiveSurfaceDefaults.tonalBorder()
+        }
+    PrivateSmsInteractiveTonalSurface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        contentColor = contentColor,
+        border = border,
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag(testTag)
+                .semantics { this.contentDescription = contentDescription },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+        ) {
+            Text(
+                text = symbol,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }

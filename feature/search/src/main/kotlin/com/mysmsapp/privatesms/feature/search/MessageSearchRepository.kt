@@ -219,6 +219,20 @@ data class SearchContactSuggestion(
         }
 }
 
+enum class ContactSuggestionScopeHint {
+    CONTACTS_PERMISSION_DENIED,
+    FALLBACK_SCAN_CAP_REACHED,
+}
+
+data class ContactSuggestionMatchResult(
+    val suggestions: List<SearchContactSuggestion> = emptyList(),
+    val scopeHint: ContactSuggestionScopeHint? = null,
+) {
+    companion object {
+        val Empty = ContactSuggestionMatchResult()
+    }
+}
+
 data class ConversationSearchGroup(
     val threadId: Long,
     val representative: MessageMetaRecord,
@@ -762,19 +776,309 @@ class MessageSearchRepository private constructor(
     suspend fun loadMatchingContactSuggestions(
         rawQuery: String,
         limit: Int = DEFAULT_MATCHING_CONTACTS_LIMIT,
-    ): List<SearchContactSuggestion> {
+    ): List<SearchContactSuggestion> = loadMatchingContactSuggestionsWithScope(rawQuery = rawQuery, limit = limit).suggestions
+
+    /**
+     * Two-tier contact suggestion lookup with scope metadata for UI hints.
+     *
+     * Tier 1 filters the cached recent-sender pool (`loadRecentContactSuggestionPool`).
+     * When tier 1 returns fewer than [limit] matches and older senders may exist outside the
+     * recent pool, tier 2 runs bounded `ContactsResolver.searchContacts` + indexed
+     * `normalized_address` lookup alongside a bounded SQL fallback on `display_title`,
+     * `address`, and `normalized_address`, all filtered fail-closed through
+     * [VaultMembershipResolver.loadSnapshot].
+     */
+    suspend fun loadMatchingContactSuggestionsWithScope(
+        rawQuery: String,
+        limit: Int = DEFAULT_MATCHING_CONTACTS_LIMIT,
+    ): ContactSuggestionMatchResult {
         val needle = rawQuery.trim()
-        if (needle.isEmpty()) return emptyList()
+        if (needle.isEmpty()) return ContactSuggestionMatchResult.Empty
         val boundedLimit = limit.coerceIn(1, MAX_SUGGESTED_CONTACTS_LIMIT)
-        val enriched = loadRecentContactSuggestionPool()
+        val poolState = loadRecentContactPoolState()
+        if (poolState.failedClosed) return ContactSuggestionMatchResult.Empty
+
         val needleDigits = needle.filter { it.isDigit() }
-        return enriched
-            .filter { suggestion -> matchesContactSuggestionQuery(suggestion, needle, needleDigits) }
+        val tier1Matches =
+            poolState.suggestions.filter { suggestion ->
+                matchesContactSuggestionQuery(suggestion, needle, needleDigits)
+            }
+        if (tier1Matches.size >= boundedLimit || !poolState.poolMayBeIncomplete) {
+            val ranked = rankContactSuggestions(tier1Matches, needle, needleDigits, boundedLimit)
+            val hint =
+                resolveContactSuggestionScopeHint(
+                    hasContactsPermission = poolState.hasReadContactsPermission,
+                    reachedFallbackScanCap = false,
+                )
+            return ContactSuggestionMatchResult(suggestions = ranked, scopeHint = hint)
+        }
+
+        return runTier2ContactSuggestionFallback(
+            needle = needle,
+            needleDigits = needleDigits,
+            tier1Matches = tier1Matches,
+            boundedLimit = boundedLimit,
+        )
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun runTier2ContactSuggestionFallback(
+        needle: String,
+        needleDigits: String,
+        tier1Matches: List<SearchContactSuggestion>,
+        boundedLimit: Int,
+    ): ContactSuggestionMatchResult {
+        val vaultSnapshot = loadVaultSnapshotOrNull()
+        if (vaultSnapshot == null) {
+            invalidateContactSuggestionCache()
+            return ContactSuggestionMatchResult.Empty
+        }
+        val hasContactsPermission = readContactsPermissionState()
+        val tier2Lookup =
+            try {
+                queryTier2FallbackSenders(
+                    needle = needle,
+                    needleDigits = needleDigits,
+                    vaultSnapshot = vaultSnapshot,
+                    hasContactsPermission = hasContactsPermission,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                invalidateContactSuggestionCache()
+                return ContactSuggestionMatchResult.Empty
+            }
+
+        val tier1Keys = tier1Matches.mapTo(HashSet(tier1Matches.size)) { canonicalSuggestionKey(it.normalizedAddress, it.address) }
+        val newCandidates =
+            deduplicateSenderCandidates(
+                tier2Lookup.candidates.filter { row ->
+                    row.address.isNotBlank() &&
+                        !isSenderExcludedByVault(row, vaultSnapshot) &&
+                        canonicalSuggestionKey(row.normalizedAddress, row.address) !in tier1Keys
+                },
+            )
+        val enrichedTier2 =
+            enrichContactSuggestions(newCandidates)
+                .filter { suggestion -> matchesContactSuggestionQuery(suggestion, needle, needleDigits) }
+        val merged = deduplicateSuggestions(tier1Matches + enrichedTier2)
+        val ranked = rankContactSuggestions(merged, needle, needleDigits, boundedLimit)
+        val scopeHint =
+            resolveContactSuggestionScopeHint(
+                hasContactsPermission = hasContactsPermission,
+                reachedFallbackScanCap = tier2Lookup.reachedScanCap,
+            )
+        return ContactSuggestionMatchResult(suggestions = ranked, scopeHint = scopeHint)
+    }
+
+    private suspend fun queryTier2FallbackSenders(
+        needle: String,
+        needleDigits: String,
+        vaultSnapshot: VaultMembershipSnapshot,
+        hasContactsPermission: Boolean,
+    ): Tier2FallbackLookup {
+        val sqlExcluded = resolveSqlExcludedVaultAddresses(vaultSnapshot)
+        val bySavedContacts =
+            if (hasContactsPermission) {
+                queryTier2SendersFromSavedContacts(
+                    needle = needle,
+                    vaultSnapshot = vaultSnapshot,
+                    sqlExcluded = sqlExcluded,
+                )
+            } else {
+                emptyList()
+            }
+        val sqlFallback =
+            queryTier2SendersBySqlFallback(
+                needle = needle,
+                needleDigits = needleDigits,
+                vaultSnapshot = vaultSnapshot,
+                sqlExcluded = sqlExcluded,
+            )
+        val reachedScanCap =
+            hasMessagesBeyondScanLimit(
+                vaultSnapshot = vaultSnapshot,
+                sqlExcluded = sqlExcluded,
+                scanLimit = TIER2_SQL_FALLBACK_SCAN_LIMIT,
+            )
+        return Tier2FallbackLookup(
+            candidates = bySavedContacts + sqlFallback,
+            reachedScanCap = reachedScanCap,
+        )
+    }
+
+    private suspend fun queryTier2SendersFromSavedContacts(
+        needle: String,
+        vaultSnapshot: VaultMembershipSnapshot,
+        sqlExcluded: List<String>,
+    ): List<ProviderBackedRecentSenderProjection> {
+        val contactMatches =
+            runCatching {
+                contactsResolver.searchContacts(query = needle, limit = TIER2_CONTACTS_SEARCH_LIMIT)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }.getOrDefault(emptyList())
+        val normalizedAddresses =
+            contactMatches
+                .asSequence()
+                .map { SenderAddressNormalizer.DEFAULT.normalize(it.phoneNumber) }
+                .filter { it.isNotEmpty() && it !in vaultSnapshot.vaultedNormalizedAddresses }
+                .distinct()
+                .take(TIER2_NORMALIZED_ADDRESS_LIMIT)
+                .toList()
+        if (normalizedAddresses.isEmpty()) return emptyList()
+        return if (boundedQueryDao != null) {
+            boundedQueryDao.getProviderBackedSendersByNormalizedAddresses(
+                normalizedAddresses = normalizedAddresses,
+                hasExcludedVaultAddresses = sqlExcluded.isNotEmpty(),
+                excludedVaultAddresses = sqlExcluded.ifEmpty { BoundedMessageQueryDao.EMPTY_VAULT_ADDRESS_SENTINEL },
+                limit = TIER2_SQL_FALLBACK_RESULT_LIMIT,
+            )
+        } else {
+            val addressSet = normalizedAddresses.toHashSet()
+            dao
+                .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                .asSequence()
+                .filter { entity ->
+                    entity.storageState == MessageStorageState.PROVIDER_BACKED &&
+                        entity.address.isNotBlank() &&
+                        entity.normalizedAddress in addressSet &&
+                        !isExcludedByVault(entity, vaultSnapshot)
+                }.map(::toRecentSenderProjection)
+                .toList()
+        }
+    }
+
+    private suspend fun queryTier2SendersBySqlFallback(
+        needle: String,
+        needleDigits: String,
+        vaultSnapshot: VaultMembershipSnapshot,
+        sqlExcluded: List<String>,
+    ): List<ProviderBackedRecentSenderProjection> {
+        val textLikePattern = "%${escapeSqlLikeLiteral(needle)}%"
+        val digitLikePattern =
+            if (needleDigits.length >= MIN_PHONE_DIGIT_MATCH_LENGTH && needleDigits != needle) {
+                "%${escapeSqlLikeLiteral(needleDigits)}%"
+            } else {
+                null
+            }
+        return if (boundedQueryDao != null) {
+            boundedQueryDao.searchProviderBackedSendersFallback(
+                contactLikePattern = textLikePattern,
+                digitLikePattern = digitLikePattern,
+                hasExcludedVaultAddresses = sqlExcluded.isNotEmpty(),
+                excludedVaultAddresses = sqlExcluded.ifEmpty { BoundedMessageQueryDao.EMPTY_VAULT_ADDRESS_SENTINEL },
+                scanLimit = TIER2_SQL_FALLBACK_SCAN_LIMIT,
+                limit = TIER2_SQL_FALLBACK_RESULT_LIMIT,
+            )
+        } else {
+            dao
+                .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                .asSequence()
+                .filter { entity ->
+                    entity.storageState == MessageStorageState.PROVIDER_BACKED &&
+                        entity.address.isNotBlank() &&
+                        !isExcludedByVault(entity, vaultSnapshot)
+                }.sortedWith(compareByDescending<MessageMetaEntity> { it.timestampMillis }.thenByDescending { it.messageMetaId })
+                .take(TIER2_SQL_FALLBACK_SCAN_LIMIT)
+                .filter { entity -> matchesRawEntityFallback(entity, needle, needleDigits) }
+                .map(::toRecentSenderProjection)
+                .toList()
+        }
+    }
+
+    private suspend fun hasMessagesBeyondScanLimit(
+        vaultSnapshot: VaultMembershipSnapshot,
+        sqlExcluded: List<String>,
+        scanLimit: Int,
+    ): Boolean =
+        if (boundedQueryDao != null) {
+            boundedQueryDao.hasProviderBackedMessagesBeyondScanLimit(
+                hasExcludedVaultAddresses = sqlExcluded.isNotEmpty(),
+                excludedVaultAddresses = sqlExcluded.ifEmpty { BoundedMessageQueryDao.EMPTY_VAULT_ADDRESS_SENTINEL },
+                scanLimit = scanLimit,
+            )
+        } else {
+            dao
+                .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                .asSequence()
+                .filter { entity ->
+                    entity.storageState == MessageStorageState.PROVIDER_BACKED &&
+                        entity.address.isNotBlank() &&
+                        !isExcludedByVault(entity, vaultSnapshot)
+                }.drop(scanLimit)
+                .any()
+        }
+
+    private fun matchesRawEntityFallback(
+        entity: MessageMetaEntity,
+        needle: String,
+        needleDigits: String,
+    ): Boolean =
+        entity.displayTitle.contains(needle, ignoreCase = true) ||
+            entity.address.contains(needle, ignoreCase = true) ||
+            entity.normalizedAddress.contains(needle, ignoreCase = true) ||
+            (needleDigits.length >= MIN_PHONE_DIGIT_MATCH_LENGTH && entity.normalizedAddress.contains(needleDigits))
+
+    private fun toRecentSenderProjection(entity: MessageMetaEntity): ProviderBackedRecentSenderProjection =
+        ProviderBackedRecentSenderProjection(
+            threadId = entity.threadId,
+            address = entity.address,
+            normalizedAddress = entity.normalizedAddress,
+            displayTitle = entity.displayTitle,
+            latestTimestampMillis = entity.timestampMillis,
+        )
+
+    private fun resolveContactSuggestionScopeHint(
+        hasContactsPermission: Boolean,
+        reachedFallbackScanCap: Boolean,
+    ): ContactSuggestionScopeHint? =
+        when {
+            !hasContactsPermission -> ContactSuggestionScopeHint.CONTACTS_PERMISSION_DENIED
+            reachedFallbackScanCap -> ContactSuggestionScopeHint.FALLBACK_SCAN_CAP_REACHED
+            else -> null
+        }
+
+    private fun rankContactSuggestions(
+        suggestions: List<SearchContactSuggestion>,
+        needle: String,
+        needleDigits: String,
+        limit: Int,
+    ): List<SearchContactSuggestion> =
+        suggestions
             .sortedWith(
                 compareBy<SearchContactSuggestion> { contactSuggestionMatchRank(it, needle, needleDigits) }
                     .thenByDescending { it.latestTimestampMillis },
-            ).take(boundedLimit)
+            ).take(limit)
+
+    private fun deduplicateSuggestions(suggestions: List<SearchContactSuggestion>): List<SearchContactSuggestion> {
+        if (suggestions.size <= 1) return suggestions
+        val bestByKey = LinkedHashMap<String, SearchContactSuggestion>(suggestions.size)
+        for (suggestion in suggestions) {
+            val key = canonicalSuggestionKey(suggestion.normalizedAddress, suggestion.address)
+            val existing = bestByKey[key]
+            if (existing == null || suggestion.latestTimestampMillis > existing.latestTimestampMillis) {
+                bestByKey[key] = suggestion
+            }
+        }
+        return bestByKey.values.toList()
     }
+
+    private fun canonicalSuggestionKey(
+        normalizedAddress: String,
+        address: String,
+    ): String {
+        val trimmedAddress = address.trim()
+        return normalizedAddress
+            .trim()
+            .ifEmpty { SenderAddressNormalizer.DEFAULT.normalize(trimmedAddress) }
+            .ifEmpty { trimmedAddress.lowercase(Locale.ROOT) }
+    }
+
+    private data class Tier2FallbackLookup(
+        val candidates: List<ProviderBackedRecentSenderProjection>,
+        val reachedScanCap: Boolean,
+    )
 
     internal fun invalidateContactSuggestionCache() {
         contactPoolInvalidationGeneration.incrementAndGet()
@@ -813,12 +1117,12 @@ class MessageSearchRepository private constructor(
         canCache: Boolean,
         hasReadContactsPermission: Boolean,
         clearOnPermissionMismatch: Boolean = false,
-    ): List<SearchContactSuggestion>? {
+    ): CachedRecentContactPool? {
         if (!canCache) return null
         val currentGeneration = contactPoolInvalidationGeneration.get()
         val cached = cachedRecentContactPool.get() ?: return null
         if (cached.generation == currentGeneration && cached.hasReadContactsPermission == hasReadContactsPermission) {
-            return cached.suggestions
+            return cached
         }
         if (clearOnPermissionMismatch && cached.hasReadContactsPermission != hasReadContactsPermission) {
             cachedRecentContactPool.compareAndSet(cached, null)
@@ -826,19 +1130,35 @@ class MessageSearchRepository private constructor(
         return null
     }
 
-    private suspend fun loadRecentContactSuggestionPool(): List<SearchContactSuggestion> {
+    private suspend fun loadRecentContactSuggestionPool(): List<SearchContactSuggestion> = loadRecentContactPoolState().suggestions
+
+    private suspend fun loadRecentContactPoolState(): RecentContactPoolLoadState {
         val canCache = ensureContactPoolInvalidationObserverRegistered()
         readValidCachedContactPool(
             canCache = canCache,
             hasReadContactsPermission = readContactsPermissionState(),
-        )?.let { return it }
+        )?.let { cached ->
+            return RecentContactPoolLoadState(
+                suggestions = cached.suggestions,
+                hasReadContactsPermission = cached.hasReadContactsPermission,
+                poolMayBeIncomplete = cached.poolMayBeIncomplete,
+                failedClosed = false,
+            )
+        }
         return contactPoolLoadMutex.withLock {
             val permissionNow = readContactsPermissionState()
             readValidCachedContactPool(
                 canCache = canCache,
                 hasReadContactsPermission = permissionNow,
                 clearOnPermissionMismatch = true,
-            )?.let { return@withLock it }
+            )?.let { cached ->
+                return@withLock RecentContactPoolLoadState(
+                    suggestions = cached.suggestions,
+                    hasReadContactsPermission = cached.hasReadContactsPermission,
+                    poolMayBeIncomplete = cached.poolMayBeIncomplete,
+                    failedClosed = false,
+                )
+            }
             fetchAndCacheRecentContactPool(
                 canCache = canCache,
                 hasReadContactsPermission = permissionNow,
@@ -850,13 +1170,14 @@ class MessageSearchRepository private constructor(
     private suspend fun fetchAndCacheRecentContactPool(
         canCache: Boolean,
         hasReadContactsPermission: Boolean,
-    ): List<SearchContactSuggestion> {
+    ): RecentContactPoolLoadState {
         val loadGeneration = contactPoolInvalidationGeneration.get()
         val vaultSnapshot = loadVaultSnapshotOrNull()
         if (vaultSnapshot == null) {
             invalidateContactSuggestionCache()
-            return emptyList()
+            return RecentContactPoolLoadState.FailedClosed
         }
+        val sqlExcluded = resolveSqlExcludedVaultAddresses(vaultSnapshot)
         val candidates =
             try {
                 querySafeProviderBackedSenders(
@@ -869,8 +1190,21 @@ class MessageSearchRepository private constructor(
                 throw ce
             } catch (_: Throwable) {
                 invalidateContactSuggestionCache()
-                return emptyList()
+                return RecentContactPoolLoadState.FailedClosed
             }
+        val poolMayBeIncomplete =
+            candidates.size >= RECENT_ENRICH_MATCH_POOL_LIMIT ||
+                try {
+                    hasMessagesBeyondScanLimit(
+                        vaultSnapshot = vaultSnapshot,
+                        sqlExcluded = sqlExcluded,
+                        scanLimit = MATCHING_CONTACTS_SCAN_LIMIT,
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    true
+                }
         val enriched = enrichContactSuggestions(candidates)
         if (canCache &&
             contactPoolInvalidationGeneration.get() == loadGeneration &&
@@ -880,18 +1214,42 @@ class MessageSearchRepository private constructor(
                 CachedRecentContactPool(
                     generation = loadGeneration,
                     hasReadContactsPermission = hasReadContactsPermission,
+                    poolMayBeIncomplete = poolMayBeIncomplete,
                     suggestions = enriched,
                 ),
             )
         }
-        return enriched
+        return RecentContactPoolLoadState(
+            suggestions = enriched,
+            hasReadContactsPermission = hasReadContactsPermission,
+            poolMayBeIncomplete = poolMayBeIncomplete,
+            failedClosed = false,
+        )
     }
 
     private data class CachedRecentContactPool(
         val generation: Long,
         val hasReadContactsPermission: Boolean,
+        val poolMayBeIncomplete: Boolean,
         val suggestions: List<SearchContactSuggestion>,
     )
+
+    private data class RecentContactPoolLoadState(
+        val suggestions: List<SearchContactSuggestion>,
+        val hasReadContactsPermission: Boolean,
+        val poolMayBeIncomplete: Boolean,
+        val failedClosed: Boolean,
+    ) {
+        companion object {
+            val FailedClosed =
+                RecentContactPoolLoadState(
+                    suggestions = emptyList(),
+                    hasReadContactsPermission = false,
+                    poolMayBeIncomplete = false,
+                    failedClosed = true,
+                )
+        }
+    }
 
     private suspend fun querySafeProviderBackedSenders(
         contactLikePattern: String?,
@@ -913,18 +1271,14 @@ class MessageSearchRepository private constructor(
                 dao
                     .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
                     .asSequence()
-                    .filter { it.storageState == MessageStorageState.PROVIDER_BACKED && it.address.isNotBlank() }
-                    .sortedWith(compareByDescending<MessageMetaEntity> { it.timestampMillis }.thenByDescending { it.messageMetaId })
+                    .filter { entity ->
+                        entity.storageState == MessageStorageState.PROVIDER_BACKED &&
+                            entity.address.isNotBlank() &&
+                            !isExcludedByVault(entity, vaultSnapshot)
+                    }.sortedWith(compareByDescending<MessageMetaEntity> { it.timestampMillis }.thenByDescending { it.messageMetaId })
                     .take(scanLimit)
-                    .map { entity ->
-                        ProviderBackedRecentSenderProjection(
-                            threadId = entity.threadId,
-                            address = entity.address,
-                            normalizedAddress = entity.normalizedAddress,
-                            displayTitle = entity.displayTitle,
-                            latestTimestampMillis = entity.timestampMillis,
-                        )
-                    }.toList()
+                    .map(::toRecentSenderProjection)
+                    .toList()
             }
         return deduplicateSenderCandidates(
             rawRows.filter { row -> row.address.isNotBlank() && !isSenderExcludedByVault(row, vaultSnapshot) },
@@ -4246,6 +4600,10 @@ class MessageSearchRepository private constructor(
         private const val MAX_SUGGESTED_CONTACTS_LIMIT = 20
         private const val MATCHING_CONTACTS_SCAN_LIMIT = 500
         private const val RECENT_ENRICH_MATCH_POOL_LIMIT = 40
+        private const val TIER2_CONTACTS_SEARCH_LIMIT = 25
+        private const val TIER2_NORMALIZED_ADDRESS_LIMIT = 25
+        private const val TIER2_SQL_FALLBACK_SCAN_LIMIT = BoundedMessageQueryDao.DEFAULT_FALLBACK_SENDER_SCAN_LIMIT
+        private const val TIER2_SQL_FALLBACK_RESULT_LIMIT = 20
         private const val MIN_PHONE_DIGIT_MATCH_LENGTH = 2
         const val MAX_SCANNED_PAGES_PER_SEARCH = 10
         private const val MAX_THREAD_RECONCILIATION_PAGES = 20

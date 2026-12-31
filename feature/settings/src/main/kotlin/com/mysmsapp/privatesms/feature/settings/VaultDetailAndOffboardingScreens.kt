@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -2862,9 +2863,14 @@ private fun PrivateVaultThreadRowSelectionSlot(
     val onToggle = remember(threadMessageIds, onToggleSelect) { { onToggleSelect(threadMessageIds) } }
     val onPrimaryClick = remember(thread, onOpenThread) { { onOpenThread(thread) } }
     val onLongPress = remember(threadMessageIds, onLongClick) { { onLongClick(threadMessageIds) } }
+    val locale = LocalLocale.current.platformLocale
     val formattedTimestamp =
-        remember(context, thread.latestTimestampMillis) {
-            formatVaultReaderTimestamp(context = context, timestampMillis = thread.latestTimestampMillis)
+        remember(context, thread.latestTimestampMillis, locale) {
+            formatVaultReaderTimestamp(
+                context = context,
+                timestampMillis = thread.latestTimestampMillis,
+                locale = locale,
+            )
         }
     val messageCountLabel =
         pluralStringResource(

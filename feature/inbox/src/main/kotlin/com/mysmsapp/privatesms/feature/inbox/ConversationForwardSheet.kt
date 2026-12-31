@@ -69,7 +69,10 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+internal const val FORWARD_CONTACT_SEARCH_DEBOUNCE_MS = 150L
 
 object ConversationForwardSheetTestTags {
     const val SHEET = "conversation_forward_bottom_sheet"
@@ -206,17 +209,30 @@ object RecentForwardChatsResolver {
             buildForwardChatItems(candidates, contactMap)
         }
 
+    @Suppress("LongParameterList")
     suspend fun searchAdditionalContacts(
         query: String,
         existingChats: List<ForwardRecentChatItem>,
         contactsResolver: ContactsResolver,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
+        vaultedThreadLookupDao: VaultedThreadLookupDao? = null,
+        appMetadataDao: AppMetadataDao? = null,
+        isPrivateVaultLocked: Boolean = true,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): List<ForwardRecentChatItem> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
         return withContext(ioDispatcher) {
+            val vaultSnapshot =
+                loadVaultMembershipSnapshotOrNull(
+                    vaultMembershipResolver = vaultMembershipResolver,
+                    vaultedThreadLookupDao = vaultedThreadLookupDao,
+                    appMetadataDao = appMetadataDao,
+                    isPrivateVaultLocked = isPrivateVaultLocked,
+                ) ?: return@withContext emptyList()
             val contacts =
-                runCatching { contactsResolver.searchContacts(trimmed, limit = CONTACT_SEARCH_LIMIT) }
+                runCatching { contactsResolver.searchContactsCancellable(trimmed, limit = CONTACT_SEARCH_LIMIT) }
+                    .onFailure { if (it is CancellationException) throw it }
                     .getOrDefault(emptyList())
             if (contacts.isEmpty()) return@withContext emptyList()
             val existingSingleKeys =
@@ -230,7 +246,8 @@ object RecentForwardChatsResolver {
             for (contact in contacts) {
                 val number = contact.phoneNumber.trim()
                 val key = normalizeRecipientKey(number)
-                if (number.isEmpty() || (key.isNotEmpty() && !existingSingleKeys.add(key))) continue
+                if (number.isEmpty() || vaultSnapshot.matchesVaultedAddressOrTokens(null, number)) continue
+                if (key.isNotEmpty() && !existingSingleKeys.add(key)) continue
                 val label = contact.displayName.trim().ifEmpty { number }
                 results +=
                     ForwardRecentChatItem(
@@ -465,6 +482,7 @@ internal fun ConversationForwardBottomSheet(
     onDismiss: () -> Unit,
     onForwardToChats: ((List<ForwardRecentChatItem>, PendingForwardPayload) -> Unit)? = null,
     maxSelectionCount: Int = MAX_MULTI_FORWARD_CHATS,
+    searchDebounceMs: Long = FORWARD_CONTACT_SEARCH_DEBOUNCE_MS,
 ) {
     var recentChats by remember { mutableStateOf<List<ForwardRecentChatItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
@@ -480,14 +498,19 @@ internal fun ConversationForwardBottomSheet(
         isLoading = false
     }
 
-    LaunchedEffect(searchQuery, recentChats) {
+    LaunchedEffect(searchQuery, recentChats, searchDebounceMs) {
         val query = searchQuery.trim()
+        if (query.isEmpty() || onSearchContacts == null) {
+            contactSearchMatches = emptyList()
+            return@LaunchedEffect
+        }
+        if (searchDebounceMs > 0L) {
+            delay(searchDebounceMs)
+        }
         contactSearchMatches =
-            if (query.isNotEmpty() && onSearchContacts != null) {
-                runCatching { onSearchContacts(query, recentChats) }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
+            runCatching { onSearchContacts(query, recentChats) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
     }
 
     val displayedChats =

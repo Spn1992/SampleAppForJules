@@ -1692,4 +1692,13 @@
     <string name="passbook_reconcile_snackbar_locked">Account reconciled and cleared transactions locked</string>
     <string name="passbook_reconcile_snackbar_adjustment_created">Local reconciliation adjustment entry created</string>
     <string name="passbook_reconcile_row_toggle_cd">%1$s, %2$s. Tap to toggle cleared status.</string>
+
+    <!-- Inline Amount Calculator -->
+    <string name="passbook_amount_calc_add_cd">Add</string>
+    <string name="passbook_amount_calc_subtract_cd">Subtract</string>
+    <string name="passbook_amount_calc_multiply_cd">Multiply</string>
+    <string name="passbook_amount_calc_divide_cd">Divide</string>
+    <string name="passbook_amount_calc_evaluate_cd">Calculate amount</string>
+    <string name="passbook_amount_calc_preview">= %1$s</string>
+    <string name="passbook_amount_calc_preview_cd">Calculated total %1$s</string>
 </resources>
