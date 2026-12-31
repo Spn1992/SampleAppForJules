@@ -436,6 +436,8 @@ class ConversationActionBridge(
     val onConsumeSubjectRemovalUndoEvent: ((Long) -> Unit)? = null,
     val onForceSmsForLongDraft: (() -> Unit)? = null,
     val onRetryFailedMessageWithSim: ((String, Int) -> Unit)? = null,
+    val onStartEditFailedMessage: ((EditingFailedMessageTarget) -> Unit)? = null,
+    val onCancelEditFailedMessage: (() -> Unit)? = null,
     val onCancelDelayedSend: (() -> Unit)? = null,
     val onSendDelayedNow: (() -> Unit)? = null,
     val onFlushDelayedSendOnExit: (() -> Unit)? = null,
@@ -516,6 +518,13 @@ sealed interface ToggleThreadArchiveResult {
     data object Failed : ToggleThreadArchiveResult
 }
 
+@Immutable
+data class EditingFailedMessageTarget(
+    val messageId: String,
+    val providerUri: String,
+    val originalBody: String,
+)
+
 data class SubjectRemovalUndoEvent(
     val id: Long,
     val removedSubject: String,
@@ -550,6 +559,7 @@ data class ConversationMoveUiState(
     val replyDraft: String = "",
     val replySubject: String = "",
     val activeQuotedReply: QuotedReplyTarget? = null,
+    val editingFailedMessage: EditingFailedMessageTarget? = null,
     val isSubjectFieldVisible: Boolean = false,
     val subjectRemovalUndoEvent: SubjectRemovalUndoEvent? = null,
     val bulkUnpinUndoEvent: BulkUnpinUndoEvent? = null,
@@ -2136,6 +2146,7 @@ fun ConversationMoveRuleScreen(
     val currentOnCopyOtp by rememberUpdatedState(onCopyOtp)
     val currentOnRetryFailedMessage by rememberUpdatedState(onRetryFailedMessage)
     val currentOnRetryFailedMessageWithSim by rememberUpdatedState(state.actionBridge?.onRetryFailedMessageWithSim)
+    val currentOnStartEditFailedMessage by rememberUpdatedState(state.actionBridge?.onStartEditFailedMessage)
     val currentOnRetryMmsDownload by rememberUpdatedState(onRetryMmsDownload)
     val currentAllThreadImageParts by rememberUpdatedState(allThreadImageParts)
     val currentThreadImageIndexByUri by rememberUpdatedState(threadImageIndexByUri)
@@ -2166,6 +2177,7 @@ fun ConversationMoveRuleScreen(
                 attachmentFallbackLabels = setOf(quoteAttachmentFallbackLabel),
             )
         }
+    val hasEditFailedMessageHandler = state.actionBridge?.onStartEditFailedMessage != null
     val rowCallbacks =
         remember(
             context,
@@ -2173,6 +2185,7 @@ fun ConversationMoveRuleScreen(
             quotedOriginalMessageIdByMessageId,
             onDoubleTapMessage,
             state.doubleTapMessageAction,
+            hasEditFailedMessageHandler,
         ) {
             ConversationRowCallbacks(
                 onSelectMessage = { id ->
@@ -2205,6 +2218,16 @@ fun ConversationMoveRuleScreen(
                     currentOnRetryFailedMessageWithSim?.invoke(uri, subId)
                 },
                 hasAlternateSimRetryHandler = state.actionBridge?.onRetryFailedMessageWithSim != null,
+                onEditFailedMessage = { item, meta ->
+                    currentOnStartEditFailedMessage?.invoke(
+                        EditingFailedMessageTarget(
+                            messageId = item.sms.messageId,
+                            providerUri = meta.providerUri,
+                            originalBody = item.sms.body,
+                        ),
+                    )
+                },
+                hasEditFailedMessageHandler = hasEditFailedMessageHandler,
                 onDeleteFailedMessage = { item -> pendingDeleteMessage = item },
                 onRetryMmsDownload = { mmsId -> currentOnRetryMmsDownload(mmsId) },
                 onOpenMmsImage = { part ->
@@ -2921,6 +2944,8 @@ fun ConversationMoveRuleScreen(
                 onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
                 quotedReplyTarget = effectiveQuotedReply,
                 onDismissQuotedReply = handleDismissQuotedReply,
+                editingFailedMessage = state.editingFailedMessage,
+                onCancelEditFailedMessage = state.actionBridge?.onCancelEditFailedMessage,
                 onAddQuickReplyTemplate = state.actionBridge?.onAddQuickReplyTemplate,
                 onEditQuickReplyTemplate = state.actionBridge?.onEditQuickReplyTemplate,
                 onDeleteQuickReplyTemplate = state.actionBridge?.onDeleteQuickReplyTemplate,
@@ -5434,6 +5459,8 @@ private data class ConversationRowCallbacks(
     val onRetryFailedMessage: (String) -> Unit,
     val onRetryFailedMessageWithSim: (String, Int) -> Unit = { _, _ -> },
     val hasAlternateSimRetryHandler: Boolean = false,
+    val onEditFailedMessage: (EvaluatedSmsMessage, OutboundMessageMeta) -> Unit = { _, _ -> },
+    val hasEditFailedMessageHandler: Boolean = false,
     val onDeleteFailedMessage: (EvaluatedSmsMessage) -> Unit = {},
     val onRetryMmsDownload: (Long) -> Unit,
     val onOpenMmsImage: (ThreadMmsPart) -> Unit,
@@ -7503,6 +7530,14 @@ private fun OutboundBubbleStatusFooter(
             } else {
                 null
             }
+        val onEditFailedClick: (() -> Unit)? =
+            if (mmsMeta == null && callbacks.hasEditFailedMessageHandler) {
+                remember(item, meta.providerUri, callbacks) {
+                    { callbacks.onEditFailedMessage(item, meta) }
+                }
+            } else {
+                null
+            }
         val onDeleteFailedClick =
             remember(item, callbacks) {
                 { callbacks.onDeleteFailedMessage(item) }
@@ -7516,6 +7551,7 @@ private fun OutboundBubbleStatusFooter(
             resolvedSimColors = resolvedSimColors,
             availableSims = availableSims.sims,
             onRetryWithSimClick = onRetryWithSimClick,
+            onEditClick = onEditFailedClick,
             onDeleteClick = onDeleteFailedClick,
         )
     } else {
@@ -9136,6 +9172,8 @@ private fun ConversationReplyBar(
     onForceSmsForLongDraft: (() -> Unit)? = null,
     quotedReplyTarget: QuotedReplyTarget? = null,
     onDismissQuotedReply: (() -> Unit)? = null,
+    editingFailedMessage: EditingFailedMessageTarget? = null,
+    onCancelEditFailedMessage: (() -> Unit)? = null,
     onAddQuickReplyTemplate: ((String) -> Unit)? = null,
     onEditQuickReplyTemplate: ((Int, String) -> Unit)? = null,
     onDeleteQuickReplyTemplate: ((Int) -> Unit)? = null,
@@ -9180,7 +9218,8 @@ private fun ConversationReplyBar(
             outgoingSendMode.evaluateLongSms(smsCandidateForThreshold)
         }
     val isLongSmsAutoMms =
-        !isGroupMmsThread &&
+        editingFailedMessage == null &&
+            !isGroupMmsThread &&
             pendingAttachments.isEmpty() &&
             !hasSubject &&
             !forceSmsForLongDraft &&
@@ -9194,11 +9233,20 @@ private fun ConversationReplyBar(
             onVoiceTypingResult = onVoiceTypingResult,
             onVoiceTypingUnavailable = onVoiceTypingUnavailable,
         )
-    val isMms = pendingAttachments.isNotEmpty() || isGroupMmsThread || hasSubject || isLongSmsAutoMms
+    val isMms =
+        editingFailedMessage == null &&
+            (pendingAttachments.isNotEmpty() || isGroupMmsThread || hasSubject || isLongSmsAutoMms)
     val canSend =
-        isSmsRoleHeld && !isSendingReply && (draft.isNotBlank() || pendingAttachments.isNotEmpty() || hasSubject)
-    val canSchedule =
         isSmsRoleHeld &&
+            !isSendingReply &&
+            if (editingFailedMessage != null) {
+                draft.isNotBlank()
+            } else {
+                draft.isNotBlank() || pendingAttachments.isNotEmpty() || hasSubject
+            }
+    val canSchedule =
+        editingFailedMessage == null &&
+            isSmsRoleHeld &&
             !isSendingReply &&
             draft.isNotBlank() &&
             pendingAttachments.isEmpty() &&
@@ -9326,6 +9374,8 @@ private fun ConversationReplyBar(
                     onSelectSmartReply = applySuggestedText,
                     quotedReplyTarget = quotedReplyTarget,
                     onDismissQuotedReply = onDismissQuotedReply,
+                    editingFailedMessage = editingFailedMessage,
+                    onCancelEditFailedMessage = onCancelEditFailedMessage,
                 )
 
                 // Middle Strip: Removable draft attachment thumbnails / file chips

@@ -561,6 +561,8 @@ class LiveConversationViewModel(
             onConsumeSubjectRemovalUndoEvent = { eventId -> onConsumeSubjectRemovalUndoEvent(eventId) },
             onForceSmsForLongDraft = { onForceSmsForLongDraftClicked() },
             onRetryFailedMessageWithSim = { uri, subId -> onRetryFailedMessageWithSim(uri, subId) },
+            onStartEditFailedMessage = { target -> onStartEditFailedMessage(target) },
+            onCancelEditFailedMessage = { onCancelEditFailedMessage() },
             onCancelDelayedSend = { cancelPendingDelayedSend() },
             onSendDelayedNow = { sendPendingDelayedSendNow() },
             onFlushDelayedSendOnExit = { flushPendingDelayedSendOnExit() },
@@ -1394,6 +1396,7 @@ class LiveConversationViewModel(
         initialFirstUnreadMessageId = null
         initialUnreadMessageCount = 0
         pendingPromoOptOutRetryAction = null
+        savedDraftBeforeFailedEdit = null
     }
 
     private fun resetStateForConversationBind(
@@ -1438,6 +1441,7 @@ class LiveConversationViewModel(
             activeSheetMode = ActiveSheetMode.NONE,
             replyDraft = "",
             activeQuotedReply = null,
+            editingFailedMessage = null,
             isDraftSaved = false,
             selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
             highlightedMessageId = normalizedHighlight,
@@ -2337,6 +2341,9 @@ class LiveConversationViewModel(
         loadedThreadRecords = emptyList()
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
+        if (_uiState.value.editingFailedMessage != null) {
+            clearEditingFailedMessageAndRestoreDraft()
+        }
         _uiState.update { current ->
             current.copy(
                 messages = emptyList(),
@@ -2707,6 +2714,7 @@ class LiveConversationViewModel(
                 unreadMessageCount = initialUnreadMessageCount,
             )
         }
+        clearEditingFailedMessageIfNoLongerFailed()
         pendingSearchRecompute?.let(::launchInMemoryThreadSearchRecompute)
     }
 
@@ -3533,6 +3541,7 @@ class LiveConversationViewModel(
             }
         }
         draftSaveJob?.cancel()
+        if (_uiState.value.editingFailedMessage != null) return
         val address = boundSenderAddress?.trim().orEmpty()
         val threadId = boundThreadId
         draftSaveJob =
@@ -6286,6 +6295,10 @@ class LiveConversationViewModel(
                 pendingJumpTarget = null
             }
         }
+        val editingMessageId = _uiState.value.editingFailedMessage?.messageId
+        if (editingMessageId != null && editingMessageId !in activeIds) {
+            clearEditingFailedMessageAndRestoreDraft()
+        }
         _uiState.update { current ->
             val previous = current.failedSendSummary
             val nextIndex =
@@ -6675,6 +6688,94 @@ class LiveConversationViewModel(
     private fun currentActiveSubject(snapshot: ConversationMoveUiState): String =
         _replyDraftState.value.subject.ifEmpty { snapshot.replySubject }
 
+    private var savedDraftBeforeFailedEdit: String? = null
+
+    fun onStartEditFailedMessage(target: EditingFailedMessageTarget) {
+        val uri = runCatching { target.providerUri.toUri() }.getOrNull() ?: return
+        if (parseMmsIdFromProviderUri(uri) != null) return
+        val snapshot = _uiState.value
+        if (snapshot.mmsMetaByMessageId[target.messageId] != null) return
+        if (snapshot.editingFailedMessage == null) {
+            savedDraftBeforeFailedEdit = currentActiveDraft(snapshot)
+        }
+        draftSaveJob?.cancel()
+        _replyDraftState.update { current ->
+            current.copy(
+                draft = target.originalBody,
+                isDraftSaved = false,
+            )
+        }
+        _uiState.update { current ->
+            current.copy(
+                editingFailedMessage = target,
+                replyDraft = target.originalBody,
+                mmsStatusMessage = null,
+                canRetryReplySend = false,
+            )
+        }
+    }
+
+    fun onCancelEditFailedMessage() {
+        if (_uiState.value.editingFailedMessage == null) return
+        clearEditingFailedMessageAndRestoreDraft()
+    }
+
+    private fun clearEditingFailedMessageIfNoLongerFailed() {
+        val activeEditing = _uiState.value.editingFailedMessage ?: return
+        val refreshedMeta = _uiState.value.outboundMetaByMessageId[activeEditing.messageId]
+        if (refreshedMeta?.status != OutboundMessageStatus.FAILED) {
+            clearEditingFailedMessageAndRestoreDraft()
+        }
+    }
+
+    private fun clearEditingIfConcurrentRetry(
+        retryKey: String,
+        bodyOverride: String?,
+    ) {
+        if (bodyOverride == null && _uiState.value.editingFailedMessage?.providerUri == retryKey) {
+            clearEditingFailedMessageAndRestoreDraft()
+        }
+    }
+
+    private fun clearEditingFailedMessageAndRestoreDraft() {
+        val restoredDraft = savedDraftBeforeFailedEdit.orEmpty()
+        savedDraftBeforeFailedEdit = null
+        _replyDraftState.update { current ->
+            current.copy(
+                draft = restoredDraft,
+                isDraftSaved = false,
+            )
+        }
+        _uiState.update { current ->
+            current.copy(
+                editingFailedMessage = null,
+                replyDraft = restoredDraft,
+            )
+        }
+    }
+
+    private fun sendEditedFailedSmsReply(
+        snapshot: ConversationMoveUiState,
+        editingTarget: EditingFailedMessageTarget,
+        draft: String,
+    ) {
+        if (draft.isBlank() || snapshot.isSendingReply) return
+        if (!snapshot.isSmsRoleHeld) {
+            showDefaultSmsRoleRequiredError()
+            return
+        }
+        val subIdOverride =
+            snapshot.selectedSubscriptionId.takeIf {
+                it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0
+            }
+        clearEditingFailedMessageAndRestoreDraft()
+        retryFailedMessageInternal(
+            providerUriString = editingTarget.providerUri,
+            subIdOverride = subIdOverride,
+            bodyOverride = draft,
+        )
+    }
+
     fun onSetQuotedReply(target: QuotedReplyTarget) {
         _uiState.update { it.copy(activeQuotedReply = target) }
     }
@@ -6706,9 +6807,18 @@ class LiveConversationViewModel(
 
     @Suppress("CyclomaticComplexMethod")
     fun onSendReply() {
-        val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value
+        val editingTarget = snapshot.editingFailedMessage
+        if (editingTarget != null) {
+            sendEditedFailedSmsReply(
+                snapshot = snapshot,
+                editingTarget = editingTarget,
+                draft = _replyDraftState.value.draft,
+            )
+            return
+        }
         val draft = currentActiveDraft(snapshot)
+        val recipient = boundSenderAddress?.trim().orEmpty()
         val normalizedSubject = normalizeMmsSubjectForSend(currentActiveSubject(snapshot))
         val isGroupThread = snapshot.isGroupMmsThread
         val groupRecipients = if (isGroupThread) resolveGroupReplyRecipients(snapshot) else emptyList()
@@ -7703,6 +7813,10 @@ class LiveConversationViewModel(
 
         val claimedTargets = claimBatchRetryTargets(rawTargets)
         if (claimedTargets.isEmpty()) return
+        val editingUri = _uiState.value.editingFailedMessage?.providerUri
+        if (editingUri != null && claimedTargets.any { it.retryKey == editingUri || it.entry.providerUri == editingUri }) {
+            clearEditingFailedMessageAndRestoreDraft()
+        }
 
         val expectedGeneration = bindGeneration.get()
         val recipient = boundSenderAddress?.trim().orEmpty()
@@ -7980,19 +8094,16 @@ class LiveConversationViewModel(
     private fun retryFailedMessageInternal(
         providerUriString: String,
         subIdOverride: Int?,
+        bodyOverride: String? = null,
     ) {
         val uri = runCatching { providerUriString.toUri() }.getOrNull() ?: return
         val retryKey = uri.toString()
+        clearEditingIfConcurrentRetry(retryKey, bodyOverride)
         val recipient = boundSenderAddress?.trim().orEmpty()
         val mmsId = parseMmsIdFromProviderUri(uri)
 
         if (mmsId != null && mmsId > 0L) {
-            retryFailedOutboundMmsMessage(
-                mmsId = mmsId,
-                retryKey = retryKey,
-                subIdOverride = subIdOverride,
-                recipient = recipient,
-            )
+            retryFailedOutboundMmsMessage(mmsId, retryKey, subIdOverride, recipient)
             return
         }
 
@@ -8013,6 +8124,7 @@ class LiveConversationViewModel(
                         outboundSmsCustodyHandler.retryFailedSmsSuspend(
                             smsUri = uri,
                             subIdOverride = subIdOverride,
+                            bodyOverride = bodyOverride,
                         )
                     }
                 }.getOrElse { error ->
@@ -8400,6 +8512,9 @@ class LiveConversationViewModel(
             (pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId in selectedIds
         ) {
             pendingJumpTarget = null
+        }
+        if (_uiState.value.editingFailedMessage?.messageId in selectedIds) {
+            clearEditingFailedMessageAndRestoreDraft()
         }
         _uiState.update { current ->
             val updatedPins =
@@ -10717,6 +10832,9 @@ class LiveConversationViewModel(
             (pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId in spamIds
         ) {
             pendingJumpTarget = null
+        }
+        if (_uiState.value.editingFailedMessage?.messageId in spamIds) {
+            clearEditingFailedMessageAndRestoreDraft()
         }
         _uiState.update { current ->
             val updatedPins =

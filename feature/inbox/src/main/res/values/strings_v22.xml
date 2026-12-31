@@ -4,6 +4,10 @@
     <string name="inbox_retry_alternate_sim_cd">Try %1$s to resend message</string>
     <string name="inbox_delete_failed_cta">Delete</string>
     <string name="inbox_delete_failed_cd">Delete failed message</string>
+    <string name="inbox_edit_failed_cta">Edit</string>
+    <string name="inbox_edit_failed_cd">Edit failed message before retrying</string>
+    <string name="inbox_edit_failed_banner_title">Editing failed message</string>
+    <string name="inbox_edit_failed_cancel_cd">Cancel editing failed message</string>
 
     <!-- Wave V22: Send delay & undo countdown -->
     <plurals name="inbox_send_delay_countdown">

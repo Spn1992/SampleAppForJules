@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.LocationOn
@@ -415,6 +416,7 @@ internal fun OutboundFailedFooter(
     resolvedSimColors: SimChipColors? = null,
     availableSims: List<ActiveSimSlot> = emptyList(),
     onRetryWithSimClick: ((Int) -> Unit)? = null,
+    onEditClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -454,7 +456,8 @@ internal fun OutboundFailedFooter(
         } else {
             null
         }
-    val hasExtraActions = alternateSim != null || onDeleteClick != null
+    val effectiveEditClick = if (mmsMeta == null) onEditClick else null
+    val hasExtraActions = alternateSim != null || effectiveEditClick != null || onDeleteClick != null
     val defaultFailedLabel = stringResource(R.string.inbox_failed_to_send)
     val failedTitle = mmsError?.let { resolveMmsErrorTitle(it) } ?: defaultFailedLabel
     val failedLabel =
@@ -536,6 +539,7 @@ internal fun OutboundFailedFooter(
                 alternateSim = alternateSim,
                 onRetryClick = onRetryClick,
                 onRetryWithSimClick = onRetryWithSimClick,
+                onEditClick = effectiveEditClick,
                 onDeleteClick = onDeleteClick,
             )
         }
@@ -580,6 +584,7 @@ private fun OutboundFailedActionRow(
     alternateSim: ActiveSimSlot?,
     onRetryClick: () -> Unit,
     onRetryWithSimClick: ((Int) -> Unit)?,
+    onEditClick: (() -> Unit)?,
     onDeleteClick: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -594,6 +599,31 @@ private fun OutboundFailedActionRow(
             enabled = canRetry,
             onRetryClick = onRetryClick,
         )
+        if (onEditClick != null) {
+            val editCd = stringResource(R.string.inbox_edit_failed_cd)
+            TextButton(
+                onClick = onEditClick,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = editCd }
+                        .testTag("edit_failed_sms_$messageId"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    tint = colors.error,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.inbox_edit_failed_cta),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.error,
+                )
+            }
+        }
         if (alternateSim != null && onRetryWithSimClick != null) {
             val altSimCd = stringResource(R.string.inbox_retry_alternate_sim_cd, alternateSim.chipLabel)
             PrivateSmsOutlinedButton(
