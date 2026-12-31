@@ -10,22 +10,30 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
@@ -43,6 +51,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -169,12 +178,17 @@ class WaveN1100VaultMmsLocalizationAndRecoveryTest {
 
         // Non-retryable bubble hides Retry and shows Edit in composer + Delete with >= 48dp touch targets
         composeRule.onNodeWithTag("vault_retry_btn_601").assertDoesNotExist()
-        composeRule
-            .onNodeWithTag("vault_edit_in_composer_btn_601")
+        val editButtonNode = composeRule.onNodeWithTag("vault_edit_in_composer_btn_601")
+        editButtonNode
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
-            .performClick()
+        val editContentDescriptions = editButtonNode.fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+        assertTrue(
+            "Edit in composer contentDescription must start with visible label 'Edit in composer', got $editContentDescriptions",
+            editContentDescriptions.any { it.startsWith("Edit in composer") },
+        )
+        editButtonNode.performClick()
         composeRule.waitForIdle()
         assertEquals("Oversized caption", draft)
 
@@ -204,6 +218,43 @@ class WaveN1100VaultMmsLocalizationAndRecoveryTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_edit_in_composer_btn_601").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_delete_failed_btn_601").assertDoesNotExist()
+    }
+
+    @Test
+    fun nonRetryableFailedBubble_wrapsRecoveryButtonsWithoutClippingAt200PercentFontScale() {
+        var draft by mutableStateOf("")
+        renderFailedBubbleRecoveryScreen(
+            getDraft = { draft },
+            onDraftChange = { draft = it },
+            onDeleteFailedMessage = {},
+            fontScale = 2.0f,
+            maxWidthDp = 320,
+        )
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("private_vault_conversation_list")
+            .performScrollToNode(hasTestTag("vault_thread_msg_601"))
+        composeRule.waitForIdle()
+
+        val containerBounds =
+            composeRule
+                .onNodeWithTag("vault_failed_recovery_actions_601", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val editNode = composeRule.onNodeWithTag("vault_edit_in_composer_btn_601")
+        val deleteNode = composeRule.onNodeWithTag("vault_delete_failed_btn_601")
+
+        editNode.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        deleteNode.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+
+        val editBounds = editNode.fetchSemanticsNode().boundsInRoot
+        val deleteBounds = deleteNode.fetchSemanticsNode().boundsInRoot
+        assertTrue("Edit button must fit within recovery container width", editBounds.left >= containerBounds.left - 1f)
+        assertTrue("Edit button must not clip past recovery container right", editBounds.right <= containerBounds.right + 1f)
+        assertTrue("Delete button must fit within recovery container width", deleteBounds.left >= containerBounds.left - 1f)
+        assertTrue("Delete button must not clip past recovery container right", deleteBounds.right <= containerBounds.right + 1f)
+        assertFalse("Wrapped recovery buttons must not overlap", editBounds.overlaps(deleteBounds))
+        assertTrue("Delete button should wrap cleanly below Edit button at 200% font scale", deleteBounds.top >= editBounds.bottom - 1f)
     }
 
     private fun renderDraftPreservationScreen(
@@ -254,6 +305,8 @@ class WaveN1100VaultMmsLocalizationAndRecoveryTest {
         getDraft: () -> String,
         onDraftChange: (String) -> Unit,
         onDeleteFailedMessage: (Long) -> Unit,
+        fontScale: Float = 1.0f,
+        maxWidthDp: Int? = null,
     ) {
         val nonRetryableItem =
             PrivateVaultConversationItem(
@@ -283,25 +336,31 @@ class WaveN1100VaultMmsLocalizationAndRecoveryTest {
                 replyAddress = "+15551112222",
             )
         composeRule.setContent {
-            MySmsTheme {
-                PrivateVaultConversationScreen(
-                    thread = thread,
-                    messages = listOf(nonRetryableItem, retryableItem),
-                    isLoading = false,
-                    draftText = getDraft(),
-                    onDraftChange = onDraftChange,
-                    isDefaultSmsApp = true,
-                    activeSims = emptyList(),
-                    selectedSubId = -1,
-                    onSelectSim = {},
-                    isSending = false,
-                    retryingMessageIds = emptySet(),
-                    onSendReply = {},
-                    onRetryFailedMessage = {},
-                    onDeleteFailedMessage = onDeleteFailedMessage,
-                    onOpenMessageDetails = {},
-                    onNavigateBack = {},
-                )
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = fontScale)) {
+                MySmsTheme {
+                    val containerModifier = if (maxWidthDp != null) Modifier.width(maxWidthDp.dp) else Modifier
+                    Box(modifier = containerModifier) {
+                        PrivateVaultConversationScreen(
+                            thread = thread,
+                            messages = listOf(nonRetryableItem, retryableItem),
+                            isLoading = false,
+                            draftText = getDraft(),
+                            onDraftChange = onDraftChange,
+                            isDefaultSmsApp = true,
+                            activeSims = emptyList(),
+                            selectedSubId = -1,
+                            onSelectSim = {},
+                            isSending = false,
+                            retryingMessageIds = emptySet(),
+                            onSendReply = {},
+                            onRetryFailedMessage = {},
+                            onDeleteFailedMessage = onDeleteFailedMessage,
+                            onOpenMessageDetails = {},
+                            onNavigateBack = {},
+                        )
+                    }
+                }
             }
         }
     }

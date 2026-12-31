@@ -1541,9 +1541,10 @@ private fun PrivateVaultConversationBubble(
                                 senderLabel,
                                 formattedTime,
                             )
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.testTag("vault_failed_recovery_actions_${item.meta.messageMetaId}"),
                         ) {
                             TextButton(

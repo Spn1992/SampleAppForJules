@@ -164,6 +164,11 @@ class SettingsPrivacyUxCopyA11yTest {
         composeRule.waitForIdle()
 
         composeRule
+            .onNodeWithText("Notification previews")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule
             .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_PREVIEW_PRIVACY_GROUP)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))

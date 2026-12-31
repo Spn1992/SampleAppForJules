@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 
 private val NOTIFICATION_PREVIEW_PRIVACY_OPTIONS =
@@ -51,8 +52,8 @@ internal fun SettingsNotificationPreviewPrivacySection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = stringResource(R.string.settings_notifications_preview_privacy_title),
+            SectionHeader(
+                title = stringResource(R.string.settings_notifications_preview_privacy_title),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )

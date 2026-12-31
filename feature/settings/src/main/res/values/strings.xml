@@ -1406,7 +1406,7 @@
     <string name="private_vault_msg_retrying_cta">Retrying…</string>
     <string name="private_vault_msg_retrying_cd_format">Retrying… message from %1$s, %2$s</string>
     <string name="private_vault_msg_edit_in_composer_cta">Edit in composer</string>
-    <string name="private_vault_msg_edit_in_composer_cd_format">Edit failed message from %1$s, %2$s in composer</string>
+    <string name="private_vault_msg_edit_in_composer_cd_format">Edit in composer: failed message from %1$s, %2$s</string>
     <string name="private_vault_msg_delete_failed_cta">Delete</string>
     <string name="private_vault_msg_delete_failed_cd_format">Delete failed message from %1$s, %2$s</string>
     <string name="private_vault_send_error_vault_locked">Private Vault is locked. Unlock Private Vault to send or retry messages.</string>
