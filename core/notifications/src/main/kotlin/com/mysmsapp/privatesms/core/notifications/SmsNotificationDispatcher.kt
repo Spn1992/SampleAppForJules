@@ -1873,10 +1873,10 @@ class AndroidSmsNotificationDispatcher private constructor(
         redactedRepeatContexts.clear()
         resolveRepeatAlertScheduler().cancelAllRepeats()
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val idsToCancel = LinkedHashSet<Int>()
+        val targetsToCancel = LinkedHashSet<Pair<String?, Int>>()
         for (id in trackedIds) {
             if (id > 0) {
-                idsToCancel.add(id)
+                targetsToCancel.add(null to id)
             }
         }
         runCatching {
@@ -1888,13 +1888,17 @@ class AndroidSmsNotificationDispatcher private constructor(
                         sbn.notification.channelId in MESSAGE_NOTIFICATION_CHANNEL_IDS ||
                         PerThreadNotificationChannelManager.isPerThreadChannelId(sbn.notification.channelId)
                 }.forEach { sbn ->
-                    idsToCancel.add(sbn.id)
+                    targetsToCancel.add(sbn.tag to sbn.id)
                 }
         }
-        idsToCancel.add(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID)
-        idsToCancel.add(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID)
-        for (id in idsToCancel) {
-            manager.cancel(id)
+        targetsToCancel.add(null to NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID)
+        targetsToCancel.add(null to NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID)
+        for ((tag, id) in targetsToCancel) {
+            if (tag != null) {
+                manager.cancel(tag, id)
+            } else {
+                manager.cancel(id)
+            }
         }
     }
 
