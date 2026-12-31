@@ -3955,6 +3955,19 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v72 -> v73 (Wave N1236): Non-destructive idempotent migration installing backup watermark
+     * generation triggers (`AFTER INSERT`, `AFTER UPDATE`, `AFTER DELETE`) on
+     * `custom_sms_parser_rules` under `BackupWatermarkCategory.FINANCE` so scheduled backups
+     * detect custom SMS parser rule edits without full table scans.
+     */
+    val MIGRATION_72_73: Migration =
+        object : Migration(72, 73) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                BackupWatermarkTriggerSchema.seedAndInstallTriggers(db)
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -4028,6 +4041,7 @@ object DatabaseMigrations {
             MIGRATION_69_70,
             MIGRATION_70_71,
             MIGRATION_71_72,
+            MIGRATION_72_73,
         )
 }
 
@@ -4088,7 +4102,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 72,
+    version = 73,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

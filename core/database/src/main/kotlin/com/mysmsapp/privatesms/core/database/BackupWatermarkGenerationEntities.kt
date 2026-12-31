@@ -124,6 +124,7 @@ object BackupWatermarkTriggerSchema {
             "imported_financial_transactions" to BackupWatermarkCategory.FINANCE,
             "passbook_receipt_attachments" to BackupWatermarkCategory.FINANCE,
             "smart_reminders" to BackupWatermarkCategory.FINANCE,
+            "custom_sms_parser_rules" to BackupWatermarkCategory.FINANCE,
             // vault_trash (always included; fires even when vault UI is locked)
             "message_meta" to BackupWatermarkCategory.VAULT_TRASH,
             "archived_sms_envelope" to BackupWatermarkCategory.VAULT_TRASH,
