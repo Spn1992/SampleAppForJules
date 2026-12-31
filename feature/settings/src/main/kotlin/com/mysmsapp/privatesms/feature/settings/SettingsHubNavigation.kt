@@ -310,19 +310,37 @@ private fun notificationActionButtonsSummaryText(uiState: SettingsUiState): Stri
         normalized.orderedSlots
             .filter { it != NotificationActionSlotOption.NONE }
             .map { stringResource(it.labelRes()) }
+    val privacyMode = uiState.notificationPreviewPrivacyMode
     if (activeLabels.isEmpty()) {
-        return stringResource(R.string.settings_notification_actions_preview_no_actions)
+        return if (privacyMode.hidesMessageContent) {
+            stringResource(
+                R.string.settings_subscreen_notification_actions_summary_paused_empty_format,
+                stringResource(privacyMode.labelRes()),
+            )
+        } else {
+            stringResource(R.string.settings_notification_actions_preview_no_actions)
+        }
     }
     val separator = stringResource(R.string.settings_subscreen_notification_actions_separator)
     val actionsList = activeLabels.joinToString(separator = separator)
-    return if (normalized.hasMuteAction) {
+    val configuredSummary =
+        if (normalized.hasMuteAction) {
+            stringResource(
+                R.string.settings_subscreen_notification_actions_summary_with_mute_format,
+                actionsList,
+                stringResource(normalized.defaultMuteDuration.labelRes()),
+            )
+        } else {
+            actionsList
+        }
+    return if (privacyMode.hidesMessageContent) {
         stringResource(
-            R.string.settings_subscreen_notification_actions_summary_with_mute_format,
-            actionsList,
-            stringResource(normalized.defaultMuteDuration.labelRes()),
+            R.string.settings_subscreen_notification_actions_summary_paused_format,
+            stringResource(privacyMode.labelRes()),
+            configuredSummary,
         )
     } else {
-        actionsList
+        configuredSummary
     }
 }
 

@@ -388,7 +388,7 @@
     <string name="settings_notifications_preview_mode_hide_otp_title">Hide verification codes</string>
     <string name="settings_notifications_preview_mode_hide_otp_description">Show sender and message text, but mask one-time verification codes.</string>
     <string name="settings_notifications_preview_mode_sender_only_title">Sender name only</string>
-    <string name="settings_notifications_preview_mode_sender_only_description">Show who messaged you, while hiding message text, photos, quick replies, and bubbles.</string>
+    <string name="settings_notifications_preview_mode_sender_only_description">Show who messaged you, while hiding message text, photos, quick actions, and bubbles.</string>
     <string name="settings_notifications_preview_mode_hide_all_title">Hide sender and content</string>
     <string name="settings_notifications_preview_mode_hide_all_description">Show only a generic alert with no sender name, message text, or quick actions.</string>
     <string name="settings_status_notification_preview_mode_set_format">Notification previews set to %1$s.</string>
@@ -1062,10 +1062,15 @@
     <string name="settings_notification_actions_preview_label">Notification preview</string>
     <string name="settings_notification_actions_preview_time">now</string>
     <string name="settings_notification_actions_preview_sender">Alex Rivera</string>
+    <string name="settings_notification_actions_preview_sender_hidden">MySMSApp</string>
     <string name="settings_notification_actions_preview_body">Are we still on for dinner at 7?</string>
+    <string name="settings_notification_actions_preview_body_hide_otp">Your verification code is ••••••.</string>
+    <string name="settings_notification_actions_preview_body_redacted">New message</string>
     <string name="settings_notification_actions_preview_no_actions">No action buttons shown</string>
-    <string name="settings_notification_actions_preview_actions_cd_format">%1$s. Action buttons: %2$s</string>
-    <string name="settings_notification_actions_preview_empty_cd_format">%1$s. %2$s</string>
+    <string name="settings_notification_actions_preview_actions_paused">Action buttons paused by privacy mode</string>
+    <string name="settings_notification_actions_preview_actions_cd_format">%1$s (%2$s). Action buttons: %3$s</string>
+    <string name="settings_notification_actions_preview_empty_cd_format">%1$s (%2$s). %3$s</string>
+    <string name="settings_notification_actions_privacy_paused_notice_format">Shade action buttons are paused while %1$s is active. You can still configure your saved buttons below for when previews are shown.</string>
     <string name="settings_notification_actions_slot_label_format">Button %1$d</string>
     <string name="settings_notification_actions_picker_title_format">Choose action for Button %1$d</string>
     <string name="settings_notification_actions_picker_subtitle">Selecting an action already on another button will swap the two buttons.</string>
@@ -1360,6 +1365,8 @@
     <string name="settings_subscreen_repeat_unread_summary_on_format">%1$s • Up to %2$d×</string>
     <string name="settings_subscreen_notification_actions_separator">" · "</string>
     <string name="settings_subscreen_notification_actions_summary_with_mute_format">%1$s • Mute: %2$s</string>
+    <string name="settings_subscreen_notification_actions_summary_paused_format">Paused by %1$s • %2$s</string>
+    <string name="settings_subscreen_notification_actions_summary_paused_empty_format">Paused by %1$s</string>
     <string name="settings_subscreen_quiet_hours_summary_off">Quiet hours: Off</string>
     <string name="settings_subscreen_per_sim_channels_summary_off">Per-SIM channels: Off</string>
     <string name="settings_subscreen_per_sim_channels_summary_on_empty">On • No active SIM slots detected</string>

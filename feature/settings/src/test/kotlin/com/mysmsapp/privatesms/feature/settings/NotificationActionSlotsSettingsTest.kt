@@ -46,6 +46,7 @@ import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
@@ -73,6 +74,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class NotificationActionSlotsSettingsTest {
@@ -699,6 +701,170 @@ class NotificationActionSlotsSettingsTest {
             val persisted = SettingsExperiencePreferencesStore(db.appMetadataDao()).observePreferences().first()
             assertEquals(NotificationActionSlotOption.SNOOZE, persisted.notificationActionSlots.slot3)
         }
+
+    @Test
+    fun `Preview card renders full text and masked OTP with actions for SHOW_FULL_PREVIEWS and HIDE_OTP_CODES`() {
+        var privacyMode by mutableStateOf(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsNotificationActionSlotsSection(
+                        config = NotificationActionSlotsConfig.DEFAULT,
+                        previewPrivacyMode = privacyMode,
+                        onSelectSlotAction = { _, _ -> },
+                        onSelectShadeMuteDuration = {},
+                        onResetToDefaults = {},
+                    )
+                }
+            }
+        }
+
+        // SHOW_FULL_PREVIEWS: full text, sender, configured actions, no paused notice
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PRIVACY_NOTICE)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithText(context.getString(R.string.settings_notification_actions_preview_sender), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.settings_notification_actions_preview_body), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.REPLY),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertContentDescriptionContains("Full previews", substring = true)
+            .assertContentDescriptionContains("Reply, Mark as read, Delete", substring = true)
+
+        // HIDE_OTP_CODES: masked verification code, sender, configured actions, no paused notice
+        privacyMode = NotificationPreviewPrivacyMode.HIDE_OTP_CODES
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PRIVACY_NOTICE)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithText(context.getString(R.string.settings_notification_actions_preview_body_hide_otp), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.REPLY),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD)
+            .assertContentDescriptionContains("Hide verification codes", substring = true)
+            .assertContentDescriptionContains("Reply, Mark as read, Delete", substring = true)
+    }
+
+    @Test
+    fun `Preview card hides actions and shows inline notice for SHOW_SENDER_ONLY while keeping slots editable`() {
+        var config by mutableStateOf(NotificationActionSlotsConfig.DEFAULT)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsNotificationActionSlotsSection(
+                        config = config,
+                        previewPrivacyMode = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY,
+                        onSelectSlotAction = { slotIndex, action ->
+                            config = config.assignSlot(slotIndex, action).config
+                        },
+                        onSelectShadeMuteDuration = {},
+                        onResetToDefaults = {},
+                    )
+                }
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PRIVACY_NOTICE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Sender name only", substring = true)
+        composeRule
+            .onNodeWithText(context.getString(R.string.settings_notification_actions_preview_sender), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.settings_notification_actions_preview_body_redacted), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.REPLY),
+                useUnmergedTree = true,
+            ).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertContentDescriptionContains("Sender name only", substring = true)
+            .assertContentDescriptionContains(
+                context.getString(R.string.settings_notification_actions_preview_actions_paused),
+                substring = true,
+            )
+
+        // Slot rows remain enabled so users can still pre-configure saved slots
+        composeRule
+            .onNodeWithTag(SettingsTestTags.notificationActionSlotRow(2))
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule
+            .onNodeWithTag(SettingsTestTags.notificationActionSlotOption(2, NotificationActionSlotOption.ARCHIVE))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(NotificationActionSlotOption.ARCHIVE, config.slot3)
+    }
+
+    @Test
+    fun `Preview card renders generic alert with hidden actions and inline notice for HIDE_SENDER_AND_CONTENT`() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsNotificationActionSlotsSection(
+                        config = NotificationActionSlotsConfig.DEFAULT,
+                        previewPrivacyMode = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
+                        onSelectSlotAction = { _, _ -> },
+                        onSelectShadeMuteDuration = {},
+                        onResetToDefaults = {},
+                    )
+                }
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PRIVACY_NOTICE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Hide sender and content", substring = true)
+        composeRule
+            .onNodeWithText(context.getString(R.string.settings_notification_actions_preview_sender_hidden), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.settings_notification_actions_preview_sender), useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithText(context.getString(R.string.settings_notification_actions_preview_body_redacted), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.REPLY),
+                useUnmergedTree = true,
+            ).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertContentDescriptionContains("Hide sender and content", substring = true)
+            .assertContentDescriptionContains(
+                context.getString(R.string.settings_notification_actions_preview_actions_paused),
+                substring = true,
+            )
+    }
 
     private fun createSettingsViewModel(ioDispatcher: kotlinx.coroutines.CoroutineDispatcher): SettingsViewModel {
         val onboarding =

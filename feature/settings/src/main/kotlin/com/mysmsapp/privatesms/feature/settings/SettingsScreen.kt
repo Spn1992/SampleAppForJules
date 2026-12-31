@@ -164,6 +164,7 @@ object SettingsTestTags {
     const val SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON = "settings_notifications_all_channels_button"
     const val SETTINGS_NOTIFICATION_ACTIONS_SECTION = "settings_notification_actions_section"
     const val SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD = "settings_notification_actions_preview_card"
+    const val SETTINGS_NOTIFICATION_ACTIONS_PRIVACY_NOTICE = "settings_notification_actions_privacy_notice"
     const val SETTINGS_NOTIFICATION_ACTIONS_PICKER_SHEET = "settings_notification_actions_picker_sheet"
     const val SETTINGS_NOTIFICATION_ACTIONS_MUTE_DURATION_SECTION = "settings_notification_actions_mute_duration_section"
     const val SETTINGS_NOTIFICATION_ACTIONS_RESET_BUTTON = "settings_notification_actions_reset_button"
@@ -1856,6 +1857,7 @@ fun SettingsScreen(
                             Column(modifier = Modifier.padding(16.dp)) {
                                 SettingsNotificationActionSlotsSection(
                                     config = uiState.notificationActionSlots,
+                                    previewPrivacyMode = uiState.notificationPreviewPrivacyMode,
                                     onSelectSlotAction = onSelectNotificationActionSlot,
                                     onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
                                     onResetToDefaults = onResetNotificationActionSlots,
