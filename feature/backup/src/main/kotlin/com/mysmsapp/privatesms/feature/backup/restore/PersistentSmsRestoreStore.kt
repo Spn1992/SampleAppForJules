@@ -17,6 +17,8 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.BlockRuleValidator
+import com.mysmsapp.privatesms.core.database.BlockedDerivedArtifactPurger
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
@@ -131,6 +133,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupArchiveScopeSummary
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
+import com.mysmsapp.privatesms.feature.backup.BackupVaultIsolationPolicy
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
@@ -616,8 +619,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             )
         }
 
+    override suspend fun restoreAppSettings(settings: Map<String, String>): Int =
+        restoreAppSettings(settings = settings, isAddressVaulted = null)
+
     @Suppress("TooGenericExceptionCaught")
-    override suspend fun restoreAppSettings(settings: Map<String, String>): Int {
+    override suspend fun restoreAppSettings(
+        settings: Map<String, String>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int {
         val allowed = BackupSettingsAllowlist.filterAllowed(settings)
         if (allowed.isEmpty()) return 0
         return withRestoreIoContext {
@@ -629,13 +638,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 val dao = databaseProvider.get().appMetadataDao()
                 val existingByKey = dao.getByKeys(metadataEntries.keys.toList()).associateBy { it.metadataKey }
                 val entities =
-                    metadataEntries.map { (key, value) ->
+                    metadataEntries.mapNotNull { (key, value) ->
                         val effectiveValue =
                             resolveMergedAppSettingValue(
                                 key = key,
                                 existingValue = existingByKey[key]?.metadataValue,
                                 restoredValue = value,
-                            )
+                                isAddressVaulted = isAddressVaulted,
+                            ) ?: return@mapNotNull null
                         AppMetadataEntity(
                             metadataKey = key,
                             metadataValue = effectiveValue,
@@ -646,7 +656,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
                     dao.upsertAll(chunk)
                 }
-                if (metadataEntries.keys.any { it.startsWith(PromoOptOutStore.KEY_PREFIX) }) {
+                if (entities.any { it.metadataKey.startsWith(PromoOptOutStore.KEY_PREFIX) }) {
                     PromoOptOutStore.invalidateAllCaches()
                 }
                 restoredCount += entities.size
@@ -672,22 +682,75 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (rules.isEmpty()) return 0
         return withRestoreIoContext {
             val dao = databaseProvider.get().blockRuleDao()
+            var skippedCount = 0
             val entities =
-                rules.map { record ->
+                rules.mapNotNull { record ->
+                    val ruleId = record.ruleId.trim()
+                    if (ruleId.isEmpty()) {
+                        skippedCount++
+                        return@mapNotNull null
+                    }
+                    val validated =
+                        BlockRuleValidator.validateAndNormalize(
+                            rawRuleType = record.ruleType,
+                            rawPattern = record.pattern,
+                        )
+                    if (validated == null) {
+                        skippedCount++
+                        return@mapNotNull null
+                    }
                     BlockRuleEntity(
-                        ruleId = record.ruleId,
-                        ruleType = record.ruleType,
-                        pattern = record.pattern,
-                        normalizedPattern = record.normalizedPattern,
+                        ruleId = ruleId,
+                        ruleType = validated.ruleType,
+                        pattern = validated.displayPattern,
+                        normalizedPattern = validated.normalizedPattern,
                         createdAtEpochMillis = record.createdAtEpochMillis,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                         isEnabled = record.isEnabled,
                     )
                 }
+            if (skippedCount > 0) {
+                logger.warn(
+                    event = "restore_block_rules_skipped_invalid",
+                    attributes = mapOf("skippedCount" to skippedCount.toString()),
+                )
+            }
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
                 dao.upsertRulesInTransaction(chunk)
             }
             entities.size
+        }
+    }
+
+    override suspend fun purgeDerivedArtifactsForActiveBlockRules() {
+        withRestoreIoContext {
+            val db = databaseProvider.get()
+            val coordinatorProvider = scheduleCoordinatorProvider
+            BlockedDerivedArtifactPurger.purgeForActiveBlockRules(
+                blockRuleMatcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()),
+                extractedOfferDao = db.extractedOfferDao(),
+                reminderScheduleDao = db.reminderScheduleDao(),
+                passbookDao = passbookDaoProvider(),
+                purgeRemindersForSourceMessageIds =
+                    coordinatorProvider?.let { provider ->
+                        { sourceMessageIds, nowEpochMillis ->
+                            provider.get().purgeRemindersForSourceMessageIds(
+                                sourceMessageIds = sourceMessageIds,
+                                nowEpochMillis = nowEpochMillis,
+                            )
+                        }
+                    },
+                purgeRemindersForNormalizedSenderKeys =
+                    coordinatorProvider?.let { provider ->
+                        { normalizedSenderKeys, nowEpochMillis ->
+                            provider.get().purgeRemindersForNormalizedSenderKeys(
+                                normalizedSenderKeys = normalizedSenderKeys,
+                                nowEpochMillis = nowEpochMillis,
+                            )
+                        }
+                    },
+                nowEpochMillis = clockMillis(),
+            )
         }
     }
 
@@ -2510,14 +2573,40 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
 
     override suspend fun replaceSenderRules(rules: List<SenderRuleRecord>) {
+        replaceSenderRules(rules = rules, isAddressVaulted = null)
+    }
+
+    override suspend fun replaceSenderRules(
+        rules: List<SenderRuleRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ) {
         if (rules.isEmpty()) return
         withRestoreIoContext {
             val db = databaseProvider.get()
             val dao = db.scopedMoveRuleDao()
             val existingBySender = dao.getAllRules().associateBy { it.normalizedSender }
             val entities =
-                rules.map { rule ->
+                rules.mapNotNull { rule ->
+                    if (isAddressVaulted != null &&
+                        BackupVaultIsolationPolicy.isSenderRuleVaulted(
+                            normalizedSender = rule.senderPattern,
+                            displaySender = rule.senderPattern,
+                            isVaultedAddress = isAddressVaulted,
+                        )
+                    ) {
+                        return@mapNotNull null
+                    }
                     val existing = existingBySender[rule.senderPattern]
+                    if (existing != null &&
+                        isAddressVaulted != null &&
+                        BackupVaultIsolationPolicy.isSenderRuleVaulted(
+                            normalizedSender = existing.normalizedSender,
+                            displaySender = existing.displaySender,
+                            isVaultedAddress = isAddressVaulted,
+                        )
+                    ) {
+                        return@mapNotNull null
+                    }
                     val resolvedCategory = parseCategory(rule.targetCategory)
                     if (existing != null) {
                         existing.copy(
@@ -2547,6 +2636,13 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     }
 
     override suspend fun replaceScopedSenderRules(rules: List<ScopedSenderRuleBackupRecord>) {
+        replaceScopedSenderRules(rules = rules, isAddressVaulted = null)
+    }
+
+    override suspend fun replaceScopedSenderRules(
+        rules: List<ScopedSenderRuleBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ) {
         if (rules.isEmpty()) return
         withRestoreIoContext {
             val dao = databaseProvider.get().scopedMoveRuleDao()
@@ -2554,8 +2650,27 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             val existingByCompositeKey = existingRules.associateBy { it.scopedCompositeKey }
             val existingById = existingRules.associateBy { it.ruleId }
             val entities =
-                rules.map { rule ->
+                rules.mapNotNull { rule ->
+                    if (isAddressVaulted != null &&
+                        BackupVaultIsolationPolicy.isSenderRuleVaulted(
+                            normalizedSender = rule.normalizedSender,
+                            displaySender = rule.displaySender,
+                            isVaultedAddress = isAddressVaulted,
+                        )
+                    ) {
+                        return@mapNotNull null
+                    }
                     val existing = existingByCompositeKey[rule.scopedCompositeKey] ?: existingById[rule.ruleId]
+                    if (existing != null &&
+                        isAddressVaulted != null &&
+                        BackupVaultIsolationPolicy.isSenderRuleVaulted(
+                            normalizedSender = existing.normalizedSender,
+                            displaySender = existing.displaySender,
+                            isVaultedAddress = isAddressVaulted,
+                        )
+                    ) {
+                        return@mapNotNull null
+                    }
                     val resolvedCategory = parseCategory(rule.targetCategory)
                     val resolvedScope =
                         RuleScope.entries
@@ -4817,8 +4932,20 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         key: String,
         existingValue: String?,
         restoredValue: String,
-    ): String =
-        when (key) {
+        isAddressVaulted: ((String) -> Boolean)? = null,
+    ): String? {
+        if (isAddressVaulted != null) {
+            val vaultResolved =
+                BackupVaultIsolationPolicy.resolveMetadataEntryForVault(
+                    key = key,
+                    value = restoredValue,
+                    existingValue = existingValue,
+                    failClosed = false,
+                    isVaultedAddress = isAddressVaulted,
+                ) ?: return null
+            if (vaultResolved != restoredValue) return vaultResolved
+        }
+        return when (key) {
             BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY ->
                 VaultPreRegisteredContactsBackupCodec.merge(
                     existingJson = existingValue,
@@ -4831,6 +4958,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 )
             else -> restoredValue
         }
+    }
 
     private fun mergeReconciliationCheckpointsJson(
         existingJson: String?,
