@@ -8,12 +8,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -200,6 +202,8 @@ class OfflineSearchViewModelAndScreenTest {
                     onOpenConversation = {},
                     errorMessage = activeError.value,
                     onRetrySearch = { retryClicks++ },
+                    onSetResultGrouping = {},
+                    onToggleSortOrder = {},
                 )
             }
         }
@@ -207,20 +211,16 @@ class OfflineSearchViewModelAndScreenTest {
         composeRule
             .onNodeWithTag("offline_search_error_state")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
-        val errorNode =
-            composeRule
-                .onNodeWithText(errorText)
-                .assertIsDisplayed()
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
-                .fetchSemanticsNode()
-        val mergedErrorTexts = errorNode.config[SemanticsProperties.Text].map { it.text }
-        assertTrue("Expected error message merged in banner semantics", mergedErrorTexts.contains(errorText))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        composeRule.onNodeWithText("Couldn’t complete search").assertIsDisplayed()
+        composeRule.onNodeWithText(errorText).assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertDoesNotExist()
         composeRule.onNodeWithTag("offline_search_empty_results").assertDoesNotExist()
 
         composeRule
             .onNodeWithTag("offline_search_retry_button")
             .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
             .performClick()
         assertEquals(1, retryClicks)
@@ -228,6 +228,7 @@ class OfflineSearchViewModelAndScreenTest {
         composeRule.runOnUiThread { activeError.value = null }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("offline_search_results_controls").assertDoesNotExist()
         composeRule
             .onNodeWithTag("offline_search_empty_results")
             .assertIsDisplayed()
@@ -455,4 +456,131 @@ class OfflineSearchViewModelAndScreenTest {
         composeRule.onNodeWithTag("offline_search_load_more_button").assertIsDisplayed().performClick()
         assertEquals(1, loadMoreClicks)
     }
+
+    @Test
+    fun offlineSearchTab_errorClearFiltersAndSmoothRefinementLoadingPreserveResults() {
+        var clearFilterClicks = 0
+        val sampleResult = sampleOfflineSearchResult()
+        val resultsState = androidx.compose.runtime.mutableStateOf<List<MessageMetaRecord>>(emptyList())
+        val isLoadingState = androidx.compose.runtime.mutableStateOf(false)
+        val errorState = androidx.compose.runtime.mutableStateOf<String?>("Search failed")
+
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = resultsState.value,
+                    query = "debited",
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    isLoading = isLoadingState.value,
+                    errorMessage = errorState.value,
+                    filters = SearchFilterCriteria(unreadOnly = true),
+                    onClearFilters = { clearFilterClicks++ },
+                    onSetResultGrouping = {},
+                    onToggleSortOrder = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("offline_search_error_state").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("offline_search_error_clear_filters")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, clearFilterClicks)
+
+        composeRule.runOnUiThread {
+            errorState.value = null
+            resultsState.value = listOf(sampleResult)
+            isLoadingState.value = true
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_result_10").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_refining_indicator").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_loading_state").assertDoesNotExist()
+
+        composeRule.runOnUiThread {
+            resultsState.value = emptyList()
+            isLoadingState.value = true
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_loading_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_loading_indicator").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertDoesNotExist()
+    }
+
+    @Test
+    fun viewModel_clearsStaleResultsWhenSubsequentSearchFails() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                seedInvoiceMessages(db, totalRows = 2, baseTime = 1_765_500_000_000L)
+                var failNext = false
+                val realDao = db.vaultTrashDao()
+                val flakyDao =
+                    java.lang.reflect.Proxy.newProxyInstance(
+                        VaultTrashDao::class.java.classLoader,
+                        arrayOf(VaultTrashDao::class.java),
+                    ) { _, method, args ->
+                        if (failNext && method.name.startsWith("search")) {
+                            failNext = false
+                            throw java.io.IOException("Simulated search failure")
+                        }
+                        if (args == null) method.invoke(realDao) else method.invoke(realDao, *args)
+                    } as VaultTrashDao
+                val repo = MessageSearchRepository(dao = flakyDao, recentSearchQueryDao = db.recentSearchQueryDao())
+                val vm = OfflineSearchViewModel(repository = repo, ioDispatcher = dispatcher, debounceMillis = 0L)
+
+                vm.onQueryChange("Invoice")
+                advanceUntilIdle()
+                assertEquals(2, vm.uiState.value.results.size)
+
+                failNext = true
+                vm.onQueryChange("Receipt")
+                advanceUntilIdle()
+                assertEquals(OfflineSearchViewModel.SEARCH_ERROR_MESSAGE, vm.uiState.value.errorMessage)
+                assertTrue(
+                    "Expected stale results cleared on search failure",
+                    vm.uiState.value.results
+                        .isEmpty(),
+                )
+                assertTrue(
+                    vm.uiState.value.conversationGroups
+                        .isEmpty(),
+                )
+            } finally {
+                db.close()
+                Dispatchers.resetMain()
+            }
+        }
 }
+
+private fun sampleOfflineSearchResult(): MessageMetaRecord =
+    MessageMetaRecord(
+        messageMetaId = 10L,
+        threadId = 77L,
+        address = "AX-HDFCBK-S",
+        protocol = MessageProtocol.SMS,
+        providerMessageId = 100L,
+        storageState = MessageStorageState.PROVIDER_BACKED,
+        originBeforeTrash = null,
+        timestampMillis = 1_710_000_000_000L,
+        isRead = true,
+        displayTitle = "AX-HDFCBK-S",
+        previewSummary = "INR 1,250 debited via UPI",
+        attachmentCount = 0,
+        mmsPhotoCount = 0,
+        trashedAtMillis = null,
+        purgeEligibleAtMillis = null,
+    )

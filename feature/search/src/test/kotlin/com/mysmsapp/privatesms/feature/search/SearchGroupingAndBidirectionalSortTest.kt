@@ -576,6 +576,67 @@ class SearchGroupingAndBidirectionalSortTest {
         assertEquals(1, toggled)
     }
 
+    @Test
+    fun composeUi_gatesResultsControlRowVisibilityOnAvailableResults() {
+        val rep = sampleRecord(metaId = 101L, threadId = 10L, title = "Bank Alerts", body = "Invoice #2 paid")
+        val queryState = mutableStateOf("")
+        val resultsState = mutableStateOf<List<MessageMetaRecord>>(emptyList())
+        val isLoadingState = mutableStateOf(false)
+        val errorState = mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = resultsState.value,
+                    query = queryState.value,
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    isLoading = isLoadingState.value,
+                    errorMessage = errorState.value,
+                    onSetResultGrouping = {},
+                    onToggleSortOrder = {},
+                )
+            }
+        }
+
+        // Idle -> hidden
+        composeRule.onNodeWithTag("offline_search_results_controls").assertDoesNotExist()
+
+        // Cold Loading -> hidden
+        composeRule.runOnUiThread {
+            queryState.value = "Invoice"
+            isLoadingState.value = true
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertDoesNotExist()
+        composeRule.onNodeWithTag("offline_search_loading_state").assertIsDisplayed()
+
+        // Error -> hidden
+        composeRule.runOnUiThread {
+            isLoadingState.value = false
+            errorState.value = "Search failed"
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertDoesNotExist()
+        composeRule.onNodeWithTag("offline_search_error_state").assertIsDisplayed()
+
+        // Empty -> hidden
+        composeRule.runOnUiThread { errorState.value = null }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertDoesNotExist()
+        composeRule.onNodeWithTag("offline_search_empty_results").assertIsDisplayed()
+
+        // Results + Refinement refresh -> visible
+        composeRule.runOnUiThread { resultsState.value = listOf(rep) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertIsDisplayed()
+
+        composeRule.runOnUiThread { isLoadingState.value = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_refining_indicator").assertIsDisplayed()
+    }
+
     private fun sampleRecord(
         metaId: Long,
         threadId: Long,
