@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1151,6 +1152,217 @@ class PassbookCustomCategoryAndMerchantRuleTest {
             assertEquals("Airport", localMetadataStore.annotations.value[txns[2].id]?.note)
             assertNull(localMetadataStore.annotations.value[txns[2].id]?.excludeFromSpendOverride)
         }
+
+    @Test
+    fun stores_categoryAndGroupCreationParity_andSkipsClockAndIdOnValidationFailure() =
+        runBlocking {
+            val inMemoryResult =
+                exerciseCategoryAndGroupCreation(expectedClockCalls = 4) { clock, idGen ->
+                    InMemoryPassbookCustomCategoryStore(clockMillis = clock, idGenerator = idGen)
+                }
+            val roomResult =
+                exerciseCategoryAndGroupCreation(expectedClockCalls = 8) { clock, idGen ->
+                    RoomPassbookCustomCategoryStore(
+                        appMetadataDao = database.appMetadataDao(),
+                        ioDispatcher = Dispatchers.Unconfined,
+                        clockMillis = clock,
+                        idGenerator = idGen,
+                    )
+                }
+            assertEquals(inMemoryResult, roomResult)
+        }
+
+    private fun assertCreationValidationRejectsInvalidInputs(store: PassbookCustomCategoryStore) {
+        assertEquals(
+            PassbookCustomCategoryCreateResult.Invalid(PassbookCustomCategoryValidationError.EMPTY),
+            store.addCustomCategory("   "),
+        )
+        assertEquals(
+            PassbookCustomCategoryCreateResult.Invalid(PassbookCustomCategoryValidationError.DUPLICATE),
+            store.addCustomCategory("Food & Dining"),
+        )
+        assertEquals(
+            PassbookCategoryGroupSaveResult.Invalid(PassbookCategoryGroupValidationError.EMPTY),
+            store.addCategoryGroup("   "),
+        )
+        assertEquals(
+            PassbookCategoryGroupSaveResult.Invalid(PassbookCategoryGroupValidationError.DUPLICATE),
+            store.addCategoryGroup("Essentials"),
+        )
+    }
+
+    private fun exerciseCategoryAndGroupCreation(
+        expectedClockCalls: Int,
+        createStore: (clock: () -> Long, idGen: () -> String) -> PassbookCustomCategoryStore,
+    ): Pair<List<PassbookCategoryGroup>, List<PassbookCustomCategory>> {
+        var nowMillis = 10_000L
+        var clockCalls = 0
+        var idCalls = 0
+        val store = createStore({ nowMillis.also { clockCalls += 1 } }, { "id${++idCalls}" })
+        assertCreationValidationRejectsInvalidInputs(store)
+        assertEquals(0, clockCalls)
+        assertEquals(0, idCalls)
+
+        nowMillis = 10_100L
+        val group =
+            (store.addCategoryGroup("  Family  ", "  ", "  TEAL ") as PassbookCategoryGroupSaveResult.Saved).group
+        assertEquals(DEFAULT_CUSTOM_CATEGORY_ICON_KEY, group.iconKey)
+        assertEquals("teal", group.colorToken)
+        assertEquals(PassbookDefaultCategoryGroups.ALL.size, group.sortOrder)
+        assertFalse(group.isBuiltIn)
+
+        nowMillis = 10_200L
+        val defaultCat = (store.addCustomCategory("Pets") as PassbookCustomCategoryCreateResult.Created).category
+        assertEquals(PassbookDefaultCategoryGroups.OTHER_ID, defaultCat.groupId)
+        assertEquals(DEFAULT_CUSTOM_CATEGORY_ICON_KEY, defaultCat.iconKey)
+        assertEquals(DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN, defaultCat.colorToken)
+        assertEquals(0, defaultCat.sortOrder)
+
+        nowMillis = 10_300L
+        val groupedCat =
+            (store.addCustomCategory("  Vet Care ", group.id, "pets", "   ") as PassbookCustomCategoryCreateResult.Created)
+                .category
+        assertEquals(group.id, groupedCat.groupId)
+        assertEquals("pets", groupedCat.iconKey)
+        assertEquals(DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN, groupedCat.colorToken)
+        assertEquals(1, groupedCat.sortOrder)
+
+        nowMillis = 10_400L
+        val fallbackCat =
+            (store.addCustomCategory("Unknown Group", "grp_missing") as PassbookCustomCategoryCreateResult.Created)
+                .category
+        assertEquals(PassbookDefaultCategoryGroups.OTHER_ID, fallbackCat.groupId)
+        assertEquals(2, fallbackCat.sortOrder)
+        assertEquals(expectedClockCalls, clockCalls)
+        assertEquals(4, idCalls)
+        return store.customCategoryGroups.value to store.customCategories.value
+    }
+
+    @Test
+    fun roomStore_preHydrationCreation_normalizesGroupIdQueuesMutationsAndReplaysOnHydration() =
+        runBlocking {
+            val persistedGroup =
+                PassbookCategoryGroup(
+                    id = "grp_family",
+                    label = "Family",
+                    iconKey = "home",
+                    colorToken = "emerald",
+                    sortOrder = PassbookDefaultCategoryGroups.ALL.size,
+                )
+            PassbookCustomCategoryCodec.writeCustomCategories(
+                appMetadataDao = database.appMetadataDao(),
+                customCategories = emptyList(),
+                customGroups = listOf(persistedGroup),
+                nowMillis = 1_000L,
+            )
+
+            val testDispatcher = StandardTestDispatcher()
+            val store =
+                RoomPassbookCustomCategoryStore(
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = testDispatcher,
+                    clockMillis = { 5_000L },
+                    idGenerator = { "pre" },
+                )
+
+            val familyCat =
+                (store.addCustomCategory("Vet", "  GRP_FAMILY  ", "pets", "amber") as PassbookCustomCategoryCreateResult.Created)
+                    .category
+            val orphanCat =
+                (store.addCustomCategory("Orphan", "grp_missing") as PassbookCustomCategoryCreateResult.Created).category
+            val blankGroupCat =
+                (store.addCustomCategory("Blank Group", "   ") as PassbookCustomCategoryCreateResult.Created).category
+            val queuedGroup =
+                (store.addCategoryGroup("Travel Plans", "flight", "indigo") as PassbookCategoryGroupSaveResult.Saved).group
+
+            assertEquals("grp_family", familyCat.groupId)
+            assertEquals("grp_missing", orphanCat.groupId)
+            assertEquals(PassbookDefaultCategoryGroups.OTHER_ID, blankGroupCat.groupId)
+            assertEquals("Travel Plans", queuedGroup.label)
+
+            testDispatcher.scheduler.advanceUntilIdle()
+            store.awaitPendingWrites()
+
+            val reloaded = RoomPassbookCustomCategoryStore(database.appMetadataDao(), Dispatchers.Unconfined)
+            val categoriesByLabel = reloaded.customCategories.value.associateBy { it.label }
+            assertEquals("grp_family", categoriesByLabel.getValue("Vet").groupId)
+            assertEquals(PassbookDefaultCategoryGroups.OTHER_ID, categoriesByLabel.getValue("Orphan").groupId)
+            assertEquals(PassbookDefaultCategoryGroups.OTHER_ID, categoriesByLabel.getValue("Blank Group").groupId)
+            assertEquals(setOf("Family", "Travel Plans"), reloaded.customCategoryGroups.value.mapTo(HashSet()) { it.label })
+        }
+
+    @Test
+    fun stores_saveMerchantRuleCategoryKeyOverloadParity_validatesAndForwards() =
+        runBlocking {
+            val inMemory = InMemoryPassbookCustomCategoryStore(clockMillis = { 1_000L }, idGenerator = { "id1" })
+            val room =
+                RoomPassbookCustomCategoryStore(
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    clockMillis = { 1_000L },
+                    idGenerator = { "id1" },
+                )
+            val inMemoryState = exerciseSaveMerchantRuleCategoryKey(inMemory)
+            val roomState = exerciseSaveMerchantRuleCategoryKey(room)
+            room.awaitPendingWrites()
+            assertEquals(inMemoryState, roomState)
+            assertEquals(1, roomState.second.size)
+            assertEquals("uber rides", roomState.second.single().pattern)
+            assertEquals(
+                PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING),
+                roomState.second.single().categoryKey,
+            )
+        }
+
+    private fun exerciseSaveMerchantRuleCategoryKey(
+        store: PassbookCustomCategoryStore,
+    ): Triple<Map<String, PassbookCategoryKey>, List<PassbookMerchantPatternRule>, Map<String, String>> {
+        assertEquals(
+            PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.INVALID_CATEGORY),
+            store.saveMerchantRule(
+                pattern = "Swiggy",
+                matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                categoryKey = PassbookCategoryKey.KEEP_CURRENT,
+            ),
+        )
+        assertEquals(
+            PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.INVALID_CATEGORY),
+            store.saveMerchantRule(
+                pattern = "Swiggy",
+                matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                categoryKey = PassbookCategoryKey("custom:   "),
+            ),
+        )
+        val custom = (store.addCustomCategory("Pets") as PassbookCustomCategoryCreateResult.Created).category
+        assertTrue(
+            store.saveMerchantRule(
+                pattern = "PetCo",
+                matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                categoryKey = custom.key,
+            ) is PassbookMerchantRuleSaveResult.Saved,
+        )
+        assertTrue(
+            store.saveMerchantRule(
+                pattern = "uber",
+                matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL),
+            ) is PassbookMerchantRuleSaveResult.Saved,
+        )
+        assertTrue(
+            store.saveMerchantRule(
+                pattern = "uber rides",
+                matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING),
+                replacingPattern = "uber",
+                replacingMatchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+            ) is PassbookMerchantRuleSaveResult.Saved,
+        )
+        return Triple(
+            store.merchantRules.value,
+            store.merchantPatternRules.value,
+            store.merchantRuleLabels.value,
+        )
+    }
 
     private fun createSeededViewModel(
         smsRecords: List<PassbookSmsRecord>,
