@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -321,6 +322,69 @@ class WaveAt4InboxTriageAndEnrichmentTest {
             assertFalse(
                 "E.164 canonical sender key must auto-unarchive",
                 runBlocking { db.threadTriageStateDao().getByThreadKey("sender:+919811122244")?.isArchived == true },
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `archived thread stays archived on newer message when keepArchivedChatsArchived is enabled`() =
+        runTest(testDispatcher) {
+            val scopedRepository =
+                ScopedInboxRepository(
+                    database = db,
+                    passbookRepository = passbookRepository,
+                    ioDispatcher = testDispatcher,
+                )
+            val archivedAtMs = 1_765_000_500_000L
+            runBlocking {
+                db.threadTriageStateDao().upsert(
+                    ThreadTriageStateEntity(
+                        threadKey = "thread:56",
+                        isArchived = true,
+                        updatedAtMillis = archivedAtMs,
+                    ),
+                )
+                db.appMetadataDao().upsertValue(
+                    key = KEY_KEEP_ARCHIVED_CHATS_ARCHIVED,
+                    value = "true",
+                    nowMillis = archivedAtMs,
+                )
+            }
+
+            val newerRecord =
+                ThreadSmsRecord(
+                    providerId = 801L,
+                    threadId = 56L,
+                    address = "+919811122255",
+                    body = "New message while keep archived is enabled",
+                    timestampEpochMs = archivedAtMs + 60_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = false,
+                )
+            val fakeRepo =
+                FakeInMemoryTelephonyThreadRepository(
+                    initialRecords = listOf(newerRecord),
+                    resolvedThreadId = 56L,
+                )
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = passbookRepository,
+                    telephonyThreadRepository = fakeRepo,
+                    outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    appMetadataDao = db.appMetadataDao(),
+                    ioDispatcher = testDispatcher,
+                    draftSaveDebounceMs = 0L,
+                )
+
+            vm.bindConversation(senderAddress = "+919811122255", threadId = 56L)
+            advanceUntilIdle()
+
+            assertTrue(
+                "Newer incoming message must keep thread archived when keepArchivedChatsArchived is enabled",
+                runBlocking { db.threadTriageStateDao().getByThreadKey("thread:56")?.isArchived == true },
             )
         }
 }

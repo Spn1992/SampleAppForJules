@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContact
@@ -166,6 +167,7 @@ object BackupSettingsAllowlist {
             "pref_unanswered_nudges_enabled",
             "pref_inbox_preview_lines",
             INBOX_SORT_MODE_KEY,
+            KEY_KEEP_ARCHIVED_CHATS_ARCHIVED,
             "long_sms_to_mms_mode",
             "long_sms_to_mms_custom_threshold",
             "sms_send_delay_seconds",
@@ -226,6 +228,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
+            KEY_KEEP_ARCHIVED_CHATS_ARCHIVED,
             "enter_key_sends_message",
             AwayModeMetadataKeys.KEY_ENABLED,
             AwayModeMetadataKeys.KEY_PAUSE_WHILE_ROAMING,

@@ -24,6 +24,7 @@ object SettingsWaveG15TestTags {
     const val INBOX_EXPERIENCE_CARD = "settings_inbox_experience_card"
     const val SHOW_IPHONE_REACTIONS_SWITCH = "settings_show_iphone_reactions_switch"
     const val UNANSWERED_NUDGES_SWITCH = "settings_unanswered_nudges_switch"
+    const val KEEP_ARCHIVED_CHATS_SWITCH = "settings_keep_archived_chats_switch"
 
     fun inboxPreviewDensityOption(option: InboxPreviewLineDensityOption): String =
         "settings_inbox_preview_density_${option.name.lowercase(Locale.ROOT)}"
@@ -32,6 +33,7 @@ object SettingsWaveG15TestTags {
 }
 
 @Composable
+@Suppress("LongParameterList")
 internal fun SettingsInboxExperienceCard(
     selectedPreviewDensity: InboxPreviewLineDensityOption,
     showIphoneReactionsAsEmoji: Boolean,
@@ -42,6 +44,8 @@ internal fun SettingsInboxExperienceCard(
     modifier: Modifier = Modifier,
     selectedSortMode: InboxSortMode = InboxSortMode.DEFAULT,
     onSelectSortMode: (InboxSortMode) -> Unit = {},
+    keepArchivedChatsArchived: Boolean = InboxPreferencesStore.DEFAULT_KEEP_ARCHIVED_CHATS_ARCHIVED,
+    onToggleKeepArchivedChatsArchived: (Boolean) -> Unit = {},
 ) {
     val previewDensityGroupCd = stringResource(R.string.settings_inbox_preview_density_group_cd)
     val sortModeGroupCd = stringResource(R.string.settings_inbox_sort_mode_group_cd)
@@ -148,6 +152,16 @@ internal fun SettingsInboxExperienceCard(
                 checked = unansweredNudgesEnabled,
                 onCheckedChange = onToggleUnansweredNudges,
                 modifier = Modifier.testTag(SettingsWaveG15TestTags.UNANSWERED_NUDGES_SWITCH),
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_keep_archived_chats_title),
+                subtitle = stringResource(R.string.settings_keep_archived_chats_subtitle),
+                checked = keepArchivedChatsArchived,
+                onCheckedChange = onToggleKeepArchivedChatsArchived,
+                modifier = Modifier.testTag(SettingsWaveG15TestTags.KEEP_ARCHIVED_CHATS_SWITCH),
             )
         }
     }

@@ -242,6 +242,7 @@ data class SettingsUiState(
     val unansweredNudgesEnabled: Boolean = InboxPreferencesStore.DEFAULT_UNANSWERED_NUDGES_ENABLED,
     val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
     val inboxSortMode: InboxSortMode = InboxSortMode.DEFAULT,
+    val keepArchivedChatsArchived: Boolean = InboxPreferencesStore.DEFAULT_KEEP_ARCHIVED_CHATS_ARCHIVED,
     val awayModeSettings: AwayModeSettings = AwayModeSettings(),
     val awayModeReplyLog: List<AwayModeReplyLogEntry> = emptyList(),
     val awayModeMultiNumberChoices: List<ContactSummary> = emptyList(),
@@ -1021,6 +1022,7 @@ class SettingsViewModel private constructor(
                             unansweredNudgesEnabled = prefs.unansweredNudgesEnabled,
                             inboxPreviewLineDensity = prefs.inboxPreviewLineDensity,
                             inboxSortMode = prefs.inboxSortMode,
+                            keepArchivedChatsArchived = prefs.keepArchivedChatsArchived,
                         )
                     }
                 }
@@ -2548,6 +2550,25 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             inboxPreferencesStore?.setUnansweredNudgesEnabled(enabled)
+        }
+    }
+
+    fun onToggleKeepArchivedChatsArchived(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                keepArchivedChatsArchived = enabled,
+                snackbarEvent =
+                    newSnackbarEvent(
+                        if (enabled) {
+                            context.getString(R.string.settings_status_keep_archived_chats_enabled)
+                        } else {
+                            context.getString(R.string.settings_status_keep_archived_chats_disabled)
+                        },
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            inboxPreferencesStore?.setKeepArchivedChatsArchived(enabled)
         }
     }
 

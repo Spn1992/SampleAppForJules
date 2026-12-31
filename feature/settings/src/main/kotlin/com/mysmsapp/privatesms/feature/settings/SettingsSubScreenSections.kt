@@ -94,6 +94,7 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
     onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit,
     onToggleUnansweredNudges: (Boolean) -> Unit,
+    onToggleKeepArchivedChatsArchived: (Boolean) -> Unit = {},
     onOpenSmartSorting: () -> Unit,
 ) {
     settingsSectionHeaderItem(SettingsSectionGroup.APPEARANCE)
@@ -122,6 +123,7 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
         onSelectInboxSortMode = onSelectInboxSortMode,
         onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
         onToggleUnansweredNudges = onToggleUnansweredNudges,
+        onToggleKeepArchivedChatsArchived = onToggleKeepArchivedChatsArchived,
         onOpenSmartSorting = onOpenSmartSorting,
     )
     settingsSectionHeaderItem(SettingsSectionGroup.CONVERSATIONS)
@@ -147,6 +149,7 @@ private fun LazyListScope.appearanceInboxOrganizationItems(
     onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit,
     onToggleUnansweredNudges: (Boolean) -> Unit,
+    onToggleKeepArchivedChatsArchived: (Boolean) -> Unit = {},
     onOpenSmartSorting: () -> Unit,
 ) {
     item(
@@ -178,10 +181,12 @@ private fun LazyListScope.appearanceInboxOrganizationItems(
             selectedSortMode = uiState.inboxSortMode,
             showIphoneReactionsAsEmoji = uiState.showIphoneReactionsAsEmoji,
             unansweredNudgesEnabled = uiState.unansweredNudgesEnabled,
+            keepArchivedChatsArchived = uiState.keepArchivedChatsArchived,
             onSelectPreviewDensity = onSelectInboxPreviewLineDensity,
             onSelectSortMode = onSelectInboxSortMode,
             onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
             onToggleUnansweredNudges = onToggleUnansweredNudges,
+            onToggleKeepArchivedChatsArchived = onToggleKeepArchivedChatsArchived,
         )
     }
     item(

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import com.mysmsapp.privatesms.core.common.parseKeepArchivedChatsArchived
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSortMode
@@ -8,6 +9,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
+import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED as SHARED_KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
 
 /**
  * Preview line density option for inbox thread/message list rows (`1`, `2`, or `3` lines).
@@ -45,6 +47,7 @@ data class InboxPreferences(
     val unansweredNudgesEnabled: Boolean = InboxPreferencesStore.DEFAULT_UNANSWERED_NUDGES_ENABLED,
     val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
     val inboxSortMode: InboxSortMode = InboxSortMode.DEFAULT,
+    val keepArchivedChatsArchived: Boolean = InboxPreferencesStore.DEFAULT_KEEP_ARCHIVED_CHATS_ARCHIVED,
 )
 
 /**
@@ -82,6 +85,8 @@ class InboxPreferencesStore
                     InboxPreviewLineDensityOption.fromStorageValue(valuesByKey[KEY_INBOX_PREVIEW_LINES]),
                 inboxSortMode =
                     InboxSortMode.fromStorageValue(valuesByKey[KEY_INBOX_SORT_MODE]),
+                keepArchivedChatsArchived =
+                    parseKeepArchivedChatsArchived(valuesByKey[KEY_KEEP_ARCHIVED_CHATS_ARCHIVED]),
             )
         }
 
@@ -129,21 +134,35 @@ class InboxPreferencesStore
             )
         }
 
+        suspend fun setKeepArchivedChatsArchived(
+            enabled: Boolean,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            appMetadataDao.upsertValue(
+                key = KEY_KEEP_ARCHIVED_CHATS_ARCHIVED,
+                value = enabled.toString(),
+                nowMillis = nowMillis,
+            )
+        }
+
         companion object {
             const val KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI = "pref_show_iphone_reactions_as_emoji"
             const val KEY_UNANSWERED_NUDGES_ENABLED = "pref_unanswered_nudges_enabled"
             const val KEY_INBOX_PREVIEW_LINES = "pref_inbox_preview_lines"
             const val KEY_INBOX_SORT_MODE = "pref_inbox_sort_mode"
+            const val KEY_KEEP_ARCHIVED_CHATS_ARCHIVED = SHARED_KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
             private val ALL_KEYS: List<String> =
                 listOf(
                     KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI,
                     KEY_UNANSWERED_NUDGES_ENABLED,
                     KEY_INBOX_PREVIEW_LINES,
                     KEY_INBOX_SORT_MODE,
+                    KEY_KEEP_ARCHIVED_CHATS_ARCHIVED,
                 )
 
             const val DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI = true
             const val DEFAULT_UNANSWERED_NUDGES_ENABLED = true
+            const val DEFAULT_KEEP_ARCHIVED_CHATS_ARCHIVED = false
 
             internal fun parseBooleanPreference(
                 raw: String?,

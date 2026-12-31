@@ -80,6 +80,53 @@ class ThreadTriageBatchingRegressionTest {
             }
         }
 
+    @Test
+    fun `autoUnarchiveThreadsWithNewActivityInDao keeps archived threads archived when keepArchivedChatsArchived is enabled`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val realDao = db.threadTriageStateDao()
+                val spy = CountingThreadTriageStateDao(realDao)
+                seedInitialStates(realDao)
+
+                val archivedThreads =
+                    listOf(
+                        sampleThread(
+                            threadKey = "thread:archived",
+                            threadId = 2L,
+                            timestampEpochMs = 2_000L,
+                            isArchived = true,
+                        ),
+                    )
+
+                val unarchivedWhenEnabled =
+                    autoUnarchiveThreadsWithNewActivityInDao(
+                        dao = spy,
+                        archivedThreads = archivedThreads,
+                        now = 3_000L,
+                        keepArchivedChatsArchived = true,
+                    )
+                assertFalse(unarchivedWhenEnabled)
+                assertEquals(0, spy.getAllCalls.get())
+                assertEquals(0, spy.getByKeysChunkCalls.get())
+                assertTrue(realDao.getByThreadKey("thread:archived")!!.isArchived)
+
+                val unarchivedWhenDisabled =
+                    autoUnarchiveThreadsWithNewActivityInDao(
+                        dao = spy,
+                        archivedThreads = archivedThreads,
+                        now = 4_000L,
+                        keepArchivedChatsArchived = false,
+                    )
+                assertTrue(unarchivedWhenDisabled)
+                assertEquals(1, spy.getByKeysChunkCalls.get())
+                assertFalse(realDao.getByThreadKey("thread:archived")!!.isArchived)
+            } finally {
+                db.close()
+            }
+        }
+
     private suspend fun seedInitialStates(dao: ThreadTriageStateDao) {
         dao.upsertAll(
             listOf(

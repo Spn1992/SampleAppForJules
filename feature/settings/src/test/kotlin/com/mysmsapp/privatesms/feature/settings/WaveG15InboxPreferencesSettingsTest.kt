@@ -79,6 +79,7 @@ class WaveG15InboxPreferencesSettingsTest {
             assertTrue(observed.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.BALANCED, observed.inboxPreviewLineDensity)
             assertEquals(InboxSortMode.NEWEST_FIRST, observed.inboxSortMode)
+            assertFalse(observed.keepArchivedChatsArchived)
             assertEquals(observed, fetched)
         }
 
@@ -92,34 +93,40 @@ class WaveG15InboxPreferencesSettingsTest {
             dao.upsertValue(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED, "0", nowMillis = 100L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES, "1", nowMillis = 100L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_SORT_MODE, "unread_first", nowMillis = 100L)
+            dao.upsertValue(InboxPreferencesStore.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED, " TRUE ", nowMillis = 100L)
 
             var prefs = store.observePreferences().first()
             assertFalse(prefs.showIphoneReactionsAsEmoji)
             assertFalse(prefs.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.COMPACT, prefs.inboxPreviewLineDensity)
             assertEquals(InboxSortMode.UNREAD_FIRST, prefs.inboxSortMode)
+            assertTrue(prefs.keepArchivedChatsArchived)
 
             dao.upsertValue(InboxPreferencesStore.KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI, "no", nowMillis = 200L)
             dao.upsertValue(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED, "FALSE", nowMillis = 200L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES, "comfortable", nowMillis = 200L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_SORT_MODE, " SENDER_A_Z ", nowMillis = 200L)
+            dao.upsertValue(InboxPreferencesStore.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED, "false", nowMillis = 200L)
 
             prefs = store.getPreferences()
             assertFalse(prefs.showIphoneReactionsAsEmoji)
             assertFalse(prefs.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.COMFORTABLE, prefs.inboxPreviewLineDensity)
             assertEquals(InboxSortMode.SENDER_A_Z, prefs.inboxSortMode)
+            assertFalse(prefs.keepArchivedChatsArchived)
 
             dao.upsertValue(InboxPreferencesStore.KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI, "unexpected", nowMillis = 300L)
             dao.upsertValue(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED, "yes", nowMillis = 300L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES, "99", nowMillis = 300L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_SORT_MODE, "invalid_mode", nowMillis = 300L)
+            dao.upsertValue(InboxPreferencesStore.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED, "yes", nowMillis = 300L)
 
             prefs = store.getPreferences()
             assertTrue(prefs.showIphoneReactionsAsEmoji)
             assertTrue(prefs.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.BALANCED, prefs.inboxPreviewLineDensity)
             assertEquals(InboxSortMode.NEWEST_FIRST, prefs.inboxSortMode)
+            assertFalse(prefs.keepArchivedChatsArchived)
         }
 
     @Test
@@ -132,6 +139,7 @@ class WaveG15InboxPreferencesSettingsTest {
             store.setUnansweredNudgesEnabled(enabled = false, nowMillis = 1_000L)
             store.setInboxPreviewLineDensity(InboxPreviewLineDensityOption.COMFORTABLE, nowMillis = 1_000L)
             store.setInboxSortMode(InboxSortMode.OLDEST_FIRST, nowMillis = 1_000L)
+            store.setKeepArchivedChatsArchived(enabled = true, nowMillis = 1_000L)
 
             assertEquals(
                 "false",
@@ -149,16 +157,22 @@ class WaveG15InboxPreferencesSettingsTest {
                 "oldest_first",
                 dao.getByKey("pref_inbox_sort_mode")?.metadataValue,
             )
+            assertEquals(
+                "true",
+                dao.getByKey("pref_keep_archived_chats_archived")?.metadataValue,
+            )
 
             store.setShowIphoneReactionsAsEmoji(enabled = true, nowMillis = 2_000L)
             store.setUnansweredNudgesEnabled(enabled = true, nowMillis = 2_000L)
             store.setInboxPreviewLineDensity(InboxPreviewLineDensityOption.COMPACT, nowMillis = 2_000L)
             store.setInboxSortMode(InboxSortMode.NEWEST_FIRST, nowMillis = 2_000L)
+            store.setKeepArchivedChatsArchived(enabled = false, nowMillis = 2_000L)
 
             assertEquals("true", dao.getByKey("pref_show_iphone_reactions_as_emoji")?.metadataValue)
             assertEquals("true", dao.getByKey("pref_unanswered_nudges_enabled")?.metadataValue)
             assertEquals("1", dao.getByKey("pref_inbox_preview_lines")?.metadataValue)
             assertEquals("newest_first", dao.getByKey("pref_inbox_sort_mode")?.metadataValue)
+            assertEquals("false", dao.getByKey("pref_keep_archived_chats_archived")?.metadataValue)
         }
 
     @Test
@@ -169,6 +183,7 @@ class WaveG15InboxPreferencesSettingsTest {
             dao.upsertValue(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED, "false", nowMillis = 500L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES, "3", nowMillis = 500L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_SORT_MODE, "unread_first", nowMillis = 500L)
+            dao.upsertValue(InboxPreferencesStore.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED, "true", nowMillis = 500L)
 
             val store = InboxPreferencesStore(dao)
             val viewModel = createSettingsViewModel(inboxPreferencesStore = store)
@@ -178,21 +193,25 @@ class WaveG15InboxPreferencesSettingsTest {
             assertFalse(viewModel.uiState.value.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.COMFORTABLE, viewModel.uiState.value.inboxPreviewLineDensity)
             assertEquals(InboxSortMode.UNREAD_FIRST, viewModel.uiState.value.inboxSortMode)
+            assertTrue(viewModel.uiState.value.keepArchivedChatsArchived)
 
             viewModel.onToggleShowIphoneReactionsAsEmoji(true)
             viewModel.onToggleUnansweredNudges(true)
             viewModel.onSelectInboxPreviewLineDensity(InboxPreviewLineDensityOption.COMPACT)
             viewModel.onSelectInboxSortMode(InboxSortMode.SENDER_A_Z)
+            viewModel.onToggleKeepArchivedChatsArchived(false)
             advanceUntilIdle()
 
             assertTrue(viewModel.uiState.value.showIphoneReactionsAsEmoji)
             assertTrue(viewModel.uiState.value.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.COMPACT, viewModel.uiState.value.inboxPreviewLineDensity)
             assertEquals(InboxSortMode.SENDER_A_Z, viewModel.uiState.value.inboxSortMode)
+            assertFalse(viewModel.uiState.value.keepArchivedChatsArchived)
             assertEquals("true", dao.getByKey(InboxPreferencesStore.KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI)?.metadataValue)
             assertEquals("true", dao.getByKey(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED)?.metadataValue)
             assertEquals("1", dao.getByKey(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES)?.metadataValue)
             assertEquals("sender_a_z", dao.getByKey(InboxPreferencesStore.KEY_INBOX_SORT_MODE)?.metadataValue)
+            assertEquals("false", dao.getByKey(InboxPreferencesStore.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED)?.metadataValue)
         }
 
     @Test
@@ -200,6 +219,7 @@ class WaveG15InboxPreferencesSettingsTest {
         var selectedDensity: InboxPreviewLineDensityOption? = null
         var reactionsToggled: Boolean? = null
         var nudgesToggled: Boolean? = null
+        var keepArchivedToggled: Boolean? = null
 
         composeRule.setContent {
             MySmsTheme {
@@ -218,6 +238,7 @@ class WaveG15InboxPreferencesSettingsTest {
                     onSelectInboxPreviewLineDensity = { selectedDensity = it },
                     onToggleShowIphoneReactionsAsEmoji = { reactionsToggled = it },
                     onToggleUnansweredNudges = { nudgesToggled = it },
+                    onToggleKeepArchivedChatsArchived = { keepArchivedToggled = it },
                 )
             }
         }
@@ -253,6 +274,12 @@ class WaveG15InboxPreferencesSettingsTest {
             .assertIsOn()
             .performClick()
         assertEquals(false, nudgesToggled)
+
+        composeRule
+            .scrollToSettingsTag(SettingsWaveG15TestTags.KEEP_ARCHIVED_CHATS_SWITCH)
+            .assertIsOff()
+            .performClick()
+        assertEquals(true, keepArchivedToggled)
     }
 
     @Test
@@ -342,6 +369,14 @@ class WaveG15InboxPreferencesSettingsTest {
         composeRule
             .scrollToSettingsTag(SettingsTestTags.searchResultItem("inbox_experience"))
             .assertIsDisplayed()
+
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON).performClick()
+        composeRule
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT)
+            .performTextInput("keep chats archived")
+        composeRule
+            .scrollToSettingsTag(SettingsTestTags.searchResultItem("inbox_experience"))
+            .assertIsDisplayed()
     }
 
     @Test
@@ -352,9 +387,11 @@ class WaveG15InboxPreferencesSettingsTest {
                     selectedPreviewDensity = InboxPreviewLineDensityOption.COMPACT,
                     showIphoneReactionsAsEmoji = false,
                     unansweredNudgesEnabled = false,
+                    keepArchivedChatsArchived = true,
                     onSelectPreviewDensity = {},
                     onToggleShowIphoneReactionsAsEmoji = {},
                     onToggleUnansweredNudges = {},
+                    onToggleKeepArchivedChatsArchived = {},
                 )
             }
         }
@@ -368,6 +405,9 @@ class WaveG15InboxPreferencesSettingsTest {
         composeRule
             .onNodeWithTag(SettingsWaveG15TestTags.UNANSWERED_NUDGES_SWITCH)
             .assertIsOff()
+        composeRule
+            .onNodeWithTag(SettingsWaveG15TestTags.KEEP_ARCHIVED_CHATS_SWITCH)
+            .assertIsOn()
     }
 
     private fun createSettingsViewModel(inboxPreferencesStore: InboxPreferencesStore): SettingsViewModel {
