@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -730,13 +731,25 @@ private fun ArchiveViewerThreadReaderContent(
     val copyFailedSnackbarMessage = stringResource(R.string.backup_viewer_message_copy_failed_snackbar)
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var lightboxState by remember(conversationKey) { mutableStateOf<ArchivePhotoLightboxState?>(null) }
-    val visiblePreviewMediaKeys = rememberVisiblePreviewMediaKeys(state.threadMessages)
+    var savedLightboxSelection by rememberSaveable(
+        conversationKey,
+        stateSaver = SavedArchivePhotoLightboxSelectionSaver,
+    ) {
+        mutableStateOf<SavedArchivePhotoLightboxSelection?>(null)
+    }
+    val visiblePreviewPhotosByKey = rememberVisiblePreviewPhotosByKey(state.threadMessages)
+    val visiblePreviewMediaKeys = visiblePreviewPhotosByKey.keys
+    val lightboxState =
+        remember(savedLightboxSelection, visiblePreviewPhotosByKey) {
+            savedLightboxSelection?.resolveToLightboxState(visiblePreviewPhotosByKey)
+        }
     ArchiveViewerLightboxGuardEffect(
         isVaultUnlocked = state.isVaultUnlocked,
         visiblePreviewMediaKeys = visiblePreviewMediaKeys,
         lightboxState = lightboxState,
-        onDismiss = { lightboxState = null },
+        onDismiss = { savedLightboxSelection = null },
+        hasSavedSelection = savedLightboxSelection != null,
+        isLoadingMessages = state.isLoadingMoreMessages,
     )
     val copyMessageText: (String) -> Boolean =
         onCopyMessageText ?: { text ->
@@ -786,12 +799,15 @@ private fun ArchiveViewerThreadReaderContent(
                 onCopyMessage = handleCopyMessage,
                 onLoadAttachmentPreview = onLoadAttachmentPreview,
                 onOpenPhotoLightbox = { photos, index ->
-                    lightboxState =
-                        ArchivePhotoLightboxState(
-                            photos = photos,
-                            initialIndex = index,
-                            openedWhileVaultUnlocked = state.isVaultUnlocked,
-                        )
+                    val keys = photos.mapNotNull { it.previewMediaKey?.takeIf(String::isNotBlank) }
+                    if (keys.isNotEmpty()) {
+                        savedLightboxSelection =
+                            SavedArchivePhotoLightboxSelection(
+                                photoMediaKeys = keys,
+                                activeIndex = index.coerceIn(0, keys.lastIndex),
+                                openedWhileVaultUnlocked = state.isVaultUnlocked,
+                            )
+                    }
                 },
             )
         }
@@ -819,7 +835,14 @@ private fun ArchiveViewerThreadReaderContent(
             photos = activeLightbox.photos,
             initialIndex = activeLightbox.initialIndex,
             onLoadAttachmentPreview = onLoadAttachmentPreview,
-            onDismiss = { lightboxState = null },
+            onDismiss = { savedLightboxSelection = null },
+            onActivePageChanged = { activeIndex ->
+                val current = savedLightboxSelection
+                if (current != null && current.activeIndex != activeIndex) {
+                    savedLightboxSelection =
+                        current.copy(activeIndex = activeIndex.coerceIn(0, current.photoMediaKeys.lastIndex))
+                }
+            },
         )
     }
 }

@@ -21,6 +21,8 @@ internal class ArchiveMediaPreviewCache(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     maxCacheKiB: Int = DEFAULT_MAX_CACHE_KIB,
     private val awaitPendingMediaKey: (suspend (String) -> Unit)? = null,
+    private val retryFailedMediaKey: (suspend (String) -> Boolean)? = null,
+    private val onCacheCleared: (() -> Unit)? = null,
 ) {
     private data class CachedPreviewEntry(
         val bitmap: Bitmap,
@@ -64,7 +66,7 @@ internal class ArchiveMediaPreviewCache(
             CacheLookupResult.Denied -> return null
             CacheLookupResult.Miss -> Unit
         }
-        val decoded = decodeOrAwaitFromStore(mediaKey, includeProtected) ?: return null
+        val decoded = decodeOrAwaitFromStore(mediaKey, includeProtected, requestGeneration) ?: return null
         val revokedDuringDecode =
             store.isClosed || (decoded.isProtectedOnly && cacheGeneration.get() != requestGeneration)
         if (revokedDuringDecode) {
@@ -101,14 +103,24 @@ internal class ArchiveMediaPreviewCache(
     private suspend fun decodeOrAwaitFromStore(
         mediaKey: String,
         includeProtected: Boolean,
+        requestGeneration: Long,
     ): CachedPreviewEntry? {
         val initial = decodeFromStore(mediaKey, includeProtected)
         if (initial != null) return initial
-        if (awaitPendingMediaKey == null) return null
-        awaitPendingMediaKey.invoke(mediaKey)
-        if (store.isClosed) return null
+        if (!includeProtected && store.isMediaKeyProtectedOnly(mediaKey)) return null
+        if (awaitPendingMediaKey != null) {
+            if (isRequestInvalidated(requestGeneration)) return null
+            awaitPendingMediaKey.invoke(mediaKey)
+            if (isRequestInvalidated(requestGeneration)) return null
+            decodeFromStore(mediaKey, includeProtected)?.let { return it }
+        }
+        if (retryFailedMediaKey == null || isRequestInvalidated(requestGeneration)) return null
+        if (!includeProtected && store.isMediaKeyProtectedOnly(mediaKey)) return null
+        if (!retryFailedMediaKey.invoke(mediaKey) || isRequestInvalidated(requestGeneration)) return null
         return decodeFromStore(mediaKey, includeProtected)
     }
+
+    private fun isRequestInvalidated(requestGeneration: Long): Boolean = store.isClosed || cacheGeneration.get() != requestGeneration
 
     @Suppress("TooGenericExceptionCaught")
     private fun decodeFromStore(
@@ -140,6 +152,7 @@ internal class ArchiveMediaPreviewCache(
     fun clear() {
         cacheGeneration.incrementAndGet()
         bitmapCache.evictAll()
+        onCacheCleared?.invoke()
     }
 
     companion object {
