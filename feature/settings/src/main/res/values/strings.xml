@@ -1092,10 +1092,17 @@
     <string name="settings_notification_actions_mute_duration_2h">2 hours</string>
     <string name="settings_notification_actions_mute_duration_8h">8 hours</string>
     <string name="settings_notification_actions_mute_duration_24h">24 hours</string>
+    <string name="settings_notification_actions_snooze_duration_label">Default shade snooze duration</string>
+    <string name="settings_notification_actions_snooze_duration_15m">15 minutes</string>
+    <string name="settings_notification_actions_snooze_duration_30m">30 minutes</string>
+    <string name="settings_notification_actions_snooze_duration_1h">1 hour</string>
+    <string name="settings_notification_actions_snooze_duration_3h">3 hours</string>
+    <string name="settings_notification_actions_snooze_duration_8h">8 hours</string>
     <string name="settings_notification_actions_reset_cta">Reset to defaults</string>
     <string name="settings_status_notification_action_slot_set_format">Notification button %1$d set to %2$s.</string>
     <string name="settings_status_notification_action_slot_swapped_format">Swapped Button %1$d (%2$s) and Button %3$d (%4$s).</string>
     <string name="settings_status_notification_mute_duration_set_format">Default shade mute duration set to %1$s.</string>
+    <string name="settings_status_notification_snooze_duration_set_format">Default shade snooze duration set to %1$s.</string>
     <string name="settings_status_notification_actions_reset">Notification action buttons reset to defaults.</string>
 
     <string name="vault_discreet_alerts_toggle_title">Discreet Vault alerts</string>
@@ -1369,6 +1376,8 @@
     <string name="settings_subscreen_repeat_unread_summary_on_format">%1$s • Up to %2$d×</string>
     <string name="settings_subscreen_notification_actions_separator">" · "</string>
     <string name="settings_subscreen_notification_actions_summary_with_mute_format">%1$s • Mute: %2$s</string>
+    <string name="settings_subscreen_notification_actions_summary_with_snooze_format">%1$s • Snooze: %2$s</string>
+    <string name="settings_subscreen_notification_actions_summary_with_mute_and_snooze_format">%1$s • Mute: %2$s • Snooze: %3$s</string>
     <string name="settings_subscreen_notification_actions_summary_paused_format">Paused by %1$s • %2$s</string>
     <string name="settings_subscreen_notification_actions_summary_paused_empty_format">Paused by %1$s</string>
     <string name="settings_subscreen_quiet_hours_summary_off">Quiet hours: Off</string>

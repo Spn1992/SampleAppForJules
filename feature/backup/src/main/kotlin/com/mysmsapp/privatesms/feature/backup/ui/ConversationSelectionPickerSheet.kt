@@ -32,6 +32,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,7 +167,10 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
     truncateItemText: Boolean = false,
     itemVerticalPadding: Dp = 4.dp,
 ) {
-    val draftSelectedState = remember(selectedKeys) { mutableStateOf(selectedKeys) }
+    val draftSelectedState =
+        rememberSaveable(selectedKeys, stateSaver = conversationSelectionKeySetSaver()) {
+            mutableStateOf(selectedKeys)
+        }
     val selectionState = rememberSelectionStateHolder(draftSelectedState)
     val onToggleKey =
         remember(draftSelectedState) {
@@ -492,3 +498,34 @@ private fun ConversationSelectionPickerItemRow(
         }
     }
 }
+
+private const val KEY_SET_TYPE_INDEX = 0
+private const val KEY_SET_PAYLOAD_INDEX = 1
+private const val KEY_SET_TYPE_EMPTY = "empty"
+private const val KEY_SET_TYPE_LONG = "long"
+private const val KEY_SET_TYPE_STRING = "string"
+
+@Suppress("UNCHECKED_CAST")
+internal fun <K : Any> conversationSelectionKeySetSaver(): Saver<Set<K>, Any> =
+    listSaver(
+        save = { keys ->
+            when {
+                keys.isEmpty() -> listOf(KEY_SET_TYPE_EMPTY)
+                keys.all { it is Long } ->
+                    listOf(KEY_SET_TYPE_LONG, keys.map { it as Long }.toLongArray())
+                keys.all { it is String } ->
+                    listOf(KEY_SET_TYPE_STRING) + keys.map { it as String }
+                else ->
+                    error("Unsupported conversation selection key type: ${keys.first()::class.simpleName}")
+            }
+        },
+        restore = { restored ->
+            when (restored.getOrNull(KEY_SET_TYPE_INDEX) as? String) {
+                KEY_SET_TYPE_LONG ->
+                    ((restored.getOrNull(KEY_SET_PAYLOAD_INDEX) as? LongArray)?.toSet().orEmpty()) as Set<K>
+                KEY_SET_TYPE_STRING ->
+                    (restored.drop(KEY_SET_PAYLOAD_INDEX).filterIsInstance<String>().toSet()) as Set<K>
+                else -> emptySet()
+            }
+        },
+    )

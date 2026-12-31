@@ -4040,7 +4040,45 @@ object DatabaseMigrations {
         }
 
     /**
-     * v75 -> v76 (Wave N1287): Non-destructive idempotent index migration adding
+     * v75 -> v76 (Wave N1281): Non-destructive idempotent schema migration adding nullable
+     * conversation-binding columns (`source_thread_id`, `normalized_sender_key`, and
+     * `conversation_sender`) and supporting indexes (`idx_rem_source_thread`,
+     * `idx_rem_norm_sender`) to `reminders` so notification-shade snoozed reminders support
+     * query-time vault/block suppression, thread/sender purging, and privacy-aware conversation
+     * deep-linking without affecting standalone manual custom reminders.
+     */
+    val MIGRATION_75_76: Migration =
+        object : Migration(75, 76) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`reminders`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("source_thread_id" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `reminders` ADD COLUMN `source_thread_id` INTEGER")
+                }
+                if ("normalized_sender_key" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `reminders` ADD COLUMN `normalized_sender_key` TEXT")
+                }
+                if ("conversation_sender" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `reminders` ADD COLUMN `conversation_sender` TEXT")
+                }
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_source_thread` ON `reminders` (`source_thread_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_norm_sender` ON `reminders` (`normalized_sender_key`)",
+                )
+            }
+        }
+
+    /**
+     * v76 -> v77 (Wave N1287): Non-destructive idempotent index migration adding
      * `idx_rem_matched_txn` on `reminders(matched_transaction_id)`,
      * `idx_rem_pay_linked_txn` on `reminder_payments(linked_transaction_id)`, and
      * `index_financial_transactions_direction_occurredAtEpochMillis` on
@@ -4048,8 +4086,8 @@ object DatabaseMigrations {
      * `PassbookDao.observeRecentUnlinkedDebitTransactions` executes via index lookups without
      * correlated table scans or temporary B-tree sorting.
      */
-    val MIGRATION_75_76: Migration =
-        object : Migration(75, 76) {
+    val MIGRATION_76_77: Migration =
+        object : Migration(76, 77) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS " +
@@ -4146,6 +4184,7 @@ object DatabaseMigrations {
             MIGRATION_73_74,
             MIGRATION_74_75,
             MIGRATION_75_76,
+            MIGRATION_76_77,
         )
 }
 
@@ -4206,7 +4245,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 76,
+    version = 77,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -436,12 +436,22 @@ private fun buildActiveFilterSummaries(
                 onRemove = { callbacks.onToggleLinksOnly?.invoke() },
             )
     }
-    if (filters.amountOnly) {
+    if (filters.amountOnly || filters.hasAmountRange) {
         items +=
             ActiveFilterSummaryItem(
                 testTag = "search_active_filter_amounts",
-                label = stringResource(R.string.offline_search_filter_amounts),
-                onRemove = { callbacks.onToggleAmountOnly?.invoke() },
+                label = formatAmountFilterSummary(filters),
+                onRemove = {
+                    callbacks.onClearAmountFilter?.invoke()
+                        ?: run {
+                            if (filters.hasAmountRange) {
+                                callbacks.onSetAmountRange?.invoke(null, null)
+                            }
+                            if (filters.amountOnly) {
+                                callbacks.onToggleAmountOnly?.invoke()
+                            }
+                        }
+                },
             )
     }
     if (filters.contactFilter.isNotBlank()) {
@@ -453,6 +463,31 @@ private fun buildActiveFilterSummaries(
             )
     }
     return items
+}
+
+@Composable
+private fun formatAmountFilterSummary(filters: SearchFilterCriteria): String {
+    val locale = LocalLocale.current.platformLocale
+    val (minAmount, maxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
+    return when {
+        minAmount != null && maxAmount != null ->
+            stringResource(
+                R.string.offline_search_filter_amount_range_between,
+                formatAmountFilterNumber(minAmount, locale),
+                formatAmountFilterNumber(maxAmount, locale),
+            )
+        minAmount != null ->
+            stringResource(
+                R.string.offline_search_filter_amount_range_min,
+                formatAmountFilterNumber(minAmount, locale),
+            )
+        maxAmount != null ->
+            stringResource(
+                R.string.offline_search_filter_amount_range_max,
+                formatAmountFilterNumber(maxAmount, locale),
+            )
+        else -> stringResource(R.string.offline_search_filter_amounts)
+    }
 }
 
 @Composable

@@ -151,6 +151,14 @@ sealed interface SchedulerStatusMessage {
     data class ResumedFor(
         val formattedTime: String,
     ) : SchedulerStatusMessage
+
+    data class DuplicatedFor(
+        val formattedTime: String,
+    ) : SchedulerStatusMessage
+
+    data class DuplicatedWithoutAttachments(
+        val formattedTime: String,
+    ) : SchedulerStatusMessage
 }
 
 data class ScheduledQueueItemUiModel(
@@ -311,6 +319,33 @@ fun SchedulerRoute(
             onSendNowScheduledSmsClick = viewModel::onSendScheduledMessageNow,
             onSkipNextScheduledSmsClick = viewModel::onSkipNextOccurrence,
             onTogglePauseScheduledSmsClick = viewModel::onTogglePauseScheduledMessage,
+            onDuplicateScheduledSmsClick = {
+                sourceUuid,
+                bodyText,
+                scheduledFor,
+                subId,
+                updateSubId,
+                simLabel,
+                recurrenceRule,
+                updateRecurrenceRule,
+                recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences,
+                updateRecurrenceEndRules,
+                ->
+                viewModel.onDuplicateScheduledMessage(
+                    sourceScheduleUuid = sourceUuid,
+                    scheduledForEpochMillis = scheduledFor,
+                    bodyText = bodyText,
+                    subId = subId,
+                    updateSubId = updateSubId,
+                    simLabel = simLabel,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
+                )
+            },
             onCancelScheduledSmsClick = { uuid -> pendingCancelUuid = uuid },
             onAllowExactTimingClick = {
                 launchExactAlarmSettings(
@@ -661,6 +696,21 @@ fun SchedulerScreen(
             updateRecurrenceEndRules: Boolean,
         ) -> Unit
     )? = null,
+    onDuplicateScheduledSmsClick: (
+        (
+            sourceScheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+        ) -> Unit
+    )? = null,
     onSearchQueryChange: (String) -> Unit = {},
     onClearSearchQuery: () -> Unit = { onSearchQueryChange("") },
     onSelectStatusFilter: (SchedulerStatusFilter) -> Unit = {},
@@ -914,7 +964,8 @@ fun SchedulerScreen(
                         val hasHubScheduleActions =
                             onSendNowScheduledSmsClick != null ||
                                 onSkipNextScheduledSmsClick != null ||
-                                onTogglePauseScheduledSmsClick != null
+                                onTogglePauseScheduledSmsClick != null ||
+                                onDuplicateScheduledSmsClick != null
                         ScheduledQueueCard(
                             item = scheduled,
                             onClick =
@@ -953,7 +1004,10 @@ fun SchedulerScreen(
                         key = { "sent_${it.scheduleUuid}" },
                         contentType = { SchedulerListContentType.SCHEDULED_QUEUE_CARD },
                     ) { sent ->
-                        ScheduledQueueCard(item = sent)
+                        ScheduledQueueCard(
+                            item = sent,
+                            onClick = { activeSheetUuid = sent.scheduleUuid },
+                        )
                     }
                 }
 
@@ -1040,6 +1094,7 @@ fun SchedulerScreen(
                 onSkipNext = onSkipNextScheduledSmsClick,
                 onTogglePause = onTogglePauseScheduledSmsClick,
                 onSaveEditWithRecurrenceEndRules = onSaveScheduledSmsEditWithRecurrenceEndRules,
+                onDuplicate = onDuplicateScheduledSmsClick,
             )
         }
     }
@@ -1063,6 +1118,21 @@ private fun resolveActionSheetTarget(
             scheduleUuid = item.scheduleUuid,
             recipientTitle = item.recipientTitle,
             scheduleSubtitle = item.timingSubtitle.substringBefore(" · "),
+        )
+    }
+    state.sentItems.firstOrNull { it.scheduleUuid == scheduleUuid }?.let { item ->
+        return ScheduledMessageActionSheetTarget(
+            scheduleUuid = item.scheduleUuid,
+            recipientTitle = item.recipientTitle,
+            scheduleSubtitle = item.timingSubtitle.substringBefore(" · "),
+            bodyText = item.bodyPreview,
+            isMms = item.isMms,
+            mmsSubject = item.mmsSubject,
+            attachmentCount = item.attachmentCount,
+            groupRecipientCount = item.groupRecipientCount,
+            isPaused = false,
+            isPending = false,
+            isSentHistory = true,
         )
     }
     return null
@@ -1090,6 +1160,10 @@ internal fun resolveSchedulerStatusMessage(
             stringResource(R.string.scheduler_status_paused)
         is SchedulerStatusMessage.ResumedFor ->
             stringResource(R.string.scheduler_status_resumed_format, display.formattedTime)
+        is SchedulerStatusMessage.DuplicatedFor ->
+            stringResource(R.string.scheduler_status_duplicated_format, display.formattedTime)
+        is SchedulerStatusMessage.DuplicatedWithoutAttachments ->
+            stringResource(R.string.scheduler_status_duplicated_without_attachments_format, display.formattedTime)
     }
 
 @Composable

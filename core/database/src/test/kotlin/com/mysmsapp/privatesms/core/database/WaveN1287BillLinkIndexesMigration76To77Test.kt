@@ -27,8 +27,8 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
-class WaveN1287BillLinkIndexesMigration75To76Test {
-    private val dbName = "wave_n1287_migration_75_76_test.db"
+class WaveN1287BillLinkIndexesMigration76To77Test {
+    private val dbName = "wave_n1287_migration_76_77_test.db"
 
     @After
     fun tearDown() {
@@ -37,13 +37,13 @@ class WaveN1287BillLinkIndexesMigration75To76Test {
     }
 
     @Test
-    fun `MIGRATION_75_76 creates bill-link indexes, preserves rows, is idempotent, and satisfies query plan`() =
+    fun `MIGRATION_76_77 creates bill-link indexes, preserves rows, is idempotent, and satisfies query plan`() =
         runTest {
             assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
             val context = ApplicationProvider.getApplicationContext<Context>()
             context.deleteDatabase(dbName)
 
-            seedVersion75Database(context, dbName)
+            seedVersion76Database(context, dbName)
 
             val migratedDb =
                 Room
@@ -60,12 +60,12 @@ class WaveN1287BillLinkIndexesMigration75To76Test {
                     assertFalse("Expected zero foreign_key_check violations", cursor.moveToFirst())
                 }
 
-                assertV76IndexesInstalled(sqliteDb)
+                assertV77IndexesInstalled(sqliteDb)
                 assertPreservedRowsAndInrFiltering(migratedDb)
 
-                // Re-running MIGRATION_75_76 must be idempotent and preserve all rows and indexes.
-                DatabaseMigrations.MIGRATION_75_76.migrate(sqliteDb)
-                assertV76IndexesInstalled(sqliteDb)
+                // Re-running MIGRATION_76_77 must be idempotent and preserve all rows and indexes.
+                DatabaseMigrations.MIGRATION_76_77.migrate(sqliteDb)
+                assertV77IndexesInstalled(sqliteDb)
                 assertPreservedRowsAndInrFiltering(migratedDb)
 
                 assertUnlinkedDebitQueryPlanOptimized(sqliteDb)
@@ -132,7 +132,7 @@ class WaveN1287BillLinkIndexesMigration75To76Test {
         }
 
     @Test
-    fun `benchmark compares observeRecentUnlinkedDebitTransactions before and after v76 indexes`() =
+    fun `benchmark compares observeRecentUnlinkedDebitTransactions before and after v77 indexes`() =
         runTest {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val db = PrivateSmsDatabase.buildInMemoryForTest(context)
@@ -150,8 +150,8 @@ class WaveN1287BillLinkIndexesMigration75To76Test {
                 assertEquals(100, postFixIds.size)
                 val postFixMicros = measureQueryMicros(sqliteDb, iterations = 11, UNLINKED_DEBIT_SQL, bindArgs)
 
-                // Drop the 3 v76 indexes to simulate v75 on the exact same dataset.
-                DROP_V76_INDEXES_SQL.forEach(sqliteDb::execSQL)
+                // Drop the 3 v77 indexes to simulate v76 on the exact same dataset.
+                DROP_V77_INDEXES_SQL.forEach(sqliteDb::execSQL)
                 val preFixIds = readIdColumn(sqliteDb, UNLINKED_DEBIT_SQL, bindArgs)
                 assertEquals(postFixIds, preFixIds)
                 val preFixMicros = measureQueryMicros(sqliteDb, iterations = 7, UNLINKED_DEBIT_SQL, bindArgs)
@@ -161,7 +161,7 @@ class WaveN1287BillLinkIndexesMigration75To76Test {
                         "pre=$preFixMicros -> post=$postFixMicros",
                 )
                 assertTrue(
-                    "Expected post-v76 median (${postFixMicros.first} us) < 10_000 us",
+                    "Expected post-v77 median (${postFixMicros.first} us) < 10_000 us",
                     postFixMicros.first < 10_000L,
                 )
             } finally {
@@ -192,14 +192,14 @@ private const val UNLINKED_DEBIT_SQL = """
     LIMIT ?
 """
 
-private val DROP_V76_INDEXES_SQL =
+private val DROP_V77_INDEXES_SQL =
     listOf(
         "DROP INDEX IF EXISTS `$TXN_DIRECTION_OCCURRED_INDEX`",
         "DROP INDEX IF EXISTS `$REMINDER_MATCHED_TXN_INDEX`",
         "DROP INDEX IF EXISTS `$REMINDER_PAYMENT_LINKED_TXN_INDEX`",
     )
 
-private fun assertV76IndexesInstalled(db: SupportSQLiteDatabase) {
+private fun assertV77IndexesInstalled(db: SupportSQLiteDatabase) {
     val txnIndexes = readIndexNames(db, "financial_transactions")
     assertTrue(
         "Expected $TXN_DIRECTION_OCCURRED_INDEX in $txnIndexes",
@@ -219,15 +219,15 @@ private fun assertV76IndexesInstalled(db: SupportSQLiteDatabase) {
 
 private suspend fun assertPreservedRowsAndInrFiltering(db: PrivateSmsDatabase) {
     val unlinked = db.passbookDao().observeRecentUnlinkedDebitTransactions(limit = 50).first()
-    assertEquals(listOf("txn-v75-inr-open"), unlinked.map { it.id })
+    assertEquals(listOf("txn-v76-inr-open"), unlinked.map { it.id })
 
-    val reminder = db.reminderScheduleDao().getReminderWithSchedules("rem-v75-1")!!.reminder
-    assertEquals("rem-v75-1", reminder.reminderId)
-    assertEquals("txn-v75-matched", reminder.matchedTransactionId)
+    val reminder = db.reminderScheduleDao().getReminderWithSchedules("rem-v76-1")!!.reminder
+    assertEquals("rem-v76-1", reminder.reminderId)
+    assertEquals("txn-v76-matched", reminder.matchedTransactionId)
 
-    val payments = db.reminderScheduleDao().getPaymentsForReminder("rem-v75-1")
+    val payments = db.reminderScheduleDao().getPaymentsForReminder("rem-v76-1")
     assertEquals(1, payments.size)
-    assertEquals("txn-v75-paid", payments.single().linkedTransactionId)
+    assertEquals("txn-v76-paid", payments.single().linkedTransactionId)
 }
 
 private fun assertUnlinkedDebitQueryPlanOptimized(db: SupportSQLiteDatabase) {
@@ -291,17 +291,17 @@ private fun buildDebitTxn(
         currencyCode = currencyCode,
     )
 
-private fun seedVersion75Database(
+private fun seedVersion76Database(
     context: Context,
     dbName: String,
 ) {
-    val pre76Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 75 }
-    val v75Config =
+    val pre77Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 76 }
+    val v76Config =
         SupportSQLiteOpenHelper.Configuration
             .builder(context)
             .name(dbName)
             .callback(
-                object : SupportSQLiteOpenHelper.Callback(75) {
+                object : SupportSQLiteOpenHelper.Callback(76) {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         db.execSQL(
                             "CREATE TABLE IF NOT EXISTS `app_metadata` (" +
@@ -313,8 +313,8 @@ private fun seedVersion75Database(
                             "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` " +
                                 "ON `app_metadata` (`updated_at_epoch_millis`)",
                         )
-                        pre76Migrations.forEach { it.migrate(db) }
-                        seedV75Rows(db)
+                        pre77Migrations.forEach { it.migrate(db) }
+                        seedV76Rows(db)
                     }
 
                     override fun onUpgrade(
@@ -324,12 +324,12 @@ private fun seedVersion75Database(
                     ) = Unit
                 },
             ).build()
-    FrameworkSQLiteOpenHelperFactory().create(v75Config).use { helper ->
+    FrameworkSQLiteOpenHelperFactory().create(v76Config).use { helper ->
         helper.writableDatabase
     }
 }
 
-private fun seedV75Rows(db: SupportSQLiteDatabase) {
+private fun seedV76Rows(db: SupportSQLiteDatabase) {
     val now = 1_800_000_000_000L
     listOf("sms-open", "sms-matched", "sms-paid", "sms-usd").forEach { smsId ->
         db.execSQL(
@@ -364,10 +364,10 @@ private fun seedV75Rows(db: SupportSQLiteDatabase) {
                 ")",
         )
     }
-    insertTxn("txn-v75-inr-open", "sms-open", "INR", now - 1_000L)
-    insertTxn("txn-v75-matched", "sms-matched", "INR", now - 2_000L)
-    insertTxn("txn-v75-paid", "sms-paid", "INR", now - 3_000L)
-    insertTxn("txn-v75-usd-open", "sms-usd", "USD", now - 4_000L)
+    insertTxn("txn-v76-inr-open", "sms-open", "INR", now - 1_000L)
+    insertTxn("txn-v76-matched", "sms-matched", "INR", now - 2_000L)
+    insertTxn("txn-v76-paid", "sms-paid", "INR", now - 3_000L)
+    insertTxn("txn-v76-usd-open", "sms-usd", "USD", now - 4_000L)
 
     db.execSQL(
         "INSERT INTO reminders (" +
@@ -375,15 +375,15 @@ private fun seedV75Rows(db: SupportSQLiteDatabase) {
             "source_message_id, reference_code, recurrence_rule, created_at_epoch_millis, updated_at_epoch_millis, " +
             "matched_transaction_id" +
             ") VALUES (" +
-            "'rem-v75-1', '${ReminderType.BILL.name}', '${ReminderStatus.ACTIVE.name}', 'BESCOM', 'BESCOM', " +
-            "240000, $now, NULL, NULL, NULL, $now, $now, 'txn-v75-matched'" +
+            "'rem-v76-1', '${ReminderType.BILL.name}', '${ReminderStatus.ACTIVE.name}', 'BESCOM', 'BESCOM', " +
+            "240000, $now, NULL, NULL, NULL, $now, $now, 'txn-v76-matched'" +
             ")",
     )
     db.execSQL(
         "INSERT INTO reminder_payments (" +
             "payment_id, reminder_id, amount_paise, paid_at_epoch_millis, source_type, note, " +
             "linked_transaction_id, cycle_event_epoch_millis, created_at_epoch_millis" +
-            ") VALUES ('pay-v75-1', 'rem-v75-1', 120000, $now, 'MANUAL', NULL, 'txn-v75-paid', $now, $now)",
+            ") VALUES ('pay-v76-1', 'rem-v76-1', 120000, $now, 'MANUAL', NULL, 'txn-v76-paid', $now, $now)",
     )
 }
 

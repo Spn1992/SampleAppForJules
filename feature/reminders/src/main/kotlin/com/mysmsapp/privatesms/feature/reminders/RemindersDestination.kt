@@ -3857,6 +3857,12 @@ private fun BillPaymentSelectedLinkNotice(
             selectedCandidate.merchantDisplayName,
             selectedAmountDisplay.spokenText,
         )
+    val noticeSemanticsModifier =
+        if (noticeSpoken != noticeVisual) {
+            Modifier.semantics { contentDescription = noticeSpoken }
+        } else {
+            Modifier
+        }
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val reflow =
             shouldReflowAdaptiveLayout(
@@ -3873,7 +3879,9 @@ private fun BillPaymentSelectedLinkNotice(
                     text = noticeVisual,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.semantics { contentDescription = noticeSpoken },
+                    modifier =
+                        noticeSemanticsModifier
+                            .testTag(RemindersTestTags.PAYMENT_LINK_SELECTED_NOTICE),
                 )
                 TextButton(
                     onClick = onClearSelection,
@@ -3899,7 +3907,8 @@ private fun BillPaymentSelectedLinkNotice(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .semantics { contentDescription = noticeSpoken },
+                            .then(noticeSemanticsModifier)
+                            .testTag(RemindersTestTags.PAYMENT_LINK_SELECTED_NOTICE),
                 )
                 TextButton(
                     onClick = onClearSelection,

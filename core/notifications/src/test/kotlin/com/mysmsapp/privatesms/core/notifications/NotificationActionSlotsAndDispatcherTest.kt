@@ -321,7 +321,7 @@ class NotificationActionSlotsAndDispatcherTest {
                     category = SmsCategory.PERSONAL,
                 )
                 val notification = findNotificationByTitle("Asha")
-                assertEquals(listOf("Reply", "Snooze", "Mark as read"), notification.actionTitles())
+                assertEquals(listOf("Reply", "Snooze 1h", "Mark as read"), notification.actionTitles())
                 val snoozeShadow = shadowOf(notification.actions[1].actionIntent)
                 assertTrue((snoozeShadow.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
                 assertEquals(NotificationActionContract.ACTION_SNOOZE_CONVERSATION, snoozeShadow.savedIntent.action)

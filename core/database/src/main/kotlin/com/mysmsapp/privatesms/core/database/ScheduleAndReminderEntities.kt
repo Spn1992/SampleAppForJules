@@ -36,6 +36,8 @@ private const val REMINDER_SQLITE_IN_CHUNK_SIZE = 500
         Index(value = ["status", "event_epoch_millis"], name = "idx_rem_status_time"),
         Index(value = ["source_message_id"], name = "idx_rem_source_msg"),
         Index(value = ["event_epoch_millis"], name = "idx_rem_event_time"),
+        Index(value = ["source_thread_id"], name = "idx_rem_source_thread"),
+        Index(value = ["normalized_sender_key"], name = "idx_rem_norm_sender"),
         Index(value = ["matched_transaction_id"], name = "idx_rem_matched_txn"),
     ],
 )
@@ -75,6 +77,12 @@ data class ReminderEntity(
     val lastReconciledTransactionId: String? = null,
     @ColumnInfo(name = "delivery_stage")
     val deliveryStage: String? = null,
+    @ColumnInfo(name = "source_thread_id")
+    val sourceThreadId: Long? = null,
+    @ColumnInfo(name = "normalized_sender_key")
+    val normalizedSenderKey: String? = null,
+    @ColumnInfo(name = "conversation_sender")
+    val conversationSender: String? = null,
 )
 
 @Entity(
@@ -191,6 +199,28 @@ data class ReminderWithSchedules(
 
     val remainingAmountPaise: Long?
         get() = reminder.amountPaise?.let { total -> (total - paidAmountPaise).coerceAtLeast(0L) }
+}
+
+/**
+ * Lightweight projection for active bill reminders and their current-cycle payment totals,
+ * avoiding `reminder_schedules` joins and `SUGGESTED`/`COMPLETED` union branches.
+ */
+data class ActiveBillReminderSummary(
+    @ColumnInfo(name = "reminder_id")
+    val reminderId: String,
+    @ColumnInfo(name = "title")
+    val title: String,
+    @ColumnInfo(name = "provider_name")
+    val providerName: String? = null,
+    @ColumnInfo(name = "event_epoch_millis")
+    val eventEpochMillis: Long,
+    @ColumnInfo(name = "amount_paise")
+    val amountPaise: Long? = null,
+    @ColumnInfo(name = "paid_amount_paise")
+    val paidAmountPaise: Long = 0L,
+) {
+    val remainingAmountPaise: Long?
+        get() = amountPaise?.let { total -> (total - paidAmountPaise).coerceAtLeast(0L) }
 }
 
 data class AutoReconciledPaymentsBatchResult(
@@ -508,7 +538,7 @@ data class ScheduledMessageWithParts(
 }
 
 @Dao
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 interface ReminderScheduleDao {
     @Upsert
     suspend fun upsertReminder(reminder: ReminderEntity)
@@ -646,6 +676,32 @@ interface ReminderScheduleDao {
     )
     fun observeNonDismissedRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
 
+    @Query(
+        """
+        SELECT
+            r.reminder_id,
+            r.title,
+            r.provider_name,
+            r.event_epoch_millis,
+            r.amount_paise,
+            COALESCE(
+                (
+                    SELECT SUM(CASE WHEN p.amount_paise > 0 THEN p.amount_paise ELSE 0 END)
+                    FROM reminder_payments p
+                    WHERE p.reminder_id = r.reminder_id
+                      AND p.cycle_event_epoch_millis = r.event_epoch_millis
+                ),
+                0
+            ) AS paid_amount_paise
+        FROM reminders r
+        WHERE r.status = 'ACTIVE'
+          AND r.reminder_type = 'BILL'
+          AND $REMINDER_NOT_SUPPRESSED_SQL
+        ORDER BY r.event_epoch_millis ASC
+        """,
+    )
+    fun observeActiveBillSummaries(): Flow<List<ActiveBillReminderSummary>>
+
     @Transaction
     @Query(
         """
@@ -758,6 +814,96 @@ interface ReminderScheduleDao {
 
     @Query("SELECT DISTINCT source_message_id FROM reminders WHERE source_message_id IS NOT NULL AND source_message_id > 0")
     suspend fun getDistinctReminderSourceMessageIds(): List<Long>
+
+    @Transaction
+    @Query("SELECT * FROM reminders WHERE source_thread_id IN (:sourceThreadIds)")
+    suspend fun getRemindersWithSchedulesBySourceThreadIdsChunk(sourceThreadIds: List<Long>): List<ReminderWithSchedules>
+
+    @Transaction
+    suspend fun getRemindersWithSchedulesBySourceThreadIds(sourceThreadIds: List<Long>): List<ReminderWithSchedules> {
+        if (sourceThreadIds.isEmpty()) return emptyList()
+        val distinctIds = sourceThreadIds.distinct()
+        if (distinctIds.size <= REMINDER_SQLITE_IN_CHUNK_SIZE) {
+            return getRemindersWithSchedulesBySourceThreadIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(REMINDER_SQLITE_IN_CHUNK_SIZE).flatMap { chunk ->
+            getRemindersWithSchedulesBySourceThreadIdsChunk(chunk)
+        }
+    }
+
+    @Query("DELETE FROM reminders WHERE source_thread_id IN (:sourceThreadIds)")
+    suspend fun deleteRemindersBySourceThreadIdsChunk(sourceThreadIds: List<Long>): Int
+
+    @Transaction
+    suspend fun deleteRemindersBySourceThreadIds(sourceThreadIds: List<Long>): Int {
+        if (sourceThreadIds.isEmpty()) return 0
+        val distinctIds = sourceThreadIds.distinct()
+        if (distinctIds.size <= REMINDER_SQLITE_IN_CHUNK_SIZE) {
+            return deleteRemindersBySourceThreadIdsChunk(distinctIds)
+        }
+        var totalDeleted = 0
+        for (chunk in distinctIds.chunked(REMINDER_SQLITE_IN_CHUNK_SIZE)) {
+            totalDeleted += deleteRemindersBySourceThreadIdsChunk(chunk)
+        }
+        return totalDeleted
+    }
+
+    @Transaction
+    @Query("SELECT * FROM reminders WHERE normalized_sender_key IN (:normalizedSenderKeys)")
+    suspend fun getRemindersWithSchedulesByNormalizedSenderKeysChunk(normalizedSenderKeys: List<String>): List<ReminderWithSchedules>
+
+    @Transaction
+    suspend fun getRemindersWithSchedulesByNormalizedSenderKeys(normalizedSenderKeys: List<String>): List<ReminderWithSchedules> {
+        if (normalizedSenderKeys.isEmpty()) return emptyList()
+        val distinctKeys = normalizedSenderKeys.distinct()
+        if (distinctKeys.size <= REMINDER_SQLITE_IN_CHUNK_SIZE) {
+            return getRemindersWithSchedulesByNormalizedSenderKeysChunk(distinctKeys)
+        }
+        return distinctKeys.chunked(REMINDER_SQLITE_IN_CHUNK_SIZE).flatMap { chunk ->
+            getRemindersWithSchedulesByNormalizedSenderKeysChunk(chunk)
+        }
+    }
+
+    @Query("DELETE FROM reminders WHERE normalized_sender_key IN (:normalizedSenderKeys)")
+    suspend fun deleteRemindersByNormalizedSenderKeysChunk(normalizedSenderKeys: List<String>): Int
+
+    @Transaction
+    suspend fun deleteRemindersByNormalizedSenderKeys(normalizedSenderKeys: List<String>): Int {
+        if (normalizedSenderKeys.isEmpty()) return 0
+        val distinctKeys = normalizedSenderKeys.distinct()
+        if (distinctKeys.size <= REMINDER_SQLITE_IN_CHUNK_SIZE) {
+            return deleteRemindersByNormalizedSenderKeysChunk(distinctKeys)
+        }
+        var totalDeleted = 0
+        for (chunk in distinctKeys.chunked(REMINDER_SQLITE_IN_CHUNK_SIZE)) {
+            totalDeleted += deleteRemindersByNormalizedSenderKeysChunk(chunk)
+        }
+        return totalDeleted
+    }
+
+    @Query("SELECT DISTINCT normalized_sender_key FROM reminders WHERE normalized_sender_key IS NOT NULL AND normalized_sender_key != ''")
+    suspend fun getDistinctReminderNormalizedSenderKeys(): List<String>
+
+    @Query(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE (:sourceThreadId IS NOT NULL AND vtr.thread_id = :sourceThreadId)
+               OR (:normalizedSenderKey IS NOT NULL AND vtr.normalized_address_key = :normalizedSenderKey)
+        )
+        OR EXISTS (
+            SELECT 1 FROM block_rules br
+            WHERE :normalizedSenderKey IS NOT NULL
+              AND br.is_enabled = 1
+              AND br.rule_type IN ('SENDER', 'HEADER')
+              AND br.normalized_pattern = :normalizedSenderKey
+        )
+        """,
+    )
+    suspend fun isThreadOrSenderSuppressed(
+        sourceThreadId: Long?,
+        normalizedSenderKey: String?,
+    ): Boolean
 
     @Query("SELECT * FROM reminder_schedules WHERE schedule_id = :scheduleId LIMIT 1")
     suspend fun getScheduleById(scheduleId: String): ReminderScheduleEntity?

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.telephony.custody
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -198,6 +199,15 @@ class TelephonySmsProviderStore
 
         fun refreshInboxIfAuthorized() {
             backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+        }
+
+        fun refreshSmsRowInPlaceIfAuthorized(smsUri: Uri) {
+            val smsId = runCatching { ContentUris.parseId(smsUri) }.getOrDefault(-1L)
+            if (smsId > 0L) {
+                backgroundInboxSorter.refreshSmsRowInPlaceIfAuthorized(smsId)
+            } else {
+                refreshInboxIfAuthorized()
+            }
         }
 
         private fun updateSmsRowType(

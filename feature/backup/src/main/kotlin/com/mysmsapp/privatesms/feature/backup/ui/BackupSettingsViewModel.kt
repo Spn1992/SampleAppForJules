@@ -4637,6 +4637,11 @@ class BackupSettingsViewModel
             }
         }
 
+        fun onArchiveViewerThreadExportOrphanedDestination(onDeleteEmptyDestination: (() -> Unit)? = null) {
+            deleteAbortedArchiveViewerDestinationAsync(onDeleteEmptyDestination)
+            reportArchiveViewerThreadExportInterrupted()
+        }
+
         @Suppress("LongParameterList")
         fun onExportArchiveViewerThreadToStream(
             conversationKey: String,
@@ -4695,15 +4700,19 @@ class BackupSettingsViewModel
                     )
             if (!isAuthorized || archiveViewerExportJob?.isActive == true) {
                 deleteAbortedArchiveViewerDestinationAsync(onDeleteEmptyDestination)
-                if (includeProtected && (!archiveViewerVaultUnlocked || !canAccessRealVault())) {
-                    effectiveArchiveViewerVaultUnlocked()
-                    updateArchiveViewerThreadExportFailure(
-                        message =
-                            resources.resolveString(
-                                R.string.backup_viewer_export_thread_vault_locked,
-                                "Private Vault locked. Unencrypted export was cancelled.",
-                            ),
-                    )
+                when {
+                    session == null && archiveViewerExportJob?.isActive != true ->
+                        reportArchiveViewerThreadExportInterrupted()
+                    includeProtected && (!archiveViewerVaultUnlocked || !canAccessRealVault()) -> {
+                        effectiveArchiveViewerVaultUnlocked()
+                        updateArchiveViewerThreadExportFailure(
+                            message =
+                                resources.resolveString(
+                                    R.string.backup_viewer_export_thread_vault_locked,
+                                    "Private Vault locked. Unencrypted export was cancelled.",
+                                ),
+                        )
+                    }
                 }
                 return null
             }
@@ -4961,6 +4970,35 @@ class BackupSettingsViewModel
                             threadExportFormat = format,
                         ),
                 )
+            }
+        }
+
+        private fun reportArchiveViewerThreadExportInterrupted() {
+            val message =
+                resources.resolveString(
+                    R.string.backup_viewer_export_thread_interrupted_error,
+                    "Archived conversation export could not be resumed. Please open the archive and try again.",
+                )
+            _uiState.update { state ->
+                val current = state.archiveViewer
+                if (current != null) {
+                    state.copy(
+                        archiveViewer =
+                            current.copy(
+                                showThreadExportDialog = false,
+                                isExportingThread = false,
+                                isThreadExportCancelling = false,
+                                threadExportStatusMessage = message,
+                                isThreadExportStatusError = true,
+                            ),
+                    )
+                } else {
+                    state.copy(
+                        statusMessage = message,
+                        statusKind = BackupStatusKind.ERROR,
+                        failedOperation = null,
+                    )
+                }
             }
         }
 

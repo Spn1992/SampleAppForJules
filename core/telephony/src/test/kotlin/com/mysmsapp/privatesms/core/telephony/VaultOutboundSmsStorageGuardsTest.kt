@@ -327,6 +327,7 @@ class VaultOutboundSmsStorageGuardsTest {
             simSlot: Int?,
             timestampMillis: Long,
             deliveryStatus: Int,
+            bodyOverride: String?,
         ): Boolean {
             resetRetryError?.let { throw it }
             forceResetRetryResult?.let { return it }
@@ -337,6 +338,7 @@ class VaultOutboundSmsStorageGuardsTest {
                 simSlot = simSlot,
                 timestampMillis = timestampMillis,
                 deliveryStatus = deliveryStatus,
+                bodyOverride = bodyOverride,
             )
         }
 

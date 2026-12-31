@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 76,
-    "identityHash": "108a8b2bee4427c36d45e87d85a48ad7",
+    "identityHash": "3f620a0ad1acccd3a8d5fa8df1ee88e2",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -872,19 +872,6 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_occurredAtEpochMillis` ON `${TABLE_NAME}` (`occurredAtEpochMillis`)"
-          },
-          {
-            "name": "index_financial_transactions_direction_occurredAtEpochMillis",
-            "unique": false,
-            "columnNames": [
-              "direction",
-              "occurredAtEpochMillis"
-            ],
-            "orders": [
-              "ASC",
-              "DESC"
-            ],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_direction_occurredAtEpochMillis` ON `${TABLE_NAME}` (`direction` ASC, `occurredAtEpochMillis` DESC)"
           }
         ],
         "foreignKeys": [
@@ -2159,7 +2146,7 @@
       },
       {
         "tableName": "reminders",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`reminder_id` TEXT NOT NULL, `source_message_id` INTEGER, `reminder_type` TEXT NOT NULL, `title` TEXT NOT NULL, `provider_name` TEXT, `event_epoch_millis` INTEGER NOT NULL, `amount_paise` INTEGER, `reference_code` TEXT, `status` TEXT NOT NULL, `recurrence_rule` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, `user_modified_at_epoch_millis` INTEGER, `matched_transaction_id` TEXT, `last_reconciled_payment_epoch_millis` INTEGER, `last_reconciled_transaction_id` TEXT, `delivery_stage` TEXT, PRIMARY KEY(`reminder_id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`reminder_id` TEXT NOT NULL, `source_message_id` INTEGER, `source_thread_id` INTEGER, `normalized_sender_key` TEXT, `conversation_sender` TEXT, `reminder_type` TEXT NOT NULL, `title` TEXT NOT NULL, `provider_name` TEXT, `event_epoch_millis` INTEGER NOT NULL, `amount_paise` INTEGER, `reference_code` TEXT, `status` TEXT NOT NULL, `recurrence_rule` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, `user_modified_at_epoch_millis` INTEGER, `matched_transaction_id` TEXT, `last_reconciled_payment_epoch_millis` INTEGER, `last_reconciled_transaction_id` TEXT, `delivery_stage` TEXT, PRIMARY KEY(`reminder_id`))",
         "fields": [
           {
             "fieldPath": "reminderId",
@@ -2171,6 +2158,21 @@
             "fieldPath": "sourceMessageId",
             "columnName": "source_message_id",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sourceThreadId",
+            "columnName": "source_thread_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "normalizedSenderKey",
+            "columnName": "normalized_sender_key",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "conversationSender",
+            "columnName": "conversation_sender",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "reminderType",
@@ -2290,13 +2292,22 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_event_time` ON `${TABLE_NAME}` (`event_epoch_millis`)"
           },
           {
-            "name": "idx_rem_matched_txn",
+            "name": "idx_rem_source_thread",
             "unique": false,
             "columnNames": [
-              "matched_transaction_id"
+              "source_thread_id"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_matched_txn` ON `${TABLE_NAME}` (`matched_transaction_id`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_source_thread` ON `${TABLE_NAME}` (`source_thread_id`)"
+          },
+          {
+            "name": "idx_rem_norm_sender",
+            "unique": false,
+            "columnNames": [
+              "normalized_sender_key"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_norm_sender` ON `${TABLE_NAME}` (`normalized_sender_key`)"
           }
         ]
       },
@@ -2490,15 +2501,6 @@
             ],
             "orders": [],
             "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `idx_rem_pay_reminder_txn` ON `${TABLE_NAME}` (`reminder_id`, `linked_transaction_id`)"
-          },
-          {
-            "name": "idx_rem_pay_linked_txn",
-            "unique": false,
-            "columnNames": [
-              "linked_transaction_id"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_pay_linked_txn` ON `${TABLE_NAME}` (`linked_transaction_id`)"
           }
         ],
         "foreignKeys": [
@@ -5901,7 +5903,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '108a8b2bee4427c36d45e87d85a48ad7')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3f620a0ad1acccd3a8d5fa8df1ee88e2')"
     ]
   }
 }

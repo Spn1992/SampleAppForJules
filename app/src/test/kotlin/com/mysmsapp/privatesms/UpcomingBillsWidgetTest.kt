@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
+import android.os.UserManager
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -24,6 +25,8 @@ import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FinancePinKeyPolicy
 import com.mysmsapp.privatesms.core.security.FinancePinRecord
@@ -37,6 +40,8 @@ import com.mysmsapp.privatesms.core.security.VaultPinStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -56,8 +61,12 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowBroadcastPendingResult
 import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class UpcomingBillsWidgetTest {
@@ -77,6 +86,7 @@ class UpcomingBillsWidgetTest {
     @After
     fun tearDown() {
         UpcomingBillsWidgetProvider.testStateLoader = null
+        InboxUnreadWidgetProvider.testStateLoader = null
         db.close()
     }
 
@@ -442,6 +452,280 @@ class UpcomingBillsWidgetTest {
             val clearedView = shadowWidgetManager.getViewFor(widgetId)
             assertEquals(View.VISIBLE, clearedView.findViewById<View>(R.id.widget_bills_empty_container).visibility)
             assertEquals(View.GONE, clearedView.findViewById<View>(R.id.widget_bills_rows_container).visibility)
+        }
+
+    @Test
+    fun previewPrivacyModeEnforcesPreviewsHiddenForRedactedModes() =
+        runBlocking {
+            val now = 1_760_000_000_000L
+            db.reminderScheduleDao().upsertReminder(
+                sampleBillReminder("bill-1", "Electricity", now + 86_400_000L, 120_000L),
+            )
+            val vaultAuth = newVaultAuth(appLockEnabled = false)
+            val financeAuth = newFinanceAuth(financeLockEnabled = false)
+
+            fun deps(store: NotificationPreviewPreferencesStore) =
+                UpcomingBillsWidgetDependencies(
+                    vaultAuthSessionManager = vaultAuth,
+                    financeAuthSessionManager = financeAuth,
+                    reminderScheduleDao = db.reminderScheduleDao(),
+                    previewPreferencesStore = store,
+                    nowEpochMs = now,
+                )
+
+            assertTrue(
+                "SHOW_FULL_PREVIEWS must show Content",
+                loadUpcomingBillsWidgetState(true, deps(fixedPreviewStore(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)))
+                    is UpcomingBillsWidgetState.Content,
+            )
+            assertTrue(
+                "HIDE_OTP_CODES must show Content",
+                loadUpcomingBillsWidgetState(true, deps(fixedPreviewStore(NotificationPreviewPrivacyMode.HIDE_OTP_CODES)))
+                    is UpcomingBillsWidgetState.Content,
+            )
+            assertEquals(
+                UpcomingBillsWidgetState.PreviewsHidden,
+                loadUpcomingBillsWidgetState(true, deps(fixedPreviewStore(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY))),
+            )
+            assertEquals(
+                UpcomingBillsWidgetState.PreviewsHidden,
+                loadUpcomingBillsWidgetState(true, deps(fixedPreviewStore(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT))),
+            )
+
+            val inflated =
+                UpcomingBillsWidgetRenderer
+                    .buildRemoteViews(context, UpcomingBillsWidgetState.PreviewsHidden)
+                    .apply(context, FrameLayout(context))
+            assertRedactedBillsView(
+                inflated = inflated,
+                expectedTitle = context.getString(R.string.widget_bills_previews_hidden_title),
+                expectedSubtitle = context.getString(R.string.widget_bills_previews_hidden_subtitle),
+            )
+        }
+
+    @Test
+    fun previewPrivacyModeFailsClosedToLoadErrorAndRethrowsCancellation() =
+        runBlocking {
+            val now = 1_760_000_000_000L
+            val vaultAuth = newVaultAuth(appLockEnabled = false)
+            val financeAuth = newFinanceAuth(financeLockEnabled = false)
+
+            val errorState =
+                loadUpcomingBillsWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        UpcomingBillsWidgetDependencies(
+                            vaultAuthSessionManager = vaultAuth,
+                            financeAuthSessionManager = financeAuth,
+                            reminderScheduleDao = db.reminderScheduleDao(),
+                            previewPreferencesStore = throwingPreviewStore(IOException("preview store read failed")),
+                            nowEpochMs = now,
+                        ),
+                )
+            assertEquals(UpcomingBillsWidgetState.LoadError, errorState)
+
+            try {
+                loadUpcomingBillsWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        UpcomingBillsWidgetDependencies(
+                            vaultAuthSessionManager = vaultAuth,
+                            financeAuthSessionManager = financeAuth,
+                            reminderScheduleDao = db.reminderScheduleDao(),
+                            previewPreferencesStore = throwingPreviewStore(CancellationException("cancelled")),
+                            nowEpochMs = now,
+                        ),
+                )
+                fail("Expected CancellationException to be rethrown")
+            } catch (_: CancellationException) {
+                // Expected cancellation propagation.
+            }
+        }
+
+    @Test
+    fun amountlessAndZeroRemainingBillsHideSummaryRowInsteadOfShowingZeroTotal() =
+        runBlocking {
+            val now = 1_760_000_000_000L
+            db.reminderScheduleDao().upsertReminders(
+                listOf(
+                    sampleBillReminder("bill-no-amount", "Society Maintenance", now + 86_400_000L, null),
+                    sampleBillReminder("bill-zero", "Zero Balance Bill", now + 172_800_000L, 0L),
+                ),
+            )
+
+            val state =
+                loadUpcomingBillsWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        UpcomingBillsWidgetDependencies(
+                            vaultAuthSessionManager = newVaultAuth(appLockEnabled = false),
+                            financeAuthSessionManager = newFinanceAuth(financeLockEnabled = false),
+                            reminderScheduleDao = db.reminderScheduleDao(),
+                            nowEpochMs = now,
+                        ),
+                )
+            assertTrue(state is UpcomingBillsWidgetState.Content)
+            val content = state as UpcomingBillsWidgetState.Content
+            assertEquals(2, content.unpaidBillsCount)
+            assertNull("Amountless/zero bills must have null unpaidBillsTotalPaise", content.unpaidBillsTotalPaise)
+
+            val inflated =
+                UpcomingBillsWidgetRenderer
+                    .buildRemoteViews(context, content, nowEpochMs = now)
+                    .apply(context, FrameLayout(context))
+            assertEquals(View.GONE, inflated.findViewById<View>(R.id.widget_bills_summary_row).visibility)
+            assertEquals("", inflated.findViewById<TextView>(R.id.widget_bills_total_amount).text.toString())
+            assertEquals(View.VISIBLE, inflated.findViewById<View>(R.id.widget_bills_unpaid_count_badge).visibility)
+            assertEquals("Society Maintenance", inflated.findViewById<TextView>(R.id.widget_bills_row_0_title).text.toString())
+        }
+
+    @Test
+    fun rowClickIntentCarriesReminderIdAndRootAndRowsContainerHaveFallbackClickHandlers() {
+        val rowIntent = UpcomingBillsWidgetRenderer.buildOpenRemindersIntent(context, reminderId = "bill-focus-42")
+        assertEquals(
+            NotificationActionContract.DESTINATION_REMINDERS,
+            rowIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+        )
+        assertEquals("bill-focus-42", extractNotificationReminderIdFromIntent(rowIntent))
+
+        clearNotificationDestinationIntentExtras(rowIntent)
+        assertNull(rowIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION))
+        assertNull(extractNotificationReminderIdFromIntent(rowIntent))
+
+        val state =
+            UpcomingBillsWidgetState.Content(
+                unpaidBillsCount = 1,
+                overdueBillsCount = 0,
+                unpaidBillsTotalPaise = 50_000L,
+                hideBalances = false,
+                rows =
+                    listOf(
+                        UpcomingBillWidgetRow(
+                            reminderId = "bill-focus-42",
+                            displayTitle = "Water Bill",
+                            dueEpochMs = 1_760_000_000_000L,
+                            remainingAmountPaise = 50_000L,
+                            isOverdue = false,
+                        ),
+                    ),
+            )
+        val inflated = UpcomingBillsWidgetRenderer.buildRemoteViews(context, state).apply(context, FrameLayout(context))
+        assertTrue(
+            "widget_bills_root must have fallback click listener",
+            inflated.findViewById<View>(R.id.widget_bills_root).hasOnClickListeners(),
+        )
+        assertTrue(
+            "widget_bills_rows_container must have fallback click listener",
+            inflated.findViewById<View>(R.id.widget_bills_rows_container).hasOnClickListeners(),
+        )
+        assertTrue(
+            "Visible bill row must have click listener",
+            inflated.findViewById<View>(R.id.widget_bills_row_0).hasOnClickListeners(),
+        )
+    }
+
+    @Test
+    fun formatBillDueStatusShowsRelativeUrgencyLabelsAndDisambiguatesDifferentCalendarYears() {
+        val previousLocale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            val utc = ZoneId.of("UTC")
+            val now = ZonedDateTime.of(2026, 10, 10, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val todayLater = ZonedDateTime.of(2026, 10, 10, 18, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val todayEarlier = ZonedDateTime.of(2026, 10, 10, 8, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val tomorrow = ZonedDateTime.of(2026, 10, 11, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val sameYearFuture = ZonedDateTime.of(2026, 10, 20, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val nextYearFuture = ZonedDateTime.of(2027, 1, 5, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val overdueOneDay = ZonedDateTime.of(2026, 10, 9, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val overdueThreeDays = ZonedDateTime.of(2026, 10, 7, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val priorYearOverdue = ZonedDateTime.of(2025, 12, 28, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+
+            assertEquals("Due today", formatBillDueStatus(context, todayLater, isOverdue = false, nowEpochMs = now, zoneId = utc))
+            assertEquals("Overdue · Today", formatBillDueStatus(context, todayEarlier, isOverdue = true, nowEpochMs = now, zoneId = utc))
+            assertEquals("Due tomorrow", formatBillDueStatus(context, tomorrow, isOverdue = false, nowEpochMs = now, zoneId = utc))
+            assertEquals("Due Oct 20", formatBillDueStatus(context, sameYearFuture, isOverdue = false, nowEpochMs = now, zoneId = utc))
+            assertEquals("Due Jan 5, 2027", formatBillDueStatus(context, nextYearFuture, isOverdue = false, nowEpochMs = now, zoneId = utc))
+            assertEquals(
+                "Overdue by 1 day · Oct 9",
+                formatBillDueStatus(context, overdueOneDay, isOverdue = true, nowEpochMs = now, zoneId = utc),
+            )
+            assertEquals(
+                "Overdue by 3 days · Oct 7",
+                formatBillDueStatus(context, overdueThreeDays, isOverdue = true, nowEpochMs = now, zoneId = utc),
+            )
+            val priorYearLabel = formatBillDueStatus(context, priorYearOverdue, isOverdue = true, nowEpochMs = now, zoneId = utc)
+            assertTrue("Expected year 2025 in '$priorYearLabel'", priorYearLabel.contains("2025"))
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
+    }
+
+    @Test
+    fun directBootLockedRedactsSynchronouslyAndProviderHooksStayIsolatedFromInboxWidget() =
+        runBlocking {
+            val userManager = context.getSystemService(UserManager::class.java)
+            val shadowUserManager = Shadows.shadowOf(userManager)
+            shadowUserManager.setUserUnlocked(false)
+            try {
+                val appWidgetManager = AppWidgetManager.getInstance(context)
+                val shadowWidgetManager = Shadows.shadowOf(appWidgetManager)
+                val widgetId =
+                    shadowWidgetManager.createWidget(
+                        UpcomingBillsWidgetProvider::class.java,
+                        R.layout.widget_upcoming_bills,
+                    )
+                val view = shadowWidgetManager.getViewFor(widgetId)
+                assertEquals(View.VISIBLE, view.findViewById<View>(R.id.widget_bills_locked_container).visibility)
+                assertNull("Direct Boot locked update must not launch async job", UpcomingBillsWidgetProvider.activeUpdateJobForTesting)
+            } finally {
+                shadowUserManager.setUserUnlocked(true)
+            }
+
+            // Per-provider isolation of testStateLoader and activeUpdateJobForTesting
+            val billsGate = CompletableDeferred<Unit>()
+            UpcomingBillsWidgetProvider.testStateLoader = {
+                billsGate.await()
+                UpcomingBillsWidgetState.Empty
+            }
+            assertNull("Setting UpcomingBills testStateLoader must not leak to InboxUnread", InboxUnreadWidgetProvider.testStateLoader)
+
+            val appWidgetManager = AppWidgetManager.getInstance(context)
+            val shadowWidgetManager = Shadows.shadowOf(appWidgetManager)
+            val billsId =
+                shadowWidgetManager.createWidget(
+                    UpcomingBillsWidgetProvider::class.java,
+                    R.layout.widget_upcoming_bills,
+                )
+            val billsJob = UpcomingBillsWidgetProvider.activeUpdateJobForTesting
+            assertNotNull("UpcomingBills job should be active while suspended", billsJob)
+            assertNull(
+                "InboxUnread job must remain null when only UpcomingBills updates",
+                InboxUnreadWidgetProvider.activeUpdateJobForTesting,
+            )
+
+            // Erasure on InboxUnread must not cancel UpcomingBills job
+            InboxUnreadWidgetProvider.clearWidgetsForErasure(context)
+            assertTrue("InboxUnread erasure must not cancel UpcomingBills job", billsJob!!.isActive)
+
+            billsGate.complete(Unit)
+            withTimeout(5_000L) {
+                billsJob.join()
+            }
+            assertNotNull(shadowWidgetManager.getViewFor(billsId))
+        }
+
+    private fun fixedPreviewStore(mode: NotificationPreviewPrivacyMode): NotificationPreviewPreferencesStore =
+        object : NotificationPreviewPreferencesStore {
+            override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = flowOf(mode)
+
+            override suspend fun getMode(): NotificationPreviewPrivacyMode = mode
+        }
+
+    private fun throwingPreviewStore(error: Throwable): NotificationPreviewPreferencesStore =
+        object : NotificationPreviewPreferencesStore {
+            override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = throw error
+
+            override suspend fun getMode(): NotificationPreviewPrivacyMode = throw error
         }
 
     private suspend fun seedActiveBillsAndNonBills(

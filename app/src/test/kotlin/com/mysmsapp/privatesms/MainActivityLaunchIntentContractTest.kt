@@ -232,4 +232,33 @@ class MainActivityLaunchIntentContractTest {
             assertEquals(expectedComponent, shortcutIntent.component)
         }
     }
+
+    @Test
+    fun notificationReminderIdIntentHelpers_extractTrimAndClearExtras() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val validIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(
+                    NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
+                    NotificationActionContract.DESTINATION_REMINDERS,
+                )
+                putExtra(NotificationActionContract.EXTRA_REMINDER_ID, "  bill-42  ")
+            }
+        assertEquals("bill-42", extractNotificationReminderIdFromIntent(validIntent))
+
+        clearNotificationDestinationIntentExtras(validIntent)
+        assertEquals(null, extractNotificationReminderIdFromIntent(validIntent))
+        assertEquals(
+            false,
+            validIntent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+        )
+        assertEquals(false, validIntent.hasExtra(NotificationActionContract.EXTRA_REMINDER_ID))
+
+        val blankIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(NotificationActionContract.EXTRA_REMINDER_ID, "   ")
+            }
+        assertEquals(null, extractNotificationReminderIdFromIntent(blankIntent))
+        assertEquals(null, extractNotificationReminderIdFromIntent(null))
+    }
 }

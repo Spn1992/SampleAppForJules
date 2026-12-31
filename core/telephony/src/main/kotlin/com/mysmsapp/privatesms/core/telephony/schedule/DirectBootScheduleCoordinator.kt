@@ -14,7 +14,11 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.mysmsapp.privatesms.core.database.BlockRuleDao
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
@@ -26,6 +30,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.model.DeliveryStage
 import com.mysmsapp.privatesms.core.model.DeliveryTitleNormalizer
@@ -37,6 +42,8 @@ import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.telephony.R
@@ -266,6 +273,11 @@ class DirectBootScheduleCoordinator(
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
     private val vaultMembershipResolverProvider: Provider<VaultMembershipResolver>? = null,
+    private val blockRuleDaoProvider: Provider<BlockRuleDao>? = null,
+    private val blockRuleMatcherProvider: Provider<BlockRuleMatcher>? = null,
+    private val threadTriageStateDaoProvider: Provider<ThreadTriageStateDao>? = null,
+    private val conversationNotificationPreferenceDaoProvider: Provider<ConversationNotificationPreferenceDao>? = null,
+    private val inboxThreadSummaryDaoProvider: Provider<InboxThreadSummaryDao>? = null,
     private val passbookDaoProvider: Provider<PassbookDao>? = null,
 ) {
     @Inject
@@ -281,6 +293,11 @@ class DirectBootScheduleCoordinator(
         radioDispatcherProvider: Provider<ScheduledSmsRadioDispatcher>,
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
         vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
+        blockRuleDaoProvider: Provider<BlockRuleDao>,
+        blockRuleMatcherProvider: Provider<BlockRuleMatcher>,
+        threadTriageStateDaoProvider: Provider<ThreadTriageStateDao>,
+        conversationNotificationPreferenceDaoProvider: Provider<ConversationNotificationPreferenceDao>,
+        inboxThreadSummaryDaoProvider: Provider<InboxThreadSummaryDao>,
         passbookDaoProvider: Provider<PassbookDao>,
     ) : this(
         context = context,
@@ -296,6 +313,11 @@ class DirectBootScheduleCoordinator(
         zoneIdProvider = ZoneId::systemDefault,
         systemCapabilityCoordinator = systemCapabilityCoordinator,
         vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+        blockRuleDaoProvider = blockRuleDaoProvider,
+        blockRuleMatcherProvider = blockRuleMatcherProvider,
+        threadTriageStateDaoProvider = threadTriageStateDaoProvider,
+        conversationNotificationPreferenceDaoProvider = conversationNotificationPreferenceDaoProvider,
+        inboxThreadSummaryDaoProvider = inboxThreadSummaryDaoProvider,
         passbookDaoProvider = passbookDaoProvider,
     )
 
@@ -459,6 +481,9 @@ class DirectBootScheduleCoordinator(
         nowEpochMillis: Long = System.currentTimeMillis(),
         recurrenceRule: String? = null,
         sourceMessageId: Long? = null,
+        sourceThreadId: Long? = null,
+        normalizedSenderKey: String? = null,
+        conversationSender: String? = null,
     ) = withContext(ioDispatcher) {
         check(userUnlockedChecker.isUserUnlocked()) {
             "Cannot write full reminder metadata before user unlock."
@@ -476,6 +501,9 @@ class DirectBootScheduleCoordinator(
                 nowEpochMillis = nowEpochMillis,
                 recurrenceRule = recurrenceRule,
                 sourceMessageId = sourceMessageId,
+                sourceThreadId = sourceThreadId,
+                normalizedSenderKey = normalizedSenderKey,
+                conversationSender = conversationSender,
             ) ?: return@withContext
         val canonicalScheduleId = checkNotNull(prepared.canonicalScheduleId)
         val schedule =
@@ -673,7 +701,7 @@ class DirectBootScheduleCoordinator(
         val reminder: ReminderEntity,
     )
 
-    @Suppress("LongParameterList")
+    @Suppress("LongParameterList", "ReturnCount")
     private suspend fun prepareReminderForScheduling(
         reminderId: String,
         reminderType: ReminderType,
@@ -686,11 +714,34 @@ class DirectBootScheduleCoordinator(
         recurrenceRule: String?,
         sourceMessageId: Long?,
         scheduleId: String? = null,
+        sourceThreadId: Long? = null,
+        normalizedSenderKey: String? = null,
+        conversationSender: String? = null,
     ): PreparedReminderSchedule? {
         val normalizedSourceMessageId = sourceMessageId?.takeIf { it > 0L }
+        val normalizedSourceThreadId = sourceThreadId?.takeIf { it > 0L }
+        val trimmedConversationSender = conversationSender?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedNormalizedSenderKey =
+            normalizedSenderKey
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { SenderAddressNormalizer.DEFAULT.normalize(it).ifEmpty { it } }
+                ?: trimmedConversationSender
+                    ?.let { SenderAddressNormalizer.DEFAULT.normalize(it) }
+                    ?.takeIf { it.isNotEmpty() }
         val reminderDao = reminderDaoProvider.get()
         if (normalizedSourceMessageId != null &&
             reminderDao.getSuppressedSourceMessageIds(listOf(normalizedSourceMessageId)).isNotEmpty()
+        ) {
+            return null
+        }
+        if (
+            isConversationTargetSuppressedForScheduling(
+                reminderDao = reminderDao,
+                sourceThreadId = normalizedSourceThreadId,
+                normalizedSenderKey = resolvedNormalizedSenderKey,
+                conversationSender = trimmedConversationSender,
+            )
         ) {
             return null
         }
@@ -702,6 +753,9 @@ class DirectBootScheduleCoordinator(
             ReminderEntity(
                 reminderId = canonicalReminderId,
                 sourceMessageId = normalizedSourceMessageId,
+                sourceThreadId = normalizedSourceThreadId,
+                normalizedSenderKey = resolvedNormalizedSenderKey,
+                conversationSender = trimmedConversationSender,
                 reminderType = reminderType.name,
                 title = title,
                 providerName = providerName,
@@ -721,6 +775,57 @@ class DirectBootScheduleCoordinator(
             exactAllowed = exactAllowed,
             reminder = reminder,
         )
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun isConversationTargetSuppressedForScheduling(
+        reminderDao: ReminderScheduleDao,
+        sourceThreadId: Long?,
+        normalizedSenderKey: String?,
+        conversationSender: String?,
+    ): Boolean {
+        if (sourceThreadId == null && normalizedSenderKey == null && conversationSender == null) {
+            return false
+        }
+        if (
+            reminderDao.isThreadOrSenderSuppressed(
+                sourceThreadId = sourceThreadId,
+                normalizedSenderKey = normalizedSenderKey,
+            )
+        ) {
+            return true
+        }
+        val senderForLookup = conversationSender ?: normalizedSenderKey
+        if (
+            vaultMembershipResolverProvider?.get()?.isThreadOrAddressVaulted(
+                threadId = sourceThreadId,
+                address = senderForLookup,
+                failClosed = true,
+            ) == true
+        ) {
+            return true
+        }
+        if (isSenderBlocked(senderAddress = senderForLookup, normalizedSenderKey = normalizedSenderKey)) {
+            return true
+        }
+        return false
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun isSenderBlocked(
+        senderAddress: String?,
+        normalizedSenderKey: String?,
+    ): Boolean {
+        val candidateSender = senderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: normalizedSenderKey ?: return false
+        val matcher = blockRuleMatcherProvider?.get()
+        if (matcher != null) {
+            return matcher.isBlocked(senderAddress = candidateSender, messageBody = "")
+        }
+        val blockRuleDao = blockRuleDaoProvider?.get() ?: return false
+        val rules = blockRuleDao.getAllRules().filter { it.isEnabled }
+        if (rules.isEmpty()) return false
+        val fallbackMatcher = BlockRuleMatcher(blockRuleDao = blockRuleDao)
+        return fallbackMatcher.isBlocked(senderAddress = candidateSender, messageBody = "")
     }
 
     /**
@@ -1773,30 +1878,140 @@ class DirectBootScheduleCoordinator(
 
             for (chunk in uniqueIds.chunked(SUPPRESSION_QUERY_CHUNK_SIZE)) {
                 val bundles = reminderDao.getRemindersWithSchedulesBySourceMessageIds(chunk)
-                for (bundle in bundles) {
-                    val itemType =
-                        runCatching { ReminderType.valueOf(bundle.reminder.reminderType) }
-                            .getOrDefault(ReminderType.CUSTOM)
-                            .toDirectBootItemType()
-                    cancelReminderScheduleAlarms(bundle.reminder.reminderType, bundle.schedules)
-                    for (schedule in bundle.schedules) {
-                        val canonicalId = schedule.scheduleId.lowercase()
-                        scheduleIdsToCancelNotifications += canonicalId
-                        directBootKeysToRemove += itemType to canonicalId
-                    }
-                }
+                collectAndCancelBundlesForPurge(
+                    bundles = bundles,
+                    scheduleIdsToCancelNotifications = scheduleIdsToCancelNotifications,
+                    directBootKeysToRemove = directBootKeysToRemove,
+                )
                 deletedCount += reminderDao.deleteRemindersBySourceMessageIds(chunk)
             }
 
-            if (scheduleIdsToCancelNotifications.isNotEmpty()) {
-                notificationHelper.cancelReminderNotifications(scheduleIdsToCancelNotifications)
-            }
-            if (directBootKeysToRemove.isNotEmpty()) {
-                _armedDirectBootCount.value =
-                    directBootIndexStore.removeEntries(directBootKeysToRemove, nowEpochMillis)
-            }
+            finalizePurgedReminderCleanups(
+                scheduleIdsToCancelNotifications = scheduleIdsToCancelNotifications,
+                directBootKeysToRemove = directBootKeysToRemove,
+                nowEpochMillis = nowEpochMillis,
+            )
             deletedCount
         }
+
+    /**
+     * Permanently removes conversation-bound reminders for vaulted or deleted [sourceThreadIds]
+     * and cancels all associated OS alarms, WorkManager fallback jobs, Direct Boot trigger
+     * entries, and posted notifications.
+     */
+    suspend fun purgeRemindersForSourceThreadIds(
+        sourceThreadIds: Collection<Long>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int =
+        withContext(ioDispatcher) {
+            val uniqueIds = sourceThreadIds.filter { it > 0L }.distinct()
+            if (uniqueIds.isEmpty()) return@withContext 0
+            if (!userUnlockedChecker.isUserUnlocked()) return@withContext 0
+
+            val reminderDao = reminderDaoProvider.get()
+            var deletedCount = 0
+            val scheduleIdsToCancelNotifications = mutableListOf<String>()
+            val directBootKeysToRemove = mutableListOf<Pair<DirectBootItemType, String>>()
+
+            for (chunk in uniqueIds.chunked(SUPPRESSION_QUERY_CHUNK_SIZE)) {
+                val bundles = reminderDao.getRemindersWithSchedulesBySourceThreadIds(chunk)
+                collectAndCancelBundlesForPurge(
+                    bundles = bundles,
+                    scheduleIdsToCancelNotifications = scheduleIdsToCancelNotifications,
+                    directBootKeysToRemove = directBootKeysToRemove,
+                )
+                deletedCount += reminderDao.deleteRemindersBySourceThreadIds(chunk)
+            }
+
+            finalizePurgedReminderCleanups(
+                scheduleIdsToCancelNotifications = scheduleIdsToCancelNotifications,
+                directBootKeysToRemove = directBootKeysToRemove,
+                nowEpochMillis = nowEpochMillis,
+            )
+            deletedCount
+        }
+
+    /**
+     * Permanently removes conversation-bound reminders for vaulted or blocked
+     * [normalizedSenderKeys] and cancels all associated OS alarms, WorkManager fallback jobs,
+     * Direct Boot trigger entries, and posted notifications.
+     */
+    suspend fun purgeRemindersForNormalizedSenderKeys(
+        normalizedSenderKeys: Collection<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int =
+        withContext(ioDispatcher) {
+            val uniqueKeys =
+                normalizedSenderKeys
+                    .asSequence()
+                    .map { raw ->
+                        val trimmed = raw.trim()
+                        if (trimmed.isEmpty()) {
+                            ""
+                        } else {
+                            SenderAddressNormalizer.DEFAULT.normalize(trimmed).ifEmpty { trimmed }
+                        }
+                    }.filter { it.isNotEmpty() }
+                    .distinct()
+                    .toList()
+            if (uniqueKeys.isEmpty()) return@withContext 0
+            if (!userUnlockedChecker.isUserUnlocked()) return@withContext 0
+
+            val reminderDao = reminderDaoProvider.get()
+            var deletedCount = 0
+            val scheduleIdsToCancelNotifications = mutableListOf<String>()
+            val directBootKeysToRemove = mutableListOf<Pair<DirectBootItemType, String>>()
+
+            for (chunk in uniqueKeys.chunked(SUPPRESSION_QUERY_CHUNK_SIZE)) {
+                val bundles = reminderDao.getRemindersWithSchedulesByNormalizedSenderKeys(chunk)
+                collectAndCancelBundlesForPurge(
+                    bundles = bundles,
+                    scheduleIdsToCancelNotifications = scheduleIdsToCancelNotifications,
+                    directBootKeysToRemove = directBootKeysToRemove,
+                )
+                deletedCount += reminderDao.deleteRemindersByNormalizedSenderKeys(chunk)
+            }
+
+            finalizePurgedReminderCleanups(
+                scheduleIdsToCancelNotifications = scheduleIdsToCancelNotifications,
+                directBootKeysToRemove = directBootKeysToRemove,
+                nowEpochMillis = nowEpochMillis,
+            )
+            deletedCount
+        }
+
+    private fun collectAndCancelBundlesForPurge(
+        bundles: List<ReminderWithSchedules>,
+        scheduleIdsToCancelNotifications: MutableList<String>,
+        directBootKeysToRemove: MutableList<Pair<DirectBootItemType, String>>,
+    ) {
+        for (bundle in bundles) {
+            val itemType =
+                runCatching { ReminderType.valueOf(bundle.reminder.reminderType) }
+                    .getOrDefault(ReminderType.CUSTOM)
+                    .toDirectBootItemType()
+            cancelReminderScheduleAlarms(bundle.reminder.reminderType, bundle.schedules)
+            for (schedule in bundle.schedules) {
+                val canonicalId = schedule.scheduleId.lowercase()
+                scheduleIdsToCancelNotifications += canonicalId
+                directBootKeysToRemove += itemType to canonicalId
+            }
+        }
+    }
+
+    private suspend fun finalizePurgedReminderCleanups(
+        scheduleIdsToCancelNotifications: List<String>,
+        directBootKeysToRemove: List<Pair<DirectBootItemType, String>>,
+        nowEpochMillis: Long,
+    ) {
+        if (scheduleIdsToCancelNotifications.isNotEmpty()) {
+            notificationHelper.cancelReminderNotifications(scheduleIdsToCancelNotifications)
+        }
+        if (directBootKeysToRemove.isNotEmpty()) {
+            _armedDirectBootCount.value =
+                directBootIndexStore.removeEntries(directBootKeysToRemove, nowEpochMillis)
+        }
+    }
 
     /**
      * Persists a batch of extracted smart-card reminders in a single Room write transaction with
@@ -3435,7 +3650,8 @@ class DirectBootScheduleCoordinator(
             notificationHelper.cancelReminderNotifications(listOf(scheduleId))
             return ReminderTriggerOutcome.Ineligible
         }
-        val reminder = reminderDao.getReminderWithSchedules(schedule.reminderId)?.reminder
+        val bundle = reminderDao.getReminderWithSchedules(schedule.reminderId)
+        val reminder = bundle?.reminder
         if (reminder == null || reminder.status != ReminderStatus.ACTIVE.name) {
             notificationHelper.cancelReminderNotifications(listOf(schedule.scheduleId))
             return ReminderTriggerOutcome.Ineligible
@@ -3446,6 +3662,15 @@ class DirectBootScheduleCoordinator(
         val effectiveTrigger = schedule.snoozedUntilMillis ?: schedule.triggerEpochMillis
         if (!firedInDirectBoot && effectiveTrigger > nowEpochMillis) {
             return ReminderTriggerOutcome.NotDueYet(effectiveTriggerEpochMillis = effectiveTrigger)
+        }
+        if (isConversationReminderIneligibleAtFireTime(reminder = reminder, nowEpochMillis = nowEpochMillis)) {
+            dismissIneligibleReminder(
+                reminderDao = reminderDao,
+                reminder = reminder,
+                schedules = bundle.schedules.ifEmpty { listOf(schedule) },
+                nowEpochMillis = nowEpochMillis,
+            )
+            return ReminderTriggerOutcome.Ineligible
         }
         val reminderType =
             runCatching { ReminderType.valueOf(reminder.reminderType) }
@@ -3458,26 +3683,130 @@ class DirectBootScheduleCoordinator(
             updatedAtEpochMillis = nowEpochMillis,
         )
 
+        notificationHelper.postHydratedReminderAlert(
+            scheduleId = schedule.scheduleId,
+            reminderType = reminderType,
+            title = reminder.title,
+            subtitle = formatReminderSubtitle(reminder = reminder, firedInDirectBoot = firedInDirectBoot),
+            reminderId = reminder.reminderId,
+            conversationThreadId = reminder.sourceThreadId,
+            conversationSender = reminder.conversationSender,
+        )
+        return ReminderTriggerOutcome.Fired
+    }
+
+    private fun formatReminderSubtitle(
+        reminder: ReminderEntity,
+        firedInDirectBoot: Boolean,
+    ): String {
         val subtitleParts =
             buildList {
                 reminder.providerName?.takeIf { it.isNotBlank() }?.let { add(it) }
                 reminder.referenceCode?.takeIf { it.isNotBlank() }?.let { add("Ref $it") }
                 if (firedInDirectBoot) add("Delivered after device unlock")
             }
-        val subtitle =
-            if (subtitleParts.isEmpty()) {
-                "Tap to open reminder card"
-            } else {
-                subtitleParts.joinToString(" · ")
-            }
-        notificationHelper.postHydratedReminderAlert(
-            scheduleId = schedule.scheduleId,
-            reminderType = reminderType,
-            title = reminder.title,
-            subtitle = subtitle,
+        return if (subtitleParts.isEmpty()) {
+            "Tap to open reminder card"
+        } else {
+            subtitleParts.joinToString(" · ")
+        }
+    }
+
+    private suspend fun dismissIneligibleReminder(
+        reminderDao: ReminderScheduleDao,
+        reminder: ReminderEntity,
+        schedules: List<ReminderScheduleEntity>,
+        nowEpochMillis: Long,
+    ) {
+        cancelReminderScheduleAlarms(reminder.reminderType, schedules)
+        val itemType =
+            runCatching { ReminderType.valueOf(reminder.reminderType) }
+                .getOrDefault(ReminderType.CUSTOM)
+                .toDirectBootItemType()
+        val scheduleIds = schedules.map { it.scheduleId.lowercase() }
+        notificationHelper.cancelReminderNotifications(scheduleIds)
+        _armedDirectBootCount.value =
+            directBootIndexStore.removeEntries(
+                keys = scheduleIds.map { itemType to it },
+                nowEpochMillis = nowEpochMillis,
+            )
+        reminderDao.updateReminderStatus(
             reminderId = reminder.reminderId,
+            status = ReminderStatus.DISMISSED.name,
+            updatedAtEpochMillis = nowEpochMillis,
         )
-        return ReminderTriggerOutcome.Fired
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun isConversationReminderIneligibleAtFireTime(
+        reminder: ReminderEntity,
+        nowEpochMillis: Long,
+    ): Boolean {
+        val threadId = reminder.sourceThreadId?.takeIf { it > 0L }
+        val normalizedSender = reminder.normalizedSenderKey?.trim()?.takeIf { it.isNotEmpty() }
+        val rawSender = reminder.conversationSender?.trim()?.takeIf { it.isNotEmpty() }
+        if (threadId == null && normalizedSender == null && rawSender == null) {
+            return false
+        }
+        val senderForLookup = rawSender ?: normalizedSender
+
+        if (
+            vaultMembershipResolverProvider?.get()?.isThreadOrAddressVaulted(
+                threadId = threadId,
+                address = senderForLookup,
+                failClosed = true,
+            ) == true
+        ) {
+            return true
+        }
+        if (isSenderBlocked(senderAddress = senderForLookup, normalizedSenderKey = normalizedSender)) {
+            return true
+        }
+        if (isConversationMutedAtFireTime(threadId, senderForLookup, nowEpochMillis)) {
+            return true
+        }
+        return isConversationDeletedOrRead(threadId, rawSender, normalizedSender)
+    }
+
+    private suspend fun isConversationMutedAtFireTime(
+        threadId: Long?,
+        senderForLookup: String?,
+        nowEpochMillis: Long,
+    ): Boolean {
+        val candidateKeys =
+            SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+                threadId = threadId ?: -1L,
+                senderAddress = senderForLookup.orEmpty(),
+                includeSenderKeysWithThreadId = true,
+                includeLowercaseRawSender = true,
+            )
+        if (candidateKeys.isEmpty()) return false
+        val triageDao = threadTriageStateDaoProvider?.get()
+        if (triageDao != null && triageDao.getByThreadKeys(candidateKeys).any { it.isMuted }) {
+            return true
+        }
+        val prefDao = conversationNotificationPreferenceDaoProvider?.get() ?: return false
+        val preference =
+            PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                dao = prefDao,
+                threadId = threadId,
+                sender = senderForLookup,
+            )
+        return preference?.isEffectivelyMutedAt(nowEpochMillis) == true
+    }
+
+    private suspend fun isConversationDeletedOrRead(
+        threadId: Long?,
+        rawSender: String?,
+        normalizedSender: String?,
+    ): Boolean {
+        val summaryDao = inboxThreadSummaryDaoProvider?.get() ?: return false
+        val status =
+            (threadId?.let { summaryDao.findUnreadStatusByThreadId(it) })
+                ?: (rawSender?.let { summaryDao.findUnreadStatusBySenderAddress(it) })
+                ?: (normalizedSender?.let { summaryDao.findUnreadStatusBySenderAddress(it) })
+                ?: return true
+        return status.unreadCount <= 0 && status.latestMessageIsRead
     }
 
     private fun shouldForceFullRearm(reason: ReconcileReason): Boolean = reason != ReconcileReason.FOREGROUND_RESUME

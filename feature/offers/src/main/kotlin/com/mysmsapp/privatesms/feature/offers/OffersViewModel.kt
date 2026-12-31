@@ -129,6 +129,24 @@ data class OfferCardItem(
         get() = isUsed && !isExpired
 }
 
+enum class OffersViewMode(
+    @StringRes val labelRes: Int,
+) {
+    GRID(R.string.offers_view_mode_grid),
+    BY_MERCHANT(R.string.offers_view_mode_by_merchant),
+}
+
+data class OfferMerchantGroup(
+    val merchantKey: String,
+    val displayName: String,
+    val merchantInitial: String,
+    val offers: List<OfferCardItem>,
+    val isExpanded: Boolean = true,
+) {
+    val offerCount: Int
+        get() = offers.size
+}
+
 data class OffersUiState(
     val isLoading: Boolean = true,
     val query: String = "",
@@ -139,6 +157,9 @@ data class OffersUiState(
     val availableCategories: List<OfferCategory> = emptyList(),
     val expiringTonightFeatured: OfferCardItem? = null,
     val visibleOffers: List<OfferCardItem> = emptyList(),
+    val viewMode: OffersViewMode = OffersViewMode.GRID,
+    val collapsedMerchantKeys: Set<String> = emptySet(),
+    val merchantGroups: List<OfferMerchantGroup> = emptyList(),
     val activeCount: Int = 0,
     val expiringSoonCount: Int = 0,
     val savedCount: Int = 0,
@@ -434,9 +455,15 @@ private sealed interface FilteredOffersStreamState {
     ) : FilteredOffersStreamState
 }
 
+private data class OffersPresentationState(
+    val viewMode: OffersViewMode = OffersViewMode.GRID,
+    val collapsedMerchantKeys: Set<String> = emptySet(),
+    val selectedOfferId: String? = null,
+)
+
 private fun buildOffersUiState(
     filteredState: FilteredOffersStreamState,
-    selectedOfferId: String?,
+    presentationState: OffersPresentationState,
     errorState: OffersErrorState?,
     autoRemindEnabled: Boolean,
     mapper: OffersStateMapper,
@@ -452,6 +479,8 @@ private fun buildOffersUiState(
                 selectedFilter = filteredState.selectedFilter,
                 selectedBrand = filteredState.selectedBrand,
                 selectedCategory = filteredState.selectedCategory,
+                viewMode = presentationState.viewMode,
+                collapsedMerchantKeys = presentationState.collapsedMerchantKeys,
                 autoRemindBookmarkedOffers = autoRemindEnabled,
                 errorMessage = errorMessage,
                 errorMessageRes = errorMessageRes,
@@ -466,6 +495,8 @@ private fun buildOffersUiState(
                 selectedFilter = filteredState.selectedFilter,
                 selectedBrand = filteredState.selectedBrand,
                 selectedCategory = filteredState.selectedCategory,
+                viewMode = presentationState.viewMode,
+                collapsedMerchantKeys = presentationState.collapsedMerchantKeys,
                 autoRemindBookmarkedOffers = autoRemindEnabled,
                 errorMessage = errorMessage,
                 errorMessageRes = errorMessageRes,
@@ -476,7 +507,7 @@ private fun buildOffersUiState(
         is FilteredOffersStreamState.Loaded ->
             buildLoadedOffersUiState(
                 filteredState = filteredState,
-                selectedOfferId = selectedOfferId,
+                presentationState = presentationState,
                 errorState = errorState,
                 autoRemindEnabled = autoRemindEnabled,
                 mapper = mapper,
@@ -486,14 +517,14 @@ private fun buildOffersUiState(
 
 private fun buildLoadedOffersUiState(
     filteredState: FilteredOffersStreamState.Loaded,
-    selectedOfferId: String?,
+    presentationState: OffersPresentationState,
     errorState: OffersErrorState?,
     autoRemindEnabled: Boolean,
     mapper: OffersStateMapper,
 ): OffersUiState {
     val filtered = filteredState.filtered
     val selectedOffer =
-        mapper.resolveSelectedOffer(filtered.snapshot, selectedOfferId)?.let { offer ->
+        mapper.resolveSelectedOffer(filtered.snapshot, presentationState.selectedOfferId)?.let { offer ->
             if (offer.offerId in filteredState.bookmarkedOfferIds) {
                 offer.copy(isBookmarked = true)
             } else {
@@ -501,16 +532,24 @@ private fun buildLoadedOffersUiState(
             }
         }
     val canRetryLastMutation = errorState.isRetryableMutation()
+    val merchantGroups =
+        OffersUiStateMapper.applyCollapsedMerchantKeys(
+            filtered.merchantGroups,
+            presentationState.collapsedMerchantKeys,
+        )
     return OffersUiState(
         isLoading = false,
         query = filtered.query,
         selectedFilter = filtered.selectedFilter,
         selectedBrand = filtered.selectedBrand,
         selectedCategory = filtered.selectedCategory,
-        availableBrands = filtered.snapshot.availableBrands,
+        availableBrands = filtered.availableBrands,
         availableCategories = filtered.snapshot.availableCategories,
         expiringTonightFeatured = filtered.expiringTonightFeatured,
         visibleOffers = filtered.visibleOffers,
+        viewMode = presentationState.viewMode,
+        collapsedMerchantKeys = presentationState.collapsedMerchantKeys,
+        merchantGroups = merchantGroups,
         activeCount = filtered.snapshot.activeCount,
         expiringSoonCount = filtered.snapshot.expiringSoonCount,
         savedCount = filtered.savedCount,
@@ -604,6 +643,8 @@ class OffersViewModel
         private val selectedBrandFlow = MutableStateFlow<String?>(null)
         private val selectedCategoryFlow = MutableStateFlow<OfferCategory?>(null)
         private val selectedOfferIdFlow = MutableStateFlow<String?>(null)
+        private val viewModeFlow = MutableStateFlow(OffersViewMode.GRID)
+        private val collapsedMerchantKeysFlow = MutableStateFlow<Set<String>>(emptySet())
         private val clockTickFlow = MutableStateFlow(clockMillis())
         private val errorFlow = MutableStateFlow<OffersErrorState?>(null)
         private val loadRetryTrigger = MutableStateFlow(0)
@@ -850,17 +891,30 @@ class OffersViewModel
         private val optedOutSendersFlow: Flow<Map<String, PromoOptOutRecord>> =
             promoOptOutStore?.observeAllOptOuts() ?: localOptOutsFlow
 
+        private val presentationStateFlow: Flow<OffersPresentationState> =
+            combine(
+                viewModeFlow,
+                collapsedMerchantKeysFlow,
+                selectedOfferIdFlow,
+            ) { viewMode, collapsedMerchantKeys, selectedOfferId ->
+                OffersPresentationState(
+                    viewMode = viewMode,
+                    collapsedMerchantKeys = collapsedMerchantKeys,
+                    selectedOfferId = selectedOfferId,
+                )
+            }.distinctUntilChanged()
+
         val uiState: StateFlow<OffersUiState> =
             combine(
                 filteredOffersFlow,
-                selectedOfferIdFlow,
+                presentationStateFlow,
                 errorFlow,
                 autoRemindBookmarkedOffersFlow,
                 optedOutSendersFlow,
-            ) { filteredState, selectedOfferId, errorState, autoRemindEnabled, optedOutSenders ->
+            ) { filteredState, presentationState, errorState, autoRemindEnabled, optedOutSenders ->
                 buildOffersUiState(
                     filteredState = filteredState,
-                    selectedOfferId = selectedOfferId,
+                    presentationState = presentationState,
                     errorState = errorState,
                     autoRemindEnabled = autoRemindEnabled,
                     mapper = mapper,
@@ -949,6 +1003,17 @@ class OffersViewModel
             queryFlow.value = ""
             selectedBrandFlow.value = null
             selectedCategoryFlow.value = null
+        }
+
+        fun onSelectViewMode(viewMode: OffersViewMode) {
+            viewModeFlow.value = viewMode
+        }
+
+        fun onToggleMerchantGroup(merchantKey: String) {
+            if (merchantKey.isBlank()) return
+            collapsedMerchantKeysFlow.update { current ->
+                if (merchantKey in current) current - merchantKey else current + merchantKey
+            }
         }
 
         fun attachReminderBridge(

@@ -36,6 +36,7 @@ object NotificationActionContract {
     const val KEY_TEXT_REPLY = "com.mysmsapp.privatesms.extra.KEY_TEXT_REPLY"
 
     const val EXTRA_SENDER = "com.mysmsapp.privatesms.extra.NOTIFICATION_SENDER"
+    const val EXTRA_DISPLAY_TITLE = "com.mysmsapp.privatesms.extra.NOTIFICATION_DISPLAY_TITLE"
     const val EXTRA_THREAD_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_THREAD_ID"
     const val EXTRA_SUB_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_SUB_ID"
     const val EXTRA_NOTIFICATION_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_ID"
@@ -88,6 +89,16 @@ object NotificationActionContract {
             NotificationShadeMuteDuration.DEFAULT.durationMillis
         }
 
+    fun resolveShadeSnoozeDurationMillis(requestedDurationMillis: Long): Long =
+        if (
+            requestedDurationMillis in
+            NotificationShadeSnoozeDuration.MIN_DURATION_MILLIS..NotificationShadeSnoozeDuration.MAX_DURATION_MILLIS
+        ) {
+            requestedDurationMillis
+        } else {
+            NotificationShadeSnoozeDuration.DEFAULT.durationMillis
+        }
+
     const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
     const val METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE = "notification_preview_privacy_mode"
     const val METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS = "notification_hide_sensitive_previews"
@@ -108,6 +119,7 @@ object NotificationActionContract {
     const val METADATA_KEY_NOTIFICATION_ACTION_SLOT_2 = "notification_action_slot_2"
     const val METADATA_KEY_NOTIFICATION_ACTION_SLOT_3 = "notification_action_slot_3"
     const val METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION = "notification_shade_mute_duration"
+    const val METADATA_KEY_NOTIFICATION_SHADE_SNOOZE_DURATION = "notification_shade_snooze_duration"
     const val DEFAULT_QUIET_HOURS_START_MINUTES = 22 * 60
     const val DEFAULT_QUIET_HOURS_END_MINUTES = 7 * 60
     const val DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES = 0

@@ -55,35 +55,68 @@ internal object SuppressionSqlPredicates {
         """
 
     /**
-     * Parenthesized SQL predicate allowing `reminders` rows that have no linked source SMS
-     * (`r.source_message_id IS NULL`) or whose source SMS is neither suppressed in
-     * `suppression_tombstone` (`VAULT_OWNED` or `TRASH_OWNED`), nor marked non-`PROVIDER_BACKED`
-     * in `message_meta`, nor classified as `SPAM` in `classification_audit_records`.
+     * Parenthesized SQL predicate allowing `reminders` rows that:
+     * 1. Have no linked source SMS (`r.source_message_id IS NULL`) or whose source SMS is neither
+     *    suppressed in `suppression_tombstone` (`VAULT_OWNED` or `TRASH_OWNED`), nor marked
+     *    non-`PROVIDER_BACKED` in `message_meta`, nor classified as `SPAM` in
+     *    `classification_audit_records`; AND
+     * 2. Have no linked conversation thread (`r.source_thread_id IS NULL`) or whose thread is not
+     *    present in `vaulted_thread_rule`; AND
+     * 3. Have no linked normalized sender (`r.normalized_sender_key IS NULL`) or whose sender is
+     *    neither present in `vaulted_thread_rule` nor matched by an enabled `SENDER` / `HEADER`
+     *    rule in `block_rules`.
+     *
+     * Standalone manual `ReminderType.CUSTOM` reminders whose link columns are all `NULL` continue
+     * to satisfy all clauses.
      *
      * **Required table alias:** Callers MUST alias `reminders` as `r` (e.g., `FROM reminders r`) so
-     * all `r.source_message_id` references resolve at Room compile time.
+     * all `r.*` references resolve at Room compile time.
      */
     internal const val REMINDER_NOT_SUPPRESSED_SQL =
         """
         (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+            (
+                r.source_message_id IS NULL
+                OR (
+                    NOT EXISTS (
+                        SELECT 1 FROM suppression_tombstone st
+                        WHERE st.protocol = 'SMS'
+                          AND st.suppressed_provider_id = r.source_message_id
+                          AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM message_meta mm
+                        WHERE mm.protocol = 'SMS'
+                          AND mm.provider_message_id = r.source_message_id
+                          AND mm.storage_state != 'PROVIDER_BACKED'
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM classification_audit_records ca
+                        WHERE ca.messageId IN ('sms:' || r.source_message_id, CAST(r.source_message_id AS TEXT))
+                          AND ca.category = 'SPAM'
+                    )
                 )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
+            )
+            AND (
+                r.source_thread_id IS NULL
+                OR NOT EXISTS (
+                    SELECT 1 FROM vaulted_thread_rule vtr
+                    WHERE vtr.thread_id = r.source_thread_id
                 )
-                AND NOT EXISTS (
-                    SELECT 1 FROM classification_audit_records ca
-                    WHERE ca.messageId IN ('sms:' || r.source_message_id, CAST(r.source_message_id AS TEXT))
-                      AND ca.category = 'SPAM'
+            )
+            AND (
+                r.normalized_sender_key IS NULL
+                OR (
+                    NOT EXISTS (
+                        SELECT 1 FROM vaulted_thread_rule vtr
+                        WHERE vtr.normalized_address_key = r.normalized_sender_key
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM block_rules br
+                        WHERE br.is_enabled = 1
+                          AND br.rule_type IN ('SENDER', 'HEADER')
+                          AND br.normalized_pattern = r.normalized_sender_key
+                    )
                 )
             )
         )

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -287,24 +288,11 @@ internal fun BackupScopeFilterSection(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-        val selectedCount = selection.includedThreadIds.size
-        val conversationsSubtitle =
-            if (selectedCount == 0) {
-                stringResource(R.string.backup_scope_conversations_all)
-            } else {
-                pluralStringResource(
-                    R.plurals.backup_scope_conversations_selected,
-                    selectedCount,
-                    selectedCount,
-                )
-            }
-        ConversationFilterSummaryRow(
-            title = stringResource(R.string.backup_scope_conversations_title),
-            subtitle = conversationsSubtitle,
-            buttonLabel = stringResource(R.string.backup_scope_conversations_choose_btn),
+        BackupConversationFilterSummaryRow(
+            selectedThreadIds = selection.includedThreadIds,
             buttonTestTag = BackupScopeTestTags.CONVERSATIONS_CHOOSE_BTN,
-            onClick = onOpenConversationPicker,
-            modifier = Modifier.testTag(BackupScopeTestTags.CONVERSATIONS_ROW),
+            rowTestTag = BackupScopeTestTags.CONVERSATIONS_ROW,
+            onOpenConversationPicker = onOpenConversationPicker,
         )
         Text(
             text = stringResource(R.string.backup_scope_filter_applies_note),
@@ -314,6 +302,45 @@ internal fun BackupScopeFilterSection(
         )
     }
 }
+
+@Composable
+internal fun BackupConversationFilterSummaryRow(
+    selectedThreadIds: Set<Long>,
+    buttonTestTag: String,
+    rowTestTag: String,
+    onOpenConversationPicker: () -> Unit,
+) {
+    val selectedCount = selectedThreadIds.size
+    val conversationsSubtitle =
+        if (selectedCount == 0) {
+            stringResource(R.string.backup_scope_conversations_all)
+        } else {
+            pluralStringResource(
+                R.plurals.backup_scope_conversations_selected,
+                selectedCount,
+                selectedCount,
+            )
+        }
+    ConversationFilterSummaryRow(
+        title = stringResource(R.string.backup_scope_conversations_title),
+        subtitle = conversationsSubtitle,
+        buttonLabel = stringResource(R.string.backup_scope_conversations_choose_btn),
+        buttonTestTag = buttonTestTag,
+        onClick = onOpenConversationPicker,
+        modifier = Modifier.testTag(rowTestTag),
+    )
+}
+
+private val BackupScopeConversationPickerTags =
+    ConversationSelectionPickerTags(
+        sheetTag = BackupScopeTestTags.CONVERSATION_PICKER_SHEET,
+        searchInputTag = BackupScopeTestTags.CONVERSATION_SEARCH_INPUT,
+        itemTagPrefix = "backup_conversation_item_",
+        allButtonTag = BackupScopeTestTags.CONVERSATION_ALL_BTN,
+        applyButtonTag = BackupScopeTestTags.CONVERSATION_APPLY_BTN,
+        errorBoxTag = BackupScopeTestTags.CONVERSATION_ERROR_BOX,
+        retryButtonTag = BackupScopeTestTags.CONVERSATION_RETRY_BTN,
+    )
 
 @Composable
 internal fun BackupConversationPickerSheet(
@@ -326,6 +353,8 @@ internal fun BackupConversationPickerSheet(
     onDismiss: () -> Unit,
     errorMessage: String? = null,
     onRetry: (() -> Unit)? = null,
+    @StringRes subtitleRes: Int = R.string.backup_scope_conversation_picker_subtitle,
+    tags: ConversationSelectionPickerTags = BackupScopeConversationPickerTags,
 ) {
     ConversationSelectionPickerSheet(
         items = conversations,
@@ -347,20 +376,11 @@ internal fun BackupConversationPickerSheet(
         onUpdateSearchQuery = onUpdateSearchQuery,
         onApplySelection = onApplySelection,
         onDismiss = onDismiss,
-        tags =
-            ConversationSelectionPickerTags(
-                sheetTag = BackupScopeTestTags.CONVERSATION_PICKER_SHEET,
-                searchInputTag = BackupScopeTestTags.CONVERSATION_SEARCH_INPUT,
-                itemTagPrefix = "backup_conversation_item_",
-                allButtonTag = BackupScopeTestTags.CONVERSATION_ALL_BTN,
-                applyButtonTag = BackupScopeTestTags.CONVERSATION_APPLY_BTN,
-                errorBoxTag = BackupScopeTestTags.CONVERSATION_ERROR_BOX,
-                retryButtonTag = BackupScopeTestTags.CONVERSATION_RETRY_BTN,
-            ),
+        tags = tags,
         copy =
             ConversationSelectionPickerCopy(
                 title = stringResource(R.string.backup_scope_conversation_picker_title),
-                subtitle = stringResource(R.string.backup_scope_conversation_picker_subtitle),
+                subtitle = stringResource(subtitleRes),
                 searchLabel = stringResource(R.string.backup_scope_conversation_search_label),
                 emptyText = stringResource(R.string.backup_scope_conversation_empty),
                 allButtonLabel = stringResource(R.string.backup_scope_conversation_all_btn),

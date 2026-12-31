@@ -15,7 +15,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,7 +28,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.system.measureNanoTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -158,73 +157,53 @@ class WaveN425MainActivityComposeIpcOffloadTest {
 
     @Test
     fun simulatedBinderLatencyBenchmark_keepsNewIntentMainThreadDispatchBelowIpcLatency() {
-        val simulatedIpcLatencyMs = 45L
-        val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-main-compose-bench-io") }
-        val slowPm = createDelayedPackageManager(simulatedIpcLatencyMs)
+        val ioThreadPrefix = "test-main-compose-bench-io"
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, ioThreadPrefix) }
+        val mainThreadName = Looper.getMainLooper().thread.name
+        val firstIpcEntered = CountDownLatch(1)
+        val releaseIpc = CountDownLatch(1)
+        val observedThreads = CopyOnWriteArrayList<String>()
+        val gatedPm = createGatedPackageManager(firstIpcEntered, releaseIpc, observedThreads)
         val benchmarkAttachments =
             listOf(
                 "content://com.example.gallery/media/1.jpg",
                 "content://com.example.camera/media/2.jpg",
                 "content://com.example.downloads/media/3.jpg",
             )
-        val baselineShareIntent =
-            createComposeShareIntent(
-                body = "Benchmark multi-URI share",
-                attachmentUris = benchmarkAttachments,
-            )
-        val asyncShareIntent =
-            createComposeShareIntent(
-                body = "Benchmark multi-URI share",
-                attachmentUris = benchmarkAttachments,
-            )
-
-        // Baseline synchronous extraction cost for 3 URIs (~135ms)
-        val syncBaselineMs =
-            TimeUnit.NANOSECONDS.toMillis(
-                measureNanoTime {
-                    val snapshot = requireNotNull(snapshotComposeIntentForValidation(baselineShareIntent))
-                    val draft = validateComposeIntentSnapshot(snapshot, context.packageName, slowPm)
-                    assertNotNull(draft)
-                },
-            )
-        assertTrue(
-            "Expected sync baseline >= ${simulatedIpcLatencyMs * 3}ms, was ${syncBaselineMs}ms",
-            syncBaselineMs >= simulatedIpcLatencyMs * 3,
-        )
+        val asyncShareIntent = createComposeShareIntent(body = "Benchmark multi-URI share", attachmentUris = benchmarkAttachments)
 
         try {
             val controller = Robolectric.buildActivity(MainActivity::class.java)
             val activity = controller.get()
             activity.composeGrantIoDispatcher = ioExecutor.asCoroutineDispatcher()
-            activity.composePackageManagerProvider = { slowPm }
+            activity.composePackageManagerProvider = { gatedPm }
             controller.create()
 
-            val mainThreadDispatchMs =
-                TimeUnit.NANOSECONDS.toMillis(measureNanoTime { controller.newIntent(asyncShareIntent) })
+            controller.newIntent(asyncShareIntent)
 
-            assertTrue(
-                "Main-thread newIntent dispatch (${mainThreadDispatchMs}ms) must stay far below sync IPC baseline (${syncBaselineMs}ms)",
-                mainThreadDispatchMs < simulatedIpcLatencyMs,
-            )
+            assertTrue("Expected resolveContentProvider to start on IO executor", firstIpcEntered.await(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull("Draft must remain pending while IPC is blocked", activity.pendingComposeDraftState.value)
+            assertTrue("Zero IPC calls on main thread: $observedThreads", observedThreads.none { it.startsWith(mainThreadName) })
+
+            releaseIpc.countDown()
 
             awaitPendingDraft(activity) { it?.body == "Benchmark multi-URI share" }
-            assertEquals(
-                3,
-                activity.pendingComposeDraftState.value
-                    ?.attachmentUris
-                    ?.size,
-            )
+            assertEquals(benchmarkAttachments, activity.pendingComposeDraftState.value?.attachmentUris)
+            assertEquals(3, observedThreads.size)
+            assertTrue("Zero IPC calls on main thread: $observedThreads", observedThreads.none { it.startsWith(mainThreadName) })
+            assertTrue("All IPC calls on IO executor: $observedThreads", observedThreads.all { it.startsWith(ioThreadPrefix) })
             controller.destroy()
         } finally {
+            releaseIpc.countDown()
             ioExecutor.shutdownNow()
         }
     }
 
     @Test
     fun composeSmsEntryActivity_skipsPackageManagerIpcOnMainThread_withDelayedPackageManager() {
-        val simulatedIpcLatencyMs = 60L
         val baselineResolveCalls = AtomicInteger(0)
-        val baselinePm = createDelayedPackageManager(simulatedIpcLatencyMs, baselineResolveCalls)
+        val baselinePm = createCountingPackageManager(baselineResolveCalls)
         val uris =
             arrayListOf(
                 Uri.parse("content://com.example.gallery/media/1.jpg"),
@@ -241,37 +220,24 @@ class WaveN425MainActivityComposeIpcOffloadTest {
             object : ContextWrapper(context) {
                 override fun getPackageManager(): PackageManager = baselinePm
             }
-        val syncBaselineMs =
-            TimeUnit.NANOSECONDS.toMillis(
-                measureNanoTime {
-                    IncomingComposeUriValidator.filterValidIncomingAttachmentUris(
-                        context = wrappedContext,
-                        sourceIntent = shareIntent,
-                        rawUris = uris.map(Uri::toString),
-                        verifyProviderOwnership = true,
-                    )
-                },
-            )
-        assertEquals(3, baselineResolveCalls.get())
-        assertTrue(
-            "Expected sync baseline >= ${simulatedIpcLatencyMs * 3}ms, was ${syncBaselineMs}ms",
-            syncBaselineMs >= simulatedIpcLatencyMs * 3,
+        IncomingComposeUriValidator.filterValidIncomingAttachmentUris(
+            context = wrappedContext,
+            sourceIntent = shareIntent,
+            rawUris = uris.map(Uri::toString),
+            verifyProviderOwnership = true,
         )
+        assertEquals(3, baselineResolveCalls.get())
 
         val entryResolveCalls = AtomicInteger(0)
-        val entryPm = createDelayedPackageManager(simulatedIpcLatencyMs, entryResolveCalls)
+        val entryPm = createCountingPackageManager(entryResolveCalls)
         val controller = Robolectric.buildActivity(ComposeSmsEntryActivity::class.java, shareIntent)
         controller.get().packageManagerOverride = entryPm
-        val entryOnCreateMs = TimeUnit.NANOSECONDS.toMillis(measureNanoTime { controller.create() })
+        controller.create()
         shadowOf(Looper.getMainLooper()).idle()
         val forwarded = requireNotNull(shadowOf(context as Application).nextStartedActivity)
         controller.destroy()
 
         assertEquals(0, entryResolveCalls.get())
-        assertTrue(
-            "ComposeSmsEntryActivity.onCreate() (${entryOnCreateMs}ms) must stay below sync IPC baseline (${syncBaselineMs}ms)",
-            entryOnCreateMs < syncBaselineMs,
-        )
         assertEquals(uris.map(Uri::toString), forwarded.getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS))
     }
 
@@ -290,18 +256,41 @@ class WaveN425MainActivityComposeIpcOffloadTest {
             }
         }
 
-    private fun createDelayedPackageManager(
-        delayMs: Long,
-        resolveCalls: AtomicInteger? = null,
-    ): PackageManager {
+    private fun createCountingPackageManager(resolveCalls: AtomicInteger): PackageManager {
         val pm = mockk<PackageManager>(relaxed = true)
-        every {
-            pm.resolveContentProvider(any<String>(), any<PackageManager.ComponentInfoFlags>())
-        } answers {
-            resolveCalls?.incrementAndGet()
-            Thread.sleep(delayMs)
+        val answer = {
+            resolveCalls.incrementAndGet()
             ProviderInfo().apply { packageName = "com.example.external" }
         }
+        every {
+            pm.resolveContentProvider(any<String>(), any<PackageManager.ComponentInfoFlags>())
+        } answers { answer() }
+        @Suppress("DEPRECATION")
+        every {
+            pm.resolveContentProvider(any<String>(), any<Int>())
+        } answers { answer() }
+        return pm
+    }
+
+    private fun createGatedPackageManager(
+        firstIpcEntered: CountDownLatch,
+        releaseIpc: CountDownLatch,
+        observedThreads: CopyOnWriteArrayList<String>,
+    ): PackageManager {
+        val pm = mockk<PackageManager>(relaxed = true)
+        val answer = {
+            observedThreads.add(Thread.currentThread().name)
+            firstIpcEntered.countDown()
+            releaseIpc.await(5, TimeUnit.SECONDS)
+            ProviderInfo().apply { packageName = "com.example.external" }
+        }
+        every {
+            pm.resolveContentProvider(any<String>(), any<PackageManager.ComponentInfoFlags>())
+        } answers { answer() }
+        @Suppress("DEPRECATION")
+        every {
+            pm.resolveContentProvider(any<String>(), any<Int>())
+        } answers { answer() }
         return pm
     }
 

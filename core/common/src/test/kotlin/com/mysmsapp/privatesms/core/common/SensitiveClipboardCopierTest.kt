@@ -7,12 +7,24 @@ import android.os.Build
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 class SensitiveClipboardCopierTest {
+    @BeforeEach
+    fun setUp() {
+        SensitiveClipboardCopier.resetTrackedSensitiveEntryForTest()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        SensitiveClipboardCopier.resetTrackedSensitiveEntryForTest()
+    }
+
     private class FakeClipboardPlatform(
         override val sdkInt: Int,
     ) : ClipboardPlatform {

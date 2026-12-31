@@ -273,7 +273,7 @@ fun BackupSettingsRoute(
     var offerPinSetupInBanner by remember { mutableStateOf(false) }
     var recoveryAuthError by remember { mutableStateOf<String?>(null) }
     var isLaunchingPlaintextExportPicker by rememberSaveable { mutableStateOf(false) }
-    var isLaunchingArchiveViewerExportPicker by remember { mutableStateOf(false) }
+    var isLaunchingArchiveViewerExportPicker by rememberSaveable { mutableStateOf(false) }
     val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
@@ -557,7 +557,9 @@ fun BackupSettingsRoute(
     var pendingPlaintextExport by rememberSaveable(stateSaver = PendingPlaintextExportRequestSaver) {
         mutableStateOf<PendingPlaintextExportRequest?>(null)
     }
-    var pendingArchiveViewerExport by remember { mutableStateOf<PendingArchiveViewerThreadExportRequest?>(null) }
+    var pendingArchiveViewerExport by rememberSaveable(stateSaver = PendingArchiveViewerThreadExportRequestSaver) {
+        mutableStateOf<PendingArchiveViewerThreadExportRequest?>(null)
+    }
 
     val openXmlImportLauncher =
         rememberLauncherForActivityResult(
@@ -623,6 +625,13 @@ fun BackupSettingsRoute(
                     includeProtected = request.includeProtected,
                     generation = request.generation,
                     openOutputStream = { appContentResolver.openOutputStream(targetUri) },
+                    onDeleteEmptyDestination = {
+                        DocumentsContract.deleteDocument(appContentResolver, targetUri)
+                    },
+                )
+            } else if (targetUri != null) {
+                val appContentResolver = context.contentResolver
+                viewModel.onArchiveViewerThreadExportOrphanedDestination(
                     onDeleteEmptyDestination = {
                         DocumentsContract.deleteDocument(appContentResolver, targetUri)
                     },
@@ -1972,7 +1981,7 @@ fun BackupSettingsScreen(
     }
 
     if (state.showPlaintextConversationPickerSheet) {
-        PlaintextConversationPickerSheet(
+        BackupConversationPickerSheet(
             conversations = state.plaintextAvailableConversations,
             selectedThreadIds = state.plaintextExportIncludedThreadIds,
             searchQuery = state.plaintextConversationSearchQuery,
@@ -1982,6 +1991,8 @@ fun BackupSettingsScreen(
             onUpdateSearchQuery = onUpdatePlaintextConversationSearchQuery,
             onApplySelection = onApplyPlaintextSelectedConversations,
             onDismiss = onDismissPlaintextConversationPicker,
+            subtitleRes = R.string.backup_export_plaintext_conversation_picker_subtitle,
+            tags = PlaintextExportConversationPickerTags,
         )
     }
 }
@@ -2046,6 +2057,51 @@ private fun restorePendingPlaintextExportRequest(restored: List<Any?>): PendingP
             ),
         includeMmsMedia = includeMmsMedia,
         includedThreadIds = includedThreadIds,
+    )
+}
+
+private const val ARCHIVE_EXPORT_CONVERSATION_KEY_INDEX = 0
+private const val ARCHIVE_EXPORT_CONVERSATION_LABEL_INDEX = 1
+private const val ARCHIVE_EXPORT_FORMAT_INDEX = 2
+private const val ARCHIVE_EXPORT_INCLUDE_PROTECTED_INDEX = 3
+private const val ARCHIVE_EXPORT_GENERATION_INDEX = 4
+private const val ARCHIVE_EXPORT_SUGGESTED_FILENAME_INDEX = 5
+
+internal val PendingArchiveViewerThreadExportRequestSaver: Saver<PendingArchiveViewerThreadExportRequest?, Any> =
+    listSaver(
+        save = { request ->
+            if (request == null) {
+                emptyList()
+            } else {
+                listOf(
+                    request.conversationKey,
+                    request.conversationLabel,
+                    request.format.name,
+                    request.includeProtected,
+                    request.generation,
+                    request.suggestedFileName,
+                )
+            }
+        },
+        restore = { restored -> restorePendingArchiveViewerThreadExportRequest(restored) },
+    )
+
+private fun restorePendingArchiveViewerThreadExportRequest(restored: List<Any?>): PendingArchiveViewerThreadExportRequest? {
+    if (restored.isEmpty()) return null
+    val conversationKey = restored.getOrNull(ARCHIVE_EXPORT_CONVERSATION_KEY_INDEX) as? String ?: return null
+    val conversationLabel = restored.getOrNull(ARCHIVE_EXPORT_CONVERSATION_LABEL_INDEX) as? String ?: return null
+    val formatName = restored.getOrNull(ARCHIVE_EXPORT_FORMAT_INDEX) as? String ?: return null
+    val format = PlaintextExportFormat.entries.firstOrNull { it.name == formatName } ?: return null
+    val includeProtected = restored.getOrNull(ARCHIVE_EXPORT_INCLUDE_PROTECTED_INDEX) as? Boolean ?: return null
+    val generation = restored.getOrNull(ARCHIVE_EXPORT_GENERATION_INDEX) as? Long ?: return null
+    val suggestedFileName = restored.getOrNull(ARCHIVE_EXPORT_SUGGESTED_FILENAME_INDEX) as? String ?: return null
+    return PendingArchiveViewerThreadExportRequest(
+        conversationKey = conversationKey,
+        conversationLabel = conversationLabel,
+        format = format,
+        includeProtected = includeProtected,
+        generation = generation,
+        suggestedFileName = suggestedFileName,
     )
 }
 
