@@ -58,6 +58,10 @@ object PassbookReconciliationTestTags {
     const val RECONCILE_ADJUSTMENT_CONFIRM_PROCEED = "passbook_reconcile_adjustment_confirm_proceed_btn"
     const val RECONCILE_ADJUSTMENT_CONFIRM_CANCEL = "passbook_reconcile_adjustment_confirm_cancel_btn"
     const val RECONCILE_LAST_CHECKPOINT = "passbook_reconcile_last_checkpoint"
+    const val RECONCILE_MISMATCHED_CHECKPOINT_NOTICE = "passbook_reconcile_mismatched_checkpoint_notice"
+    const val RECONCILE_UNCONVERTED_FX_BANNER = "passbook_reconcile_unconverted_fx_banner"
+    const val RECONCILE_OPEN_FX_RATES_BUTTON = "passbook_reconcile_open_fx_rates_btn"
+    const val RECONCILE_FX_ACTION_GUARD_HELPER = "passbook_reconcile_fx_action_guard_helper"
     const val RECONCILE_TRANSACTION_LIST = "passbook_reconcile_transaction_list"
     const val RECONCILED_EDIT_CONFIRM_DIALOG = "passbook_reconciled_edit_confirm_dialog"
     const val RECONCILED_EDIT_CONFIRM_PROCEED = "passbook_reconciled_edit_confirm_proceed_btn"
@@ -68,6 +72,24 @@ object PassbookReconciliationTestTags {
     fun rowStatusToggleTag(sourceSmsId: String): String = "txn_row_reconciliation_toggle_$sourceSmsId"
 
     fun reconcileRowToggleTag(transactionId: String): String = "passbook_reconcile_row_toggle_$transactionId"
+
+    fun reconcileRowMissingFxTag(transactionId: String): String = "passbook_reconcile_row_missing_fx_$transactionId"
+
+    fun reconcileRowInrEquivalentTag(transactionId: String): String = "passbook_reconcile_row_inr_equiv_$transactionId"
+}
+
+/**
+ * FX conversion status for a reconciliation candidate row under the active account reconciliation mode.
+ */
+enum class ReconciliationFxStatus {
+    /** Transaction currency matches the active reconciliation currency (INR in INR mode, or native foreign in native mode). */
+    NATIVE,
+
+    /** Foreign transaction in INR reconciliation mode resolved via billed INR override or offline FX rate table. */
+    CONVERTED_TO_INR,
+
+    /** Foreign transaction in INR reconciliation mode lacking both billed INR override and offline FX rate (contributes 0L). */
+    UNCONVERTED_MISSING_RATE,
 }
 
 /**
@@ -78,6 +100,8 @@ data class AccountReconciliationCandidate(
     val status: TransactionReconciliationStatus,
     val signedDeltaPaise: Long,
     val nativeSignedDeltaMinorUnits: Long = signedDeltaPaise,
+    val fxStatus: ReconciliationFxStatus = ReconciliationFxStatus.NATIVE,
+    val resolvedInrSource: OfflineInrResolutionSource? = null,
 )
 
 /**
@@ -92,12 +116,20 @@ data class AccountReconciliationSummary(
     val reconciledCount: Int,
     val unlockedTransactions: List<AccountReconciliationCandidate>,
     val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    val isNativeForeignMode: Boolean = false,
+    val unconvertedForeignCount: Int = 0,
+    val clearedUnconvertedForeignCount: Int = 0,
+    val unconvertedCurrencyCodes: List<String> = emptyList(),
+    val ignoredMismatchedCheckpoint: AccountReconciliationCheckpoint? = null,
 ) {
     val clearedUnlockedTransactionIds: List<String>
         get() =
             unlockedTransactions
                 .filter { it.status == TransactionReconciliationStatus.CLEARED }
                 .map { it.transaction.id }
+
+    val hasBlockedClearedForeignTransactions: Boolean
+        get() = !isNativeForeignMode && clearedUnconvertedForeignCount > 0
 }
 
 /**
@@ -162,12 +194,22 @@ object PassbookReconciliationCalculator {
                         txn.state != FinancialTransactionState.MANDATE_REGISTRATION
                 }.sortedByDescending { it.occurredAtEpochMillis }
 
+        val resolvedCurrencyCode =
+            resolveAccountCurrencyCode(accountTransactions, annotations, offlineFxRates, checkpoint)
+        val isNativeForeignMode = resolvedCurrencyCode != InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+        val checkpointMatchesCurrency =
+            checkpoint != null &&
+                InrCurrencyFormatter.normalizeCurrencyCode(checkpoint.currencyCode) == resolvedCurrencyCode
+        val effectiveCheckpoint = if (checkpointMatchesCurrency) checkpoint else null
+        val ignoredMismatchedCheckpoint = if (checkpoint != null && !checkpointMatchesCurrency) checkpoint else null
+
         val accumulated =
             accumulateReconciliationCandidates(
-                accountId = account.accountId,
-                accountTransactions = accountTransactions,
-                annotations = annotations,
-                offlineFxRates = offlineFxRates,
+                account.accountId,
+                accountTransactions,
+                annotations,
+                offlineFxRates,
+                isNativeForeignMode,
             )
 
         val clearedBalancePaise =
@@ -177,103 +219,61 @@ object PassbookReconciliationCalculator {
                         account = account,
                         accountTransactions = accountTransactions,
                         annotations = annotations,
-                        checkpoint = checkpoint,
+                        checkpoint = effectiveCheckpoint,
+                        ignoredMismatchedCheckpoint = ignoredMismatchedCheckpoint,
                         cashWalletOpeningBalance = cashWalletOpeningBalance,
                         offlineFxRates = offlineFxRates,
+                        isNativeForeignMode = isNativeForeignMode,
                     ),
                 clearedUnlockedDeltaPaise = accumulated.clearedUnlockedDeltaPaise,
                 clearedAndReconciledDeltaPaise = accumulated.clearedAndReconciledDeltaPaise,
             )
 
-        val resolvedCurrencyCode =
-            resolveAccountCurrencyCode(
-                accountTransactions = accountTransactions,
-                annotations = annotations,
-                offlineFxRates = offlineFxRates,
-            )
-
         return AccountReconciliationSummary(
             account = account,
-            checkpoint = checkpoint,
+            checkpoint = effectiveCheckpoint,
             clearedBalancePaise = clearedBalancePaise,
             clearedCount = accumulated.clearedCount,
             unclearedCount = accumulated.unclearedCount,
             reconciledCount = accumulated.reconciledCount,
             unlockedTransactions = accumulated.unlocked,
             currencyCode = resolvedCurrencyCode,
+            isNativeForeignMode = isNativeForeignMode,
+            unconvertedForeignCount = accumulated.unconvertedForeignCount,
+            clearedUnconvertedForeignCount = accumulated.clearedUnconvertedForeignCount,
+            unconvertedCurrencyCodes = accumulated.unconvertedCurrencyCodes,
+            ignoredMismatchedCheckpoint = ignoredMismatchedCheckpoint,
         )
     }
-
-    private data class ReconciliationBalanceInputs(
-        val account: FinancialAccountRef,
-        val accountTransactions: List<FinancialTransaction>,
-        val annotations: Map<String, TransactionAnnotation>,
-        val checkpoint: AccountReconciliationCheckpoint?,
-        val cashWalletOpeningBalance: CashWalletOpeningBalance?,
-        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
-    )
 
     private fun computeClearedBalance(
         inputs: ReconciliationBalanceInputs,
         clearedUnlockedDeltaPaise: Long,
         clearedAndReconciledDeltaPaise: Long,
     ): Long {
+        inputs.checkpoint?.let { return it.lastReconciledBalancePaise + clearedUnlockedDeltaPaise }
+        if (inputs.ignoredMismatchedCheckpoint != null) return clearedAndReconciledDeltaPaise
         val account = inputs.account
-        val accountTransactions = inputs.accountTransactions
-        val annotations = inputs.annotations
-        val checkpoint = inputs.checkpoint
-        val cashWalletOpeningBalance = inputs.cashWalletOpeningBalance
-        val offlineFxRates = inputs.offlineFxRates
-        if (checkpoint != null) {
-            return checkpoint.lastReconciledBalancePaise + clearedUnlockedDeltaPaise
-        }
         if (account.accountId == MANUAL_CASH_ACCOUNT_ID) {
-            val opening = cashWalletOpeningBalance?.openingBalancePaise ?: 0L
-            val effectiveFrom = cashWalletOpeningBalance?.effectiveDateEpochMillis ?: Long.MIN_VALUE
-            val clearedSinceOpening =
-                accountTransactions.sumOf { txn ->
-                    val annotation = annotations[txn.id]
-                    val status =
-                        annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED
-                    if (
-                        txn.occurredAtEpochMillis >= effectiveFrom &&
-                        (
-                            status == TransactionReconciliationStatus.CLEARED ||
-                                status == TransactionReconciliationStatus.RECONCILED
-                        )
-                    ) {
-                        signedTransactionDeltaPaise(
-                            transaction = txn,
-                            accountId = account.accountId,
-                            annotation = annotation,
-                            offlineFxRates = offlineFxRates,
-                        )
-                    } else {
-                        0L
-                    }
-                }
-            return opening + clearedSinceOpening
+            return computeCashWalletClearedBalance(inputs)
         }
-        val reported = account.reportedBalancePaise
-        if (reported != null) {
-            val smsCutoff = account.lastSmsTimestampMillis
-            val smsDeltaUpToReport =
-                accountTransactions.sumOf { txn ->
-                    if (!txn.id.startsWith(MANUAL_CASH_ID_PREFIX) && txn.occurredAtEpochMillis <= smsCutoff) {
-                        signedTransactionDeltaPaise(
-                            transaction = txn,
-                            accountId = account.accountId,
-                            annotation = annotations[txn.id],
-                            offlineFxRates = offlineFxRates,
-                        )
-                    } else {
-                        0L
-                    }
+        val reported = account.reportedBalancePaise ?: return clearedAndReconciledDeltaPaise
+        val smsCutoff = account.lastSmsTimestampMillis
+        val smsDeltaUpToReport =
+            inputs.accountTransactions.sumOf { txn ->
+                if (!txn.id.startsWith(MANUAL_CASH_ID_PREFIX) && txn.occurredAtEpochMillis <= smsCutoff) {
+                    computeActiveModeDelta(
+                        transaction = txn,
+                        accountId = account.accountId,
+                        annotation = inputs.annotations[txn.id],
+                        offlineFxRates = inputs.offlineFxRates,
+                        isNativeForeignMode = inputs.isNativeForeignMode,
+                    )
+                } else {
+                    0L
                 }
-            val inferredOpening = reported - smsDeltaUpToReport
-            return inferredOpening + clearedAndReconciledDeltaPaise
-        }
-        return clearedAndReconciledDeltaPaise
+            }
+        return (reported - smsDeltaUpToReport) + clearedAndReconciledDeltaPaise
     }
 
     fun computeDifferencePaise(
@@ -367,13 +367,104 @@ private data class ReconciliationCandidateAccumulation(
     val reconciledCount: Int,
     val clearedUnlockedDeltaPaise: Long,
     val clearedAndReconciledDeltaPaise: Long,
+    val unconvertedForeignCount: Int,
+    val clearedUnconvertedForeignCount: Int,
+    val unconvertedCurrencyCodes: List<String>,
 )
+
+private data class ResolvedCandidateDelta(
+    val signedDeltaPaise: Long,
+    val fxStatus: ReconciliationFxStatus,
+    val resolvedInrSource: OfflineInrResolutionSource?,
+)
+
+private data class ReconciliationBalanceInputs(
+    val account: FinancialAccountRef,
+    val accountTransactions: List<FinancialTransaction>,
+    val annotations: Map<String, TransactionAnnotation>,
+    val checkpoint: AccountReconciliationCheckpoint?,
+    val ignoredMismatchedCheckpoint: AccountReconciliationCheckpoint? = null,
+    val cashWalletOpeningBalance: CashWalletOpeningBalance?,
+    val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    val isNativeForeignMode: Boolean = false,
+)
+
+private fun computeCashWalletClearedBalance(inputs: ReconciliationBalanceInputs): Long {
+    val opening = inputs.cashWalletOpeningBalance?.openingBalancePaise ?: 0L
+    val effectiveFrom = inputs.cashWalletOpeningBalance?.effectiveDateEpochMillis ?: Long.MIN_VALUE
+    val clearedSinceOpening =
+        inputs.accountTransactions.sumOf { txn ->
+            val annotation = inputs.annotations[txn.id]
+            val status = annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED
+            val isClearedOrReconciled =
+                status == TransactionReconciliationStatus.CLEARED ||
+                    status == TransactionReconciliationStatus.RECONCILED
+            if (txn.occurredAtEpochMillis >= effectiveFrom && isClearedOrReconciled) {
+                computeActiveModeDelta(
+                    transaction = txn,
+                    accountId = inputs.account.accountId,
+                    annotation = annotation,
+                    offlineFxRates = inputs.offlineFxRates,
+                    isNativeForeignMode = inputs.isNativeForeignMode,
+                )
+            } else {
+                0L
+            }
+        }
+    return opening + clearedSinceOpening
+}
+
+private fun computeActiveModeDelta(
+    transaction: FinancialTransaction,
+    accountId: String,
+    annotation: TransactionAnnotation?,
+    offlineFxRates: Map<String, OfflineFxRate>,
+    isNativeForeignMode: Boolean,
+): Long =
+    if (isNativeForeignMode) {
+        signedNativeTransactionDeltaMinorUnits(transaction, accountId)
+    } else {
+        PassbookReconciliationCalculator.signedTransactionDeltaPaise(
+            transaction = transaction,
+            accountId = accountId,
+            annotation = annotation,
+            offlineFxRates = offlineFxRates,
+        )
+    }
+
+private fun resolveCandidateDelta(
+    transaction: FinancialTransaction,
+    accountId: String,
+    annotation: TransactionAnnotation?,
+    offlineFxRates: Map<String, OfflineFxRate>,
+    isNativeForeignMode: Boolean,
+): ResolvedCandidateDelta {
+    if (isNativeForeignMode) {
+        return ResolvedCandidateDelta(
+            signedDeltaPaise = signedNativeTransactionDeltaMinorUnits(transaction, accountId),
+            fxStatus = ReconciliationFxStatus.NATIVE,
+            resolvedInrSource = null,
+        )
+    }
+    val detail =
+        PassbookOfflineFxResolver.resolveInrDetail(transaction, annotation, offlineFxRates)
+            ?: return ResolvedCandidateDelta(0L, ReconciliationFxStatus.UNCONVERTED_MISSING_RATE, null)
+    val signedInr = applyReconciliationDirectionSign(transaction, accountId, detail.amountPaise)
+    val fxStatus =
+        if (detail.source == OfflineInrResolutionSource.NATIVE_INR) {
+            ReconciliationFxStatus.NATIVE
+        } else {
+            ReconciliationFxStatus.CONVERTED_TO_INR
+        }
+    return ResolvedCandidateDelta(signedInr, fxStatus, detail.source)
+}
 
 private fun accumulateReconciliationCandidates(
     accountId: String,
     accountTransactions: List<FinancialTransaction>,
     annotations: Map<String, TransactionAnnotation>,
     offlineFxRates: Map<String, OfflineFxRate>,
+    isNativeForeignMode: Boolean,
 ): ReconciliationCandidateAccumulation {
     val unlocked = ArrayList<AccountReconciliationCandidate>()
     var clearedCount = 0
@@ -381,32 +472,43 @@ private fun accumulateReconciliationCandidates(
     var reconciledCount = 0
     var clearedUnlockedDeltaPaise = 0L
     var clearedAndReconciledDeltaPaise = 0L
+    var unconvertedForeignCount = 0
+    var clearedUnconvertedForeignCount = 0
+    val unconvertedCurrencyCodes = LinkedHashSet<String>()
 
     for (txn in accountTransactions) {
         val annotation = annotations[txn.id]
         val status = annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED
-        val delta =
-            PassbookReconciliationCalculator.signedTransactionDeltaPaise(
-                transaction = txn,
-                accountId = accountId,
-                annotation = annotation,
-                offlineFxRates = offlineFxRates,
-            )
         val nativeDelta = signedNativeTransactionDeltaMinorUnits(txn, accountId)
+        val resolved = resolveCandidateDelta(txn, accountId, annotation, offlineFxRates, isNativeForeignMode)
+        if (resolved.fxStatus == ReconciliationFxStatus.UNCONVERTED_MISSING_RATE) {
+            unconvertedForeignCount++
+            unconvertedCurrencyCodes.add(InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode))
+            if (status == TransactionReconciliationStatus.CLEARED) clearedUnconvertedForeignCount++
+        }
+        val candidate =
+            AccountReconciliationCandidate(
+                txn,
+                status,
+                resolved.signedDeltaPaise,
+                nativeDelta,
+                resolved.fxStatus,
+                resolved.resolvedInrSource,
+            )
         when (status) {
             TransactionReconciliationStatus.UNCLEARED -> {
                 unclearedCount++
-                unlocked.add(AccountReconciliationCandidate(txn, status, delta, nativeDelta))
+                unlocked.add(candidate)
             }
             TransactionReconciliationStatus.CLEARED -> {
                 clearedCount++
-                clearedUnlockedDeltaPaise += delta
-                clearedAndReconciledDeltaPaise += delta
-                unlocked.add(AccountReconciliationCandidate(txn, status, delta, nativeDelta))
+                clearedUnlockedDeltaPaise += resolved.signedDeltaPaise
+                clearedAndReconciledDeltaPaise += resolved.signedDeltaPaise
+                unlocked.add(candidate)
             }
             TransactionReconciliationStatus.RECONCILED -> {
                 reconciledCount++
-                clearedAndReconciledDeltaPaise += delta
+                clearedAndReconciledDeltaPaise += resolved.signedDeltaPaise
             }
         }
     }
@@ -417,6 +519,9 @@ private fun accumulateReconciliationCandidates(
         reconciledCount = reconciledCount,
         clearedUnlockedDeltaPaise = clearedUnlockedDeltaPaise,
         clearedAndReconciledDeltaPaise = clearedAndReconciledDeltaPaise,
+        unconvertedForeignCount = unconvertedForeignCount,
+        clearedUnconvertedForeignCount = clearedUnconvertedForeignCount,
+        unconvertedCurrencyCodes = unconvertedCurrencyCodes.sorted(),
     )
 }
 
@@ -460,11 +565,15 @@ private fun resolveAccountCurrencyCode(
     accountTransactions: List<FinancialTransaction>,
     annotations: Map<String, TransactionAnnotation>,
     offlineFxRates: Map<String, OfflineFxRate>,
+    checkpoint: AccountReconciliationCheckpoint? = null,
 ): String {
     val nonManualTransactions =
         accountTransactions.filter { !it.id.startsWith(MANUAL_CASH_ID_PREFIX) }
     val basis = nonManualTransactions.ifEmpty { accountTransactions }
-    if (basis.isEmpty()) return InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+    if (basis.isEmpty()) {
+        return checkpoint?.currencyCode?.let(InrCurrencyFormatter::normalizeCurrencyCode)
+            ?: InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+    }
     val distinctCurrencies =
         basis
             .map { InrCurrencyFormatter.normalizeCurrencyCode(it.currencyCode) }

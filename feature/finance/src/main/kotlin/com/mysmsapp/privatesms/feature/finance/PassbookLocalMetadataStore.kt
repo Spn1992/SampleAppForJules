@@ -65,6 +65,7 @@ data class ManualCashExpense(
     val last4: String = MANUAL_CASH_LAST4,
     val counterpartyAccountId: String? = null,
     val adjustsManualNetWorthBalance: Boolean = false,
+    val currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
 ) {
     val isTransfer: Boolean
         get() = state == FinancialTransactionState.INTERNAL_TRANSFER && direction == TransactionDirection.NEUTRAL
@@ -117,6 +118,7 @@ data class ManualCashExpense(
             paymentRail = resolvedPaymentRail,
             direction = resolvedDirection,
             userOverridden = resolvedState != FinancialTransactionState.POSTED_EXPENSE,
+            currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(currencyCode),
         )
     }
 }
@@ -129,11 +131,19 @@ data class ManualCashExpense(
 fun calculateCashWalletRunningBalancePaise(
     openingBalance: CashWalletOpeningBalance?,
     manualEntries: List<ManualCashExpense>,
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): Long? {
     val config = openingBalance ?: return null
     var balance = config.openingBalancePaise
     for (entry in manualEntries) {
-        balance += computeCashWalletEntryDeltaPaise(entry, config.effectiveDateEpochMillis)
+        balance +=
+            computeCashWalletEntryDeltaPaise(
+                entry = entry,
+                effectiveDateEpochMillis = config.effectiveDateEpochMillis,
+                annotation = annotations[entry.id],
+                offlineFxRates = offlineFxRates,
+            )
     }
     return balance
 }
@@ -141,6 +151,8 @@ fun calculateCashWalletRunningBalancePaise(
 private fun computeCashWalletEntryDeltaPaise(
     entry: ManualCashExpense,
     effectiveDateEpochMillis: Long,
+    annotation: TransactionAnnotation? = null,
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): Long {
     if (entry.occurredAtEpochMillis < effectiveDateEpochMillis) return 0L
     val affectsCashWallet =
@@ -154,18 +166,38 @@ private fun computeCashWalletEntryDeltaPaise(
             rawCounterpartyId = entry.counterpartyAccountId,
             sourceAccountId = resolvedAccountId,
         )
-    if (entry.direction == TransactionDirection.NEUTRAL) {
+    val resolvedInrPaise =
+        PassbookOfflineFxResolver.resolveInrPaise(
+            transaction = entry.toFinancialTransaction(),
+            annotation = annotation,
+            offlineFxRates = offlineFxRates,
+        ) ?: return 0L
+    return resolveCashWalletSignedDeltaPaise(
+        direction = entry.direction,
+        resolvedAccountId = resolvedAccountId,
+        resolvedCounterpartyId = resolvedCounterpartyId,
+        resolvedInrPaise = resolvedInrPaise,
+    )
+}
+
+private fun resolveCashWalletSignedDeltaPaise(
+    direction: TransactionDirection,
+    resolvedAccountId: String,
+    resolvedCounterpartyId: String?,
+    resolvedInrPaise: Long,
+): Long {
+    if (direction == TransactionDirection.NEUTRAL) {
         return when {
-            resolvedAccountId == MANUAL_CASH_ACCOUNT_ID && resolvedCounterpartyId != null -> -entry.amountPaise
+            resolvedAccountId == MANUAL_CASH_ACCOUNT_ID && resolvedCounterpartyId != null -> -resolvedInrPaise
             resolvedCounterpartyId == MANUAL_CASH_ACCOUNT_ID && resolvedAccountId != MANUAL_CASH_ACCOUNT_ID ->
-                entry.amountPaise
+                resolvedInrPaise
             else -> 0L
         }
     }
     if (resolvedAccountId != MANUAL_CASH_ACCOUNT_ID) return 0L
-    return when (entry.direction) {
-        TransactionDirection.CREDIT -> entry.amountPaise
-        TransactionDirection.DEBIT -> -entry.amountPaise
+    return when (direction) {
+        TransactionDirection.CREDIT -> resolvedInrPaise
+        TransactionDirection.DEBIT -> -resolvedInrPaise
         TransactionDirection.NEUTRAL,
         TransactionDirection.NOTICE,
         -> 0L
@@ -188,6 +220,7 @@ data class AccountReconciliationCheckpoint(
     val accountId: String,
     val lastReconciledAtEpochMillis: Long,
     val lastReconciledBalancePaise: Long,
+    val currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
 )
 
 /**
@@ -375,6 +408,7 @@ interface PassbookLocalMetadataStore {
         accountId: String,
         reconciledAtEpochMillis: Long,
         reconciledBalancePaise: Long,
+        currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
     ) = Unit
 
     fun clearAccountReconciliationCheckpoint(accountId: String) = Unit
@@ -730,6 +764,7 @@ class InMemoryPassbookLocalMetadataStore(
         accountId: String,
         reconciledAtEpochMillis: Long,
         reconciledBalancePaise: Long,
+        currencyCode: String,
     ) {
         val trimmedId = accountId.trim()
         if (trimmedId.isEmpty()) return
@@ -738,6 +773,7 @@ class InMemoryPassbookLocalMetadataStore(
                 accountId = trimmedId,
                 lastReconciledAtEpochMillis = reconciledAtEpochMillis.coerceAtLeast(0L),
                 lastReconciledBalancePaise = reconciledBalancePaise,
+                currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(currencyCode),
             )
         _reconciliationCheckpoints.update { current ->
             current + (trimmedId to checkpoint)
@@ -1194,6 +1230,7 @@ class RoomPassbookLocalMetadataStore(
         accountId: String,
         reconciledAtEpochMillis: Long,
         reconciledBalancePaise: Long,
+        currencyCode: String,
     ) {
         val trimmedId = accountId.trim()
         if (trimmedId.isEmpty()) return
@@ -1204,6 +1241,7 @@ class RoomPassbookLocalMetadataStore(
                         accountId = trimmedId,
                         lastReconciledAtEpochMillis = reconciledAtEpochMillis.coerceAtLeast(0L),
                         lastReconciledBalancePaise = reconciledBalancePaise,
+                        currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(currencyCode),
                     ),
             ),
         )
@@ -2440,6 +2478,7 @@ private fun sanitizeReconciliationCheckpoint(
     accountId: String,
     reconciledAtEpochMillis: Long,
     reconciledBalancePaise: Long,
+    currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
 ): AccountReconciliationCheckpoint? {
     val trimmed = accountId.trim()
     if (trimmed.isEmpty() || reconciledAtEpochMillis <= 0L) return null
@@ -2447,6 +2486,7 @@ private fun sanitizeReconciliationCheckpoint(
         accountId = trimmed,
         lastReconciledAtEpochMillis = reconciledAtEpochMillis,
         lastReconciledBalancePaise = reconciledBalancePaise,
+        currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(currencyCode),
     )
 }
 
@@ -2461,6 +2501,7 @@ internal fun normalizeReconciliationCheckpointsMap(
                 accountId = cp.accountId,
                 reconciledAtEpochMillis = cp.lastReconciledAtEpochMillis,
                 reconciledBalancePaise = cp.lastReconciledBalancePaise,
+                currencyCode = cp.currencyCode,
             )
         }.sortedBy { it.accountId }
         .forEach { cp -> result[cp.accountId] = cp }
@@ -2551,6 +2592,7 @@ private fun sanitizeManualExpense(
         institution = PassbookLocalMetadataJsonCodec.normalizeManualInstitution(expense.institution),
         last4 = PassbookLocalMetadataJsonCodec.normalizeMaskedLast4(expense.last4),
         counterpartyAccountId = rawCounterparty,
+        currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(expense.currencyCode),
     )
 }
 
