@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.search
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CurrencyRupee
@@ -28,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +46,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -53,6 +57,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderOptionChi
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.resolveCustomFolderPresentations
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -82,6 +87,8 @@ internal data class OfflineSearchFilterCallbacks(
     val onToggleDraftsOnly: (() -> Unit)? = null,
     val onToggleLinksOnly: (() -> Unit)? = null,
     val onToggleAmountOnly: (() -> Unit)? = null,
+    val onSetAmountRange: ((Double?, Double?) -> Unit)? = null,
+    val onClearAmountFilter: (() -> Unit)? = null,
     val onContactFilterChange: ((String) -> Unit)? = null,
     val onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
     val onClearFilters: (() -> Unit)? = null,
@@ -105,6 +112,8 @@ internal data class OfflineSearchFilterCallbacks(
                 onToggleDraftsOnly != null ||
                 onToggleLinksOnly != null ||
                 onToggleAmountOnly != null ||
+                onSetAmountRange != null ||
+                onClearAmountFilter != null ||
                 onContactFilterChange != null ||
                 onSelectContactSuggestion != null ||
                 onClearFilters != null
@@ -197,6 +206,11 @@ internal fun OfflineSearchFiltersBottomSheet(
             }
 
             StatusAndContentFilterSection(
+                filters = filters,
+                callbacks = callbacks,
+            )
+
+            AmountFilterSection(
                 filters = filters,
                 callbacks = callbacks,
             )
@@ -846,21 +860,238 @@ private fun StatusAndContentFilterSection(
                 label = { Text(stringResource(R.string.offline_search_filter_links)) },
                 modifier = Modifier.testTag("search_filter_links"),
             )
-            PrivateSmsFilterChip(
-                selected = filters.amountOnly,
-                onClick = { callbacks.onToggleAmountOnly?.invoke() },
-                enabled = callbacks.onToggleAmountOnly != null,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.CurrencyRupee,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-                label = { Text(stringResource(R.string.offline_search_filter_amounts)) },
-                modifier = Modifier.testTag("search_filter_amounts"),
+        }
+    }
+}
+
+private enum class AmountRangePreset(
+    val minAmount: Double?,
+    val maxAmount: Double?,
+    val labelRes: Int,
+    val testTag: String,
+) {
+    UNDER_500(
+        minAmount = null,
+        maxAmount = 500.0,
+        labelRes = R.string.offline_search_filter_amount_preset_under_500,
+        testTag = "search_filter_amount_preset_under_500",
+    ),
+    BETWEEN_500_AND_5000(
+        minAmount = 500.0,
+        maxAmount = 5000.0,
+        labelRes = R.string.offline_search_filter_amount_preset_500_to_5000,
+        testTag = "search_filter_amount_preset_500_to_5000",
+    ),
+    OVER_5000(
+        minAmount = 5000.0,
+        maxAmount = null,
+        labelRes = R.string.offline_search_filter_amount_preset_over_5000,
+        testTag = "search_filter_amount_preset_over_5000",
+    ),
+}
+
+private sealed interface AmountBoundInputResult {
+    data class Valid(
+        val value: Double?,
+    ) : AmountBoundInputResult
+
+    data object Invalid : AmountBoundInputResult
+}
+
+private fun parseAmountBoundInput(raw: String): AmountBoundInputResult {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return AmountBoundInputResult.Valid(null)
+    val parsed = trimmed.replace(",", "").toDoubleOrNull()
+    return if (parsed != null && parsed.isFinite() && parsed >= 0.0) {
+        AmountBoundInputResult.Valid(if (parsed == 0.0) 0.0 else parsed)
+    } else {
+        AmountBoundInputResult.Invalid
+    }
+}
+
+private fun formatEditableAmountBound(value: Double?): String {
+    if (value == null || !value.isFinite() || value < 0.0) return ""
+    val normalized = if (value == 0.0) 0.0 else value
+    return if (normalized % 1.0 == 0.0) {
+        normalized.toLong().toString()
+    } else {
+        normalized.toBigDecimal().stripTrailingZeros().toPlainString()
+    }
+}
+
+@Composable
+private fun AmountFilterSection(
+    filters: SearchFilterCriteria,
+    callbacks: OfflineSearchFilterCallbacks,
+) {
+    val (normalizedMin, normalizedMax) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
+    val isAmountFilterActive = filters.amountOnly || filters.hasAmountRange
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterSectionTitle(stringResource(R.string.offline_search_filters_section_amounts))
+        AmountFilterChipsRow(
+            isAmountFilterActive = isAmountFilterActive,
+            normalizedMin = normalizedMin,
+            normalizedMax = normalizedMax,
+            callbacks = callbacks,
+        )
+        val onSetAmountRange = callbacks.onSetAmountRange
+        if (onSetAmountRange != null) {
+            AmountRangeInputsRow(
+                normalizedMin = normalizedMin,
+                normalizedMax = normalizedMax,
+                onSetAmountRange = onSetAmountRange,
             )
         }
+    }
+}
+
+@Composable
+private fun AmountFilterChipsRow(
+    isAmountFilterActive: Boolean,
+    normalizedMin: Double?,
+    normalizedMax: Double?,
+    callbacks: OfflineSearchFilterCallbacks,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PrivateSmsFilterChip(
+            selected = isAmountFilterActive,
+            onClick = {
+                if (isAmountFilterActive && callbacks.onClearAmountFilter != null) {
+                    callbacks.onClearAmountFilter.invoke()
+                } else {
+                    callbacks.onToggleAmountOnly?.invoke()
+                }
+            },
+            enabled = callbacks.onToggleAmountOnly != null || callbacks.onClearAmountFilter != null,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.CurrencyRupee,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text(stringResource(R.string.offline_search_filter_amounts)) },
+            modifier = Modifier.testTag("search_filter_amounts"),
+        )
+        for (preset in AmountRangePreset.entries) {
+            val isSelected = normalizedMin == preset.minAmount && normalizedMax == preset.maxAmount
+            PrivateSmsFilterChip(
+                selected = isSelected,
+                onClick = {
+                    if (isSelected) {
+                        callbacks.onSetAmountRange?.invoke(null, null)
+                    } else {
+                        callbacks.onSetAmountRange?.invoke(preset.minAmount, preset.maxAmount)
+                    }
+                },
+                enabled = callbacks.onSetAmountRange != null,
+                label = { Text(stringResource(preset.labelRes)) },
+                modifier = Modifier.testTag(preset.testTag),
+            )
+        }
+        val canClear = isAmountFilterActive && (callbacks.onClearAmountFilter != null || callbacks.onSetAmountRange != null)
+        if (canClear) {
+            TextButton(
+                onClick = {
+                    callbacks.onClearAmountFilter?.invoke()
+                        ?: callbacks.onSetAmountRange?.invoke(null, null)
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_amount_clear"),
+            ) {
+                Text(stringResource(R.string.offline_search_filter_amount_clear))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AmountRangeInputsRow(
+    normalizedMin: Double?,
+    normalizedMax: Double?,
+    onSetAmountRange: (Double?, Double?) -> Unit,
+) {
+    var minText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMin)) }
+    var maxText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMax)) }
+
+    LaunchedEffect(normalizedMin, normalizedMax) {
+        if (resolveLocalNormalizedAmountBounds(minText, maxText) != (normalizedMin to normalizedMax)) {
+            minText = formatEditableAmountBound(normalizedMin)
+            maxText = formatEditableAmountBound(normalizedMax)
+        }
+    }
+
+    val invalidError = stringResource(R.string.offline_search_filter_amount_invalid_error)
+    val minError = if (parseAmountBoundInput(minText) is AmountBoundInputResult.Invalid) invalidError else null
+    val maxError = if (parseAmountBoundInput(maxText) is AmountBoundInputResult.Invalid) invalidError else null
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PrivateSmsLabeledTextField(
+            value = minText,
+            onValueChange = { updated ->
+                minText = updated
+                dispatchValidAmountRange(minRaw = updated, maxRaw = maxText, onSetAmountRange = onSetAmountRange)
+            },
+            label = stringResource(R.string.offline_search_filter_amount_min_label),
+            placeholder = stringResource(R.string.offline_search_filter_amount_min_placeholder),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            errorMessage = minError,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag("search_filter_amount_min_input"),
+        )
+        PrivateSmsLabeledTextField(
+            value = maxText,
+            onValueChange = { updated ->
+                maxText = updated
+                dispatchValidAmountRange(minRaw = minText, maxRaw = updated, onSetAmountRange = onSetAmountRange)
+            },
+            label = stringResource(R.string.offline_search_filter_amount_max_label),
+            placeholder = stringResource(R.string.offline_search_filter_amount_max_placeholder),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            errorMessage = maxError,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag("search_filter_amount_max_input"),
+        )
+    }
+}
+
+private fun resolveLocalNormalizedAmountBounds(
+    minText: String,
+    maxText: String,
+): Pair<Double?, Double?>? {
+    val parsedMin = parseAmountBoundInput(minText)
+    val parsedMax = parseAmountBoundInput(maxText)
+    return if (parsedMin is AmountBoundInputResult.Valid && parsedMax is AmountBoundInputResult.Valid) {
+        normalizeAmountBounds(parsedMin.value, parsedMax.value)
+    } else {
+        null
+    }
+}
+
+private fun dispatchValidAmountRange(
+    minRaw: String,
+    maxRaw: String,
+    onSetAmountRange: (Double?, Double?) -> Unit,
+) {
+    val parsedMin = parseAmountBoundInput(minRaw)
+    val parsedMax = parseAmountBoundInput(maxRaw)
+    if (parsedMin is AmountBoundInputResult.Valid && parsedMax is AmountBoundInputResult.Valid) {
+        onSetAmountRange(parsedMin.value, parsedMax.value)
     }
 }
 

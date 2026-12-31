@@ -109,6 +109,7 @@ internal fun PassbookAccountReconciliationSheet(
     onLockReconciled: (statementBalancePaise: Long) -> Unit,
     onCreateAdjustment: (differencePaise: Long) -> Unit,
     onDismiss: () -> Unit,
+    onOpenOfflineFxRates: ((String?) -> Unit)? = null,
 ) {
     val statementInputState = rememberSaveable(summary.account.accountId) { mutableStateOf("") }
     val maskedAccountHeader =
@@ -137,9 +138,19 @@ internal fun PassbookAccountReconciliationSheet(
                 ReconciliationSheetHeader(
                     maskedAccountHeader = maskedAccountHeader,
                     checkpoint = summary.checkpoint,
+                    ignoredMismatchedCheckpoint = summary.ignoredMismatchedCheckpoint,
                     currencyCode = summary.currencyCode,
                     hideBalances = hideBalances,
                 )
+            }
+            if (!summary.isNativeForeignMode && summary.unconvertedForeignCount > 0) {
+                item(key = "reconciliation_unconverted_fx_banner", contentType = "fx_warning_banner") {
+                    ReconciliationUnconvertedFxBanner(
+                        unconvertedCount = summary.unconvertedForeignCount,
+                        unconvertedCurrencyCodes = summary.unconvertedCurrencyCodes,
+                        onOpenOfflineFxRates = onOpenOfflineFxRates,
+                    )
+                }
             }
             item(key = "reconciliation_statement", contentType = "statement_controls") {
                 ReconciliationStatementSection(
@@ -148,6 +159,8 @@ internal fun PassbookAccountReconciliationSheet(
                     clearedBalancePaise = summary.clearedBalancePaise,
                     currencyCode = summary.currencyCode,
                     hideBalances = hideBalances,
+                    hasBlockedClearedForeignTransactions = summary.hasBlockedClearedForeignTransactions,
+                    unconvertedCurrencyCodes = summary.unconvertedCurrencyCodes,
                     onLockReconciled = onLockReconciled,
                     onCreateAdjustment = onCreateAdjustment,
                     onDismiss = onDismiss,
@@ -202,6 +215,8 @@ private fun ReconciliationStatementSection(
     clearedBalancePaise: Long,
     currencyCode: String,
     hideBalances: Boolean,
+    hasBlockedClearedForeignTransactions: Boolean = false,
+    unconvertedCurrencyCodes: List<String> = emptyList(),
     onLockReconciled: (statementBalancePaise: Long) -> Unit,
     onCreateAdjustment: (differencePaise: Long) -> Unit,
     onDismiss: () -> Unit,
@@ -306,6 +321,8 @@ private fun ReconciliationStatementSection(
             hideBalances = hideBalances,
             parsedStatementPaise = parsedStatementPaise,
             differencePaise = differencePaise,
+            hasBlockedClearedForeignTransactions = hasBlockedClearedForeignTransactions,
+            unconvertedCurrencyCodes = unconvertedCurrencyCodes,
             onLockReconciled = onLockReconciled,
             onCreateAdjustment = onCreateAdjustment,
             onDismiss = onDismiss,
@@ -314,9 +331,76 @@ private fun ReconciliationStatementSection(
 }
 
 @Composable
+private fun ReconciliationUnconvertedFxBanner(
+    unconvertedCount: Int,
+    unconvertedCurrencyCodes: List<String>,
+    onOpenOfflineFxRates: ((String?) -> Unit)?,
+) {
+    val currencyListLabel = unconvertedCurrencyCodes.joinToString(", ")
+    val bodyText =
+        if (unconvertedCount == 1) {
+            stringResource(R.string.passbook_reconcile_unconverted_fx_banner_single, currencyListLabel)
+        } else {
+            stringResource(
+                R.string.passbook_reconcile_unconverted_fx_banner_plural,
+                unconvertedCount,
+                currencyListLabel,
+            )
+        }
+    val firstCurrency = unconvertedCurrencyCodes.firstOrNull()
+    val ctaText =
+        if (unconvertedCurrencyCodes.size == 1 && firstCurrency != null) {
+            stringResource(R.string.passbook_reconcile_open_fx_rates_single_cta, firstCurrency)
+        } else {
+            stringResource(R.string.passbook_reconcile_open_fx_rates_plural_cta)
+        }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookReconciliationTestTags.RECONCILE_UNCONVERTED_FX_BANNER),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_reconcile_unconverted_fx_banner_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            AccessibleInlineStatusText(
+                text = bodyText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            if (onOpenOfflineFxRates != null) {
+                OutlinedButton(
+                    onClick = { onOpenOfflineFxRates(firstCurrency) },
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookReconciliationTestTags.RECONCILE_OPEN_FX_RATES_BUTTON),
+                ) {
+                    Text(
+                        text = ctaText,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReconciliationSheetHeader(
     maskedAccountHeader: String,
     checkpoint: AccountReconciliationCheckpoint?,
+    ignoredMismatchedCheckpoint: AccountReconciliationCheckpoint? = null,
     currencyCode: String,
     hideBalances: Boolean,
 ) {
@@ -360,6 +444,18 @@ private fun ReconciliationSheetHeader(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_LAST_CHECKPOINT),
+            )
+        } else if (ignoredMismatchedCheckpoint != null) {
+            AccessibleInlineStatusText(
+                text =
+                    stringResource(
+                        R.string.passbook_reconcile_mismatched_checkpoint_notice,
+                        InrCurrencyFormatter.normalizeCurrencyCode(ignoredMismatchedCheckpoint.currencyCode),
+                        InrCurrencyFormatter.normalizeCurrencyCode(currencyCode),
+                    ),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_MISMATCHED_CHECKPOINT_NOTICE),
             )
         }
     }
@@ -494,23 +590,26 @@ private fun ReconciliationSheetActions(
     hideBalances: Boolean,
     parsedStatementPaise: Long?,
     differencePaise: Long?,
+    hasBlockedClearedForeignTransactions: Boolean = false,
+    unconvertedCurrencyCodes: List<String> = emptyList(),
     onLockReconciled: (Long) -> Unit,
     onCreateAdjustment: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val canLock = parsedStatementPaise != null && differencePaise == 0L
+    val canLock = parsedStatementPaise != null && differencePaise == 0L && !hasBlockedClearedForeignTransactions
     val canCreateAdjustment = differencePaise != null && differencePaise != 0L
+    val isAdjustmentEnabled = !hideBalances && !hasBlockedClearedForeignTransactions
     var pendingAdjustmentPaise by remember { mutableStateOf<Long?>(null) }
 
     val confirmedAdjustmentPaise = pendingAdjustmentPaise
-    if (confirmedAdjustmentPaise != null && !hideBalances) {
+    if (confirmedAdjustmentPaise != null && isAdjustmentEnabled) {
         ReconciliationAdjustmentConfirmDialog(
             accountHeaderLabel = accountHeaderLabel,
             differencePaise = confirmedAdjustmentPaise,
             currencyCode = currencyCode,
             onConfirm = {
                 pendingAdjustmentPaise = null
-                if (!hideBalances) {
+                if (isAdjustmentEnabled) {
                     onCreateAdjustment(confirmedAdjustmentPaise)
                 }
             },
@@ -519,14 +618,30 @@ private fun ReconciliationSheetActions(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (hasBlockedClearedForeignTransactions) {
+            val currencyListLabel =
+                unconvertedCurrencyCodes
+                    .ifEmpty { listOf("FX") }
+                    .joinToString(", ")
+            AccessibleInlineStatusText(
+                text =
+                    stringResource(
+                        R.string.passbook_reconcile_fx_action_guard_helper,
+                        currencyListLabel,
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_FX_ACTION_GUARD_HELPER),
+            )
+        }
         if (canCreateAdjustment) {
             OutlinedButton(
                 onClick = {
-                    if (!hideBalances) {
+                    if (isAdjustmentEnabled) {
                         pendingAdjustmentPaise = differencePaise
                     }
                 },
-                enabled = !hideBalances,
+                enabled = isAdjustmentEnabled,
                 shape = CircleShape,
                 modifier =
                     Modifier
@@ -536,24 +651,26 @@ private fun ReconciliationSheetActions(
             ) {
                 Text(stringResource(R.string.passbook_reconcile_adjustment_cta))
             }
-            AccessibleInlineStatusText(
-                text =
-                    stringResource(
+            if (!hasBlockedClearedForeignTransactions) {
+                AccessibleInlineStatusText(
+                    text =
+                        stringResource(
+                            if (hideBalances) {
+                                R.string.passbook_reconcile_adjustment_privacy_guard_helper
+                            } else {
+                                R.string.passbook_reconcile_adjustment_helper
+                            },
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
                         if (hideBalances) {
-                            R.string.passbook_reconcile_adjustment_privacy_guard_helper
+                            Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_PRIVACY_HELPER)
                         } else {
-                            R.string.passbook_reconcile_adjustment_helper
+                            Modifier
                         },
-                    ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier =
-                    if (hideBalances) {
-                        Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_PRIVACY_HELPER)
-                    } else {
-                        Modifier
-                    },
-            )
+                )
+            }
         }
         AdaptiveActionRow(
             primaryAction = { actionModifier ->
@@ -673,6 +790,32 @@ internal fun ReconciliationCandidateRow(
             showNegativeSign = true,
             currencyCode = currencyCode,
         )
+    val inrEquivalentDisplay =
+        if (candidate.fxStatus == ReconciliationFxStatus.CONVERTED_TO_INR) {
+            passbookMaskedAmountDisplay(
+                paise = candidate.signedDeltaPaise,
+                hideBalances = hideBalances,
+                showNegativeSign = true,
+                currencyCode = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+            )
+        } else {
+            null
+        }
+    val missingFxBadgeText =
+        if (candidate.fxStatus == ReconciliationFxStatus.UNCONVERTED_MISSING_RATE) {
+            stringResource(R.string.passbook_reconcile_row_missing_fx_badge)
+        } else {
+            null
+        }
+    val fxSpokenDetail =
+        when (candidate.fxStatus) {
+            ReconciliationFxStatus.NATIVE -> null
+            ReconciliationFxStatus.UNCONVERTED_MISSING_RATE -> missingFxBadgeText
+            ReconciliationFxStatus.CONVERTED_TO_INR ->
+                inrEquivalentDisplay?.let {
+                    stringResource(R.string.passbook_reconcile_row_inr_equivalent_cd, it.spokenText)
+                }
+        }
     val statusLabel =
         stringResource(
             if (isCleared) {
@@ -682,13 +825,24 @@ internal fun ReconciliationCandidateRow(
             },
         )
     val rowCd =
-        stringResource(
-            R.string.passbook_reconcile_row_toggle_cd,
-            merchant,
-            dateLabel,
-            amountDisplay.spokenText,
-            statusLabel,
-        )
+        if (fxSpokenDetail != null) {
+            stringResource(
+                R.string.passbook_reconcile_row_toggle_with_fx_cd,
+                merchant,
+                dateLabel,
+                amountDisplay.spokenText,
+                fxSpokenDetail,
+                statusLabel,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_reconcile_row_toggle_cd,
+                merchant,
+                dateLabel,
+                amountDisplay.spokenText,
+                statusLabel,
+            )
+        }
 
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -718,7 +872,10 @@ internal fun ReconciliationCandidateRow(
                 )
             },
             labelContent = { labelModifier ->
-                Column(modifier = labelModifier) {
+                Column(
+                    modifier = labelModifier,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = merchant,
                         style = MaterialTheme.typography.bodyMedium,
@@ -729,15 +886,45 @@ internal fun ReconciliationCandidateRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (missingFxBadgeText != null) {
+                        Text(
+                            text = missingFxBadgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier =
+                                Modifier.testTag(
+                                    PassbookReconciliationTestTags.reconcileRowMissingFxTag(candidate.transaction.id),
+                                ),
+                        )
+                    }
                 }
             },
             valueContent = {
-                Text(
-                    text = amountDisplay.visualText,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = amountDisplay.visualText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (inrEquivalentDisplay != null) {
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.passbook_reconcile_row_inr_equivalent,
+                                    inrEquivalentDisplay.visualText,
+                                ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier =
+                                Modifier.testTag(
+                                    PassbookReconciliationTestTags.reconcileRowInrEquivalentTag(
+                                        candidate.transaction.id,
+                                    ),
+                                ),
+                        )
+                    }
+                }
             },
         )
     }

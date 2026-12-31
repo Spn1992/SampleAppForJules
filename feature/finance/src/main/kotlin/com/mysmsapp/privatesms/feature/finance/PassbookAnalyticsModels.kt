@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
@@ -175,6 +176,7 @@ data class PassbookRecurringBillItem(
     val manualTemplateId: String? = null,
     val reminderEnabled: Boolean = true,
     val reminderLeadDays: Int? = null,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ) {
     val isPaidOff: Boolean
         get() = remainingInstallments != null && remainingInstallments <= 0

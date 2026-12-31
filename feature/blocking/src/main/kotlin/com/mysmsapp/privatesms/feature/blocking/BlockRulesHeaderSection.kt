@@ -297,6 +297,8 @@ internal fun BlockRulesEmptyStateWithAllowlist(
     onPickTrustedSenderContactClick: () -> Unit = {},
     onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
     onSyncSystemBlocklistNow: () -> Unit = {},
+    showStarterPacks: Boolean = false,
+    onApplyStarterPack: (StarterSpamPackId) -> Unit = {},
     actions: @Composable ColumnScope.() -> Unit,
 ) {
     AccessibleListEmptyState(
@@ -309,6 +311,12 @@ internal fun BlockRulesEmptyStateWithAllowlist(
                 .testTag(emptyStateTestTag),
         actionContent = actions,
     )
+    if (showStarterPacks) {
+        StarterSpamPacksSection(
+            applyingPackId = state.applyingStarterPackId,
+            onApplyStarterPack = onApplyStarterPack,
+        )
+    }
     TrustedSendersAllowlistCard(
         trustedSenders = state.trustedSenders,
         inputValue = state.trustedSenderInput,

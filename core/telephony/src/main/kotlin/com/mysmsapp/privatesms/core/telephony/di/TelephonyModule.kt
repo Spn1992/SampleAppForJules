@@ -229,6 +229,9 @@ abstract class TelephonyModule {
                     val userManager = context.getSystemService(android.os.UserManager::class.java)
                     userManager?.isUserUnlocked != false
                 },
+                threadReminderPurger = { threadIds ->
+                    scheduleCoordinator.get().purgeRemindersForSourceThreadIds(threadIds)
+                },
             )
 
         @Provides
@@ -240,6 +243,7 @@ abstract class TelephonyModule {
             attachmentCrypto: TinkStreamingAttachmentCrypto,
             deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
             radioDispatcher: Lazy<ScheduledSmsRadioDispatcher>,
+            scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
             retentionPreferencesStore: RetentionPreferencesStore,
             syncReconciler: Lazy<TelephonySyncReconciler>,
             preRegisteredContactsStore: VaultPreRegisteredContactsStore,
@@ -255,6 +259,8 @@ abstract class TelephonyModule {
                             threadIds = threadIds,
                             normalizedAddresses = normalizedAddresses,
                         )
+                        scheduleCoordinator.get().purgeRemindersForSourceThreadIds(threadIds)
+                        scheduleCoordinator.get().purgeRemindersForNormalizedSenderKeys(normalizedAddresses)
                     },
                 deletionCleanupCoordinator = deletionCleanupCoordinator,
                 recycleBinRetentionMillisProvider = {

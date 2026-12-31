@@ -11,11 +11,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -142,6 +144,101 @@ class SchedulerCopyContrastAndReflowTest {
             "Today · Sent (2 SMS parts)",
             context.resources.getQuantityString(R.plurals.scheduler_sent_sms_parts, 2, "Today", 2),
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h844dp-xxhdpi", fontScale = 1.0f)
+    fun scheduledMmsSubject_keepsSingleLineEllipsisAtStandardScale() {
+        val mmsItem =
+            ScheduledQueueItemUiModel(
+                scheduleUuid = "sched-mms-std",
+                recipientTitle = "Alex Rivera",
+                timingSubtitle = "Tomorrow 9:00 AM",
+                bodyPreview = "Attached slides",
+                isEditable = true,
+                timingDisplay = ScheduledTimingDisplay.ExactTime("Tomorrow 9:00 AM"),
+                isMms = true,
+                mmsSubject = "Quarterly Board Planning Presentation and Financial Review Deck",
+                attachmentCount = 1,
+                groupRecipientCount = 1,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = false,
+                            canScheduleExactAlarms = true,
+                            isDirectBootReady = true,
+                            scheduledItems = listOf(mmsItem),
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val layout = getTextLayoutResultByTag("scheduled_mms_subject_${mmsItem.scheduleUuid}")
+        assertEquals("Expected single-line MMS subject at 1.0f", 1, layout.lineCount)
+        assertTrue("Expected ellipsis on long MMS subject at 1.0f", layout.isLineEllipsized(0))
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h1600dp-xxhdpi", fontScale = 2.0f)
+    fun scheduledMmsSubject_wrapsWithoutClippingOrEllipsisAt200PercentScale() {
+        val mmsItem =
+            ScheduledQueueItemUiModel(
+                scheduleUuid = "sched-mms-scaled",
+                recipientTitle = "Alex Rivera",
+                timingSubtitle = "Tomorrow 9:00 AM",
+                bodyPreview = "Attached slides",
+                isEditable = true,
+                timingDisplay = ScheduledTimingDisplay.ExactTime("Tomorrow 9:00 AM"),
+                isMms = true,
+                mmsSubject = "Quarterly Board Planning Presentation Deck",
+                attachmentCount = 1,
+                groupRecipientCount = 1,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = false,
+                            canScheduleExactAlarms = true,
+                            isDirectBootReady = true,
+                            scheduledItems = listOf(mmsItem),
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val layout = getTextLayoutResultByTag("scheduled_mms_subject_${mmsItem.scheduleUuid}")
+        assertEquals("Expected relaxed maxLines at 2.0f", Int.MAX_VALUE, layout.layoutInput.maxLines)
+        assertTrue("Expected wrapped MMS subject at 2.0f, got ${layout.lineCount}", layout.lineCount > 1)
+        assertFalse("Expected MMS subject without vertical overflow", layout.didOverflowHeight)
+        for (line in 0 until layout.lineCount) {
+            assertFalse("Expected line $line not ellipsized", layout.isLineEllipsized(line))
+            assertTrue(
+                "Expected line $line within width (${layout.getLineRight(line)} <= ${layout.size.width})",
+                layout.getLineRight(line) <= layout.size.width + 1f,
+            )
+        }
+    }
+
+    private fun getTextLayoutResultByTag(tag: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        val resolved =
+            composeRule
+                .onNodeWithTag(tag, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult]
+                .action
+                ?.invoke(layouts) == true
+        assertTrue("Expected TextLayoutResult for tag '$tag'", resolved && layouts.isNotEmpty())
+        return layouts.first()
     }
 
     private fun contrastRatio(

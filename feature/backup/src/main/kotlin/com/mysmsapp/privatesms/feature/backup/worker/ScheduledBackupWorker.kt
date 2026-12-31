@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.ui.sanitizeBackupErrorMessage
 import dagger.Lazy
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
@@ -188,28 +189,45 @@ object BackupScheduler {
     const val MONTHLY_REPEAT_INTERVAL_DAYS: Long = 30L
     private const val MIN_INITIAL_DELAY_MS: Long = 1_000L
 
+    private const val DAYS_IN_WEEK: Int = 7
+
     /**
      * Computes the non-negative delay in milliseconds from [now] until the next local occurrence
-     * of [hourOfDay]:[minute] in [now]'s time zone, handling midnight wraparound and DST
-     * transitions via `java.time`.
+     * of [hourOfDay]:[minute] in [now]'s time zone, optionally aligned to [targetDayOfWeek],
+     * handling midnight wraparound and DST transitions via `java.time`.
      */
     fun computeInitialDelayMs(
         hourOfDay: Int,
         minute: Int,
         now: ZonedDateTime = ZonedDateTime.now(),
+        targetDayOfWeek: DayOfWeek? = null,
     ): Long {
         require(hourOfDay in 0..23) { "hourOfDay must be in 0..23, was $hourOfDay" }
         require(minute in 0..59) { "minute must be in 0..59, was $minute" }
-        val todayTarget = now.toLocalDate().atTime(hourOfDay, minute).atZone(now.zone)
         val nextTarget =
-            if (todayTarget.isAfter(now)) {
-                todayTarget
+            if (targetDayOfWeek == null) {
+                val todayTarget = now.toLocalDate().atTime(hourOfDay, minute).atZone(now.zone)
+                if (todayTarget.isAfter(now)) {
+                    todayTarget
+                } else {
+                    now
+                        .toLocalDate()
+                        .plusDays(1)
+                        .atTime(hourOfDay, minute)
+                        .atZone(now.zone)
+                }
             } else {
-                now
-                    .toLocalDate()
-                    .plusDays(1)
-                    .atTime(hourOfDay, minute)
-                    .atZone(now.zone)
+                val daysUntil = (targetDayOfWeek.value - now.dayOfWeek.value + DAYS_IN_WEEK) % DAYS_IN_WEEK
+                val candidateDate = now.toLocalDate().plusDays(daysUntil.toLong())
+                val candidate = candidateDate.atTime(hourOfDay, minute).atZone(now.zone)
+                if (candidate.isAfter(now)) {
+                    candidate
+                } else {
+                    candidateDate
+                        .plusDays(DAYS_IN_WEEK.toLong())
+                        .atTime(hourOfDay, minute)
+                        .atZone(now.zone)
+                }
             }
         return Duration.between(now, nextTarget).toMillis().coerceAtLeast(MIN_INITIAL_DELAY_MS)
     }
@@ -239,7 +257,18 @@ object BackupScheduler {
                 .setRequiresDeviceIdle(config.requiresDeviceIdle)
                 .build()
 
-        val initialDelayMs = computeInitialDelayMs(config.hourOfDay, config.minute, now)
+        val targetDayOfWeek =
+            if (config.frequency == ScheduleFrequency.WEEKLY) {
+                DayOfWeek.of(
+                    config.dayOfWeek.coerceIn(
+                        BackupScheduleConfig.MIN_DAY_OF_WEEK,
+                        BackupScheduleConfig.MAX_DAY_OF_WEEK,
+                    ),
+                )
+            } else {
+                null
+            }
+        val initialDelayMs = computeInitialDelayMs(config.hourOfDay, config.minute, now, targetDayOfWeek)
 
         return PeriodicWorkRequestBuilder<ScheduledBackupWorker>(repeatDays, TimeUnit.DAYS)
             .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)

@@ -399,10 +399,29 @@ internal fun FinancePassbookSection(
             )
         }
 
+    DisposableEffect(passbookViewModel, activity) {
+        val appContext = activity.applicationContext
+        passbookViewModel.setRecurringRenewalReconciler { cancelAllNotifications ->
+            PassbookRecurringRenewalWorker.reconcileNow(
+                context = appContext,
+                cancelExistingNotifications = cancelAllNotifications,
+            )
+        }
+        onDispose {
+            passbookViewModel.setRecurringRenewalReconciler(null)
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalPassbookReceiptHostCallbacks provides receiptHostCallbacks,
             LocalPassbookReceiptPickerGraceCallbacks provides receiptPickerGraceCallbacks,
+            com.mysmsapp.privatesms.feature.finance.LocalPassbookRecurringRenewalCallbacks provides
+                com.mysmsapp.privatesms.feature.finance.PassbookRecurringRenewalCallbacks(
+                    onSetRecurringCommitmentReminderSettings = passbookViewModel::setRecurringCommitmentReminderSettings,
+                    onSetRecurringRenewalAlertsEnabled = passbookViewModel::setRecurringRenewalAlertsEnabled,
+                    onSetRecurringRenewalDefaultLeadDays = passbookViewModel::setRecurringRenewalDefaultLeadDays,
+                ),
             com.mysmsapp.privatesms.feature.finance.LocalPassbookCustomSmsRulesCallbacks provides customSmsRulesCallbacks,
             com.mysmsapp.privatesms.feature.finance.LocalPassbookReconciliationCallbacks provides
                 com.mysmsapp.privatesms.feature.finance.PassbookReconciliationCallbacks(
@@ -709,6 +728,18 @@ internal fun FinancePassbookSection(
                 onConfirmEditedDueManualRecurringOccurrence = passbookViewModel::confirmEditedDueManualRecurringOccurrence,
                 onSkipDueManualRecurringOccurrence = passbookViewModel::skipDueManualRecurringOccurrence,
                 onUndoSkipDueManualRecurringOccurrence = passbookViewModel::undoSkipDueManualRecurringOccurrence,
+                onSetRecurringCommitmentLifecycleState = passbookViewModel::setRecurringCommitmentLifecycleState,
+                onSetRecurringCommitmentRemainingInstallments =
+                    passbookViewModel::setRecurringCommitmentRemainingInstallments,
+                onSetRecurringCommitmentCadenceOverride = passbookViewModel::setCadenceOverride,
+                onUpdateRecurringCommitmentOverride = { merchantKey, lifecycleState, remainingInstallments ->
+                    passbookViewModel.updateRecurringCommitmentOverride(
+                        merchantKey = merchantKey,
+                        lifecycleState = lifecycleState,
+                        remainingInstallments = remainingInstallments,
+                    )
+                },
+                onClearRecurringCommitmentOverride = passbookViewModel::clearRecurringCommitmentOverride,
                 onSetMerchantCategoryRule = passbookViewModel::setMerchantCategoryRule,
                 onAddCustomCategory = passbookViewModel::addCustomCategory,
                 onAddCustomCategoryWithVisuals = passbookViewModel::addCustomCategory,

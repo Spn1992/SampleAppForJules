@@ -2,17 +2,17 @@ package com.mysmsapp.privatesms.core.notifications
 
 import android.app.NotificationManager
 import android.content.Context
-import androidx.core.app.NotificationCompat
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CancellationException
+import java.text.NumberFormat
+import java.util.Currency
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
 
 /**
  * Local-only payload for posting an offline Passbook recurring renewal reminder notification.
@@ -23,6 +23,7 @@ data class PassbookRecurringRenewalNotificationPayload(
     val amountPaise: Long,
     val dueLocalDateIso: String,
     val daysUntilDue: Int,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 )
 
 /**
@@ -31,15 +32,16 @@ data class PassbookRecurringRenewalNotificationPayload(
  *
  * Privacy invariants:
  * - Always sets `NotificationCompat.VISIBILITY_PRIVATE` with a generic redacted `publicVersion`
- *   that omits merchant names and rupee amounts on the lock screen.
- * - Fails closed (redacts merchant name and rupee amount) when Whole-App Lock is active
+ *   that omits merchant names and monetary amounts on the lock screen.
+ * - Fails closed (redacts merchant name and monetary amount) when Whole-App Lock is active
  *   ([VaultAuthSessionManager.isWholeAppLocked]), when Finance Lock is active
  *   ([FinanceAuthSessionManager.isFinanceLocked]), when `PassbookPrivacyPreferencesStore`
- *   hide-balances default is enabled (or unreadable), or when `NotificationPreviewPrivacyMode`
- *   is `HIDE_SENDER_AND_CONTENT`.
+ *   hide-balances default is enabled (or unreadable), or when
+ *   `NotificationPreviewPrivacyMode.redactsNonMessageAlertDetails` is true
+ *   (`SHOW_SENDER_ONLY` or `HIDE_SENDER_AND_CONTENT`, or unreadable preview preferences).
  * - Uses a dedicated notification tag prefix (`passbook_recurring_renewal:`) and ID range
  *   (`50_000..59_999`) so cancelling renewal alerts never cancels unrelated `bills` reminders.
- * - Never logs merchant names, rupee amounts, account digits, or SMS bodies.
+ * - Never logs merchant names, monetary amounts, account digits, or SMS bodies.
  */
 @Singleton
 class PassbookRecurringRenewalNotificationHelper private constructor(
@@ -78,12 +80,6 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
         passbookPrivacyPreferencesStoreProvider = passbookPrivacyPreferencesStore?.let { store -> { store } },
     )
 
-    private val isWholeAppLocked: Boolean
-        get() = NotificationPrivacyLockSupport.isWholeAppLocked(vaultAuthSessionManagerProvider)
-
-    private val isFinanceLocked: Boolean
-        get() = NotificationPrivacyLockSupport.isFinanceLocked(financeAuthSessionManagerProvider)
-
     fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
     }
@@ -95,17 +91,13 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
         if (!NotificationChannelSupport.canPostNotifications(context)) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
 
-        val previewMode =
-            NotificationPreviewPrivacyModeResolver.resolveSuspend(
-                preferencesStore = runCatching { previewPreferencesStoreProvider?.invoke() }.getOrNull(),
-                stores = null,
-            )
-        val hideBalancesByDefault = resolveHideBalancesDefaultFailClosed()
         val shouldRedact =
-            isWholeAppLocked ||
-                isFinanceLocked ||
-                hideBalancesByDefault ||
-                previewMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+            NotificationPrivacyLockSupport.shouldRedactFinancialAlertDetails(
+                vaultAuthSessionManagerProvider = vaultAuthSessionManagerProvider,
+                financeAuthSessionManagerProvider = financeAuthSessionManagerProvider,
+                previewPreferencesStoreProvider = previewPreferencesStoreProvider,
+                passbookPrivacyPreferencesStoreProvider = passbookPrivacyPreferencesStoreProvider,
+            )
 
         val redactedTitle = context.getString(R.string.notification_recurring_renewal_redacted_title)
         val redactedBody = context.getString(R.string.notification_recurring_renewal_redacted_body)
@@ -119,34 +111,16 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
 
         val notificationId = notificationIdFor(normalizedKey)
         val notificationTag = notificationTagFor(normalizedKey)
-        val publicFallback =
-            NotificationCompat
-                .Builder(context, ScheduleNotificationHelper.CHANNEL_BILLS)
-                .setSmallIcon(android.R.drawable.stat_notify_chat)
-                .setContentTitle(redactedTitle)
-                .setContentText(redactedBody)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .build()
-
         val notification =
-            NotificationCompat
-                .Builder(context, ScheduleNotificationHelper.CHANNEL_BILLS)
-                .setSmallIcon(android.R.drawable.stat_notify_chat)
-                .setContentTitle(contentTitle)
-                .setContentText(contentBody)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(contentBody))
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setPublicVersion(publicFallback)
-                .setAutoCancel(true)
-                .apply {
-                    NotificationLaunchIntentSupport
-                        .buildDestinationLaunchPendingIntent(
-                            context = context,
-                            requestCode = notificationId,
-                            destination = NotificationActionContract.DESTINATION_PASSBOOK,
-                        )?.let { setContentIntent(it) }
-                }.build()
+            PassbookNotificationSupport.buildPrivatePassbookReminderNotification(
+                context = context,
+                channelId = ScheduleNotificationHelper.CHANNEL_BILLS,
+                notificationId = notificationId,
+                contentTitle = contentTitle,
+                contentBody = contentBody,
+                redactedTitle = redactedTitle,
+                redactedBody = redactedBody,
+            )
 
         manager.notify(notificationTag, notificationId, notification)
         return true
@@ -163,25 +137,17 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
         cancelAllRenewalNotifications(context)
     }
 
-    private suspend fun resolveHideBalancesDefaultFailClosed(): Boolean {
-        val provider = passbookPrivacyPreferencesStoreProvider ?: return false
-        return try {
-            val store = provider.invoke() ?: return false
-            store.isHideBalancesDefaultEnabled()
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // Fail closed when privacy preference storage cannot be read.
-            true
-        }
-    }
-
     private fun buildUnlockedCopy(payload: PassbookRecurringRenewalNotificationPayload): Pair<String, String> {
         val merchantLabel =
             payload.merchantDisplayName
                 .trim()
                 .ifEmpty { context.getString(R.string.notification_recurring_renewal_redacted_title) }
-        val amountLabel = InrCurrencyFormatter.formatRupeesFromPaise(payload.amountPaise)
+        val amountLabel =
+            formatRenewalAmountForLocale(
+                amountMinorUnits = payload.amountPaise,
+                currencyCode = payload.currencyCode,
+                locale = Locale.getDefault(),
+            )
         val clampedDays = payload.daysUntilDue.coerceAtLeast(0)
         return when (clampedDays) {
             0 -> {
@@ -206,13 +172,42 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
         private const val NOTIFICATION_ID_BASE = 50_000
         private const val NOTIFICATION_ID_SPAN = 10_000
 
+        internal fun formatRenewalAmountForLocale(
+            amountMinorUnits: Long,
+            currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+            locale: Locale = Locale.getDefault(),
+        ): String {
+            val normalizedCode = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
+            return runCatching {
+                val currency = Currency.getInstance(normalizedCode)
+                val formatter = NumberFormat.getCurrencyInstance(locale)
+                formatter.currency = currency
+                if (InrCurrencyFormatter.isZeroDecimalCurrency(normalizedCode) || currency.defaultFractionDigits == 0) {
+                    formatter.minimumFractionDigits = 0
+                    formatter.maximumFractionDigits = 0
+                    formatter.format(amountMinorUnits)
+                } else {
+                    val hasMinorUnits = amountMinorUnits % 100L != 0L
+                    formatter.maximumFractionDigits = currency.defaultFractionDigits.coerceAtLeast(0)
+                    formatter.minimumFractionDigits = if (hasMinorUnits) formatter.maximumFractionDigits else 0
+                    formatter.format(amountMinorUnits / 100.0)
+                }
+            }.getOrElse {
+                InrCurrencyFormatter.formatAmount(
+                    amountMinorUnits = amountMinorUnits,
+                    currencyCode = normalizedCode,
+                )
+            }
+        }
+
         fun notificationTagFor(commitmentKey: String): String = "$NOTIFICATION_TAG_PREFIX${commitmentKey.trim()}"
 
-        fun notificationIdFor(commitmentKey: String): Int {
-            val hash = commitmentKey.trim().hashCode()
-            val positiveMod = abs(hash.toLong() % NOTIFICATION_ID_SPAN).toInt()
-            return NOTIFICATION_ID_BASE + positiveMod
-        }
+        fun notificationIdFor(commitmentKey: String): Int =
+            PassbookNotificationSupport.stableNotificationId(
+                key = commitmentKey.trim(),
+                baseId = NOTIFICATION_ID_BASE,
+                span = NOTIFICATION_ID_SPAN,
+            )
 
         fun cancelAllRenewalNotifications(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return

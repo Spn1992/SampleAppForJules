@@ -189,6 +189,8 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         backupStorageSubScreenItems(
             summaries = summaries,
             onOpenBackupClick = if (callbacks.hasBackup) ({}) else null,
+            onExportSettingsAndRulesClick = if (callbacks.hasSettingsAndRulesTransfer) ({}) else null,
+            onImportSettingsAndRulesClick = if (callbacks.hasSettingsAndRulesTransfer) ({}) else null,
             onOpenAutoDelete = {},
         )
     }
@@ -252,6 +254,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
                 hasVaultAndBin = true,
                 hasSpamAndBlocked = true,
                 hasBackup = true,
+                hasSettingsAndRulesTransfer = true,
             ),
             SettingsCallbackAvailability(
                 hasAppLock = true,
@@ -318,6 +321,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
                 hasVaultAndBin = true,
                 hasSpamAndBlocked = true,
                 hasBackup = true,
+                hasSettingsAndRulesTransfer = true,
             )
 
         entries.forEach { entry ->

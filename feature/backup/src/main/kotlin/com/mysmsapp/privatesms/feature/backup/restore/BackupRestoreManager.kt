@@ -246,6 +246,16 @@ data class RestorableReminderRecord(
 )
 
 /**
+ * Tri-state classification of an archive SMS record against the local device index during Pass 1
+ * restore preview scanning.
+ */
+enum class SmsPreviewMatchStatus {
+    NEW,
+    EXACT_DUPLICATE,
+    SLOT_CONFLICT,
+}
+
+/**
  * Scoped restore session opened once per restore run to reuse local SMS indices across
  * emptiness checks, Pass 1 conflict scanning, and Pass 2 batched merges.
  */
@@ -253,6 +263,8 @@ interface SmsRestoreSession : AutoCloseable {
     suspend fun isSmsStoreEmpty(): Boolean
 
     suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean
+
+    suspend fun classifySmsForPreview(record: SmsMessageRecord): SmsPreviewMatchStatus = SmsPreviewMatchStatus.NEW
 
     suspend fun mergeSmsBatch(
         batch: List<SmsMessageRecord>,
@@ -335,6 +347,9 @@ interface SmsRestoreStore {
 
             override suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean = this@SmsRestoreStore.hasSmsConflict(record)
 
+            override suspend fun classifySmsForPreview(record: SmsMessageRecord): SmsPreviewMatchStatus =
+                this@SmsRestoreStore.classifySmsForPreview(record)
+
             override suspend fun mergeSmsBatch(
                 batch: List<SmsMessageRecord>,
                 conflictPolicy: ConflictResolutionPolicy,
@@ -346,15 +361,21 @@ interface SmsRestoreStore {
         }
     }
 
-    suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean {
+    suspend fun classifySmsForPreview(record: SmsMessageRecord): SmsPreviewMatchStatus {
         val fp = MessageDeduplicator.messageFingerprint(record)
         val existing = currentMessages()
         if (existing.any { MessageDeduplicator.messageFingerprint(it) == fp }) {
-            return false
+            return SmsPreviewMatchStatus.EXACT_DUPLICATE
         }
         val slotKey = MessageDeduplicator.slotIdentityKey(record)
-        return existing.any { MessageDeduplicator.slotIdentityKey(it) == slotKey }
+        return if (existing.any { MessageDeduplicator.slotIdentityKey(it) == slotKey }) {
+            SmsPreviewMatchStatus.SLOT_CONFLICT
+        } else {
+            SmsPreviewMatchStatus.NEW
+        }
     }
+
+    suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean = classifySmsForPreview(record) == SmsPreviewMatchStatus.SLOT_CONFLICT
 
     suspend fun mergeSmsBatch(
         batch: List<SmsMessageRecord>,
@@ -1193,9 +1214,10 @@ class BackupRestoreManager(
         stagingDirectory: File,
         session: SmsRestoreSession,
     ): PreparedStreamingRestore<StreamingScanResult> {
-        val checkConflictsInPass1 =
-            (request.requirePreview || request.conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION) &&
-                !session.isSmsStoreEmpty()
+        val shouldClassifyInPass1 =
+            request.requirePreview || request.conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION
+        val isStoreEmpty = if (shouldClassifyInPass1) session.isSmsStoreEmpty() else true
+        val checkExistingInPass1 = shouldClassifyInPass1 && !isStoreEmpty
 
         return streamingEngine.beginRestorePass1Suspend(
             sourceStore = sourceStore,
@@ -1205,7 +1227,12 @@ class BackupRestoreManager(
         ) { pass1Stream, _ ->
             val counter = StreamingPass1Counter(includeProtectedVaultInPreview = request.includeProtectedVaultInPreview)
             BackupArchiveNdjsonCodec.forEachRecordSuspend(pass1Stream) { record ->
-                counter.record(record, checkConflictsInPass1, session)
+                counter.record(
+                    record = record,
+                    checkConflicts = checkExistingInPass1,
+                    classifyPreview = shouldClassifyInPass1,
+                    session = session,
+                )
             }
             counter.toScanResult()
         }
@@ -2482,10 +2509,11 @@ private class StreamingPass1Counter(
         record: NdjsonArchiveRecord,
         checkConflicts: Boolean,
         session: SmsRestoreSession,
+        classifyPreview: Boolean = checkConflicts,
     ) {
         when (record) {
             is NdjsonArchiveRecord.Header -> recordHeader(record)
-            is NdjsonArchiveRecord.Sms -> recordSms(record.record, checkConflicts, session)
+            is NdjsonArchiveRecord.Sms -> recordSms(record.record, checkConflicts, classifyPreview, session)
             is NdjsonArchiveRecord.Mms -> recordMms(record.record)
             is NdjsonArchiveRecord.BlobRef -> {
                 val sha = record.record.sha256Hex.lowercase()
@@ -2514,15 +2542,23 @@ private class StreamingPass1Counter(
     private suspend fun recordSms(
         sms: SmsMessageRecord,
         checkConflicts: Boolean,
+        classifyPreview: Boolean,
         session: SmsRestoreSession,
     ) {
+        val matchStatus =
+            when {
+                checkConflicts -> session.classifySmsForPreview(sms)
+                classifyPreview -> SmsPreviewMatchStatus.NEW
+                else -> null
+            }
         messageTracker.recordSms(
             conversationKey = RestoreConversationKeyNormalizer.smsKey(sms.address),
             displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(sms.address),
             timestampEpochMs = sms.timestampEpochMs,
             rawSnippet = RestoreSnippetFormatter.smsSnippet(sms),
+            matchStatus = matchStatus,
         )
-        if (checkConflicts && session.hasSmsConflict(sms)) {
+        if (matchStatus == SmsPreviewMatchStatus.SLOT_CONFLICT) {
             conflictingCount++
         }
     }
@@ -2585,6 +2621,8 @@ private class StreamingPass1Counter(
             conversations = snapshot.conversations,
             earliestTimestampEpochMs = snapshot.earliestTimestampEpochMs,
             latestTimestampEpochMs = snapshot.latestTimestampEpochMs,
+            newMessageCount = snapshot.newMessageCount,
+            duplicateMessageCount = snapshot.duplicateMessageCount,
         )
     }
 }
@@ -2608,6 +2646,8 @@ internal data class StreamingScanResult(
     val conversations: List<RestoreConversationSummary> = emptyList(),
     val earliestTimestampEpochMs: Long? = null,
     val latestTimestampEpochMs: Long? = null,
+    val newMessageCount: Int = 0,
+    val duplicateMessageCount: Int = 0,
 ) {
     fun toPreview(simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport()): RestoreArchivePreview =
         RestoreArchivePreview(
@@ -2628,6 +2668,8 @@ internal data class StreamingScanResult(
             conversations = conversations,
             earliestTimestampEpochMs = earliestTimestampEpochMs,
             latestTimestampEpochMs = latestTimestampEpochMs,
+            newMessageCount = newMessageCount,
+            duplicateMessageCount = duplicateMessageCount,
         )
 }
 

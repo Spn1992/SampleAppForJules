@@ -241,6 +241,10 @@ fun BlockingRoute(
         onDismissStatusBanner = viewModel::dismissStatusBanner,
         onUndoSenderBlock = viewModel::undoLastSenderBlock,
         onUndoBulkDeleteRules = viewModel::undoLastBulkDeleteRules,
+        onUndoStarterPackApply = viewModel::undoLastStarterPackApply,
+        onOpenStarterSpamPacks = viewModel::openStarterSpamPacks,
+        onDismissStarterSpamPacks = viewModel::dismissStarterSpamPacks,
+        onApplyStarterPack = viewModel::applyStarterSpamPack,
         onSelectTab = viewModel::selectTab,
         onReviewQuarantinedMessage = viewModel::openQuarantinedReview,
         onDismissQuarantinedReview = viewModel::dismissQuarantinedReview,
@@ -429,6 +433,10 @@ fun BlockingScreen(
     onDismissBulkDeleteRules: () -> Unit = {},
     onConfirmBulkDeleteRules: () -> Unit = {},
     onUndoBulkDeleteRules: () -> Unit = {},
+    onOpenStarterSpamPacks: () -> Unit = {},
+    onDismissStarterSpamPacks: () -> Unit = {},
+    onApplyStarterPack: (StarterSpamPackId) -> Unit = {},
+    onUndoStarterPackApply: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -535,6 +543,7 @@ fun BlockingScreen(
                                         onImportBlocklist = onImportBlocklist,
                                         isSystemBlocklistAvailable = state.isSystemBlocklistAvailable,
                                         onImportSystemBlocklist = onImportSystemBlocklist,
+                                        onOpenStarterSpamPacks = onOpenStarterSpamPacks,
                                     )
                                 }
                             },
@@ -624,6 +633,7 @@ fun BlockingScreen(
                     state = state,
                     onUndoSenderBlock = onUndoSenderBlock,
                     onUndoBulkDeleteRules = onUndoBulkDeleteRules,
+                    onUndoStarterPackApply = onUndoStarterPackApply,
                     onDismissStatusBanner = onDismissStatusBanner,
                 )
 
@@ -684,6 +694,7 @@ fun BlockingScreen(
                             onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
                             onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
                             onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
+                            onApplyStarterPack = onApplyStarterPack,
                         )
                     }
                 }
@@ -734,6 +745,13 @@ fun BlockingScreen(
             onDismissReport1909HistoryStatusBanner = onDismissReport1909HistoryStatusBanner,
             onOpenNewReport1909FromHistory = onOpenReport1909,
             onDismissReport1909History = onDismissReport1909History,
+        )
+
+        StarterSpamPacksSheetHost(
+            activeOverlay = state.activeOverlay,
+            applyingPackId = state.applyingStarterPackId,
+            onApplyStarterPack = onApplyStarterPack,
+            onDismiss = onDismissStarterSpamPacks,
         )
 
         if (state.multiNumberContactChoices.isNotEmpty()) {
@@ -801,7 +819,9 @@ private fun BlockingOverlays(
     onDismissReport1909History: () -> Unit,
 ) {
     when (activeOverlay) {
-        BlockingOverlayState.None -> Unit
+        BlockingOverlayState.None,
+        BlockingOverlayState.StarterSpamPacks,
+        -> Unit
 
         is BlockingOverlayState.AddRule -> {
             AddBlockRuleOverlay(
@@ -1336,11 +1356,26 @@ private fun BlockingStatusBannerHost(
     state: BlockingUiState,
     onUndoSenderBlock: () -> Unit,
     onUndoBulkDeleteRules: () -> Unit,
+    onUndoStarterPackApply: () -> Unit,
     onDismissStatusBanner: () -> Unit,
 ) {
     val resolvedBannerMessage = resolveStatusBannerMessage(state) ?: return
     val hasSenderBlockUndo = state.activeSenderBlockUndo != null
     val hasBulkDeleteRulesUndo = state.activeBulkDeleteRulesUndo != null
+    val hasStarterPackUndo = state.activeStarterPackUndo != null
+    val hasUndoAction = hasSenderBlockUndo || hasBulkDeleteRulesUndo || hasStarterPackUndo
+    val undoClick: () -> Unit =
+        when {
+            hasStarterPackUndo -> onUndoStarterPackApply
+            hasBulkDeleteRulesUndo -> onUndoBulkDeleteRules
+            else -> onUndoSenderBlock
+        }
+    val undoEnabled =
+        when {
+            hasStarterPackUndo -> !state.isUndoingStarterPack
+            hasBulkDeleteRulesUndo -> !state.isUndoingBulkDeleteRules
+            else -> !state.isUndoingSenderBlock
+        }
     AccessibleStatusBanner(
         message = resolvedBannerMessage,
         severity =
@@ -1355,15 +1390,10 @@ private fun BlockingStatusBannerHost(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag("blocking_status_banner"),
         actionsContent = {
-            if (hasSenderBlockUndo || hasBulkDeleteRulesUndo) {
+            if (hasUndoAction) {
                 TextButton(
-                    onClick = if (hasBulkDeleteRulesUndo) onUndoBulkDeleteRules else onUndoSenderBlock,
-                    enabled =
-                        if (hasBulkDeleteRulesUndo) {
-                            !state.isUndoingBulkDeleteRules
-                        } else {
-                            !state.isUndoingSenderBlock
-                        },
+                    onClick = undoClick,
+                    enabled = undoEnabled,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -1585,6 +1615,7 @@ private fun BlockRulesTabContent(
     onPickTrustedSenderContactClick: () -> Unit = {},
     onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
     onSyncSystemBlocklistNow: () -> Unit = {},
+    onApplyStarterPack: (StarterSpamPackId) -> Unit = {},
 ) {
     val selectionState = rememberSelectionStateHolder(selectedRuleIdsState)
     val isSelectionMode by
@@ -1680,6 +1711,8 @@ private fun BlockRulesTabContent(
                     onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
                     onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
                     onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
+                    showStarterPacks = true,
+                    onApplyStarterPack = onApplyStarterPack,
                 ) {
                     PrivateSmsOutlinedButton(
                         onClick = onOpenAddRule,

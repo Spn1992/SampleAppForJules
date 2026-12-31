@@ -696,6 +696,8 @@ internal fun LazyListScope.backupStorageSubScreenItems(
     summaries: SettingsHubSummaryTexts,
     onOpenBackupClick: (() -> Unit)?,
     onOpenAutoDelete: () -> Unit,
+    onExportSettingsAndRulesClick: (() -> Unit)? = null,
+    onImportSettingsAndRulesClick: (() -> Unit)? = null,
 ) {
     if (onOpenBackupClick != null) {
         item(
@@ -707,6 +709,32 @@ internal fun LazyListScope.backupStorageSubScreenItems(
                 summary = stringResource(R.string.settings_backup_card_subtitle),
                 testTag = SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON,
                 onClick = onOpenBackupClick,
+            )
+        }
+    }
+    if (onExportSettingsAndRulesClick != null) {
+        item(
+            key = SettingsItemKeys.BS_EXPORT_SETTINGS_RULES,
+            contentType = SettingsListContentType.DRILL_DOWN_CARD,
+        ) {
+            SettingsSubScreenDrillDownCard(
+                title = stringResource(R.string.settings_export_settings_rules_title),
+                summary = stringResource(R.string.settings_export_settings_rules_subtitle),
+                testTag = SettingsTestTags.SETTINGS_EXPORT_SETTINGS_RULES_BUTTON,
+                onClick = onExportSettingsAndRulesClick,
+            )
+        }
+    }
+    if (onImportSettingsAndRulesClick != null) {
+        item(
+            key = SettingsItemKeys.BS_IMPORT_SETTINGS_RULES,
+            contentType = SettingsListContentType.DRILL_DOWN_CARD,
+        ) {
+            SettingsSubScreenDrillDownCard(
+                title = stringResource(R.string.settings_import_settings_rules_title),
+                summary = stringResource(R.string.settings_import_settings_rules_subtitle),
+                testTag = SettingsTestTags.SETTINGS_IMPORT_SETTINGS_RULES_BUTTON,
+                onClick = onImportSettingsAndRulesClick,
             )
         }
     }

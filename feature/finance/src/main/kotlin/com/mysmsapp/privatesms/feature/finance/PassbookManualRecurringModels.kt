@@ -3,6 +3,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.annotation.StringRes
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
@@ -64,6 +65,7 @@ data class ManualRecurringTemplate(
     val updatedAtEpochMillis: Long = 0L,
     val reminderEnabled: Boolean = true,
     val reminderLeadDays: Int? = null,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ) {
     val merchantKey: String
         get() = merchantName.trim().lowercase(Locale.ROOT)

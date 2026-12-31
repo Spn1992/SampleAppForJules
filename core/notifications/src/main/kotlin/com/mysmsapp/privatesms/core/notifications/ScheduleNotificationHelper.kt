@@ -15,7 +15,6 @@ import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -79,22 +78,11 @@ class ScheduleNotificationHelper private constructor(
     private val isFinanceLocked: Boolean
         get() = NotificationPrivacyLockSupport.isFinanceLocked(financeAuthSessionManagerProvider)
 
-    private suspend fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode {
-        val provider = previewPreferencesStoreProvider
-        val store =
-            if (provider == null) {
-                null
-            } else {
-                runCatching { provider.invoke() }.getOrElse { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
-                }
-            }
-        return NotificationPreviewPrivacyModeResolver.resolveSuspend(
-            preferencesStore = store,
+    private suspend fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode =
+        NotificationPreviewPrivacyModeResolver.resolveSuspendFailClosed(
+            provider = previewPreferencesStoreProvider,
             stores = null,
         )
-    }
 
     fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
@@ -203,6 +191,8 @@ class ScheduleNotificationHelper private constructor(
         subtitle: String,
         reminderId: String? = null,
         snoozeDurationMillis: Long = NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
+        conversationThreadId: Long? = null,
+        conversationSender: String? = null,
     ): Boolean {
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return false
@@ -240,6 +230,14 @@ class ScheduleNotificationHelper private constructor(
                 .build()
 
         val effectiveReminderId = reminderId?.takeIf { it.isNotBlank() } ?: scheduleId
+        val contentIntent =
+            buildHydratedReminderContentIntent(
+                context = context,
+                notificationId = notificationId,
+                shouldRedact = shouldRedact,
+                conversationThreadId = conversationThreadId,
+                conversationSender = conversationSender,
+            )
         val privateNotification =
             NotificationCompat
                 .Builder(context, channelId)
@@ -251,12 +249,7 @@ class ScheduleNotificationHelper private constructor(
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)
                 .apply {
-                    NotificationLaunchIntentSupport
-                        .buildDestinationLaunchPendingIntent(
-                            context = context,
-                            requestCode = notificationId,
-                            destination = NotificationActionContract.DESTINATION_REMINDERS,
-                        )?.let { setContentIntent(it) }
+                    contentIntent?.let { setContentIntent(it) }
                     if (!shouldRedact && effectiveReminderId.isNotBlank()) {
                         val effectiveSnoozeDurationMillis =
                             NotificationActionContract.resolveSnoozeDurationMillis(snoozeDurationMillis)
@@ -497,3 +490,36 @@ private fun shouldRedactHydratedReminder(
     isWholeAppLocked ||
         (reminderType == ReminderType.BILL && isFinanceLocked) ||
         previewPrivacyMode.redactsNonMessageAlertDetails
+
+private fun buildHydratedReminderContentIntent(
+    context: Context,
+    notificationId: Int,
+    shouldRedact: Boolean,
+    conversationThreadId: Long?,
+    conversationSender: String?,
+): PendingIntent? {
+    val validConversationThreadId = conversationThreadId?.takeIf { it > 0L }
+    val trimmedConversationSender = conversationSender?.trim()?.takeIf { it.isNotEmpty() }
+    val hasConversationTarget = validConversationThreadId != null || trimmedConversationSender != null
+    return if (!shouldRedact && hasConversationTarget) {
+        NotificationLaunchIntentSupport.buildLaunchPendingIntent(
+            context = context,
+            requestCode = notificationId,
+        ) {
+            putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
+            if (trimmedConversationSender != null) {
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, trimmedConversationSender)
+            }
+            putExtra(
+                NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID,
+                validConversationThreadId ?: -1L,
+            )
+        }
+    } else {
+        NotificationLaunchIntentSupport.buildDestinationLaunchPendingIntent(
+            context = context,
+            requestCode = notificationId,
+            destination = NotificationActionContract.DESTINATION_REMINDERS,
+        )
+    }
+}

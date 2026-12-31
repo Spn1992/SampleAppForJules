@@ -112,10 +112,12 @@ import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferGateway
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeSnoozeDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
@@ -143,6 +145,12 @@ object SettingsTestTags {
     const val SETTINGS_OPEN_APP_INFO_BUTTON = "settings_open_app_info_button"
     const val SETTINGS_RETRY_ROLE_BUTTON = "settings_retry_role_button"
     const val SETTINGS_OPEN_BACKUP_BUTTON = "settings_open_backup_button"
+    const val SETTINGS_EXPORT_SETTINGS_RULES_BUTTON = "settings_export_settings_rules_button"
+    const val SETTINGS_IMPORT_SETTINGS_RULES_BUTTON = "settings_import_settings_rules_button"
+    const val SETTINGS_IMPORT_PREVIEW_SHEET = "settings_import_preview_sheet"
+    const val SETTINGS_IMPORT_PREVIEW_COUNTS = "settings_import_preview_counts"
+    const val SETTINGS_IMPORT_PREVIEW_CONFIRM_BUTTON = "settings_import_preview_confirm_button"
+    const val SETTINGS_IMPORT_PREVIEW_CANCEL_BUTTON = "settings_import_preview_cancel_button"
     const val SETTINGS_OPEN_APP_LOCK_BUTTON = "settings_open_app_lock_button"
     const val SETTINGS_OPEN_APP_ICON_DISGUISE_BUTTON = "settings_open_app_icon_disguise_button"
     const val SETTINGS_SWIPE_GESTURES_CARD = "settings_swipe_gestures_card"
@@ -167,6 +175,7 @@ object SettingsTestTags {
     const val SETTINGS_NOTIFICATION_ACTIONS_PRIVACY_NOTICE = "settings_notification_actions_privacy_notice"
     const val SETTINGS_NOTIFICATION_ACTIONS_PICKER_SHEET = "settings_notification_actions_picker_sheet"
     const val SETTINGS_NOTIFICATION_ACTIONS_MUTE_DURATION_SECTION = "settings_notification_actions_mute_duration_section"
+    const val SETTINGS_NOTIFICATION_ACTIONS_SNOOZE_DURATION_SECTION = "settings_notification_actions_snooze_duration_section"
     const val SETTINGS_NOTIFICATION_ACTIONS_RESET_BUTTON = "settings_notification_actions_reset_button"
     const val SETTINGS_CONTACTS_CARD = "settings_contacts_card"
     const val SETTINGS_CONTACTS_GRANT_BUTTON = "settings_contacts_grant_button"
@@ -310,6 +319,9 @@ object SettingsTestTags {
 
     fun notificationShadeMuteDurationOption(duration: NotificationShadeMuteDuration): String =
         "settings_notification_shade_mute_duration_${duration.storageValue.lowercase()}"
+
+    fun notificationShadeSnoozeDurationOption(duration: NotificationShadeSnoozeDuration): String =
+        "settings_notification_shade_snooze_duration_${duration.storageValue.lowercase()}"
 
     fun otpRetentionOption(window: OtpRetentionWindow): String = "settings_otp_retention_${window.name.lowercase()}"
 
@@ -540,6 +552,28 @@ fun SettingsRoute(
             }
         }
 
+    val exportSettingsRulesLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/json"),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.onExportSettingsAndRulesToStream {
+                    context.contentResolver.openOutputStream(uri)
+                }
+            }
+        }
+
+    val importSettingsRulesLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.onPrepareSettingsAndRulesImport {
+                    context.contentResolver.openInputStream(uri)
+                }
+            }
+        }
+
     val roleLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult(),
@@ -736,6 +770,22 @@ fun SettingsRoute(
             onOpenVaultAndRecycleBinClick = effectiveOnOpenVaultAndRecycleBinClick,
             hideVaultEntryPoints = hideVaultEntryPoints,
             onOpenBackupClick = onOpenBackupClick,
+            onExportSettingsAndRulesClick = {
+                try {
+                    exportSettingsRulesLauncher.launch(SettingsAndRulesTransferGateway.DEFAULT_EXPORT_FILE_NAME)
+                } catch (_: ActivityNotFoundException) {
+                    viewModel.onSettingsAndRulesPickerUnavailable()
+                }
+            },
+            onImportSettingsAndRulesClick = {
+                try {
+                    importSettingsRulesLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                } catch (_: ActivityNotFoundException) {
+                    viewModel.onSettingsAndRulesPickerUnavailable()
+                }
+            },
+            onConfirmSettingsAndRulesImport = viewModel::onConfirmSettingsAndRulesImport,
+            onDismissSettingsAndRulesImport = viewModel::onDismissSettingsAndRulesImport,
             onOpenAppLockClick = onOpenAppLockClick,
             onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
             onSelectLeftSwipeAction = viewModel::onSelectLeftSwipeAction,
@@ -809,6 +859,7 @@ fun SettingsRoute(
             onSelectRepeatUnreadMaxCount = viewModel::onSelectRepeatUnreadMaxCount,
             onSelectNotificationActionSlot = viewModel::onSelectNotificationActionSlot,
             onSelectNotificationShadeMuteDuration = viewModel::onSelectNotificationShadeMuteDuration,
+            onSelectNotificationShadeSnoozeDuration = viewModel::onSelectNotificationShadeSnoozeDuration,
             onResetNotificationActionSlots = viewModel::onResetNotificationActionSlots,
             onTogglePerSimNotificationChannels = viewModel::onTogglePerSimNotificationChannels,
             onUpdateQuietHours = viewModel::onUpdateQuietHours,
@@ -929,6 +980,10 @@ fun SettingsScreen(
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     hideVaultEntryPoints: Boolean = false,
     onOpenBackupClick: (() -> Unit)? = null,
+    onExportSettingsAndRulesClick: (() -> Unit)? = null,
+    onImportSettingsAndRulesClick: (() -> Unit)? = null,
+    onConfirmSettingsAndRulesImport: () -> Unit = {},
+    onDismissSettingsAndRulesImport: () -> Unit = {},
     onOpenAppLockClick: (() -> Unit)? = null,
     onOpenAppIconDisguiseClick: (() -> Unit)? = null,
     onSelectLeftSwipeAction: (InboxSwipeAction) -> Unit = {},
@@ -995,6 +1050,7 @@ fun SettingsScreen(
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
     onSelectNotificationActionSlot: (Int, NotificationActionSlotOption) -> Unit = { _, _ -> },
     onSelectNotificationShadeMuteDuration: (NotificationShadeMuteDuration) -> Unit = {},
+    onSelectNotificationShadeSnoozeDuration: (NotificationShadeSnoozeDuration) -> Unit = {},
     onResetNotificationActionSlots: () -> Unit = {},
     onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
     onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
@@ -1233,6 +1289,8 @@ fun SettingsScreen(
                 hasVaultAndBin = effectiveVaultAndBinClick != null,
                 hasSpamAndBlocked = onOpenSpamAndBlockedClick != null,
                 hasBackup = onOpenBackupClick != null,
+                hasSettingsAndRulesTransfer =
+                    onExportSettingsAndRulesClick != null && onImportSettingsAndRulesClick != null,
             )
         LaunchedEffect(currentSubScreen, isSearching) {
             val targetKey = pendingScrollTargetKey
@@ -1261,6 +1319,7 @@ fun SettingsScreen(
                     hasSpamAndBlockedCallback = callbackAvailability.hasSpamAndBlocked,
                     hasBackupCallback = callbackAvailability.hasBackup,
                     hasAppIconDisguiseCallback = callbackAvailability.hasAppIconDisguise,
+                    hasSettingsAndRulesTransferCallback = callbackAvailability.hasSettingsAndRulesTransfer,
                 )
             } else {
                 SettingsSearchVisibility.EMPTY
@@ -1665,6 +1724,8 @@ fun SettingsScreen(
                     backupStorageSubScreenItems(
                         summaries = summaries,
                         onOpenBackupClick = onOpenBackupClick,
+                        onExportSettingsAndRulesClick = onExportSettingsAndRulesClick,
+                        onImportSettingsAndRulesClick = onImportSettingsAndRulesClick,
                         onOpenAutoDelete = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.AUTO_DELETE_CLEANUP,
@@ -1868,6 +1929,7 @@ fun SettingsScreen(
                                     previewPrivacyMode = uiState.notificationPreviewPrivacyMode,
                                     onSelectSlotAction = onSelectNotificationActionSlot,
                                     onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
+                                    onSelectShadeSnoozeDuration = onSelectNotificationShadeSnoozeDuration,
                                     onResetToDefaults = onResetNotificationActionSlots,
                                 )
                             }
@@ -1927,6 +1989,15 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    uiState.pendingSettingsRulesImport?.let { prepared ->
+        SettingsAndRulesImportPreviewSheet(
+            preview = prepared.preview,
+            isApplying = uiState.isSettingsRulesTransferInProgress,
+            onConfirm = onConfirmSettingsAndRulesImport,
+            onDismiss = onDismissSettingsAndRulesImport,
+        )
     }
 
     if (showDiscardSmsSignatureDialog) {

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -18,6 +19,7 @@ object PassbookRecurringRenewalAlertKeys {
     const val DEFAULT_REMINDER_LEAD_DAYS: Int = 3
     const val MIN_REMINDER_LEAD_DAYS: Int = 0
     const val MAX_REMINDER_LEAD_DAYS: Int = 30
+    const val RECURRING_CADENCE_LOOKBACK_MONTHS: Long = 25L
 
     /**
      * Supported lead-time selector chip presets: same day (0), 1 day, 3 days, 7 days.
@@ -64,6 +66,7 @@ data class PassbookRecurringRenewalAlertCandidate(
     val daysUntilDue: Int,
     val cadence: PassbookRecurringCadence,
     val isManual: Boolean,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 )
 
 /**
@@ -213,6 +216,7 @@ object PassbookRecurringRenewalAlertEvaluator {
                     daysUntilDue = daysUntilDue,
                     cadence = item.cadence,
                     isManual = false,
+                    currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(item.currencyCode),
                 )
         }
     }
@@ -282,6 +286,7 @@ object PassbookRecurringRenewalAlertEvaluator {
                         daysUntilDue = daysUntilDue,
                         cadence = template.cadence,
                         isManual = true,
+                        currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(template.currencyCode),
                     )
             } else {
                 // If an occurrence in the reminder window was already posted/skipped, mark inactive

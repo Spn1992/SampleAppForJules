@@ -297,7 +297,10 @@ internal class RestoreConversationSummaryAccumulator(
         var earliestTimestampEpochMs: Long,
         var latestTimestampEpochMs: Long,
         var latestSnippet: String,
-    )
+    ) {
+        var newMessageCount: Int = 0
+        var duplicateMessageCount: Int = 0
+    }
 
     private val conversationsByKey = LinkedHashMap<String, MutableConversationStats>()
     var earliestTimestampEpochMs: Long? = null
@@ -310,12 +313,15 @@ internal class RestoreConversationSummaryAccumulator(
         displayLabel: String,
         timestampEpochMs: Long,
         rawSnippet: String?,
+        matchStatus: SmsPreviewMatchStatus? = null,
     ) {
         updateArchiveDateBounds(timestampEpochMs)
         val snippet = RestoreConversationKeyNormalizer.truncateSnippet(rawSnippet)
+        val newDelta = if (matchStatus == SmsPreviewMatchStatus.NEW) 1 else 0
+        val duplicateDelta = if (matchStatus == SmsPreviewMatchStatus.EXACT_DUPLICATE) 1 else 0
         val existing = conversationsByKey[conversationKey]
         if (existing != null) {
-            updateExistingStats(existing, displayLabel, timestampEpochMs, snippet)
+            updateExistingStats(existing, displayLabel, timestampEpochMs, snippet, newDelta, duplicateDelta)
         } else if (conversationsByKey.size < maxConversations) {
             conversationsByKey[conversationKey] =
                 MutableConversationStats(
@@ -325,7 +331,10 @@ internal class RestoreConversationSummaryAccumulator(
                     earliestTimestampEpochMs = timestampEpochMs,
                     latestTimestampEpochMs = timestampEpochMs,
                     latestSnippet = snippet,
-                )
+                ).apply {
+                    newMessageCount = newDelta
+                    duplicateMessageCount = duplicateDelta
+                }
         }
     }
 
@@ -341,13 +350,18 @@ internal class RestoreConversationSummaryAccumulator(
         }
     }
 
+    @Suppress("LongParameterList")
     private fun updateExistingStats(
         existing: MutableConversationStats,
         displayLabel: String,
         timestampEpochMs: Long,
         snippet: String,
+        newDelta: Int,
+        duplicateDelta: Int,
     ) {
         existing.messageCount++
+        existing.newMessageCount += newDelta
+        existing.duplicateMessageCount += duplicateDelta
         if (timestampEpochMs > 0L &&
             (existing.earliestTimestampEpochMs <= 0L || timestampEpochMs < existing.earliestTimestampEpochMs)
         ) {
@@ -378,6 +392,8 @@ internal class RestoreConversationSummaryAccumulator(
                     latestTimestampEpochMs = stats.latestTimestampEpochMs,
                     latestSnippet = stats.latestSnippet,
                     isProtected = stats.conversationKey in protectedKeys,
+                    newMessageCount = stats.newMessageCount,
+                    duplicateMessageCount = stats.duplicateMessageCount,
                 )
             }.sortedWith(
                 compareByDescending<RestoreConversationSummary> { it.latestTimestampEpochMs }
@@ -398,6 +414,8 @@ internal class RestoreConversationSummaryAccumulator(
                     latestTimestampEpochMs = stats.latestTimestampEpochMs,
                     latestSnippet = stats.latestSnippet,
                     isProtected = false,
+                    newMessageCount = stats.newMessageCount,
+                    duplicateMessageCount = stats.duplicateMessageCount,
                 )
             }.sortedWith(
                 compareByDescending<RestoreConversationSummary> { it.latestTimestampEpochMs }

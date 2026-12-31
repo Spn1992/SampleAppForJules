@@ -1799,7 +1799,18 @@
     <string name="passbook_reconcile_snackbar_locked">Account reconciled and cleared transactions locked</string>
     <string name="passbook_reconcile_snackbar_adjustment_created">Local reconciliation adjustment entry created</string>
     <string name="passbook_reconcile_row_toggle_cd">%1$s, %2$s, %3$s, %4$s</string>
+    <string name="passbook_reconcile_row_toggle_with_fx_cd">%1$s, %2$s, %3$s, %4$s, %5$s</string>
     <string name="passbook_reconcile_balance_status_announcement">%1$s, %2$s. %3$s, %4$s</string>
+    <string name="passbook_reconcile_unconverted_fx_banner_title">Missing offline FX rates</string>
+    <string name="passbook_reconcile_unconverted_fx_banner_single">1 foreign transaction (%1$s) has no offline FX rate or billed INR override and is excluded from the INR cleared balance.</string>
+    <string name="passbook_reconcile_unconverted_fx_banner_plural">%1$d foreign transactions (%2$s) have no offline FX rate or billed INR override and are excluded from the INR cleared balance.</string>
+    <string name="passbook_reconcile_open_fx_rates_single_cta">Set %1$s rate</string>
+    <string name="passbook_reconcile_open_fx_rates_plural_cta">Set offline FX rates</string>
+    <string name="passbook_reconcile_row_missing_fx_badge">Missing FX rate · excluded from INR total</string>
+    <string name="passbook_reconcile_row_inr_equivalent">≈ %1$s</string>
+    <string name="passbook_reconcile_row_inr_equivalent_cd">Converted to %1$s</string>
+    <string name="passbook_reconcile_fx_action_guard_helper">Set an offline FX rate for %1$s or uncheck unrated foreign transactions before creating an adjustment or locking reconciliation.</string>
+    <string name="passbook_reconcile_mismatched_checkpoint_notice">Previous %1$s checkpoint ignored because this account is now reconciling in %2$s.</string>
 
     <!-- Inline Amount Calculator -->
     <string name="passbook_amount_calc_add_cd">Add</string>
@@ -1819,6 +1830,12 @@
     <string name="passbook_recurring_reminder_lead_1_day">1 day</string>
     <string name="passbook_recurring_reminder_lead_3_days">3 days</string>
     <string name="passbook_recurring_reminder_lead_7_days">7 days</string>
+    <string name="passbook_recurring_alerts_action">Alerts</string>
+    <string name="passbook_recurring_alerts_action_cd">Configure recurring renewal alerts</string>
+    <string name="passbook_recurring_alerts_dialog_title">Renewal alerts</string>
+    <string name="passbook_recurring_alerts_dialog_subtitle">Notify before upcoming recurring bills and subscriptions renew. Applies as the default lead time for items without a custom schedule.</string>
+    <string name="passbook_recurring_alerts_permission_blocked">Notifications are currently blocked for this app. Allow notifications in system settings to receive renewal alerts.</string>
+    <string name="passbook_recurring_alerts_done">Done</string>
 
     <!-- Saved Filter Presets -->
     <string name="passbook_save_filter_button">Save filter</string>

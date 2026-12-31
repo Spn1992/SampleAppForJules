@@ -99,4 +99,8 @@
     <string name="away_mode_preset_driving">Driving</string>
     <string name="away_mode_preset_meeting">Meeting</string>
     <string name="away_mode_preset_vacation">Vacation</string>
+
+    <!-- Notification shade conversation snooze reminder titles -->
+    <string name="telephony_snooze_follow_up_with_contact">Follow up with %1$s</string>
+    <string name="telephony_snooze_follow_up_generic">Follow up on conversation</string>
 </resources>

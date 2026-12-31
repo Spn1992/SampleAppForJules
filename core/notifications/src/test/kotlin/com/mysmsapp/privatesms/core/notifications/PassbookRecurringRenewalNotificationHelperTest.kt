@@ -359,4 +359,93 @@ class PassbookRecurringRenewalNotificationHelperTest {
                     ?.toString(),
             )
         }
+
+    @Test
+    fun `redacts merchant and amount when NotificationPreviewPrivacyMode is SHOW_SENDER_ONLY`() =
+        runTest {
+            val helper =
+                PassbookRecurringRenewalNotificationHelper(
+                    context = app,
+                    vaultAuthSessionManager = unlockedVaultManager(),
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY),
+                    passbookPrivacyPreferencesStore = fakePassbookPrivacyStore(hideBalancesDefault = false),
+                )
+            val payload =
+                PassbookRecurringRenewalNotificationPayload(
+                    commitmentKey = "detected:hotstar",
+                    merchantDisplayName = "Disney+ Hotstar",
+                    amountPaise = 149_900L,
+                    dueLocalDateIso = "2026-12-30",
+                    daysUntilDue = 2,
+                )
+
+            assertTrue(helper.postRenewalNotification(payload))
+            val notification = shadowOf(notificationManager).allNotifications.single()
+            val (title, body) = notification.titleAndBody()
+            assertEquals(app.getString(R.string.notification_recurring_renewal_redacted_title), title)
+            assertFalse("SHOW_SENDER_ONLY title must not leak merchant: $title", title.contains("Hotstar"))
+            assertFalse("SHOW_SENDER_ONLY body must not leak amount: $body", body.contains("1,499"))
+        }
+
+    @Test
+    fun `fails closed to redacted copy when Lazy NotificationPreviewPreferencesStore throws`() =
+        runTest {
+            val helper =
+                PassbookRecurringRenewalNotificationHelper(
+                    context = app,
+                    vaultAuthSessionManager = dagger.Lazy { unlockedVaultManager() },
+                    financeAuthSessionManager = dagger.Lazy { FinanceAuthSessionManager().apply { setFinanceLockEnabled(false) } },
+                    previewPreferencesStore = dagger.Lazy { throw IllegalStateException("preview store unavailable") },
+                    passbookPrivacyPreferencesStore = dagger.Lazy { fakePassbookPrivacyStore(hideBalancesDefault = false) },
+                )
+            val payload =
+                PassbookRecurringRenewalNotificationPayload(
+                    commitmentKey = "detected:youtube",
+                    merchantDisplayName = "YouTube Premium",
+                    amountPaise = 14_900L,
+                    dueLocalDateIso = "2026-12-30",
+                    daysUntilDue = 1,
+                )
+
+            assertTrue(helper.postRenewalNotification(payload))
+            val notification = shadowOf(notificationManager).allNotifications.single()
+            val (title, body) = notification.titleAndBody()
+            assertEquals(app.getString(R.string.notification_recurring_renewal_redacted_title), title)
+            assertFalse("Failing preview store must not leak merchant: $title", title.contains("YouTube"))
+            assertFalse("Failing preview store must not leak amount: $body", body.contains("149"))
+        }
+
+    @Test
+    fun `unlocked non-INR renewal formats amount using commitment currency and device locale`() =
+        runTest {
+            val previousLocale = java.util.Locale.getDefault()
+            try {
+                java.util.Locale.setDefault(java.util.Locale.US)
+                val helper =
+                    PassbookRecurringRenewalNotificationHelper(
+                        context = app,
+                        vaultAuthSessionManager = unlockedVaultManager(),
+                        previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS),
+                        passbookPrivacyPreferencesStore = fakePassbookPrivacyStore(hideBalancesDefault = false),
+                    )
+                val payload =
+                    PassbookRecurringRenewalNotificationPayload(
+                        commitmentKey = "detected:github",
+                        merchantDisplayName = "GitHub",
+                        amountPaise = 1_000L,
+                        dueLocalDateIso = "2026-12-30",
+                        daysUntilDue = 1,
+                        currencyCode = "USD",
+                    )
+
+                assertTrue(helper.postRenewalNotification(payload))
+                val notification = shadowOf(notificationManager).allNotifications.single()
+                val (title, body) = notification.titleAndBody()
+                assertTrue("Expected merchant in title: $title", title.contains("GitHub"))
+                assertTrue("Expected USD formatting in body: $body", body.contains("$10"))
+                assertFalse("Must not hardcode rupee symbol for USD: $body", body.contains("₹"))
+            } finally {
+                java.util.Locale.setDefault(previousLocale)
+            }
+        }
 }

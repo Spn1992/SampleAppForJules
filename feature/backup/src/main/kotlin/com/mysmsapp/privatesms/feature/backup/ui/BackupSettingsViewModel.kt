@@ -663,6 +663,7 @@ class BackupSettingsViewModel
             skipScheduledIfUnchanged: Boolean?,
             requiresBatteryNotLow: Boolean?,
             requiresDeviceIdle: Boolean?,
+            dayOfWeek: Int?,
         ): BackupScheduleConfig =
             base.copy(
                 frequency = frequency,
@@ -673,6 +674,7 @@ class BackupSettingsViewModel
                 skipScheduledIfUnchanged = skipScheduledIfUnchanged ?: base.skipScheduledIfUnchanged,
                 requiresBatteryNotLow = requiresBatteryNotLow ?: base.requiresBatteryNotLow,
                 requiresDeviceIdle = requiresDeviceIdle ?: base.requiresDeviceIdle,
+                dayOfWeek = dayOfWeek ?: base.dayOfWeek,
             )
 
         @Suppress("LongParameterList")
@@ -685,12 +687,18 @@ class BackupSettingsViewModel
             skipScheduledIfUnchanged: Boolean? = null,
             requiresBatteryNotLow: Boolean? = null,
             requiresDeviceIdle: Boolean? = null,
+            dayOfWeek: Int? = null,
         ) {
             if (hourOfDay != null) {
                 require(hourOfDay in 0..23) { "hourOfDay must be in 0..23, was $hourOfDay" }
             }
             if (minute != null) {
                 require(minute in 0..59) { "minute must be in 0..59, was $minute" }
+            }
+            if (dayOfWeek != null) {
+                require(dayOfWeek in BackupScheduleConfig.MIN_DAY_OF_WEEK..BackupScheduleConfig.MAX_DAY_OF_WEEK) {
+                    "dayOfWeek must be in 1..7, was $dayOfWeek"
+                }
             }
             _uiState.update {
                 it.copy(
@@ -706,6 +714,7 @@ class BackupSettingsViewModel
                             skipScheduledIfUnchanged = skipScheduledIfUnchanged,
                             requiresBatteryNotLow = requiresBatteryNotLow,
                             requiresDeviceIdle = requiresDeviceIdle,
+                            dayOfWeek = dayOfWeek,
                         ),
                 )
             }
@@ -723,6 +732,7 @@ class BackupSettingsViewModel
                                 skipScheduledIfUnchanged = skipScheduledIfUnchanged,
                                 requiresBatteryNotLow = requiresBatteryNotLow,
                                 requiresDeviceIdle = requiresDeviceIdle,
+                                dayOfWeek = dayOfWeek,
                             )
                         configRepository.updateScheduleConfig(updated)
                         onScheduleUpdated(updated)
@@ -1385,7 +1395,7 @@ class BackupSettingsViewModel
                     }
                 try {
                     val result =
-                        storage.deleteArchiveWithSafeBlobPruning(
+                        storage.deleteArchiveWithSafeBlobPruningSuspend(
                             treeUri = treeUri,
                             archive = archive,
                             passphrase = passphrase,

@@ -96,4 +96,113 @@ class PassbookReconciliationJsonCodecTest {
         val decoded = PassbookLocalMetadataJsonCodec.decodeAccountReconciliationCheckpoints("{not-valid-json")
         assertTrue(decoded.isEmpty())
     }
+
+    @Test
+    fun decodeAccountReconciliationCheckpoints_legacyPayloadWithoutCurrencyDefaultsToInr() {
+        val legacyJson =
+            """[{"accountId":"hdfc_1234","lastReconciledAtEpochMillis":1764500000000,"lastReconciledBalancePaise":4520050}]"""
+
+        val decoded = PassbookLocalMetadataJsonCodec.decodeAccountReconciliationCheckpoints(legacyJson)
+
+        assertEquals(1, decoded.size)
+        val record = decoded.single()
+        assertEquals("hdfc_1234", record.accountId)
+        assertEquals(FinancialTransaction.DEFAULT_CURRENCY_CODE, record.currencyCode)
+    }
+
+    @Test
+    fun encodeAndDecodeAccountReconciliationCheckpoints_roundTripsForeignCurrencyCodesAndNormalizes() {
+        val records =
+            listOf(
+                PassbookAccountReconciliationCheckpointWireRecord(
+                    accountId = "usd_1234",
+                    lastReconciledAtEpochMillis = 1_764_500_000_000L,
+                    lastReconciledBalancePaise = 125_50L,
+                    currencyCode = " usd ",
+                ),
+                PassbookAccountReconciliationCheckpointWireRecord(
+                    accountId = "jpy_5678",
+                    lastReconciledAtEpochMillis = 1_764_510_000_000L,
+                    lastReconciledBalancePaise = 10_000L,
+                    currencyCode = "jpy",
+                ),
+                PassbookAccountReconciliationCheckpointWireRecord(
+                    accountId = "inr_9999",
+                    lastReconciledAtEpochMillis = 1_764_520_000_000L,
+                    lastReconciledBalancePaise = 50_000_00L,
+                    currencyCode = "INR",
+                ),
+            )
+
+        val encoded = PassbookLocalMetadataJsonCodec.encodeAccountReconciliationCheckpoints(records)
+        val decoded =
+            PassbookLocalMetadataJsonCodec
+                .decodeAccountReconciliationCheckpoints(encoded)
+                .associateBy { it.accountId }
+
+        assertEquals(3, decoded.size)
+        assertEquals("USD", decoded["usd_1234"]?.currencyCode)
+        assertEquals(125_50L, decoded["usd_1234"]?.lastReconciledBalancePaise)
+        assertEquals("JPY", decoded["jpy_5678"]?.currencyCode)
+        assertEquals(10_000L, decoded["jpy_5678"]?.lastReconciledBalancePaise)
+        assertEquals("INR", decoded["inr_9999"]?.currencyCode)
+    }
+
+    @Test
+    fun decodeAndEncodeManualCashExpenses_roundTripsForeignCurrencyAndDefaultsLegacyToInr() {
+        val legacyJson =
+            """[{"id":"cash_legacy","merchantName":"Tea","amountPaise":5000,"occurredAtEpochMillis":1700000001000}]"""
+        val legacyDecoded = PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(legacyJson)
+        assertEquals(1, legacyDecoded.size)
+        assertEquals(FinancialTransaction.DEFAULT_CURRENCY_CODE, legacyDecoded.single().currencyCode)
+
+        val records =
+            listOf(
+                PassbookManualCashExpenseWireRecord(
+                    id = "adj_usd",
+                    merchantName = "Reconciliation Adjustment",
+                    amountPaise = 25_50L,
+                    category = null,
+                    occurredAtEpochMillis = 2000L,
+                    note = "USD adj",
+                    tags = emptyList(),
+                    updatedAtEpochMillis = 2000L,
+                    accountId = "usd_1234",
+                    currencyCode = " usd ",
+                ),
+                PassbookManualCashExpenseWireRecord(
+                    id = "adj_jpy",
+                    merchantName = "Reconciliation Adjustment",
+                    amountPaise = 10_000L,
+                    category = null,
+                    occurredAtEpochMillis = 3000L,
+                    note = "JPY adj",
+                    tags = emptyList(),
+                    updatedAtEpochMillis = 3000L,
+                    accountId = "jpy_5678",
+                    currencyCode = "jpy",
+                ),
+                PassbookManualCashExpenseWireRecord(
+                    id = "adj_inr",
+                    merchantName = "Local Cash",
+                    amountPaise = 500_00L,
+                    category = null,
+                    occurredAtEpochMillis = 1000L,
+                    note = "",
+                    tags = emptyList(),
+                    updatedAtEpochMillis = 1000L,
+                    currencyCode = "INR",
+                ),
+            )
+
+        val encoded = PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(records)
+        val decoded = PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(encoded).associateBy { it.id }
+
+        assertEquals(3, decoded.size)
+        assertEquals("USD", decoded["adj_usd"]?.currencyCode)
+        assertEquals(25_50L, decoded["adj_usd"]?.amountPaise)
+        assertEquals("JPY", decoded["adj_jpy"]?.currencyCode)
+        assertEquals(10_000L, decoded["adj_jpy"]?.amountPaise)
+        assertEquals("INR", decoded["adj_inr"]?.currencyCode)
+    }
 }

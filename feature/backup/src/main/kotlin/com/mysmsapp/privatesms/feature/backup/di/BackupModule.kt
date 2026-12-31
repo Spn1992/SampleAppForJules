@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupHealthProvider
+import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferGateway
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -19,6 +20,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordin
 import com.mysmsapp.privatesms.feature.backup.AndroidBackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
+import com.mysmsapp.privatesms.feature.backup.DeviceSettingsAndRulesTransferGateway
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.SharedPreferencesOffersAutoRemindBackupContributor
 import com.mysmsapp.privatesms.feature.backup.SharedPreferencesOtpExpiryBackupContributor
@@ -128,6 +130,21 @@ object BackupModule {
     @Singleton
     fun provideBackupHealthProvider(configRepository: BackupConfigRepository): BackupHealthProvider =
         BackupConfigHealthProvider(configRepository = configRepository)
+
+    @Provides
+    @Singleton
+    fun provideSettingsAndRulesTransferGateway(
+        databaseProvider: Provider<PrivateSmsDatabase>,
+        dispatcherProvider: DispatcherProvider,
+        externalPreferencesContributors: Set<@JvmSuppressWildcards BackupExternalPreferencesContributor>,
+        logger: PrivacySafeLogger,
+    ): SettingsAndRulesTransferGateway =
+        DeviceSettingsAndRulesTransferGateway(
+            databaseProvider = databaseProvider,
+            dispatcherProvider = dispatcherProvider,
+            externalPreferencesContributors = externalPreferencesContributors,
+            logger = logger,
+        )
 
     @Provides
     @Singleton

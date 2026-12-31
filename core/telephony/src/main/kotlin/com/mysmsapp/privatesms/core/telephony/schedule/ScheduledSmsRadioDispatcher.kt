@@ -12,6 +12,7 @@ import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
@@ -599,6 +600,7 @@ class ScheduledSmsRadioDispatcher(
         recurrenceRule: String? = null,
         recurrenceEndEpochMillis: Long? = null,
         recurrenceMaxOccurrences: Int? = null,
+        sourceStagedAttachments: List<ScheduledMessageAttachmentEntity> = emptyList(),
     ): ScheduledMessageWithParts =
         withContext(ioDispatcher) {
             val cleanedRecipients = recipientAddresses.map { it.trim() }.filter { it.isNotEmpty() }
@@ -618,21 +620,13 @@ class ScheduledSmsRadioDispatcher(
                 if (normalizedRecurrenceRule != null) existing?.recurrenceCompletedCount ?: 0 else null
 
             val stagedAttachments =
-                if (attachments.isEmpty()) {
-                    emptyList()
-                } else {
-                    val store =
-                        scheduledMmsAttachmentStore
-                            ?: throw ScheduledMmsAttachmentStagingException(
-                                "Attachment storage is not available right now.",
-                            )
-                    store.stageAttachmentsStrict(
-                        scheduleUuid = canonicalUuid,
-                        attachments = attachments,
-                        attachmentUriLoader = attachmentUriLoader,
-                        nowEpochMillis = nowEpochMillis,
-                    )
-                }
+                resolveStagedMmsAttachments(
+                    canonicalUuid = canonicalUuid,
+                    attachments = attachments,
+                    attachmentUriLoader = attachmentUriLoader,
+                    sourceStagedAttachments = sourceStagedAttachments,
+                    nowEpochMillis = nowEpochMillis,
+                )
 
             val part =
                 ScheduledMessagePartEntity(
@@ -692,6 +686,42 @@ class ScheduledSmsRadioDispatcher(
                 syncDirectBootTrigger(canonicalUuid, scheduledForEpochMillis, true, nowEpochMillis)
             }
             ScheduledMessageWithParts(message = message, parts = listOf(part), attachments = stagedAttachments)
+        }
+
+    private fun resolveStagedMmsAttachments(
+        canonicalUuid: String,
+        attachments: List<DraftMmsAttachment>,
+        attachmentUriLoader: MmsAttachmentUriLoader?,
+        sourceStagedAttachments: List<ScheduledMessageAttachmentEntity>,
+        nowEpochMillis: Long,
+    ): List<ScheduledMessageAttachmentEntity> =
+        when {
+            attachments.isNotEmpty() -> {
+                val store =
+                    scheduledMmsAttachmentStore
+                        ?: throw ScheduledMmsAttachmentStagingException(
+                            "Attachment storage is not available right now.",
+                        )
+                store.stageAttachmentsStrict(
+                    scheduleUuid = canonicalUuid,
+                    attachments = attachments,
+                    attachmentUriLoader = attachmentUriLoader,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
+            sourceStagedAttachments.isNotEmpty() -> {
+                try {
+                    scheduledMmsAttachmentStore
+                        ?.reencryptForNextOccurrence(
+                            nextScheduleUuid = canonicalUuid,
+                            existingAttachments = sourceStagedAttachments,
+                            nowEpochMillis = nowEpochMillis,
+                        ).orEmpty()
+                } catch (_: ScheduledMmsAttachmentStagingException) {
+                    emptyList()
+                }
+            }
+            else -> emptyList()
         }
 
     private fun buildScheduledParts(

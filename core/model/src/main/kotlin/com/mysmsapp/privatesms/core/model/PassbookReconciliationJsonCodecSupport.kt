@@ -68,11 +68,13 @@ internal object PassbookReconciliationJsonCodecSupport {
         for (checkpoint in checkpoints) {
             val accountId = checkpoint.accountId.trim()
             if (accountId.isEmpty() || checkpoint.lastReconciledAtEpochMillis <= 0L) continue
+            val normalizedCurrencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(checkpoint.currencyCode)
             byAccountId[accountId] =
                 PassbookAccountReconciliationCheckpointWireRecord(
                     accountId = accountId,
                     lastReconciledAtEpochMillis = checkpoint.lastReconciledAtEpochMillis,
                     lastReconciledBalancePaise = checkpoint.lastReconciledBalancePaise,
+                    currencyCode = normalizedCurrencyCode,
                 )
         }
         return byAccountId.values.sortedBy { it.accountId }
@@ -93,6 +95,9 @@ internal object PassbookReconciliationJsonCodecSupport {
                             put("accountId", checkpoint.accountId)
                             put("lastReconciledAtEpochMillis", checkpoint.lastReconciledAtEpochMillis)
                             put("lastReconciledBalancePaise", checkpoint.lastReconciledBalancePaise)
+                            if (checkpoint.currencyCode != FinancialTransaction.DEFAULT_CURRENCY_CODE) {
+                                put("currencyCode", checkpoint.currencyCode)
+                            }
                         },
                     )
                 }
@@ -111,10 +116,16 @@ internal object PassbookReconciliationJsonCodecSupport {
         if (accountId.isEmpty()) return null
         val reconciledAt = parsePositiveLongOrNull(obj["lastReconciledAtEpochMillis"] as? JsonPrimitive) ?: return null
         val balancePaise = parseSignedLongOrNull(obj["lastReconciledBalancePaise"] as? JsonPrimitive) ?: return null
+        val rawCurrencyCode =
+            (obj["currencyCode"] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.content
+        val currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(rawCurrencyCode)
         return PassbookAccountReconciliationCheckpointWireRecord(
             accountId = accountId,
             lastReconciledAtEpochMillis = reconciledAt,
             lastReconciledBalancePaise = balancePaise,
+            currencyCode = currencyCode,
         )
     }
 

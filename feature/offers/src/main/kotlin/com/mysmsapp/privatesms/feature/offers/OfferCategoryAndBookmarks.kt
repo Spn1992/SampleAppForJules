@@ -37,6 +37,7 @@ enum class OfferCategory {
 data class OfferBrandOption(
     val normalizedKey: String,
     val displayName: String,
+    val offerCount: Int = 0,
 )
 
 internal object OfferCategoryClassifier {

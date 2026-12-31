@@ -2349,4 +2349,71 @@ class PassbookLocalMetadataBackupRestoreTest {
 
             override fun openInputStream(): InputStream = archiveFile.inputStream()
         }
+
+    @Test
+    fun backupSettingsAllowlist_validatesAndNormalizesPassbookRecurringRenewalAlertKeys() {
+        val enabledKey = BackupSettingsAllowlist.PASSBOOK_RECURRING_RENEWAL_ALERTS_ENABLED_KEY
+        val leadDaysKey = BackupSettingsAllowlist.PASSBOOK_RECURRING_RENEWAL_DEFAULT_LEAD_DAYS_KEY
+
+        assertTrue(enabledKey in BackupSettingsAllowlist.ALLOWED_KEYS)
+        assertTrue(leadDaysKey in BackupSettingsAllowlist.ALLOWED_KEYS)
+
+        assertEquals("false", BackupSettingsAllowlist.normalizeAllowedValue(enabledKey, " FALSE "))
+        assertEquals("true", BackupSettingsAllowlist.normalizeAllowedValue(enabledKey, "true"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(enabledKey, "maybe"))
+
+        assertEquals("0", BackupSettingsAllowlist.normalizeAllowedValue(leadDaysKey, " 0 "))
+        assertEquals("7", BackupSettingsAllowlist.normalizeAllowedValue(leadDaysKey, "7"))
+        assertEquals("30", BackupSettingsAllowlist.normalizeAllowedValue(leadDaysKey, "30"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(leadDaysKey, "-1"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(leadDaysKey, "31"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(leadDaysKey, "abc"))
+    }
+
+    @Test
+    fun exportAndRestore_roundTripsGlobalPassbookRecurringRenewalAlertSettings() =
+        runBlocking {
+            val now = 1_765_900_000_000L
+            sourceDb.appMetadataDao().upsertAll(
+                listOf(
+                    AppMetadataEntity(
+                        metadataKey = BackupSettingsAllowlist.PASSBOOK_RECURRING_RENEWAL_ALERTS_ENABLED_KEY,
+                        metadataValue = "false",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                    AppMetadataEntity(
+                        metadataKey = BackupSettingsAllowlist.PASSBOOK_RECURRING_RENEWAL_DEFAULT_LEAD_DAYS_KEY,
+                        metadataValue = "7",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                ),
+            )
+
+            val passphrase = "renewal-settings-roundtrip!".toCharArray()
+            val archiveFile =
+                runOrchestratorBackupFromSourceDb(
+                    db = sourceDb,
+                    passphrase = passphrase,
+                    contentSelection = BackupContentSelection(),
+                    now = now,
+                )
+            restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
+
+            assertEquals(
+                "false",
+                targetDb
+                    .appMetadataDao()
+                    .getByKey(BackupSettingsAllowlist.PASSBOOK_RECURRING_RENEWAL_ALERTS_ENABLED_KEY)
+                    ?.metadataValue,
+            )
+            assertEquals(
+                "7",
+                targetDb
+                    .appMetadataDao()
+                    .getByKey(BackupSettingsAllowlist.PASSBOOK_RECURRING_RENEWAL_DEFAULT_LEAD_DAYS_KEY)
+                    ?.metadataValue,
+            )
+        }
 }

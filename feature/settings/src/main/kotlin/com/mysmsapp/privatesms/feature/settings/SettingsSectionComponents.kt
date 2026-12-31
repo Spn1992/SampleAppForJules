@@ -129,6 +129,7 @@ internal fun evaluateSettingsSearchVisibility(
     hasSpamAndBlockedCallback: Boolean,
     hasBackupCallback: Boolean,
     hasAppIconDisguiseCallback: Boolean = false,
+    hasSettingsAndRulesTransferCallback: Boolean = false,
 ): SettingsSearchVisibility {
     val callbacks =
         SettingsCallbackAvailability(
@@ -137,6 +138,7 @@ internal fun evaluateSettingsSearchVisibility(
             hasVaultAndBin = hasVaultAndBinCallback,
             hasSpamAndBlocked = hasSpamAndBlockedCallback,
             hasBackup = hasBackupCallback,
+            hasSettingsAndRulesTransfer = hasSettingsAndRulesTransferCallback,
         )
     val configuration = LocalConfiguration.current
     val resources = LocalResources.current

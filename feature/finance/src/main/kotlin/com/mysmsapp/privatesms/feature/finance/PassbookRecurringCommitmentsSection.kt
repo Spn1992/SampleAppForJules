@@ -50,6 +50,14 @@ object PassbookRecurringCommitmentsTestTags {
     const val FILTER_GROUP = "passbook_recurring_filter_group"
     const val FILTER_EMPTY_STATE = "passbook_recurring_filter_empty"
     const val FILTER_SHOW_ALL_BUTTON = "passbook_recurring_filter_show_all"
+    const val RENEWAL_ALERTS_SETTINGS_BUTTON = "passbook_recurring_renewal_alerts_settings_button"
+    const val RENEWAL_ALERTS_SETTINGS_DIALOG = "passbook_recurring_renewal_alerts_settings_dialog"
+    const val RENEWAL_ALERTS_GLOBAL_TOGGLE = "passbook_recurring_renewal_alerts_global_toggle"
+    const val RENEWAL_ALERTS_PERMISSION_BANNER = "passbook_recurring_renewal_alerts_permission_banner"
+    const val RENEWAL_ALERTS_OPEN_SETTINGS_BUTTON = "passbook_recurring_renewal_alerts_open_settings_button"
+    const val RENEWAL_ALERTS_DONE_BUTTON = "passbook_recurring_renewal_alerts_done_button"
+
+    fun renewalAlertsDefaultLeadChip(days: Int): String = "passbook_recurring_renewal_alerts_default_lead_$days"
 
     fun recurringGroupHeader(kind: PassbookCommitmentKind): String = "passbook_recurring_group_${kind.name}"
 
@@ -62,7 +70,7 @@ object PassbookRecurringCommitmentsTestTags {
     fun recurringBillEmiBadge(merchantKey: String): String = "passbook_recurring_emi_remaining_$merchantKey"
 }
 
-@Suppress("LongParameterList", "LongMethod")
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookRecurringBillsCard(
     summary: PassbookRecurringBillsSummary,
@@ -75,9 +83,20 @@ internal fun PassbookRecurringBillsCard(
     manualIncomeTemplates: List<ManualRecurringTemplate> = emptyList(),
     onManageManualTemplate: ((ManualRecurringTemplate) -> Unit)? = null,
     initiallyExpanded: Boolean = false,
+    recurringRenewalAlertsEnabled: Boolean = true,
+    recurringRenewalDefaultLeadDays: Int = PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS,
+    onSetRecurringRenewalAlertsEnabled: ((Boolean) -> Unit)? = null,
+    onSetRecurringRenewalDefaultLeadDays: ((Int) -> Unit)? = null,
+    onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
 ) {
     var selectedKindFilter by remember { mutableStateOf<PassbookCommitmentKind?>(null) }
     var isExpanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    var showRenewalAlertsSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    val localRenewalCallbacks = LocalPassbookRecurringRenewalCallbacks.current
+    val effectiveOnSetAlertsEnabled =
+        onSetRecurringRenewalAlertsEnabled ?: localRenewalCallbacks?.onSetRecurringRenewalAlertsEnabled
+    val effectiveOnSetDefaultLeadDays =
+        onSetRecurringRenewalDefaultLeadDays ?: localRenewalCallbacks?.onSetRecurringRenewalDefaultLeadDays
 
     val allGroups =
         remember(summary) {
@@ -128,6 +147,26 @@ internal fun PassbookRecurringBillsCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
+                if (effectiveOnSetAlertsEnabled != null || effectiveOnSetDefaultLeadDays != null) {
+                    val alertsLabel = stringResource(R.string.passbook_recurring_alerts_action)
+                    val alertsCd = stringResource(R.string.passbook_recurring_alerts_action_cd)
+                    TextButton(
+                        onClick = { showRenewalAlertsSettingsDialog = true },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_SETTINGS_BUTTON)
+                                .accessibleLabelWithContext(
+                                    visibleLabel = alertsLabel,
+                                    supplementalContext = alertsCd,
+                                ),
+                    ) {
+                        Text(
+                            text = alertsLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
                 if (onAddManualRecurring != null) {
                     val addLabel = stringResource(R.string.passbook_manual_recurring_add_action)
                     val addCd = stringResource(R.string.passbook_manual_recurring_add_cd)
@@ -212,6 +251,17 @@ internal fun PassbookRecurringBillsCard(
                 }
             }
         }
+    }
+
+    if (showRenewalAlertsSettingsDialog) {
+        PassbookRecurringRenewalAlertSettingsDialog(
+            alertsEnabled = recurringRenewalAlertsEnabled,
+            defaultLeadDays = recurringRenewalDefaultLeadDays,
+            onSetAlertsEnabled = { enabled -> effectiveOnSetAlertsEnabled?.invoke(enabled) },
+            onSetDefaultLeadDays = { leadDays -> effectiveOnSetDefaultLeadDays?.invoke(leadDays) },
+            onRequestNotificationPermission = onRequestNotificationPermission,
+            onDismiss = { showRenewalAlertsSettingsDialog = false },
+        )
     }
 }
 

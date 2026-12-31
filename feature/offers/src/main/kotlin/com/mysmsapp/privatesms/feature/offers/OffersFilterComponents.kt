@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -29,8 +30,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -210,6 +213,8 @@ internal fun OffersBrandFilterSheet(
                         selected = selectedBrand == brand.normalizedKey,
                         onClick = { onSelectBrand(brand.normalizedKey) },
                         testTag = OffersTestTags.brandFilterChip(brand.normalizedKey),
+                        offerCount = brand.offerCount,
+                        countBadgeTestTag = OffersTestTags.brandFilterCountBadge(brand.normalizedKey),
                     )
                 }
             }
@@ -218,11 +223,14 @@ internal fun OffersBrandFilterSheet(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun BrandSheetOptionRow(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    offerCount: Int? = null,
+    countBadgeTestTag: String? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -256,7 +264,7 @@ private fun BrandSheetOptionRow(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -270,6 +278,13 @@ private fun BrandSheetOptionRow(
                     },
                 modifier = Modifier.weight(1f),
             )
+            if (offerCount != null) {
+                BrandOfferCountBadge(
+                    offerCount = offerCount,
+                    selected = selected,
+                    testTag = countBadgeTestTag,
+                )
+            }
             if (selected) {
                 Icon(
                     imageVector = Icons.Filled.Check,
@@ -279,6 +294,35 @@ private fun BrandSheetOptionRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BrandOfferCountBadge(
+    offerCount: Int,
+    selected: Boolean,
+    testTag: String?,
+) {
+    val countCd = pluralStringResource(R.plurals.offers_merchant_group_offer_count, offerCount, offerCount)
+    Surface(
+        shape = CircleShape,
+        color =
+            if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer
+            },
+        modifier =
+            Modifier
+                .semantics { contentDescription = countCd }
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+    ) {
+        Text(
+            text = offerCount.toString(),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }
 

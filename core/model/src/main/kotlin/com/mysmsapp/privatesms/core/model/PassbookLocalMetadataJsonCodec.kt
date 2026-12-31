@@ -34,6 +34,7 @@ data class PassbookManualCashExpenseWireRecord(
     val last4: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_LAST4,
     val counterpartyAccountId: String? = null,
     val adjustsManualNetWorthBalance: Boolean = false,
+    val currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
 )
 
 @Serializable
@@ -63,6 +64,7 @@ data class PassbookAccountReconciliationCheckpointWireRecord(
     val accountId: String,
     val lastReconciledAtEpochMillis: Long,
     val lastReconciledBalancePaise: Long,
+    val currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
 )
 
 @Serializable
@@ -156,57 +158,40 @@ object PassbookLocalMetadataJsonCodec {
                 } else {
                     normalizeTransactionState(item.state)
                 }
-            val normalizedCategory =
-                if (normalizedDirection == TransactionDirection.NEUTRAL) {
-                    ""
-                } else {
-                    item.category.orEmpty()
-                }
-            val normalizedAccountId = normalizeManualAccountId(item.accountId)
-            val normalizedInstitution = normalizeManualInstitution(item.institution)
-            val normalizedAccountKind = normalizeAccountKind(item.accountKind)
-            val normalizedLast4 = normalizeMaskedLast4(item.last4)
-            val normalizedCounterpartyId =
-                normalizeCounterpartyAccountId(
-                    rawCounterpartyId = item.counterpartyAccountId,
-                    sourceAccountId = normalizedAccountId,
-                )
+            val normalizedCategory = if (normalizedDirection == TransactionDirection.NEUTRAL) "" else item.category.orEmpty()
             put("id", item.id)
             put("merchantName", item.merchantName)
             put("amountPaise", item.amountPaise)
             put("category", normalizedCategory)
             put("occurredAtEpochMillis", item.occurredAtEpochMillis)
             put("note", item.note)
-            put(
-                "tags",
-                buildJsonArray {
-                    item.tags.forEach { tag -> add(JsonPrimitive(tag)) }
-                },
-            )
+            put("tags", buildJsonArray { item.tags.forEach { tag -> add(JsonPrimitive(tag)) } })
             put("updatedAtEpochMillis", item.updatedAtEpochMillis)
             put("state", normalizedState.name)
-            if (normalizedDirection != TransactionDirection.DEBIT) {
-                put("direction", normalizedDirection.name)
-            }
-            if (normalizedAccountId != DEFAULT_MANUAL_CASH_ACCOUNT_ID) {
-                put("accountId", normalizedAccountId)
-            }
-            if (normalizedInstitution != DEFAULT_MANUAL_CASH_INSTITUTION) {
-                put("institution", normalizedInstitution)
-            }
-            if (normalizedAccountKind != AccountKind.WALLET) {
-                put("accountKind", normalizedAccountKind.name)
-            }
-            if (normalizedLast4 != DEFAULT_MANUAL_CASH_LAST4) {
-                put("last4", normalizedLast4)
-            }
-            if (normalizedCounterpartyId != null) {
-                put("counterpartyAccountId", normalizedCounterpartyId)
-            }
-            if (item.adjustsManualNetWorthBalance) {
-                put("adjustsManualNetWorthBalance", true)
-            }
+            putOptionalManualCashFields(item, normalizedDirection)
         }
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putOptionalManualCashFields(
+        item: PassbookManualCashExpenseWireRecord,
+        normalizedDirection: TransactionDirection,
+    ) {
+        val normalizedAccountId = normalizeManualAccountId(item.accountId)
+        val normalizedInstitution = normalizeManualInstitution(item.institution)
+        val normalizedAccountKind = normalizeAccountKind(item.accountKind)
+        val normalizedLast4 = normalizeMaskedLast4(item.last4)
+        val normalizedCounterpartyId = normalizeCounterpartyAccountId(item.counterpartyAccountId, normalizedAccountId)
+        val normalizedCurrencyCode = normalizeCurrencyCode(item.currencyCode)
+        if (normalizedDirection != TransactionDirection.DEBIT) put("direction", normalizedDirection.name)
+        if (normalizedAccountId != DEFAULT_MANUAL_CASH_ACCOUNT_ID) put("accountId", normalizedAccountId)
+        if (normalizedInstitution != DEFAULT_MANUAL_CASH_INSTITUTION) put("institution", normalizedInstitution)
+        if (normalizedAccountKind != AccountKind.WALLET) put("accountKind", normalizedAccountKind.name)
+        if (normalizedLast4 != DEFAULT_MANUAL_CASH_LAST4) put("last4", normalizedLast4)
+        if (normalizedCounterpartyId != null) put("counterpartyAccountId", normalizedCounterpartyId)
+        if (item.adjustsManualNetWorthBalance) put("adjustsManualNetWorthBalance", true)
+        if (normalizedCurrencyCode != FinancialTransaction.DEFAULT_CURRENCY_CODE) {
+            put("currencyCode", normalizedCurrencyCode)
+        }
+    }
 
     fun decodeTransactionAnnotations(rawJson: String?): List<PassbookTransactionAnnotationWireRecord> {
         val array = parseJsonArrayOrNull(rawJson) ?: return emptyList()
@@ -585,6 +570,14 @@ object PassbookLocalMetadataJsonCodec {
         return obj.toString()
     }
 
+    fun normalizeCurrencyCode(rawCode: String?): String {
+        val normalized = rawCode?.trim()?.uppercase(Locale.ENGLISH).orEmpty()
+        if (!ISO_CURRENCY_CODE_REGEX.matches(normalized)) {
+            return FinancialTransaction.DEFAULT_CURRENCY_CODE
+        }
+        return normalized
+    }
+
     fun normalizeOfflineFxCurrencyCode(rawCode: String?): String? {
         val normalized = rawCode?.trim()?.uppercase(Locale.ENGLISH).orEmpty()
         if (!ISO_CURRENCY_CODE_REGEX.matches(normalized)) return null
@@ -760,6 +753,7 @@ object PassbookLocalMetadataJsonCodec {
                 sourceAccountId = accountId,
             )
         val adjustsManualNetWorthBalance = obj.optBoolean("adjustsManualNetWorthBalance", fallback = false)
+        val currencyCode = normalizeCurrencyCode(obj.optTrimmedString("currencyCode"))
         return PassbookManualCashExpenseWireRecord(
             id = id,
             merchantName = merchant,
@@ -777,6 +771,7 @@ object PassbookLocalMetadataJsonCodec {
             last4 = last4,
             counterpartyAccountId = counterpartyAccountId,
             adjustsManualNetWorthBalance = adjustsManualNetWorthBalance,
+            currencyCode = currencyCode,
         )
     }
 

@@ -686,6 +686,19 @@ class OfflinePassbookRepository {
             ).map { it.toDomain() }
     }
 
+    suspend fun getRecurringCadenceHistoryInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<RecurringCadenceDebitProjection> {
+        if (startInclusiveMillis >= endExclusiveMillis) return emptyList()
+        return dao.getRecurringCadenceHistoryInWindowSnapshot(
+            startInclusiveMillis = startInclusiveMillis,
+            endExclusiveMillis = endExclusiveMillis,
+        )
+    }
+
+    suspend fun getActiveMandatesSnapshot(): List<FinancialTransaction> = dao.getActiveMandatesSnapshot().map { it.toDomain() }
+
     suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String) {
         cleanupReceiptsForSourceSmsId(sourceSmsId)
         dao.deleteTransactionsBySourceSmsId(sourceSmsId)

@@ -48,6 +48,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 
+@Suppress("LongParameterList")
 @Composable
 internal fun BlocklistTransferOverflowMenu(
     transferInProgress: Boolean,
@@ -56,6 +57,7 @@ internal fun BlocklistTransferOverflowMenu(
     onImportBlocklist: () -> Unit,
     isSystemBlocklistAvailable: Boolean = true,
     onImportSystemBlocklist: () -> Unit = {},
+    onOpenStarterSpamPacks: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     var showTransferMenu by remember { mutableStateOf(false) }
@@ -77,6 +79,18 @@ internal fun BlocklistTransferOverflowMenu(
             expanded = showTransferMenu,
             onDismissRequest = { showTransferMenu = false },
         ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.blocking_starter_packs_menu_item)) },
+                enabled = !transferInProgress,
+                onClick = {
+                    showTransferMenu = false
+                    onOpenStarterSpamPacks()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("blocking_starter_packs_menu_item"),
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.blocking_report_1909_history_title)) },
                 onClick = {

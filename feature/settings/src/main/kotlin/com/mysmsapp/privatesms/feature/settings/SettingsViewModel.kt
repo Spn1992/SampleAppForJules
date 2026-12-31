@@ -52,6 +52,12 @@ import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
 import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SettingsAndRulesApplyResult
+import com.mysmsapp.privatesms.core.model.SettingsAndRulesExportResult
+import com.mysmsapp.privatesms.core.model.SettingsAndRulesParseResult
+import com.mysmsapp.privatesms.core.model.SettingsAndRulesPreparedImport
+import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferError
+import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferGateway
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
@@ -61,6 +67,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelSupport
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeSnoozeDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.SimSlotChannelDescriptor
@@ -109,6 +116,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -251,6 +260,8 @@ data class SettingsUiState(
     val recentLocalSmsForParserTester: List<PassbookSmsRecord> = emptyList(),
     val promoOptOutRecords: List<PromoOptOutRecord> = emptyList(),
     val promoOptOutErrorMessage: String? = null,
+    val pendingSettingsRulesImport: SettingsAndRulesPreparedImport? = null,
+    val isSettingsRulesTransferInProgress: Boolean = false,
 ) {
     val systemHealthChecklist: SystemHealthChecklistState
         get() =
@@ -352,6 +363,7 @@ class SettingsViewModel private constructor(
     private val promoOptOutStore: PromoOptOutStore? = null,
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
+    private val settingsAndRulesTransferGateway: SettingsAndRulesTransferGateway? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
@@ -400,6 +412,7 @@ class SettingsViewModel private constructor(
         promoOptOutStore: PromoOptOutStore,
         vaultMembershipResolver: VaultMembershipResolver,
         vaultTrashDao: VaultTrashDao,
+        settingsAndRulesTransferGateway: SettingsAndRulesTransferGateway,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -446,6 +459,7 @@ class SettingsViewModel private constructor(
         promoOptOutStore = promoOptOutStore,
         vaultMembershipResolver = vaultMembershipResolver,
         vaultTrashDao = vaultTrashDao,
+        settingsAndRulesTransferGateway = settingsAndRulesTransferGateway,
         ioDispatcher = Dispatchers.IO,
         defaultDispatcher = Dispatchers.Default,
     )
@@ -565,6 +579,7 @@ class SettingsViewModel private constructor(
         promoOptOutStore: PromoOptOutStore? = null,
         vaultMembershipResolver: VaultMembershipResolver? = null,
         vaultTrashDao: VaultTrashDao? = null,
+        settingsAndRulesTransferGateway: SettingsAndRulesTransferGateway? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
         defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) : this(
@@ -619,6 +634,7 @@ class SettingsViewModel private constructor(
         promoOptOutStore = promoOptOutStore,
         vaultMembershipResolver = vaultMembershipResolver,
         vaultTrashDao = vaultTrashDao,
+        settingsAndRulesTransferGateway = settingsAndRulesTransferGateway,
         ioDispatcher = ioDispatcher,
         defaultDispatcher = defaultDispatcher,
     )
@@ -2372,6 +2388,24 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setNotificationShadeMuteDuration(duration)
+        }
+    }
+
+    fun onSelectNotificationShadeSnoozeDuration(duration: NotificationShadeSnoozeDuration) {
+        val updated = _uiState.value.notificationActionSlots.copy(defaultSnoozeDuration = duration)
+        val statusMessage =
+            context.getString(
+                R.string.settings_status_notification_snooze_duration_set_format,
+                context.getString(duration.labelRes()),
+            )
+        _uiState.update {
+            it.copy(
+                notificationActionSlots = updated,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setNotificationShadeSnoozeDuration(duration)
         }
     }
 
@@ -4817,6 +4851,148 @@ class SettingsViewModel private constructor(
                             visibility.snapshot.isVaulted(threadId = null, address = entry)
                         },
                 )
+        }
+
+    fun onExportSettingsAndRulesToStream(openOutputStream: () -> OutputStream?) {
+        val gateway = settingsAndRulesTransferGateway
+        if (gateway == null) {
+            emitSettingsRulesSnackbar(context.getString(R.string.settings_export_settings_rules_failed))
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSettingsRulesTransferInProgress = true) }
+            val result =
+                withContext(ioDispatcher) {
+                    val stream = openOutputStream()
+                    if (stream == null) {
+                        SettingsAndRulesExportResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
+                    } else {
+                        stream.use { output -> gateway.exportToStream(output) }
+                    }
+                }
+            val message =
+                when (result) {
+                    is SettingsAndRulesExportResult.Success ->
+                        context.getString(
+                            R.string.settings_export_settings_rules_success,
+                            result.counts.settingsCount,
+                            result.counts.customFoldersCount + result.counts.totalRulesCount,
+                        )
+
+                    is SettingsAndRulesExportResult.Failure ->
+                        context.getString(R.string.settings_export_settings_rules_failed)
+                }
+            _uiState.update {
+                it.copy(
+                    isSettingsRulesTransferInProgress = false,
+                    snackbarEvent = newSnackbarEvent(message),
+                )
+            }
+        }
+    }
+
+    fun onPrepareSettingsAndRulesImport(openInputStream: () -> InputStream?) {
+        val gateway = settingsAndRulesTransferGateway
+        if (gateway == null) {
+            emitSettingsRulesSnackbar(context.getString(R.string.settings_import_settings_rules_io_failed))
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSettingsRulesTransferInProgress = true) }
+            val result =
+                withContext(ioDispatcher) {
+                    val stream = openInputStream()
+                    if (stream == null) {
+                        SettingsAndRulesParseResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
+                    } else {
+                        stream.use { input -> gateway.parseImportPreview(input) }
+                    }
+                }
+            when (result) {
+                is SettingsAndRulesParseResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSettingsRulesTransferInProgress = false,
+                            pendingSettingsRulesImport = result.prepared,
+                        )
+                    }
+                }
+
+                is SettingsAndRulesParseResult.Failure -> {
+                    val errorMsg = mapSettingsRulesTransferError(result.reason)
+                    _uiState.update {
+                        it.copy(
+                            isSettingsRulesTransferInProgress = false,
+                            pendingSettingsRulesImport = null,
+                            snackbarEvent = newSnackbarEvent(errorMsg),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onConfirmSettingsAndRulesImport() {
+        val gateway = settingsAndRulesTransferGateway
+        val prepared = _uiState.value.pendingSettingsRulesImport ?: return
+        if (gateway == null) {
+            emitSettingsRulesSnackbar(context.getString(R.string.settings_import_settings_rules_io_failed))
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSettingsRulesTransferInProgress = true) }
+            val result =
+                withContext(ioDispatcher) {
+                    gateway.applyPreparedImport(prepared)
+                }
+            val message =
+                when (result) {
+                    is SettingsAndRulesApplyResult.Success ->
+                        context.getString(
+                            R.string.settings_import_settings_rules_success,
+                            result.appliedCounts.settingsCount,
+                            result.appliedCounts.customFoldersCount + result.appliedCounts.totalRulesCount,
+                        )
+
+                    is SettingsAndRulesApplyResult.Failure -> mapSettingsRulesTransferError(result.reason)
+                }
+            _uiState.update {
+                it.copy(
+                    isSettingsRulesTransferInProgress = false,
+                    pendingSettingsRulesImport = null,
+                    snackbarEvent = newSnackbarEvent(message),
+                )
+            }
+        }
+    }
+
+    fun onDismissSettingsAndRulesImport() {
+        _uiState.update { it.copy(pendingSettingsRulesImport = null) }
+    }
+
+    fun onSettingsAndRulesPickerUnavailable() {
+        emitSettingsRulesSnackbar(context.getString(R.string.settings_import_settings_rules_picker_unavailable))
+    }
+
+    private fun emitSettingsRulesSnackbar(message: String) {
+        _uiState.update { it.copy(snackbarEvent = newSnackbarEvent(message)) }
+    }
+
+    private fun mapSettingsRulesTransferError(reason: SettingsAndRulesTransferError): String =
+        when (reason) {
+            SettingsAndRulesTransferError.FILE_TOO_LARGE,
+            SettingsAndRulesTransferError.TOO_MANY_ITEMS,
+            -> context.getString(R.string.settings_import_settings_rules_file_too_large)
+
+            SettingsAndRulesTransferError.EMPTY_FILE,
+            SettingsAndRulesTransferError.INVALID_JSON,
+            -> context.getString(R.string.settings_import_settings_rules_invalid_json)
+
+            SettingsAndRulesTransferError.UNSUPPORTED_SCHEMA_VERSION ->
+                context.getString(R.string.settings_import_settings_rules_unsupported_version)
+
+            SettingsAndRulesTransferError.IO_ERROR ->
+                context.getString(R.string.settings_import_settings_rules_io_failed)
         }
 
     private companion object {

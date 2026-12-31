@@ -532,9 +532,13 @@ class SchedulerQueueControlsTest {
             .assertDoesNotExist()
 
         composeRule.onNodeWithTag("scheduled_queue_card_$sentWithSim").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("scheduled_sim_badge_$sentWithSim").assertIsDisplayed()
-        composeRule.onNodeWithText("Jio SIM 2").assertIsDisplayed()
-        composeRule.onNodeWithTag("scheduled_sim_badge_$sentNoSim").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("scheduled_sim_badge_$sentWithSim", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Jio SIM 2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("scheduled_sim_badge_$sentNoSim", useUnmergedTree = true)
+            .assertDoesNotExist()
 
         val cardSemantics =
             composeRule

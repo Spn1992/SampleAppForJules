@@ -359,14 +359,27 @@ private fun notificationActionButtonsSummaryText(
     val separator = resources.getString(R.string.settings_subscreen_notification_actions_separator)
     val actionsList = activeLabels.joinToString(separator = separator)
     val configuredSummary =
-        if (normalized.hasMuteAction) {
-            resources.getString(
-                R.string.settings_subscreen_notification_actions_summary_with_mute_format,
-                actionsList,
-                resources.getString(normalized.defaultMuteDuration.labelRes()),
-            )
-        } else {
-            actionsList
+        when {
+            normalized.hasMuteAction && normalized.hasSnoozeAction ->
+                resources.getString(
+                    R.string.settings_subscreen_notification_actions_summary_with_mute_and_snooze_format,
+                    actionsList,
+                    resources.getString(normalized.defaultMuteDuration.labelRes()),
+                    resources.getString(normalized.defaultSnoozeDuration.labelRes()),
+                )
+            normalized.hasMuteAction ->
+                resources.getString(
+                    R.string.settings_subscreen_notification_actions_summary_with_mute_format,
+                    actionsList,
+                    resources.getString(normalized.defaultMuteDuration.labelRes()),
+                )
+            normalized.hasSnoozeAction ->
+                resources.getString(
+                    R.string.settings_subscreen_notification_actions_summary_with_snooze_format,
+                    actionsList,
+                    resources.getString(normalized.defaultSnoozeDuration.labelRes()),
+                )
+            else -> actionsList
         }
     return if (privacyMode.hidesMessageContent) {
         resources.getString(

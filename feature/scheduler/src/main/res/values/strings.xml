@@ -133,4 +133,16 @@
     <string name="scheduler_filtered_empty_title">No matching scheduled messages</string>
     <string name="scheduler_filtered_empty_body">No scheduled messages match your current search or status filter.</string>
     <string name="scheduler_filtered_empty_reset_cta">Reset</string>
+    <string name="scheduler_sheet_sent_title">Sent scheduled message</string>
+    <string name="scheduler_sheet_duplicate_title">Duplicate</string>
+    <string name="scheduler_sheet_duplicate_subtitle">Schedule a new copy without changing this one</string>
+    <string name="scheduler_sheet_schedule_again_title">Schedule again</string>
+    <string name="scheduler_sheet_schedule_again_subtitle">Schedule this message again for a future time</string>
+    <string name="scheduler_sheet_duplicate_header">Duplicate scheduled message</string>
+    <string name="scheduler_sheet_schedule_again_header">Schedule message again</string>
+    <string name="scheduler_sheet_duplicate_save_cta">Schedule copy</string>
+    <string name="scheduler_sheet_clone_mms_attachments_unavailable">Original MMS attachments were cleared after sending and will not be included in this copy.</string>
+    <string name="scheduler_status_duplicated_format">Scheduled copy for %1$s.</string>
+    <string name="scheduler_status_duplicated_without_attachments_format">Scheduled copy for %1$s without original MMS attachments.</string>
+    <string name="scheduler_error_duplicate">Unable to duplicate scheduled message.</string>
 </resources>

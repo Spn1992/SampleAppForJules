@@ -2642,6 +2642,10 @@ fun PassbookScreen(
                                                     editingManualRecurringTemplate = template
                                                     showManualRecurringSheet = true
                                                 },
+                                                recurringRenewalAlertsEnabled =
+                                                    effectiveState.recurringRenewalAlertsEnabled,
+                                                recurringRenewalDefaultLeadDays =
+                                                    effectiveState.recurringRenewalDefaultLeadDays,
                                                 modifier = Modifier.padding(horizontal = 16.dp),
                                             )
                                         },
@@ -3119,14 +3123,14 @@ fun PassbookScreen(
                         showDebtPayoffPlannerSheet = true
                     }
                 },
-                onOpenOfflineFxRates = {
+                onOpenOfflineFxRates = { initialCurrencyCode ->
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = false
                     openManageAccountsInitialSide = PassbookManualAccountSide.ASSET
                     openManageAccountsEditManualAccountId = null
                     returnToDebtPlannerOnManageAccountsDismiss = false
-                    offlineFxInitialCurrencyCode = null
+                    offlineFxInitialCurrencyCode = initialCurrencyCode
                     showOfflineFxRatesSheet = true
                 },
                 onDismissOfflineFxRates = {
@@ -3357,6 +3361,7 @@ private fun PassbookRecurringAndMonthStartModalsHost(
         val activeOverride = effectiveState.recurringCommitmentOverrides[managingRecurringCommitment.merchantKey]
         val hasRecurringOverride = hasRecurringCommitmentOverride(managingRecurringCommitment, activeOverride)
         val context = androidx.compose.ui.platform.LocalContext.current
+        val recurringRenewalCallbacks = LocalPassbookRecurringRenewalCallbacks.current
         PassbookRecurringCommitmentSheet(
             item = managingRecurringCommitment,
             hideBalances = hideBalances,
@@ -3382,13 +3387,22 @@ private fun PassbookRecurringAndMonthStartModalsHost(
                 )
             },
             onSaveReminderSettings = { reminderEnabled, reminderLeadDays ->
-                PassbookRecurringCommitmentStoreRegistry
-                    .getOrCreate(context)
-                    .setReminderSettings(
-                        merchantKey = managingRecurringCommitment.merchantKey,
-                        reminderEnabled = reminderEnabled,
-                        reminderLeadDays = reminderLeadDays,
+                val handler = recurringRenewalCallbacks?.onSetRecurringCommitmentReminderSettings
+                if (handler != null) {
+                    handler(
+                        managingRecurringCommitment.merchantKey,
+                        reminderEnabled,
+                        reminderLeadDays,
                     )
+                } else {
+                    PassbookRecurringCommitmentStoreRegistry
+                        .getOrCreate(context)
+                        .setReminderSettings(
+                            merchantKey = managingRecurringCommitment.merchantKey,
+                            reminderEnabled = reminderEnabled,
+                            reminderLeadDays = reminderLeadDays,
+                        )
+                }
             },
             onReset = { onClearRecurringOverride(managingRecurringCommitment.merchantKey) },
         )
@@ -9194,7 +9208,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
     snackbarHostState: SnackbarHostState? = null,
     onReconcileAccountIdChange: (String?) -> Unit = {},
     onDismissManageAccounts: () -> Unit,
-    onOpenOfflineFxRates: () -> Unit,
+    onOpenOfflineFxRates: (String?) -> Unit,
     onDismissOfflineFxRates: () -> Unit,
     onSetAccountHidden: (String, Boolean) -> Unit,
     onRestoreAllHiddenAccounts: () -> Unit,
@@ -9217,6 +9231,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
     val accessibilityManager = LocalAccessibilityManager.current
     val coroutineScope = rememberCoroutineScope()
     val reconciliationCallbacks = LocalPassbookReconciliationCallbacks.current
+    var returnToReconcileAccountIdOnFxDismiss by remember { mutableStateOf<String?>(null) }
     if (showManageAccountsSheet) {
         PassbookManageAccountsSheet(
             visibleAccounts = visibleAccounts,
@@ -9296,7 +9311,10 @@ private fun PassbookManageAccountsAndFxModalsHost(
                 )
             },
             offlineFxRateCount = state.offlineFxRates.size,
-            onOpenOfflineFxRates = onOpenOfflineFxRates,
+            onOpenOfflineFxRates = {
+                returnToReconcileAccountIdOnFxDismiss = null
+                onOpenOfflineFxRates(null)
+            },
             reconciliationCheckpoints = state.reconciliationCheckpoints,
             onReconcileAccount = { account -> onReconcileAccountIdChange(account.accountId) },
         )
@@ -9344,6 +9362,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
                 hideBalances = hideBalances,
                 onToggleTransactionCleared = onToggleTransactionCleared,
                 onLockReconciled = { statementBalancePaise ->
+                    if (summary.hasBlockedClearedForeignTransactions) return@PassbookAccountReconciliationSheet
                     executeCompleteAccountReconciliationFallback(
                         context = context,
                         state = state,
@@ -9361,6 +9380,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
                     }
                 },
                 onCreateAdjustment = { differencePaise ->
+                    if (summary.hasBlockedClearedForeignTransactions) return@PassbookAccountReconciliationSheet
                     val createdAdjustmentId =
                         executeCreateReconciliationAdjustmentFallback(
                             context = context,
@@ -9390,6 +9410,11 @@ private fun PassbookManageAccountsAndFxModalsHost(
                     }
                 },
                 onDismiss = { onReconcileAccountIdChange(null) },
+                onOpenOfflineFxRates = { currencyCode ->
+                    returnToReconcileAccountIdOnFxDismiss = targetAccount.accountId
+                    onReconcileAccountIdChange(null)
+                    onOpenOfflineFxRates(currencyCode)
+                },
             )
         }
     }
@@ -9404,7 +9429,14 @@ private fun PassbookManageAccountsAndFxModalsHost(
             initialCurrencyCode = offlineFxInitialCurrencyCode,
             onSaveRate = onSaveOfflineFxRate,
             onRemoveRate = onRemoveOfflineFxRate,
-            onDismiss = onDismissOfflineFxRates,
+            onDismiss = {
+                onDismissOfflineFxRates()
+                val resumeAccountId = returnToReconcileAccountIdOnFxDismiss
+                if (resumeAccountId != null) {
+                    returnToReconcileAccountIdOnFxDismiss = null
+                    onReconcileAccountIdChange(resumeAccountId)
+                }
+            },
         )
     }
 }

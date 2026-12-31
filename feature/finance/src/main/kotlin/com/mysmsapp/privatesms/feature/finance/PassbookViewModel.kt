@@ -3303,6 +3303,8 @@ data class PassbookUiState(
     val budgetAlertNotificationsEnabled: Boolean = true,
     internal val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+    val recurringRenewalAlertsEnabled: Boolean = true,
+    val recurringRenewalDefaultLeadDays: Int = PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS,
     val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
     val manualRecurringOccurrences: Map<String, ManualRecurringOccurrenceRecord> = emptyMap(),
     val dueManualRecurringOccurrences: List<DueManualRecurringOccurrence> = emptyList(),
@@ -3878,6 +3880,8 @@ class PassbookViewModel(
             monthLabelOverride = monthLabel,
             financialMonthStartDay = localMetadataStore.financialMonthStartDay.value,
             cashWalletOpeningBalance = localMetadataStore.cashWalletOpeningBalance.value,
+            annotations = localMetadataStore.annotations.value,
+            offlineFxRates = localMetadataStore.offlineFxRates.value,
         )
     }
 
@@ -4039,6 +4043,8 @@ class PassbookViewModel(
                     budgetWarningThresholdsByScope = budgetStore.warningThresholdsByScope.value,
                     budgetAlertNotificationsEnabled = budgetStore.budgetAlertNotificationsEnabled.value,
                     recurringCommitmentOverrides = recurringCommitmentStore.overrides.value,
+                    recurringRenewalAlertsEnabled = recurringCommitmentStore.renewalAlertNotificationsEnabled.value,
+                    recurringRenewalDefaultLeadDays = recurringCommitmentStore.renewalAlertDefaultLeadDays.value,
                     manualRecurringTemplates = manualRecurringStore.templates.value,
                     manualRecurringOccurrences = manualRecurringStore.occurrences.value,
                     savingsGoals = savingsGoalStore.goals.value,
@@ -4500,6 +4506,31 @@ class PassbookViewModel(
         }
     }
 
+    private fun observeRecurringRenewalAlertSettings() {
+        viewModelScope.launch {
+            recurringCommitmentStore.renewalAlertNotificationsEnabled.collect { enabled ->
+                _uiState.update { current ->
+                    if (current.recurringRenewalAlertsEnabled == enabled) {
+                        current
+                    } else {
+                        current.copy(recurringRenewalAlertsEnabled = enabled)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            recurringCommitmentStore.renewalAlertDefaultLeadDays.collect { leadDays ->
+                _uiState.update { current ->
+                    if (current.recurringRenewalDefaultLeadDays == leadDays) {
+                        current
+                    } else {
+                        current.copy(recurringRenewalDefaultLeadDays = leadDays)
+                    }
+                }
+            }
+        }
+    }
+
     @Suppress("LongMethod")
     private fun observeAuxiliaryStores() {
         viewModelScope.launch {
@@ -4550,6 +4581,7 @@ class PassbookViewModel(
                 }
             }
         }
+        observeRecurringRenewalAlertSettings()
         viewModelScope.launch {
             savingsGoalStore.goals.collect { goals ->
                 _uiState.update { current ->
@@ -6332,6 +6364,7 @@ class PassbookViewModel(
                 cashWalletOpeningBalance = state.cashWalletOpeningBalance,
                 offlineFxRates = localMetadataStore.offlineFxRates.value,
             )
+        if (summary.hasBlockedClearedForeignTransactions) return false
         val clearedIds = summary.clearedUnlockedTransactionIds
         if (clearedIds.isNotEmpty()) {
             localMetadataStore.batchSetReconciliationStatus(
@@ -6344,6 +6377,7 @@ class PassbookViewModel(
             accountId = trimmedAccountId,
             reconciledBalancePaise = statementBalancePaise,
             reconciledAtEpochMillis = reconciledAtEpochMillis,
+            currencyCode = summary.currencyCode,
         )
         val latestAnnotations = localMetadataStore.annotations.value
         val latestCheckpoints = localMetadataStore.reconciliationCheckpoints.value
@@ -6370,6 +6404,16 @@ class PassbookViewModel(
             state.summary.accounts.firstOrNull { it.accountId == accountId }
                 ?: state.hiddenAccounts.firstOrNull { it.accountId == accountId }
                 ?: return null
+        val reconSummary =
+            PassbookReconciliationCalculator.computeSummary(
+                account = account,
+                allTransactions = state.summary.allTransactions,
+                annotations = localMetadataStore.annotations.value,
+                checkpoint = localMetadataStore.reconciliationCheckpoints.value[account.accountId],
+                cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+                offlineFxRates = localMetadataStore.offlineFxRates.value,
+            )
+        if (reconSummary.hasBlockedClearedForeignTransactions) return null
         val entry =
             ManualCashExpense(
                 merchantName = merchantName.trim().ifEmpty { "Reconciliation adjustment" },
@@ -6385,6 +6429,7 @@ class PassbookViewModel(
                 institution = account.institution,
                 accountKind = account.accountKind,
                 last4 = account.last4,
+                currencyCode = reconSummary.currencyCode,
             )
         localMetadataStore.upsertManualCashExpense(entry)
         localMetadataStore.batchSetReconciliationStatus(
@@ -6786,6 +6831,44 @@ class PassbookViewModel(
         syncRecurringCommitmentOverrides()
     }
 
+    @Volatile
+    private var recurringRenewalReconciler: ((Boolean) -> Unit)? = null
+
+    fun setRecurringRenewalReconciler(reconciler: ((cancelAllNotifications: Boolean) -> Unit)?) {
+        recurringRenewalReconciler = reconciler
+    }
+
+    private fun reconcileRecurringRenewalAlerts(cancelAllNotifications: Boolean = false) {
+        recurringRenewalReconciler?.invoke(cancelAllNotifications)
+    }
+
+    fun setRecurringRenewalAlertsEnabled(enabled: Boolean) {
+        if (isFinanceMutationBlocked()) return
+        recurringCommitmentStore.setRenewalAlertNotificationsEnabled(enabled)
+        _uiState.update { current ->
+            if (current.recurringRenewalAlertsEnabled == enabled) {
+                current
+            } else {
+                current.copy(recurringRenewalAlertsEnabled = enabled)
+            }
+        }
+        reconcileRecurringRenewalAlerts(cancelAllNotifications = !enabled)
+    }
+
+    fun setRecurringRenewalDefaultLeadDays(leadDays: Int) {
+        if (isFinanceMutationBlocked()) return
+        val sanitized = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(leadDays) ?: return
+        recurringCommitmentStore.setRenewalAlertDefaultLeadDays(sanitized)
+        _uiState.update { current ->
+            if (current.recurringRenewalDefaultLeadDays == sanitized) {
+                current
+            } else {
+                current.copy(recurringRenewalDefaultLeadDays = sanitized)
+            }
+        }
+        reconcileRecurringRenewalAlerts()
+    }
+
     fun clearRecurringCommitmentOverride(merchantKey: String) {
         if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.clearOverride(merchantKey)
@@ -6801,6 +6884,7 @@ class PassbookViewModel(
                 current.copy(recurringCommitmentOverrides = latest)
             }
         }
+        reconcileRecurringRenewalAlerts()
     }
 
     private fun observeManualRecurringStore() {
@@ -6960,6 +7044,7 @@ class PassbookViewModel(
             }
         }
         processDueManualRecurringOccurrences()
+        reconcileRecurringRenewalAlerts()
     }
 
     private fun processDueManualRecurringOccurrences(referenceTimeMillisOverride: Long? = null) {
@@ -8705,33 +8790,62 @@ class PassbookViewModel(
         }
     }
 
+    private fun resolveCanonicalMergedTransactionId(
+        transactionId: String,
+        mergedLinks: List<PassbookDuplicateMergeLink> = localMetadataStore.mergedDuplicateLinks.value,
+    ): String? {
+        if (mergedLinks.isEmpty()) return transactionId
+        val keptByDroppedId = HashMap<String, String>(mergedLinks.size)
+        for (link in mergedLinks) {
+            keptByDroppedId[link.droppedTransactionId] = link.keptTransactionId
+        }
+        var currentId = transactionId
+        val visited = HashSet<String>()
+        while (true) {
+            if (!visited.add(currentId)) {
+                return null
+            }
+            val nextId = keptByDroppedId[currentId] ?: return currentId
+            currentId = nextId
+        }
+    }
+
     fun selectTransaction(transactionId: String?) {
         sourceSmsLookupJob?.cancel()
-        if (transactionId != null && _uiState.value.isFinanceLocked) {
+        if (transactionId != null && _uiState.value.isFinanceLocked) return
+        val canonicalId = transactionId?.let(::resolveCanonicalMergedTransactionId)
+        if (transactionId != null && canonicalId == null) {
+            applySelectedTransactionState(transactionId = transactionId, txn = null, isUnavailableImmediately = true)
             return
         }
         val txn =
-            transactionId?.let { id ->
+            canonicalId?.let { id ->
                 _uiState.value.summary.allTransactions
                     .firstOrNull { it.id == id }
             }
         val repo = repository
-        val canLookupOutOfWindow =
-            transactionId != null && repo != null && !isManualCashTransactionId(transactionId)
+        val canLookupOutOfWindow = canonicalId != null && repo != null && !isManualCashTransactionId(canonicalId)
         val isUnavailableImmediately =
-            transactionId != null && txn == null && !canLookupOutOfWindow && baseSummaryFlow.value.isHydrated
+            canonicalId != null && txn == null && !canLookupOutOfWindow && baseSummaryFlow.value.isHydrated
         applySelectedTransactionState(
-            transactionId = transactionId,
+            transactionId = canonicalId,
             txn = txn,
             isUnavailableImmediately = isUnavailableImmediately,
         )
-        if (repo == null || transactionId == null || isManualCashTransactionId(transactionId)) return
-        if (txn != null) {
-            if (_uiState.value.loadedSelectedSourceSms == null) {
-                loadSelectedTransactionSourceSms(repo, transactionId, txn.sourceSmsId)
-            }
-        } else {
-            loadOutOfWindowSelectedTransaction(repo, transactionId)
+        if (canLookupOutOfWindow) {
+            loadSelectedTransactionDetails(repo = requireNotNull(repo), canonicalId = requireNotNull(canonicalId), txn = txn)
+        }
+    }
+
+    private fun loadSelectedTransactionDetails(
+        repo: OfflinePassbookRepository,
+        canonicalId: String,
+        txn: FinancialTransaction?,
+    ) {
+        if (txn == null) {
+            loadOutOfWindowSelectedTransaction(repo, canonicalId)
+        } else if (_uiState.value.loadedSelectedSourceSms == null) {
+            loadSelectedTransactionSourceSms(repo, canonicalId, txn.sourceSmsId)
         }
     }
 
@@ -8785,7 +8899,14 @@ class PassbookViewModel(
     ) {
         sourceSmsLookupJob =
             viewModelScope.launch {
-                val loadedTxn = withContext(ioDispatcher) { repo.getTransactionById(transactionId) }
+                localMetadataStore.awaitHydration()
+                val canonicalId = resolveCanonicalMergedTransactionId(transactionId)
+                val loadedTxn =
+                    if (canonicalId == null || isManualCashTransactionId(canonicalId)) {
+                        null
+                    } else {
+                        withContext(ioDispatcher) { repo.getTransactionById(canonicalId) }
+                    }
                 val resolvedTxn =
                     loadedTxn?.let { row ->
                         val currentState = _uiState.value
@@ -8804,8 +8925,9 @@ class PassbookViewModel(
                     }
                 _uiState.update { current ->
                     if (!current.isFinanceLocked && current.selectedTransactionId == transactionId) {
-                        if (resolvedTxn != null) {
+                        if (resolvedTxn != null && canonicalId != null) {
                             current.copy(
+                                selectedTransactionId = canonicalId,
                                 loadedSelectedTransaction = resolvedTxn,
                                 loadedSelectedSourceSms = loadedSms,
                                 unavailableSelectedTransactionId = null,
@@ -8815,7 +8937,7 @@ class PassbookViewModel(
                                 selectedTransactionId = null,
                                 loadedSelectedTransaction = null,
                                 loadedSelectedSourceSms = null,
-                                unavailableSelectedTransactionId = transactionId,
+                                unavailableSelectedTransactionId = canonicalId ?: transactionId,
                             )
                         }
                     } else {
@@ -10834,6 +10956,22 @@ private fun buildPairedCreditCounterpart(
     )
 }
 
+private fun resolveEffectiveAdjustmentMonthLabel(
+    monthLabelOverride: String?,
+    normalizedStartDay: Int,
+    hasAnySummaryContent: Boolean,
+    referenceTimeMillis: Long,
+): String? =
+    monthLabelOverride?.takeIf { it.isNotBlank() }
+        ?: if (normalizedStartDay > SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY && hasAnySummaryContent) {
+            val activeCycleYm = SmsDateFormatter.financialCycleYearMonthOf(referenceTimeMillis, normalizedStartDay)
+            PassbookDateFormatters.formatMonthYear(
+                SmsDateFormatter.financialCycleEpochBounds(activeCycleYm, normalizedStartDay).first,
+            )
+        } else {
+            monthLabelOverride
+        }
+
 @Suppress("LongParameterList")
 internal fun applyLocalAdjustmentsToSummary(
     baseSummary: MonthlyPassbookSummary,
@@ -10845,23 +10983,23 @@ internal fun applyLocalAdjustmentsToSummary(
     cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
     excludedIncomeSmsIds: Set<String> = emptySet(),
     linkedRefundCreditIds: Set<String> = emptySet(),
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> {
     val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
     val hasBaseSummaryContent = baseSummary.allTransactions.isNotEmpty() || baseSummary.monthLabel.isNotBlank()
     val hasAnySummaryContent =
         hasBaseSummaryContent || manualExpenses.isNotEmpty() || cashWalletOpeningBalance != null
     val effectiveMonthLabelOverride =
-        monthLabelOverride?.takeIf { it.isNotBlank() }
-            ?: if (normalizedStartDay > SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY && hasAnySummaryContent) {
-                val activeCycleYm = SmsDateFormatter.financialCycleYearMonthOf(referenceTimeMillis, normalizedStartDay)
-                PassbookDateFormatters.formatMonthYear(
-                    SmsDateFormatter.financialCycleEpochBounds(activeCycleYm, normalizedStartDay).first,
-                )
-            } else {
-                monthLabelOverride
-            }
+        resolveEffectiveAdjustmentMonthLabel(
+            monthLabelOverride = monthLabelOverride,
+            normalizedStartDay = normalizedStartDay,
+            hasAnySummaryContent = hasAnySummaryContent,
+            referenceTimeMillis = referenceTimeMillis,
+        )
     val labeledBaseSummary =
-        if (effectiveMonthLabelOverride != null &&
+        if (
+            effectiveMonthLabelOverride != null &&
             effectiveMonthLabelOverride != baseSummary.monthLabel &&
             hasBaseSummaryContent
         ) {
@@ -10877,17 +11015,19 @@ internal fun applyLocalAdjustmentsToSummary(
             monthLabelOverride = effectiveMonthLabelOverride,
             financialMonthStartDay = normalizedStartDay,
             cashWalletOpeningBalance = cashWalletOpeningBalance,
+            annotations = annotations,
+            offlineFxRates = offlineFxRates,
         )
     val (filteredSummary, hiddenAccounts) =
         if (hiddenAccountIds.isEmpty()) {
             mergedSummary to emptyList()
         } else {
             excludeHiddenAccountsFromSummary(
-                baseSummary = mergedSummary,
-                hiddenAccountIds = hiddenAccountIds,
-                referenceTimeMillis = referenceTimeMillis,
-                monthLabelOverride = effectiveMonthLabelOverride,
-                financialMonthStartDay = normalizedStartDay,
+                mergedSummary,
+                hiddenAccountIds,
+                referenceTimeMillis,
+                effectiveMonthLabelOverride,
+                normalizedStartDay,
             )
         }
     val hydratedSummary =
@@ -11199,14 +11339,30 @@ internal fun excludeMergedDuplicatesFromSummary(
 internal fun computeCashWalletRunningBalancePaise(
     openingBalance: CashWalletOpeningBalance?,
     manualExpenses: List<ManualCashExpense>,
-): Long? = calculateCashWalletRunningBalancePaise(openingBalance = openingBalance, manualEntries = manualExpenses)
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+): Long? =
+    calculateCashWalletRunningBalancePaise(
+        openingBalance = openingBalance,
+        manualEntries = manualExpenses,
+        annotations = annotations,
+        offlineFxRates = offlineFxRates,
+    )
 
 private fun synthesizeCashWalletAccountRef(
     openingBalance: CashWalletOpeningBalance?,
     manualExpenses: List<ManualCashExpense>,
     referenceTimeMillis: Long,
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): FinancialAccountRef {
-    val runningBalancePaise = computeCashWalletRunningBalancePaise(openingBalance, manualExpenses)
+    val runningBalancePaise =
+        computeCashWalletRunningBalancePaise(
+            openingBalance = openingBalance,
+            manualExpenses = manualExpenses,
+            annotations = annotations,
+            offlineFxRates = offlineFxRates,
+        )
     val latestTimestampMillis =
         maxOf(
             manualExpenses.maxOfOrNull { it.occurredAtEpochMillis } ?: 0L,
@@ -11245,7 +11401,7 @@ private fun resolveManualCashEffectiveMonthLabel(
                 ).first,
         )
 
-@Suppress("LongMethod", "LongParameterList")
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 internal fun mergeManualCashIntoSummary(
     baseSummary: MonthlyPassbookSummary,
     manualExpenses: List<ManualCashExpense>,
@@ -11253,6 +11409,8 @@ internal fun mergeManualCashIntoSummary(
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): MonthlyPassbookSummary {
     if (manualExpenses.isEmpty() && cashWalletOpeningBalance == null) return baseSummary
     val cashWalletAccount =
@@ -11260,6 +11418,8 @@ internal fun mergeManualCashIntoSummary(
             openingBalance = cashWalletOpeningBalance,
             manualExpenses = manualExpenses,
             referenceTimeMillis = referenceTimeMillis,
+            annotations = annotations,
+            offlineFxRates = offlineFxRates,
         )
     val mergedAccounts =
         baseSummary.accounts.filterNot { it.accountId == MANUAL_CASH_ACCOUNT_ID } + cashWalletAccount
@@ -11287,23 +11447,38 @@ internal fun mergeManualCashIntoSummary(
     var inMonthManualIncomeCount = 0
     var inMonthManualTransferPaise = 0L
     var inMonthManualMandateCapPaise = 0L
+    val foreignSpendAccumulator = LinkedHashMap(baseSummary.foreignCurrencySpendByCode)
     for (txn in manualTxns) {
         val inMonth = txn.occurredAtEpochMillis in monthStartInclusive until nextMonthStartExclusive
         if (!inMonth) continue
+        val resolvedInrPaise =
+            if (txn.isInr) {
+                txn.amountPaise
+            } else {
+                PassbookOfflineFxResolver.resolveInrPaise(
+                    transaction = txn,
+                    annotation = annotations[txn.id],
+                    offlineFxRates = offlineFxRates,
+                )
+            }
+        if (resolvedInrPaise == null) {
+            accumulateRawForeignSpend(txn, foreignSpendAccumulator)
+            continue
+        }
         when {
             txn.countsTowardMonthlySpend -> {
-                inMonthManualSpendPaise += txn.amountPaise
+                inMonthManualSpendPaise += resolvedInrPaise
                 inMonthManualCount += 1
             }
             txn.countsTowardMonthlyIncome -> {
-                inMonthManualIncomePaise += txn.amountPaise
+                inMonthManualIncomePaise += resolvedInrPaise
                 inMonthManualIncomeCount += 1
             }
             txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
-                inMonthManualTransferPaise += txn.amountPaise
+                inMonthManualTransferPaise += resolvedInrPaise
             }
             txn.state == FinancialTransactionState.MANDATE_REGISTRATION -> {
-                inMonthManualMandateCapPaise += txn.maxMandateCapPaise ?: txn.amountPaise
+                inMonthManualMandateCapPaise += txn.maxMandateCapPaise ?: resolvedInrPaise
             }
         }
     }
@@ -11334,6 +11509,7 @@ internal fun mergeManualCashIntoSummary(
         totalIncomePaise = nextTotalIncomePaise,
         settledIncomeCount = nextSettledIncomeCount,
         netCashflowPaise = nextNetCashflowPaise,
+        foreignCurrencySpendByCode = sortForeignCurrencySpend(foreignSpendAccumulator),
     )
 }
 

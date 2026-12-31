@@ -91,6 +91,12 @@ object BackupSettingsAllowlist {
     const val PASSBOOK_HIDE_BALANCES_DEFAULT_KEY: String = "passbook_hide_balances_default"
     const val PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY: String = "passbook_budget_alert_notifications_enabled"
     const val PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY: String = "passbook_budget_warning_thresholds_v1"
+    const val PASSBOOK_RECURRING_RENEWAL_ALERTS_ENABLED_KEY: String = "passbook_recurring_renewal_alerts_enabled"
+    const val PASSBOOK_RECURRING_RENEWAL_DEFAULT_LEAD_DAYS_KEY: String = "passbook_recurring_renewal_default_lead_days"
+    const val MIN_PASSBOOK_RECURRING_RENEWAL_LEAD_DAYS: Int = 0
+    const val MAX_PASSBOOK_RECURRING_RENEWAL_LEAD_DAYS: Int = 30
+    val PASSBOOK_RECURRING_RENEWAL_LEAD_DAYS_RANGE: IntRange =
+        MIN_PASSBOOK_RECURRING_RENEWAL_LEAD_DAYS..MAX_PASSBOOK_RECURRING_RENEWAL_LEAD_DAYS
     const val RETENTION_KEEP_UNREAD_KEY: String = "retention_keep_unread"
     const val RETENTION_RECYCLE_BIN_WINDOW_KEY: String = "retention_recycle_bin_window"
     const val INCOGNITO_KEYBOARD_ENABLED_KEY: String = "incognito_keyboard_enabled"
@@ -112,6 +118,8 @@ object BackupSettingsAllowlist {
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
+            PASSBOOK_RECURRING_RENEWAL_ALERTS_ENABLED_KEY,
+            PASSBOOK_RECURRING_RENEWAL_DEFAULT_LEAD_DAYS_KEY,
         )
 
     val VAULT_METADATA_KEYS: Set<String> =
@@ -190,6 +198,8 @@ object BackupSettingsAllowlist {
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
+            PASSBOOK_RECURRING_RENEWAL_ALERTS_ENABLED_KEY,
+            PASSBOOK_RECURRING_RENEWAL_DEFAULT_LEAD_DAYS_KEY,
             COMPOSE_SAVED_RECIPIENT_LISTS_KEY,
             AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
         ) + VAULT_METADATA_KEYS + AwayModeMetadataKeys.ALL_SETTING_KEYS
@@ -233,6 +243,7 @@ object BackupSettingsAllowlist {
             INCOGNITO_KEYBOARD_ENABLED_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
+            PASSBOOK_RECURRING_RENEWAL_ALERTS_ENABLED_KEY,
             AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
             KEY_KEEP_ARCHIVED_CHATS_ARCHIVED,
             "enter_key_sends_message",
@@ -261,6 +272,7 @@ object BackupSettingsAllowlist {
     private val PASSBOOK_COMPLEX_VALUE_KEYS: Set<String> =
         setOf(
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
+            PASSBOOK_RECURRING_RENEWAL_DEFAULT_LEAD_DAYS_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
             PASSBOOK_OFFLINE_FX_RATES_KEY,
             PASSBOOK_RECONCILIATION_CHECKPOINTS_KEY,
@@ -278,6 +290,8 @@ object BackupSettingsAllowlist {
                 val maxDay = PassbookLocalMetadataJsonCodec.MAX_FINANCIAL_MONTH_START_DAY
                 normalizeIntInRange(value = value, validRange = minDay..maxDay)
             }
+            PASSBOOK_RECURRING_RENEWAL_DEFAULT_LEAD_DAYS_KEY ->
+                normalizeIntInRange(value = value, validRange = PASSBOOK_RECURRING_RENEWAL_LEAD_DAYS_RANGE)
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY ->
                 PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(value)?.let { decoded ->
                     PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(decoded).takeIf { it.isNotEmpty() }

@@ -163,6 +163,11 @@ data class FinancialAccountEntity(
         Index(value = ["last4", "merchantNormalized", "amountPaise"]),
         Index(value = ["rrn"]),
         Index(value = ["occurredAtEpochMillis"]),
+        Index(
+            value = ["direction", "occurredAtEpochMillis"],
+            orders = [Index.Order.ASC, Index.Order.DESC],
+            name = "index_financial_transactions_direction_occurredAtEpochMillis",
+        ),
     ],
 )
 data class FinancialTransactionEntity(

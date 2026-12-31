@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -344,7 +345,7 @@ class BillPassbookTransactionLinkTest {
             .onNodeWithTag(RemindersTestTags.paymentLinkCandidateRow("txn-secret-185"))
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("₹••••", substring = true).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("₹••••", substring = true).fetchSemanticsNodes().size >= 2)
         composeRule.onNodeWithText("1,850", substring = true).assertDoesNotExist()
 
         composeRule.onNodeWithTag(RemindersTestTags.paymentLinkCandidateRow("txn-secret-185")).performClick()
@@ -384,8 +385,16 @@ class BillPassbookTransactionLinkTest {
                 assertTrue(lockedState.passbookDebitCandidates.isEmpty())
                 assertTrue(lockedState.hidePassbookBalances)
 
-                // After unlock: unlinked debit candidate appears
+                // After unlock while dialog is still closed: candidates remain empty (lazy-loaded)
                 authSession.unlockWithBiometricSuccess()
+                val unlockedClosedState =
+                    viewModel.uiState.first { state ->
+                        !state.isFinanceLocked
+                    }
+                assertTrue(unlockedClosedState.passbookDebitCandidates.isEmpty())
+
+                // Opening the bill payment ledger dialog loads unlinked debit candidates
+                viewModel.onBillPaymentLedgerDialogOpened("bill-vm-1")
                 val unlockedState =
                     viewModel.uiState.first { state ->
                         !state.isFinanceLocked && state.passbookDebitCandidates.any { it.transactionId == "txn-debit-1" }

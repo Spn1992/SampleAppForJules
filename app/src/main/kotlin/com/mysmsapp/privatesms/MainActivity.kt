@@ -194,6 +194,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveReflowChip
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
@@ -205,6 +206,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderPalette
@@ -1307,7 +1310,7 @@ class MainActivity : FragmentActivity() {
                         }
                         var highlightedSmsId by remember { mutableStateOf<String?>(null) }
                         var focusedBillReminderId by remember { mutableStateOf<String?>(null) }
-                        var focusedPassbookTransactionId by remember { mutableStateOf<String?>(null) }
+                        var focusedPassbookTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
                         var pendingPassbookAddCashRequest by rememberSaveable { mutableStateOf(false) }
                         var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                         var preLockPinError by remember { mutableStateOf<String?>(null) }
@@ -7415,88 +7418,89 @@ internal fun InboxThreadRow(
                     }.testTag(InboxTestTags.threadRow(thread.threadKey)),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        text = thread.displayTitle,
-                        modifier = Modifier.weight(1f, fill = false),
-                        style =
-                            MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = if (thread.isUnread) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (thread.isPinned) {
-                        PrivateSmsAccentIcon(
-                            imageVector = Icons.Filled.PushPin,
-                            contentDescription = stringResource(R.string.inbox_indicator_pinned),
-                            modifier =
-                                Modifier
-                                    .size(15.dp)
-                                    .testTag(InboxTestTags.pinIndicator(thread.threadKey)),
+            AdaptiveHeaderRow(
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 4.dp,
+                minWidthForInline = 200.dp,
+                titleContent = { titleModifier ->
+                    Row(
+                        modifier = titleModifier,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = thread.displayTitle,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style =
+                                MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = if (thread.isUnread) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = adaptiveMaxLines(),
+                            overflow = adaptiveTextOverflow(),
+                        )
+                        if (thread.isPinned) {
+                            PrivateSmsAccentIcon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = stringResource(R.string.inbox_indicator_pinned),
+                                modifier =
+                                    Modifier
+                                        .size(15.dp)
+                                        .testTag(InboxTestTags.pinIndicator(thread.threadKey)),
+                            )
+                        }
+                        if (hasStarredContent) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = stringResource(R.string.inbox_indicator_starred),
+                                tint = LocalPrivateSmsExtendedColors.current.starAccent,
+                                modifier =
+                                    Modifier
+                                        .size(15.dp)
+                                        .testTag(InboxTestTags.starIndicator(thread.threadKey)),
+                            )
+                        }
+                        if (thread.isSnoozedAt(nowEpochMillis)) {
+                            Icon(
+                                imageVector = Icons.Outlined.Snooze,
+                                contentDescription = stringResource(R.string.inbox_indicator_snoozed),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .size(15.dp)
+                                        .testTag(InboxTestTags.snoozeIndicator(thread.threadKey)),
+                            )
+                        } else if (thread.isEffectivelyMutedAt(nowEpochMillis)) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsOff,
+                                contentDescription = stringResource(R.string.inbox_indicator_muted),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .size(15.dp)
+                                        .testTag(InboxTestTags.muteIndicator(thread.threadKey)),
+                            )
+                        }
+                    }
+                },
+                trailingContent = {
+                    if (thread.formattedTimestamp.isNotEmpty()) {
+                        Text(
+                            text = thread.formattedTimestamp,
+                            style =
+                                MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = if (thread.isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                            color =
+                                if (thread.isUnread) {
+                                    accentForeground
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                         )
                     }
-                    if (hasStarredContent) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = stringResource(R.string.inbox_indicator_starred),
-                            tint = LocalPrivateSmsExtendedColors.current.starAccent,
-                            modifier =
-                                Modifier
-                                    .size(15.dp)
-                                    .testTag(InboxTestTags.starIndicator(thread.threadKey)),
-                        )
-                    }
-                    if (thread.isSnoozedAt(nowEpochMillis)) {
-                        Icon(
-                            imageVector = Icons.Outlined.Snooze,
-                            contentDescription = stringResource(R.string.inbox_indicator_snoozed),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .size(15.dp)
-                                    .testTag(InboxTestTags.snoozeIndicator(thread.threadKey)),
-                        )
-                    } else if (thread.isEffectivelyMutedAt(nowEpochMillis)) {
-                        Icon(
-                            imageVector = Icons.Outlined.NotificationsOff,
-                            contentDescription = stringResource(R.string.inbox_indicator_muted),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .size(15.dp)
-                                    .testTag(InboxTestTags.muteIndicator(thread.threadKey)),
-                        )
-                    }
-                }
-
-                if (thread.formattedTimestamp.isNotEmpty()) {
-                    Text(
-                        text = thread.formattedTimestamp,
-                        modifier = Modifier.padding(start = 8.dp),
-                        style =
-                            MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = if (thread.isUnread) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                        color =
-                            if (thread.isUnread) {
-                                accentForeground
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                    )
-                }
-            }
+                },
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

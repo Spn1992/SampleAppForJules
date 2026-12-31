@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.core.notifications
 
+import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import kotlinx.coroutines.CancellationException
 
 /**
  * Shared fail-closed privacy lock evaluator for notification helpers and dispatchers.
@@ -20,5 +22,33 @@ object NotificationPrivacyLockSupport {
         if (provider == null) return false
         return runCatching { provider.invoke()?.isFinanceLocked() == true }
             .getOrElse { true }
+    }
+
+    suspend fun resolveHideBalancesDefaultFailClosed(provider: (() -> PassbookPrivacyPreferencesStore?)?): Boolean {
+        if (provider == null) return false
+        return try {
+            provider.invoke()?.isHideBalancesDefaultEnabled() == true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    suspend fun shouldRedactFinancialAlertDetails(
+        vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
+        financeAuthSessionManagerProvider: (() -> FinanceAuthSessionManager?)?,
+        previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)?,
+        passbookPrivacyPreferencesStoreProvider: (() -> PassbookPrivacyPreferencesStore?)? = null,
+    ): Boolean {
+        if (isWholeAppLocked(vaultAuthSessionManagerProvider)) return true
+        if (isFinanceLocked(financeAuthSessionManagerProvider)) return true
+        if (resolveHideBalancesDefaultFailClosed(passbookPrivacyPreferencesStoreProvider)) return true
+        val previewMode =
+            NotificationPreviewPrivacyModeResolver.resolveSuspendFailClosed(
+                provider = previewPreferencesStoreProvider,
+                stores = null,
+            )
+        return previewMode.redactsNonMessageAlertDetails
     }
 }

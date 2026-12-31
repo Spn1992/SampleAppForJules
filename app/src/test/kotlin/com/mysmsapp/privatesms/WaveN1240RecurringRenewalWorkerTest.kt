@@ -339,4 +339,263 @@ class WaveN1240RecurringRenewalWorkerTest {
             nowMillis = nowMillis,
         )
     }
+
+    @Test
+    fun `excludes merged duplicate dropped transactions and hidden accounts from detected renewals`() =
+        runTest {
+            seedDetectedMonthlySubscriptionDueIn2Days(merchantKey = "netflix", merchantName = "Netflix", amountPaise = 64_900L)
+            seedDetectedMonthlySubscriptionDueIn2Days(merchantKey = "spotify", merchantName = "Spotify", amountPaise = 11_900L)
+
+            // Mark both Netflix transactions as dropped in merged duplicate links.
+            val mergedLinksJson =
+                com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.encodeMergedDuplicateLinks(
+                    listOf(
+                        com.mysmsapp.privatesms.core.model.PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn-other-1",
+                            droppedTransactionId = "txn-netflix-1",
+                            mergedAtEpochMillis = nowMillis,
+                        ),
+                        com.mysmsapp.privatesms.core.model.PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn-other-2",
+                            droppedTransactionId = "txn-netflix-2",
+                            mergedAtEpochMillis = nowMillis,
+                        ),
+                    ),
+                )
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS,
+                    metadataValue = mergedLinksJson,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+
+            val afterMergeReport = newCoordinator().runCheck()
+            assertEquals(1, afterMergeReport.postedCount)
+            assertEquals(1, shadowOf(notificationManager).allNotifications.size)
+
+            // Now hide the account shared by Spotify and verify zero detected renewals are posted on a clean run.
+            notificationManager.cancelAll()
+            db.appMetadataDao().deleteByKeys(
+                listOf(
+                    PassbookRecurringRenewalAlertKeys.notifiedOccurrenceKey(
+                        commitmentKey = PassbookRecurringRenewalAlertKeys.commitmentKeyForDetected("spotify"),
+                        dueLocalDate = today.plusDays(2),
+                    ),
+                ),
+            )
+            val hiddenAccountsJson =
+                com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(
+                    setOf("acct-hdfc-4321"),
+                )
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = "passbook_local_hidden_account_ids_json",
+                    metadataValue = hiddenAccountsJson,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+
+            val afterHideReport = newCoordinator().runCheck()
+            assertEquals(0, afterHideReport.postedCount)
+            assertEquals(0, shadowOf(notificationManager).allNotifications.size)
+        }
+
+    @Test
+    fun `excludes out-of-window historical transactions older than cadence lookback window`() =
+        runTest {
+            val thirtyMonthsAgo =
+                today
+                    .minusMonths(30)
+                    .atTime(10, 0)
+                    .atZone(zoneId)
+                    .toInstant()
+                    .toEpochMilli()
+            val twentyNineMonthsAgo =
+                today
+                    .minusMonths(29)
+                    .atTime(10, 0)
+                    .atZone(zoneId)
+                    .toInstant()
+                    .toEpochMilli()
+            repository.upsertSmsMessages(
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "sms-old-1",
+                        senderAddress = "AD-HDFCBK",
+                        body = "AutoPay debit Rs 500 for OldService",
+                        timestampEpochMillis = thirtyMonthsAgo,
+                    ),
+                    PassbookSmsRecord(
+                        smsId = "sms-old-2",
+                        senderAddress = "AD-HDFCBK",
+                        body = "AutoPay debit Rs 500 for OldService",
+                        timestampEpochMillis = twentyNineMonthsAgo,
+                    ),
+                ),
+            )
+            val oldTxns =
+                listOf(
+                    FinancialTransaction(
+                        id = "txn-old-1",
+                        sourceSmsId = "sms-old-1",
+                        accountId = "acct-hdfc-4321",
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4321",
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        direction = TransactionDirection.DEBIT,
+                        amountPaise = 50_000L,
+                        merchantRaw = "OldService",
+                        merchantNormalized = "oldservice",
+                        merchantDisplayName = "OldService",
+                        paymentRail = PaymentRail.UPI_AUTOPAY,
+                        occurredAtEpochMillis = thirtyMonthsAgo,
+                    ),
+                    FinancialTransaction(
+                        id = "txn-old-2",
+                        sourceSmsId = "sms-old-2",
+                        accountId = "acct-hdfc-4321",
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4321",
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        direction = TransactionDirection.DEBIT,
+                        amountPaise = 50_000L,
+                        merchantRaw = "OldService",
+                        merchantNormalized = "oldservice",
+                        merchantDisplayName = "OldService",
+                        paymentRail = PaymentRail.UPI_AUTOPAY,
+                        occurredAtEpochMillis = twentyNineMonthsAgo,
+                    ),
+                )
+            repository.persistDerivedLedgerOnly(
+                summary =
+                    MonthlyPassbookSummary(
+                        monthLabel = "2024-06",
+                        netSpendPaise = 100_000L,
+                        settledExpenseCount = oldTxns.size,
+                        excludedInternalTransferPaise = 0L,
+                        excludedMandateCapPaise = 0L,
+                        accounts = emptyList(),
+                        openUpcomingMandates = emptyList(),
+                        expiredMandates = emptyList(),
+                        mandateRegistrations = emptyList(),
+                        settledActivity = oldTxns,
+                        allTransactions = oldTxns,
+                        syncedReminders = emptyList(),
+                        spendChartBuckets = emptyList(),
+                    ),
+                nowMillis = nowMillis,
+            )
+
+            val report = newCoordinator().runCheck()
+            assertEquals(0, report.evaluatedDetectedCount)
+            assertEquals(0, report.postedCount)
+        }
+
+    @Test
+    fun `batches dedup metadata reads and writes and uses key-only occurrence query`() =
+        runTest {
+            seedManualTemplateDueTomorrow(id = "tpl-1", merchantName = "Rent", amountPaise = 1_500_000L)
+            seedManualTemplateDueTomorrow(id = "tpl-2", merchantName = "Internet", amountPaise = 99_900L)
+
+            val realMetadataDao = db.appMetadataDao()
+            var dedupGetByKeyCalls = 0
+            var dedupGetByKeysBatches = 0
+            var dedupUpsertSingleCalls = 0
+            var dedupUpsertAllBatches = 0
+            val spyMetadataDao =
+                object : com.mysmsapp.privatesms.core.database.AppMetadataDao by realMetadataDao {
+                    override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        if (key.startsWith(PassbookRecurringRenewalAlertKeys.NOTIFIED_OCCURRENCE_PREFIX)) {
+                            dedupGetByKeyCalls++
+                        }
+                        return realMetadataDao.getByKey(key)
+                    }
+
+                    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+                        if (keys.any { it.startsWith(PassbookRecurringRenewalAlertKeys.NOTIFIED_OCCURRENCE_PREFIX) }) {
+                            dedupGetByKeysBatches++
+                        }
+                        return realMetadataDao.getByKeys(keys)
+                    }
+
+                    override suspend fun upsert(entity: AppMetadataEntity) {
+                        if (entity.metadataKey.startsWith(PassbookRecurringRenewalAlertKeys.NOTIFIED_OCCURRENCE_PREFIX)) {
+                            dedupUpsertSingleCalls++
+                        }
+                        realMetadataDao.upsert(entity)
+                    }
+
+                    override suspend fun upsertAll(entities: List<AppMetadataEntity>) {
+                        if (entities.any { it.metadataKey.startsWith(PassbookRecurringRenewalAlertKeys.NOTIFIED_OCCURRENCE_PREFIX) }) {
+                            dedupUpsertAllBatches++
+                        }
+                        realMetadataDao.upsertAll(entities)
+                    }
+                }
+
+            val realManualDao = db.passbookManualRecurringTemplateDao()
+            var fullOccurrencesCalls = 0
+            var keyOnlyOccurrencesCalls = 0
+            val spyManualDao =
+                object : com.mysmsapp.privatesms.core.database.PassbookManualRecurringTemplateDao by realManualDao {
+                    override suspend fun getAllOccurrencesSnapshot(): List<PassbookManualRecurringOccurrenceEntity> {
+                        fullOccurrencesCalls++
+                        return realManualDao.getAllOccurrencesSnapshot()
+                    }
+
+                    override suspend fun getAllOccurrenceKeysSnapshot(): List<String> {
+                        keyOnlyOccurrencesCalls++
+                        return realManualDao.getAllOccurrenceKeysSnapshot()
+                    }
+                }
+
+            val coordinator =
+                PassbookRecurringRenewalCoordinator(
+                    appMetadataDao = spyMetadataDao,
+                    recurringCommitmentDao = db.passbookRecurringCommitmentDao(),
+                    manualRecurringTemplateDao = spyManualDao,
+                    offlinePassbookRepository = repository,
+                    notificationHelper = notificationHelper,
+                    clock = java.time.Clock.fixed(java.time.Instant.ofEpochMilli(nowMillis), zoneId),
+                )
+
+            val report = coordinator.runCheck()
+            assertEquals(2, report.postedCount)
+            assertEquals(0, dedupGetByKeyCalls)
+            assertEquals(1, dedupGetByKeysBatches)
+            assertEquals(0, dedupUpsertSingleCalls)
+            assertEquals(1, dedupUpsertAllBatches)
+            assertEquals(0, fullOccurrencesCalls)
+            assertEquals(1, keyOnlyOccurrencesCalls)
+        }
+
+    @Test
+    fun `default coordinator clock uses system default timezone instead of hardcoded Asia Kolkata`() =
+        runTest {
+            val previousTz = java.util.TimeZone.getDefault()
+            try {
+                java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+                val defaultCoordinator =
+                    PassbookRecurringRenewalCoordinator(
+                        appMetadataDao = db.appMetadataDao(),
+                        recurringCommitmentDao = db.passbookRecurringCommitmentDao(),
+                        manualRecurringTemplateDao = db.passbookManualRecurringTemplateDao(),
+                        offlinePassbookRepository = repository,
+                        notificationHelper = notificationHelper,
+                    )
+                val clockField = PassbookRecurringRenewalCoordinator::class.java.getDeclaredField("clock")
+                clockField.isAccessible = true
+                val resolvedClock = clockField.get(defaultCoordinator) as java.time.Clock
+                assertEquals(java.time.ZoneId.of("America/New_York"), resolvedClock.zone)
+            } finally {
+                java.util.TimeZone.setDefault(previousTz)
+            }
+        }
 }
