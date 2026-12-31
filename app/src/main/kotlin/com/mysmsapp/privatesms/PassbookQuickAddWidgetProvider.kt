@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.UserManager
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.feature.finance.PassbookLocalMetadataStore
@@ -121,6 +122,7 @@ class PassbookQuickAddWidgetProvider : AppWidgetProvider() {
                     vaultAuthSessionManager = entryPoint.vaultAuthSessionManager(),
                     financeAuthSessionManager = entryPoint.financeAuthSessionManager(),
                     passbookPrivacyPreferencesStore = entryPoint.passbookPrivacyPreferencesStore(),
+                    previewPreferencesStore = entryPoint.notificationPreviewPreferencesStore(),
                     passbookLocalMetadataStore = entryPoint.passbookLocalMetadataStore(),
                 ),
         )
@@ -178,6 +180,8 @@ interface PassbookQuickAddWidgetEntryPoint {
     fun financeAuthSessionManager(): FinanceAuthSessionManager
 
     fun passbookPrivacyPreferencesStore(): PassbookPrivacyPreferencesStore
+
+    fun notificationPreviewPreferencesStore(): NotificationPreviewPreferencesStore
 
     fun passbookLocalMetadataStore(): PassbookLocalMetadataStore
 }

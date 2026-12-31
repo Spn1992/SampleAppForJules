@@ -8,20 +8,28 @@ import android.widget.RemoteViews
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.feature.finance.MANUAL_CASH_ACCOUNT_ID
 import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
+import com.mysmsapp.privatesms.feature.finance.OfflineFxRate
 import com.mysmsapp.privatesms.feature.finance.PassbookLocalMetadataStore
+import com.mysmsapp.privatesms.feature.finance.PassbookOfflineFxResolver
+import com.mysmsapp.privatesms.feature.finance.TransactionAnnotation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOf
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -32,6 +40,8 @@ private const val PASSBOOK_WIDGET_ADD_CASH_REQUEST_CODE = 7501
 internal sealed interface PassbookQuickAddWidgetState {
     data object Locked : PassbookQuickAddWidgetState
 
+    data object PreviewsHidden : PassbookQuickAddWidgetState
+
     data object BalancesHidden : PassbookQuickAddWidgetState
 
     data object LoadError : PassbookQuickAddWidgetState
@@ -41,17 +51,26 @@ internal sealed interface PassbookQuickAddWidgetState {
     data class Content(
         val monthCashSpendPaise: Long,
         val monthCashEntryCount: Int,
+        val unconvertedForeignEntryCount: Int = 0,
     ) : PassbookQuickAddWidgetState
 }
 
+@Suppress("LongParameterList")
 internal data class PassbookQuickAddWidgetDependencies(
     val vaultAuthSessionManager: VaultAuthSessionManager,
     val financeAuthSessionManager: FinanceAuthSessionManager,
     val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
+    val previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
     val passbookLocalMetadataStore: PassbookLocalMetadataStore? = null,
     val hideBalancesOverride: (suspend () -> Boolean)? = null,
     val nowEpochMs: Long = System.currentTimeMillis(),
     val zoneId: ZoneId = ZoneId.systemDefault(),
+)
+
+private data class PassbookWidgetMetadataSnapshot(
+    val manualExpenses: List<ManualCashExpense>,
+    val annotations: Map<String, TransactionAnnotation>,
+    val offlineFxRates: Map<String, OfflineFxRate>,
 )
 
 internal suspend fun loadPassbookQuickAddWidgetState(
@@ -69,6 +88,13 @@ internal suspend fun loadPassbookQuickAddWidgetState(
         return PassbookQuickAddWidgetState.Locked
     }
 
+    val previewPrivacyMode =
+        resolvePassbookQuickAddPreviewPrivacyMode(dependencies.previewPreferencesStore)
+            ?: return PassbookQuickAddWidgetState.LoadError
+    if (previewPrivacyMode.redactsNonMessageAlertDetails) {
+        return PassbookQuickAddWidgetState.PreviewsHidden
+    }
+
     val hideBalances =
         resolvePassbookQuickAddHideBalancesPreference(
             store = dependencies.passbookPrivacyPreferencesStore,
@@ -79,19 +105,25 @@ internal suspend fun loadPassbookQuickAddWidgetState(
     }
 
     val metadataStore = dependencies.passbookLocalMetadataStore ?: return PassbookQuickAddWidgetState.Empty
-    val manualExpenses =
+    val snapshot =
         runCatching {
             metadataStore.awaitHydration()
-            metadataStore.manualCashExpenses.value
+            PassbookWidgetMetadataSnapshot(
+                manualExpenses = metadataStore.manualCashExpenses.value,
+                annotations = metadataStore.annotations.value,
+                offlineFxRates = metadataStore.offlineFxRates.value,
+            )
         }.getOrElse { throwable ->
             if (throwable is CancellationException) throw throwable
             return PassbookQuickAddWidgetState.LoadError
         }
 
     return buildPassbookQuickAddContentState(
-        manualCashExpenses = manualExpenses,
+        manualCashExpenses = snapshot.manualExpenses,
         nowEpochMs = dependencies.nowEpochMs,
         zoneId = dependencies.zoneId,
+        annotations = snapshot.annotations,
+        offlineFxRates = snapshot.offlineFxRates,
     )
 }
 
@@ -108,6 +140,18 @@ private fun shouldRedactPassbookQuickAddWidget(
             financeAuth.isFinanceLockEnabled.value ||
             financeAuth.hasPinStorageReadError.value
     return vaultLockedOrError || financeLockedOrError
+}
+
+private suspend fun resolvePassbookQuickAddPreviewPrivacyMode(
+    previewPreferencesStore: NotificationPreviewPreferencesStore?,
+): NotificationPreviewPrivacyMode? {
+    val store = previewPreferencesStore ?: return NotificationPreviewPrivacyMode.DEFAULT
+    return runCatching {
+        store.getMode()
+    }.getOrElse { throwable ->
+        if (throwable is CancellationException) throw throwable
+        null
+    }
 }
 
 private suspend fun resolvePassbookQuickAddHideBalancesPreference(
@@ -134,27 +178,52 @@ internal fun buildPassbookQuickAddContentState(
     manualCashExpenses: List<ManualCashExpense>,
     nowEpochMs: Long,
     zoneId: ZoneId = ZoneId.systemDefault(),
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): PassbookQuickAddWidgetState {
     if (manualCashExpenses.isEmpty()) return PassbookQuickAddWidgetState.Empty
     val currentMonth = YearMonth.from(Instant.ofEpochMilli(nowEpochMs).atZone(zoneId))
     var totalSpendPaise = 0L
     var entryCount = 0
+    var unconvertedForeignEntryCount = 0
     for (expense in manualCashExpenses) {
-        if (expense.isTransfer) continue
-        if (expense.state != FinancialTransactionState.POSTED_EXPENSE) continue
-        if (expense.direction != TransactionDirection.DEBIT) continue
-        if (expense.amountPaise <= 0L) continue
-        val expenseMonth = YearMonth.from(Instant.ofEpochMilli(expense.occurredAtEpochMillis).atZone(zoneId))
-        if (expenseMonth == currentMonth) {
-            totalSpendPaise += expense.amountPaise
+        if (!isQualifyingCurrentMonthCashWalletDebit(expense, currentMonth, zoneId)) continue
+        val resolvedInrPaise =
+            PassbookOfflineFxResolver.resolveInrPaise(
+                transaction = expense.toFinancialTransaction(),
+                annotation = annotations[expense.id],
+                offlineFxRates = offlineFxRates,
+            )
+        if (resolvedInrPaise != null) {
+            totalSpendPaise += resolvedInrPaise
             entryCount++
+        } else {
+            unconvertedForeignEntryCount++
         }
     }
-    if (entryCount == 0) return PassbookQuickAddWidgetState.Empty
+    if (entryCount == 0 && unconvertedForeignEntryCount == 0) {
+        return PassbookQuickAddWidgetState.Empty
+    }
     return PassbookQuickAddWidgetState.Content(
         monthCashSpendPaise = totalSpendPaise,
         monthCashEntryCount = entryCount,
+        unconvertedForeignEntryCount = unconvertedForeignEntryCount,
     )
+}
+
+private fun isQualifyingCurrentMonthCashWalletDebit(
+    expense: ManualCashExpense,
+    currentMonth: YearMonth,
+    zoneId: ZoneId,
+): Boolean {
+    if (expense.isTransfer) return false
+    if (expense.state != FinancialTransactionState.POSTED_EXPENSE) return false
+    if (expense.direction != TransactionDirection.DEBIT) return false
+    if (expense.amountPaise <= 0L) return false
+    val resolvedAccountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(expense.accountId)
+    if (resolvedAccountId != MANUAL_CASH_ACCOUNT_ID) return false
+    val expenseMonth = YearMonth.from(Instant.ofEpochMilli(expense.occurredAtEpochMillis).atZone(zoneId))
+    return expenseMonth == currentMonth
 }
 
 internal object PassbookQuickAddWidgetRenderer {
@@ -166,6 +235,7 @@ internal object PassbookQuickAddWidgetRenderer {
         val openPassbookPendingIntent = buildOpenPassbookPendingIntent(context)
         val addCashPendingIntent = buildAddCashPendingIntent(context)
 
+        views.setOnClickPendingIntent(R.id.widget_passbook_root, openPassbookPendingIntent)
         views.setOnClickPendingIntent(R.id.widget_passbook_header, openPassbookPendingIntent)
         views.setOnClickPendingIntent(R.id.widget_passbook_title, openPassbookPendingIntent)
         views.setOnClickPendingIntent(R.id.widget_passbook_add_cash_button, addCashPendingIntent)
@@ -181,6 +251,13 @@ internal object PassbookQuickAddWidgetRenderer {
                     views = views,
                     titleResId = R.string.widget_passbook_locked_title,
                     subtitleResId = R.string.widget_passbook_locked_subtitle,
+                )
+            PassbookQuickAddWidgetState.PreviewsHidden ->
+                bindRedactedState(
+                    context = context,
+                    views = views,
+                    titleResId = R.string.widget_passbook_previews_hidden_title,
+                    subtitleResId = R.string.widget_passbook_previews_hidden_subtitle,
                 )
             PassbookQuickAddWidgetState.BalancesHidden ->
                 bindRedactedState(
@@ -244,13 +321,46 @@ internal object PassbookQuickAddWidgetRenderer {
             R.id.widget_passbook_spend_amount,
             context.getString(R.string.widget_passbook_month_cash_spend_cd, formattedAmount),
         )
-        val entryCountText =
+        val entryCountText = formatPassbookWidgetEntryCountSubtitle(context, state)
+        views.setTextViewText(R.id.widget_passbook_entry_count, entryCountText)
+    }
+
+    private fun formatPassbookWidgetEntryCountSubtitle(
+        context: Context,
+        state: PassbookQuickAddWidgetState.Content,
+    ): String {
+        val unconvertedCount = state.unconvertedForeignEntryCount
+        if (unconvertedCount <= 0) {
+            return context.resources.getQuantityString(
+                R.plurals.widget_passbook_cash_entries_count,
+                state.monthCashEntryCount,
+                state.monthCashEntryCount,
+            )
+        }
+        if (state.monthCashEntryCount <= 0) {
+            return context.resources.getQuantityString(
+                R.plurals.widget_passbook_unconverted_foreign_entries_only,
+                unconvertedCount,
+                unconvertedCount,
+            )
+        }
+        val baseCountText =
             context.resources.getQuantityString(
                 R.plurals.widget_passbook_cash_entries_count,
                 state.monthCashEntryCount,
                 state.monthCashEntryCount,
             )
-        views.setTextViewText(R.id.widget_passbook_entry_count, entryCountText)
+        val unconvertedText =
+            context.resources.getQuantityString(
+                R.plurals.widget_passbook_unconverted_entries_short,
+                unconvertedCount,
+                unconvertedCount,
+            )
+        return context.getString(
+            R.string.widget_passbook_entries_with_unconverted,
+            baseCountText,
+            unconvertedText,
+        )
     }
 
     internal fun buildOpenPassbookIntent(context: Context): Intent =
@@ -296,6 +406,14 @@ internal data class WidgetManualCashSignature(
     val occurredAtEpochMillis: Long,
     val state: String,
     val direction: String,
+    val accountId: String,
+    val currencyCode: String,
+)
+
+internal data class WidgetPassbookQuickAddRefreshSignature(
+    val manualCashExpenses: List<WidgetManualCashSignature>,
+    val billedInrOverrides: List<Pair<String, Long>>,
+    val offlineFxRates: List<Pair<String, Long>>,
 )
 
 internal fun projectWidgetManualCashSignature(expenses: List<ManualCashExpense>): List<WidgetManualCashSignature> =
@@ -306,18 +424,57 @@ internal fun projectWidgetManualCashSignature(expenses: List<ManualCashExpense>)
             occurredAtEpochMillis = expense.occurredAtEpochMillis,
             state = expense.state.name,
             direction = expense.direction.name,
+            accountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(expense.accountId),
+            currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(expense.currencyCode),
         )
     }
+
+internal fun projectWidgetPassbookQuickAddRefreshSignature(
+    expenses: List<ManualCashExpense>,
+    annotations: Map<String, TransactionAnnotation>,
+    offlineFxRates: Map<String, OfflineFxRate>,
+): WidgetPassbookQuickAddRefreshSignature {
+    val manualSignatures = projectWidgetManualCashSignature(expenses)
+    val manualIds = manualSignatures.mapTo(HashSet(manualSignatures.size)) { it.id }
+    val relevantOverrides =
+        annotations
+            .asSequence()
+            .filter { (txId, annotation) ->
+                txId in manualIds && (annotation.billedInrOverridePaise ?: 0L) > 0L
+            }.mapNotNull { (txId, annotation) ->
+                annotation.billedInrOverridePaise?.let { overridePaise -> txId to overridePaise }
+            }.sortedBy { it.first }
+            .toList()
+    val normalizedRates =
+        offlineFxRates
+            .values
+            .asSequence()
+            .filter { it.rateMicroInrPerUnit > 0L }
+            .map { rate ->
+                InrCurrencyFormatter.normalizeCurrencyCode(rate.currencyCode) to rate.rateMicroInrPerUnit
+            }.sortedBy { it.first }
+            .toList()
+    return WidgetPassbookQuickAddRefreshSignature(
+        manualCashExpenses = manualSignatures,
+        billedInrOverrides = relevantOverrides,
+        offlineFxRates = normalizedRates,
+    )
+}
 
 @OptIn(FlowPreview::class)
 internal suspend fun collectPassbookQuickAddWidgetRefreshes(
     manualCashExpensesFlow: Flow<List<ManualCashExpense>>,
+    annotationsFlow: Flow<Map<String, TransactionAnnotation>> = flowOf(emptyMap()),
+    offlineFxRatesFlow: Flow<Map<String, OfflineFxRate>> = flowOf(emptyMap()),
     debounceMs: Long = WIDGET_THREADS_DEBOUNCE_MS,
     onRefresh: () -> Unit,
 ) {
-    manualCashExpensesFlow
-        .map(::projectWidgetManualCashSignature)
-        .distinctUntilChanged()
+    combine(
+        manualCashExpensesFlow,
+        annotationsFlow,
+        offlineFxRatesFlow,
+        ::projectWidgetPassbookQuickAddRefreshSignature,
+    ).distinctUntilChanged()
         .drop(1)
         .debounce(debounceMs)
         .collect {
