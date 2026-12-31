@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -18,8 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -230,10 +231,19 @@ private fun formatPromoOptOutDate(
 
 @Composable
 internal fun promoOptOutsSummaryText(uiState: SettingsUiState): String =
+    promoOptOutsSummaryText(
+        uiState = uiState,
+        resources = LocalResources.current,
+    )
+
+internal fun promoOptOutsSummaryText(
+    uiState: SettingsUiState,
+    resources: Resources,
+): String =
     if (uiState.promoOptOutRecords.isEmpty()) {
-        stringResource(R.string.settings_promo_opt_outs_summary_empty)
+        resources.getString(R.string.settings_promo_opt_outs_summary_empty)
     } else {
-        pluralStringResource(
+        resources.getQuantityString(
             R.plurals.settings_promo_opt_outs_summary_count,
             uiState.promoOptOutRecords.size,
             uiState.promoOptOutRecords.size,
