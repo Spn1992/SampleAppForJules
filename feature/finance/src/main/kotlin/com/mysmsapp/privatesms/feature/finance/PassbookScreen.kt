@@ -9153,6 +9153,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
                     state.transactionAnnotations,
                     checkpoint,
                     state.cashWalletOpeningBalance,
+                    state.offlineFxRates,
                 ) {
                     PassbookReconciliationCalculator.computeSummary(
                         account = targetAccount,
@@ -9160,6 +9161,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
                         annotations = state.transactionAnnotations,
                         checkpoint = checkpoint,
                         cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+                        offlineFxRates = state.offlineFxRates,
                     )
                 }
             val onToggleTransactionCleared =

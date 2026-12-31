@@ -187,7 +187,6 @@ internal fun PassbookAccountReconciliationSheet(
                         candidate = candidate,
                         hideBalances = hideBalances,
                         onToggle = onToggle,
-                        currencyCode = summary.currencyCode,
                     )
                 }
             }
@@ -657,7 +656,7 @@ internal fun ReconciliationCandidateRow(
     candidate: AccountReconciliationCandidate,
     hideBalances: Boolean,
     onToggle: () -> Unit,
-    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    currencyCode: String = candidate.transaction.currencyCode,
 ) {
     LocalReconciliationCandidateRowCompositionObserver.current?.invoke(candidate.transaction.id)
     val isCleared = candidate.status == TransactionReconciliationStatus.CLEARED
@@ -669,7 +668,7 @@ internal fun ReconciliationCandidateRow(
     val dateLabel = PassbookDateFormatters.formatCashDate(candidate.transaction.occurredAtEpochMillis)
     val amountDisplay =
         passbookMaskedAmountDisplay(
-            paise = candidate.signedDeltaPaise,
+            paise = candidate.nativeSignedDeltaMinorUnits,
             hideBalances = hideBalances,
             showNegativeSign = true,
             currencyCode = currencyCode,

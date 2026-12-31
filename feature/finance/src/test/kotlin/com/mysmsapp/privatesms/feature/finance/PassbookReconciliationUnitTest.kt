@@ -482,6 +482,61 @@ class PassbookReconciliationUnitTest {
         store.deleteManualCashExpense(createdId!!)
     }
 
+    @Test
+    fun calculator_resolvesOfflineFxOverridesZeroDecimalUnconvertedAndInrAdjustments() {
+        val localStore = InMemoryPassbookLocalMetadataStore()
+        val vm = createSeededViewModel(localMetadataStore = localStore)
+        val targetAccount =
+            vm.uiState.value.summary.accounts
+                .first()
+        val account = sampleAccount(targetAccount.accountId, targetAccount.last4, 50_000_00L)
+        val checkpoint = AccountReconciliationCheckpoint(account.accountId, 1000L, 50_000_00L)
+        val usdOverridden = sampleTxn("usd_ovr", account.accountId, 10_000L, TransactionDirection.DEBIT, 2000L).copy(currencyCode = "USD")
+        val usdFx = sampleTxn("usd_fx", account.accountId, 10_000L, TransactionDirection.DEBIT, 3000L).copy(currencyCode = "USD")
+        val jpyFx = sampleTxn("jpy_fx", account.accountId, 2_500L, TransactionDirection.DEBIT, 4000L).copy(currencyCode = "JPY")
+        val eurUnconverted = sampleTxn("eur_raw", account.accountId, 5_000L, TransactionDirection.DEBIT, 5000L).copy(currencyCode = "EUR")
+        val annotations =
+            mapOf(
+                "usd_ovr" to
+                    TransactionAnnotation(
+                        "usd_ovr",
+                        billedInrOverridePaise = 8_525_00L,
+                        reconciliationStatus = TransactionReconciliationStatus.CLEARED,
+                    ),
+                "usd_fx" to TransactionAnnotation("usd_fx", reconciliationStatus = TransactionReconciliationStatus.CLEARED),
+                "jpy_fx" to TransactionAnnotation("jpy_fx", reconciliationStatus = TransactionReconciliationStatus.CLEARED),
+                "eur_raw" to TransactionAnnotation("eur_raw", reconciliationStatus = TransactionReconciliationStatus.CLEARED),
+            )
+        val fxRates =
+            mapOf(
+                "USD" to OfflineFxRate("USD", 83_500_000L),
+                "JPY" to OfflineFxRate("JPY", 562_500L),
+            )
+        val summary =
+            PassbookReconciliationCalculator.computeSummary(
+                account = account,
+                allTransactions = listOf(usdOverridden, usdFx, jpyFx, eurUnconverted),
+                annotations = annotations,
+                checkpoint = checkpoint,
+                offlineFxRates = fxRates,
+            )
+
+        // 50,000 - 8,525 (override) - 8,350 (USD FX) - 1,406.25 (JPY 0-dec FX) - 0 (unconverted EUR) = 31,718.75
+        assertEquals(31_718_75L, summary.clearedBalancePaise)
+        assertEquals("INR", summary.currencyCode)
+        val byId = summary.unlockedTransactions.associateBy { it.transaction.id }
+        assertEquals(-8_525_00L to -10_000L, byId["usd_ovr"]?.let { it.signedDeltaPaise to it.nativeSignedDeltaMinorUnits })
+        assertEquals(-8_350_00L to -10_000L, byId["usd_fx"]?.let { it.signedDeltaPaise to it.nativeSignedDeltaMinorUnits })
+        assertEquals(-1_406_25L to -2_500L, byId["jpy_fx"]?.let { it.signedDeltaPaise to it.nativeSignedDeltaMinorUnits })
+        assertEquals(0L to -5_000L, byId["eur_raw"]?.let { it.signedDeltaPaise to it.nativeSignedDeltaMinorUnits })
+
+        val diffPaise = PassbookReconciliationCalculator.computeDifferencePaise(31_368_75L, summary.clearedBalancePaise)
+        assertEquals(-350_00L, diffPaise)
+        val adjustment = vm.createReconciliationAdjustment(targetAccount.accountId, diffPaise!!)
+        assertEquals(350_00L, adjustment?.amountPaise)
+        assertEquals(TransactionDirection.DEBIT, adjustment?.direction)
+    }
+
     private fun sampleAccount(
         accountId: String,
         last4: String,

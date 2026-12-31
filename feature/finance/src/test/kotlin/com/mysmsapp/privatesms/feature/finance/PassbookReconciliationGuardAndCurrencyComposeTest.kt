@@ -248,7 +248,7 @@ class PassbookReconciliationGuardAndCurrencyComposeTest {
             }
         }
 
-        composeRule.onNodeWithText("$8,000.00", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("$10,000.00", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Balanced ($0.00)", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("-$2,000.00", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Balanced (¥0)", substring = true, useUnmergedTree = true).assertIsDisplayed()
