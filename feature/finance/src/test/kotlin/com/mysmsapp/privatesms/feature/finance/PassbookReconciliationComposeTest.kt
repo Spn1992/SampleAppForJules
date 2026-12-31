@@ -557,9 +557,44 @@ class PassbookReconciliationComposeTest {
         }
     }
 
+    @Test
+    fun foreignCandidateRow_rendersNativeCurrencySymbolInsteadOfInr() {
+        val summary =
+            sampleReconciliationSummary(
+                transactionCount = 1,
+                currencyCode = "USD",
+                offlineFxRates = mapOf("USD" to OfflineFxRate("USD", 83_500_000L)),
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookAccountReconciliationSheet(
+                    summary = summary,
+                    accountDisplayName = "HDFC Bank ••1234",
+                    hideBalances = false,
+                    onToggleTransactionCleared = {},
+                    onLockReconciled = {},
+                    onCreateAdjustment = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val row =
+            composeRule
+                .onNodeWithTag(
+                    PassbookReconciliationTestTags.reconcileRowToggleTag("t1"),
+                ).performScrollTo()
+                .fetchSemanticsNode()
+        val cd = row.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.joinToString(" ")
+        assertTrue("Expected native USD symbol in row: $cd", cd.contains("$2,000.00"))
+        assertFalse("Foreign candidate row must not render INR symbol: $cd", cd.contains("₹"))
+        composeRule.onNodeWithText("-$2,000.00", useUnmergedTree = true).assertIsDisplayed()
+    }
+
     private fun sampleReconciliationSummary(
         transactionCount: Int = 1,
         currencyCode: String = "INR",
+        offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     ): AccountReconciliationSummary {
         val account =
             FinancialAccountRef(
@@ -602,6 +637,7 @@ class PassbookReconciliationComposeTest {
                 ),
             checkpoint = AccountReconciliationCheckpoint("hdfc_1234", 1000L, 10_000_00L),
             cashWalletOpeningBalance = null,
+            offlineFxRates = offlineFxRates,
         )
     }
 

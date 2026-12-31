@@ -6216,6 +6216,7 @@ class PassbookViewModel(
                 annotations = localMetadataStore.annotations.value,
                 checkpoint = localMetadataStore.reconciliationCheckpoints.value[trimmedAccountId],
                 cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+                offlineFxRates = localMetadataStore.offlineFxRates.value,
             )
         val clearedIds = summary.clearedUnlockedTransactionIds
         if (clearedIds.isNotEmpty()) {

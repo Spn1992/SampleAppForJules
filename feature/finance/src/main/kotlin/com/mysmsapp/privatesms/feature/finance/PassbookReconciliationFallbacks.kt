@@ -142,6 +142,7 @@ internal fun executeCompleteAccountReconciliationFallback(
             annotations = store.annotations.value,
             checkpoint = store.reconciliationCheckpoints.value[accountId],
             cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+            offlineFxRates = store.offlineFxRates.value,
         )
     val now = state.referenceTimeMillis
     if (reconSummary.clearedUnlockedTransactionIds.isNotEmpty()) {
