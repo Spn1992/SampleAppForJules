@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeSnoozeDuration
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeContract
 import kotlinx.coroutines.flow.Flow
@@ -244,6 +245,7 @@ class SettingsExperiencePreferencesStore
                         slot2Raw = byKey[KEY_NOTIFICATION_ACTION_SLOT_2]?.metadataValue,
                         slot3Raw = byKey[KEY_NOTIFICATION_ACTION_SLOT_3]?.metadataValue,
                         muteDurationRaw = byKey[KEY_NOTIFICATION_SHADE_MUTE_DURATION]?.metadataValue,
+                        snoozeDurationRaw = byKey[KEY_NOTIFICATION_SHADE_SNOOZE_DURATION]?.metadataValue,
                     ),
             )
         }
@@ -370,11 +372,19 @@ class SettingsExperiencePreferencesStore
             upsert(KEY_NOTIFICATION_SHADE_MUTE_DURATION, duration.storageValue, nowMillis)
         }
 
+        suspend fun setNotificationShadeSnoozeDuration(
+            duration: NotificationShadeSnoozeDuration,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_NOTIFICATION_SHADE_SNOOZE_DURATION, duration.storageValue, nowMillis)
+        }
+
         suspend fun resetNotificationActionSlots() {
             appMetadataDao.deleteByKey(KEY_NOTIFICATION_ACTION_SLOT_1)
             appMetadataDao.deleteByKey(KEY_NOTIFICATION_ACTION_SLOT_2)
             appMetadataDao.deleteByKey(KEY_NOTIFICATION_ACTION_SLOT_3)
             appMetadataDao.deleteByKey(KEY_NOTIFICATION_SHADE_MUTE_DURATION)
+            appMetadataDao.deleteByKey(KEY_NOTIFICATION_SHADE_SNOOZE_DURATION)
         }
 
         suspend fun setLeftSwipeOverride(
@@ -441,6 +451,8 @@ class SettingsExperiencePreferencesStore
                 NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3
             const val KEY_NOTIFICATION_SHADE_MUTE_DURATION =
                 NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION
+            const val KEY_NOTIFICATION_SHADE_SNOOZE_DURATION =
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_SNOOZE_DURATION
             private val ALL_KEYS: List<String> =
                 listOf(
                     KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
@@ -463,6 +475,7 @@ class SettingsExperiencePreferencesStore
                     KEY_NOTIFICATION_ACTION_SLOT_2,
                     KEY_NOTIFICATION_ACTION_SLOT_3,
                     KEY_NOTIFICATION_SHADE_MUTE_DURATION,
+                    KEY_NOTIFICATION_SHADE_SNOOZE_DURATION,
                 )
             const val MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
                 OutgoingSendModeContract.MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD

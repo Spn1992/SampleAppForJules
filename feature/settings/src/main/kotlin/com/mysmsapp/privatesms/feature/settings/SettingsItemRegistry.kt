@@ -489,12 +489,14 @@ private val NotificationsEntries: List<SettingsRegistryEntry> =
             titleRes = R.string.settings_notification_actions_title,
             keywords =
                 "notification action buttons notification buttons quick actions shade actions " +
-                    "reply mark as read archive delete block sender mute duration shade mute duration",
+                    "reply mark as read archive delete block sender mute duration shade mute duration " +
+                    "snooze duration shade snooze duration",
             localizedSearchResIds =
                 listOf(
                     R.string.settings_notification_actions_title,
                     R.string.settings_notification_actions_subtitle,
                     R.string.settings_notification_actions_mute_duration_label,
+                    R.string.settings_notification_actions_snooze_duration_label,
                 ),
         ),
         SettingsRegistryEntry(

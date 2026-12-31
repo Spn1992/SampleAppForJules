@@ -2510,6 +2510,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 slot3Raw = byKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3]?.metadataValue,
                 muteDurationRaw =
                     byKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION]?.metadataValue,
+                snoozeDurationRaw =
+                    byKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_SNOOZE_DURATION]?.metadataValue,
             )
         }.getOrElse { throwable ->
             if (throwable is CancellationException) throw throwable
@@ -2894,6 +2896,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 notificationId = notificationId,
                 channelId = channelId,
                 sender = sender,
+                displayTitle = displayTitle,
                 threadId = threadId,
                 subId = subId,
                 messageUri = messageUri,
@@ -2913,6 +2916,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         notificationId: Int,
         channelId: String,
         sender: String,
+        displayTitle: String,
         threadId: Long?,
         subId: Int,
         messageUri: Uri?,
@@ -2932,6 +2936,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     notificationId = notificationId,
                     channelId = channelId,
                     sender = sender,
+                    displayTitle = displayTitle,
                     threadId = threadId,
                     subId = subId,
                     messageUri = messageUri,
@@ -2968,6 +2973,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         notificationId: Int,
         channelId: String,
         sender: String,
+        displayTitle: String,
         threadId: Long?,
         subId: Int,
         messageUri: Uri?,
@@ -3005,7 +3011,9 @@ class AndroidSmsNotificationDispatcher private constructor(
                     isNonOtpChannel = isNonOtpChannel,
                     hasConversationTarget = hasConversationTarget,
                     sender = sender,
+                    displayTitle = displayTitle,
                     threadId = threadId,
+                    messageUri = messageUri,
                 )
             NotificationActionSlotOption.DELETE ->
                 messageUri?.let { uri ->
@@ -3028,7 +3036,9 @@ class AndroidSmsNotificationDispatcher private constructor(
         isNonOtpChannel: Boolean,
         hasConversationTarget: Boolean,
         sender: String,
+        displayTitle: String,
         threadId: Long?,
+        messageUri: Uri?,
     ): NotificationCompat.Action? {
         if (!isNonOtpChannel) return null
         return when (slotAction) {
@@ -3045,7 +3055,14 @@ class AndroidSmsNotificationDispatcher private constructor(
                 }
             NotificationActionSlotOption.SNOOZE ->
                 if (hasConversationTarget) {
-                    buildSnoozeConversationAction(notificationId = notificationId, sender = sender, threadId = threadId)
+                    buildSnoozeConversationAction(
+                        notificationId = notificationId,
+                        sender = sender,
+                        displayTitle = displayTitle,
+                        threadId = threadId,
+                        messageUri = messageUri,
+                        snoozeDuration = normalized.defaultSnoozeDuration,
+                    )
                 } else {
                     null
                 }
@@ -3473,12 +3490,18 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    @Suppress("LongParameterList")
     private fun buildSnoozeConversationAction(
         notificationId: Int,
         sender: String,
+        displayTitle: String? = null,
         threadId: Long?,
-        snoozeDurationMillis: Long = NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
+        messageUri: Uri? = null,
+        snoozeDuration: NotificationShadeSnoozeDuration = NotificationShadeSnoozeDuration.DEFAULT,
     ): NotificationCompat.Action {
+        val effectiveDurationMillis =
+            NotificationActionContract.resolveSnoozeDurationMillis(snoozeDuration.durationMillis)
+        val trimmedDisplayTitle = displayTitle?.trim()?.takeIf { it.isNotEmpty() }
         val snoozeIntent =
             Intent(NotificationActionContract.ACTION_SNOOZE_CONVERSATION).apply {
                 component =
@@ -3488,10 +3511,16 @@ class AndroidSmsNotificationDispatcher private constructor(
                     )
                 putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
                 putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                if (trimmedDisplayTitle != null) {
+                    putExtra(NotificationActionContract.EXTRA_DISPLAY_TITLE, trimmedDisplayTitle)
+                }
+                if (messageUri != null) {
+                    putExtra(NotificationActionContract.EXTRA_MESSAGE_URI, messageUri.toString())
+                }
                 putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
                 putExtra(
                     NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS,
-                    NotificationActionContract.resolveSnoozeDurationMillis(snoozeDurationMillis),
+                    effectiveDurationMillis,
                 )
             }
         val snoozePendingIntent =
@@ -3501,14 +3530,29 @@ class AndroidSmsNotificationDispatcher private constructor(
                 snoozeIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
+        val shortDurationLabel = context.getString(snoozeDuration.shortLabelRes())
+        val actionLabel =
+            context.getString(
+                R.string.notification_action_snooze_duration_format,
+                shortDurationLabel,
+            )
         return NotificationCompat.Action
             .Builder(
                 android.R.drawable.ic_popup_reminder,
-                context.getString(R.string.notification_action_snooze),
+                actionLabel,
                 snoozePendingIntent,
             ).setShowsUserInterface(false)
             .build()
     }
+
+    private fun NotificationShadeSnoozeDuration.shortLabelRes(): Int =
+        when (this) {
+            NotificationShadeSnoozeDuration.FIFTEEN_MINUTES -> R.string.notification_snooze_short_15m
+            NotificationShadeSnoozeDuration.THIRTY_MINUTES -> R.string.notification_snooze_short_30m
+            NotificationShadeSnoozeDuration.ONE_HOUR -> R.string.notification_snooze_short_1h
+            NotificationShadeSnoozeDuration.THREE_HOURS -> R.string.notification_snooze_short_3h
+            NotificationShadeSnoozeDuration.EIGHT_HOURS -> R.string.notification_snooze_short_8h
+        }
 
     private fun buildArchiveConversationAction(
         notificationId: Int,
@@ -3886,6 +3930,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_2,
                 NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3,
                 NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_SNOOZE_DURATION,
             )
         private val MESSAGE_NOTIFICATION_CHANNEL_IDS =
             setOf(

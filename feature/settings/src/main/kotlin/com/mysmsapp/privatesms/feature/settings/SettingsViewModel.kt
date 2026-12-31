@@ -61,6 +61,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelSupport
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeSnoozeDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.SimSlotChannelDescriptor
@@ -2372,6 +2373,24 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setNotificationShadeMuteDuration(duration)
+        }
+    }
+
+    fun onSelectNotificationShadeSnoozeDuration(duration: NotificationShadeSnoozeDuration) {
+        val updated = _uiState.value.notificationActionSlots.copy(defaultSnoozeDuration = duration)
+        val statusMessage =
+            context.getString(
+                R.string.settings_status_notification_snooze_duration_set_format,
+                context.getString(duration.labelRes()),
+            )
+        _uiState.update {
+            it.copy(
+                notificationActionSlots = updated,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setNotificationShadeSnoozeDuration(duration)
         }
     }
 
