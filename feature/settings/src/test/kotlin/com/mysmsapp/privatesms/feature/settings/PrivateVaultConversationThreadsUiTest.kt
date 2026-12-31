@@ -42,6 +42,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -184,7 +185,7 @@ class PrivateVaultConversationThreadsUiTest {
         }
 
         // Alice's 2 messages are grouped into a single thread row keyed by latest messageMetaId (102)
-        composeRule.onNodeWithTag("vault_item_102").assertIsDisplayed()
+        waitForTagDisplayed("vault_item_102")
         composeRule.onNodeWithTag("vault_item_101").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_thread_count_102", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("2 messages", useUnmergedTree = true).assertIsDisplayed()
@@ -275,12 +276,11 @@ class PrivateVaultConversationThreadsUiTest {
             }
         }
 
+        waitForTagDisplayed("vault_item_102")
         composeRule.onNodeWithTag("vault_item_102").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("vault_thread_msg_101").assertIsDisplayed()
-        composeRule.onNodeWithTag("vault_thread_msg_102").assertIsDisplayed()
+        waitForTagDisplayed("private_vault_conversation_screen")
+        waitForTagDisplayed("vault_thread_msg_101")
+        waitForTagDisplayed("vault_thread_msg_102")
         composeRule.onNodeWithText("Failed to send").assertIsDisplayed()
         composeRule.onNodeWithTag("vault_retry_btn_102").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -317,8 +317,9 @@ class PrivateVaultConversationThreadsUiTest {
             }
         }
 
+        waitForTagDisplayed("vault_item_101")
         composeRule.onNodeWithTag("vault_item_101").performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_composer_send_btn")
 
         // Send disabled while blank
         composeRule.onNodeWithTag("vault_composer_send_btn").assertIsNotEnabled()
@@ -360,30 +361,35 @@ class PrivateVaultConversationThreadsUiTest {
             }
         }
 
+        waitForTagDisplayed("vault_item_101")
         composeRule.onNodeWithTag("vault_item_101").performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_composer_input")
         composeRule.onNodeWithTag("vault_composer_input").performTextInput("Unsaved secret draft")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Unsaved secret draft").assertIsDisplayed()
 
         // Locking clears draft and closes conversation screen
         unlocked = false
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_conversation_screen").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNodeWithTag("private_vault_conversation_screen").assertDoesNotExist()
         composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
 
         // Re-unlocking returns to thread list, and re-opening thread has empty draft
         unlocked = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vault_item_101").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_item_101")
+        composeRule.onNodeWithTag("vault_item_101").performClick()
+        waitForTagDisplayed("private_vault_conversation_screen")
         composeRule.onNodeWithText("Unsaved secret draft").assertDoesNotExist()
 
         // Switching to decoy mode also clears draft and closes conversation screen
         composeRule.onNodeWithTag("vault_composer_input").performTextInput("Decoy draft")
         composeRule.waitForIdle()
         decoy = true
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_conversation_screen").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNodeWithTag("private_vault_conversation_screen").assertDoesNotExist()
         composeRule.onNodeWithTag("private_vault_empty_state").assertIsDisplayed()
     }
@@ -572,7 +578,7 @@ class PrivateVaultConversationThreadsUiTest {
                 }
             }
         }
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_item_301")
 
         val titleNode = composeRule.onNodeWithText(longTitle, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val countNode = composeRule.onNodeWithTag("vault_thread_count_301", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
@@ -626,9 +632,9 @@ class PrivateVaultConversationThreadsUiTest {
                 )
             }
         }
+        waitForTagDisplayed("vault_item_102")
         composeRule.onNodeWithTag("vault_item_102").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("private_vault_conversation_loading").assertIsDisplayed()
+        waitForTagDisplayed("private_vault_conversation_loading")
         composeRule.onNodeWithTag("vault_thread_msg_101").assertDoesNotExist()
         composeRule.onNodeWithText("Truncated preview 102").assertDoesNotExist()
 
@@ -638,7 +644,9 @@ class PrivateVaultConversationThreadsUiTest {
 
         deferredById.getValue(101L).complete(sampleReaderContent(101L, "Full decrypted inbound 101"))
         deferredById.getValue(102L).complete(sampleReaderContent(102L, "Full decrypted outbound 102"))
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_conversation_loading").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNodeWithTag("private_vault_conversation_loading").assertDoesNotExist()
         composeRule.onNodeWithText("Full decrypted inbound 101").assertIsDisplayed()
         composeRule.onNodeWithText("Full decrypted outbound 102").assertIsDisplayed()
@@ -651,7 +659,9 @@ class PrivateVaultConversationThreadsUiTest {
         composeRule.onNodeWithText("Full decrypted inbound 101").assertIsDisplayed()
 
         deferredById.getValue(103L).complete(sampleReaderContent(103L, "Full decrypted arrival 103"))
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Full decrypted arrival 103").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("Full decrypted arrival 103").assertIsDisplayed()
         assertEquals(listOf(101L, 102L, 103L), decryptedIds)
     }
@@ -969,10 +979,9 @@ class PrivateVaultConversationThreadsUiTest {
             }
         }
 
+        waitForTagDisplayed("vault_item_701")
         composeRule.onNodeWithTag("vault_item_701").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        waitForTagDisplayed("private_vault_conversation_screen")
         composeRule.onNodeWithTag("vault_composer_reply_unsupported_banner").assertIsDisplayed()
         composeRule
             .onNodeWithText(context.getString(R.string.private_vault_composer_single_sms_recipient_required))
@@ -1014,8 +1023,9 @@ class PrivateVaultConversationThreadsUiTest {
             }
         }
 
+        waitForTagDisplayed("vault_item_802")
         composeRule.onNodeWithTag("vault_item_802").performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("private_vault_conversation_screen")
 
         composeRule.onNodeWithTag("vault_composer_reply_unsupported_banner").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_composer_input").assertIsEnabled().performTextInput("Follow-up SMS")
@@ -1047,8 +1057,9 @@ class PrivateVaultConversationThreadsUiTest {
             }
         }
 
+        waitForTagDisplayed("vault_item_102")
         composeRule.onNodeWithTag("vault_item_102").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { envelopesFlow.subscriptionCount.value == 1 }
         assertEquals(1, envelopesFlow.subscriptionCount.value)
 
         envelopesFlow.tryEmit(listOf(inboundEnvelope, sampleSmsEnvelope(102L, "Initial outbound 102", Telephony.Sms.MESSAGE_TYPE_SENT)))
@@ -1104,10 +1115,10 @@ class PrivateVaultConversationThreadsUiTest {
             }
         }
 
+        waitForTagDisplayed("vault_item_102")
         composeRule.onNodeWithTag("vault_item_102").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vault_thread_msg_101").assertIsDisplayed()
-        composeRule.onNodeWithTag("vault_thread_msg_102").assertIsDisplayed()
+        waitForTagDisplayed("vault_thread_msg_101")
+        waitForTagDisplayed("vault_thread_msg_102")
         composeRule.onNodeWithTag("vault_composer_send_btn").assertIsNotEnabled()
 
         val baseline101 = bubbleCompositions[101L]?.get() ?: 0
@@ -1158,10 +1169,11 @@ class PrivateVaultConversationThreadsUiTest {
             )
         }
 
+        waitForTagDisplayed("vault_item_101")
         composeRule.onNodeWithTag("vault_item_101").performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_composer_attach_media_btn")
 
-        composeRule.onNodeWithTag("vault_composer_attach_media_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("vault_composer_attach_media_btn").performClick()
         waitForTagDisplayed("vault_composer_attachments_row")
         waitForTagDisplayed("vault_composer_mms_budget")
 
@@ -1198,20 +1210,23 @@ class PrivateVaultConversationThreadsUiTest {
             )
         }
 
+        waitForTagDisplayed("vault_item_101")
         composeRule.onNodeWithTag("vault_item_101").performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_composer_attach_media_btn")
         composeRule.onNodeWithTag("vault_composer_attach_media_btn").performClick()
         waitForTagDisplayed("vault_composer_attachments_row")
         composeRule.onNodeWithTag("vault_composer_send_btn").assertIsEnabled().performClick()
         waitForTagDisplayed("vault_composer_attachment_error_banner")
 
         vaultMessages = listOf(mmsBob)
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_conversation_screen").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNodeWithTag("private_vault_conversation_screen").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        waitForTagDisplayed("vault_item_201")
+        composeRule.onNodeWithTag("vault_item_201").performClick()
+        waitForTagDisplayed("private_vault_conversation_screen")
         composeRule.onNodeWithTag("vault_composer_attachments_row").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_composer_attachment_error_banner").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_composer_mms_budget").assertDoesNotExist()
@@ -1242,19 +1257,18 @@ class PrivateVaultConversationThreadsUiTest {
             )
         }
 
+        waitForTagDisplayed("vault_item_101")
         composeRule.onNodeWithTag("vault_item_101").performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_composer_input")
         composeRule.onNodeWithTag("vault_composer_input").performTextInput("Alice only draft")
         composeRule.onNodeWithTag("vault_composer_attach_media_btn").performClick()
         waitForTagDisplayed("vault_composer_attachments_row")
         composeRule.onNodeWithText("thread_a_photo.jpg").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_back_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        waitForTagDisplayed("vault_item_201")
+        composeRule.onNodeWithTag("vault_item_201").performClick()
+        waitForTagDisplayed("private_vault_conversation_screen")
         composeRule.onNodeWithTag("vault_composer_attachments_row").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_composer_mms_budget").assertDoesNotExist()
         composeRule.onNodeWithText("thread_a_photo.jpg").assertDoesNotExist()
@@ -1307,8 +1321,9 @@ class PrivateVaultConversationThreadsUiTest {
             )
         }
 
+        waitForTagDisplayed("vault_item_101")
         composeRule.onNodeWithTag("vault_item_101").performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_composer_attach_media_btn")
         composeRule.onNodeWithTag("vault_composer_attach_media_btn").performClick()
         assertTrue("Expected attachment inspection to start", inspectionStarted.await(5, TimeUnit.SECONDS))
 
@@ -1324,9 +1339,9 @@ class PrivateVaultConversationThreadsUiTest {
 
         unlocked = true
         decoy = false
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vault_item_101").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_item_101")
+        composeRule.onNodeWithTag("vault_item_101").performClick()
+        waitForTagDisplayed("private_vault_conversation_screen")
 
         composeRule.onNodeWithTag("vault_composer_attachments_row").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_composer_mms_budget").assertDoesNotExist()
@@ -2007,7 +2022,7 @@ class PrivateVaultConversationThreadsUiTest {
                 }
             }
         }
-        composeRule.waitForIdle()
+        waitForTagDisplayed("vault_item_101")
 
         composeRule.onNodeWithText(expectedFr, substring = true, useUnmergedTree = true).assertIsDisplayed()
 

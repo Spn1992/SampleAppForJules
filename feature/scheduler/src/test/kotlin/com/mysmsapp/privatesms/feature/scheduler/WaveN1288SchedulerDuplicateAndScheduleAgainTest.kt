@@ -290,6 +290,7 @@ class WaveN1288SchedulerDuplicateAndScheduleAgainTest {
                             sentItems = listOf(sentItem),
                             editableDetailsByUuid = mapOf(sentUuid to sentTarget),
                         ),
+                    onDuplicateScheduledSmsClick = { _, _, _, _, _, _, _, _, _, _, _ -> },
                 )
             }
         }
