@@ -29,7 +29,9 @@ import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.isFinanceLocked
 import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
@@ -79,6 +81,8 @@ interface NotificationActionEntryPoint {
     fun smsNotificationDispatcher(): SmsNotificationDispatcher
 
     fun vaultAuthSessionManager(): VaultAuthSessionManager
+
+    fun financeAuthSessionManager(): FinanceAuthSessionManager
 
     fun contactsResolver(): ContactsResolver
 
@@ -164,6 +168,19 @@ private object NotificationActionDependencyResolver {
             return ep.vaultAuthSessionManager()
         }
         return TelephonyReceiverFallbackFactory.createVaultAuthSessionManager(appContext)
+    }
+
+    fun resolveFinanceAuthSessionManager(context: Context): FinanceAuthSessionManager {
+        val appContext = context.applicationContext ?: context
+        if (appContext is GeneratedComponentManagerHolder) {
+            val ep =
+                EntryPointAccessors.fromApplication(
+                    appContext,
+                    NotificationActionEntryPoint::class.java,
+                )
+            return ep.financeAuthSessionManager()
+        }
+        return TelephonyReceiverFallbackFactory.createFinanceAuthSessionManager(appContext)
     }
 
     fun resolvePreferenceReader(context: Context): TelephonyMetadataPreferenceReader {
@@ -284,6 +301,7 @@ class NotificationActionReceiver(
     private val conversationNotificationPreferenceDaoOverride: ConversationNotificationPreferenceDao? = null,
     private val clockMillisOverride: (() -> Long)? = null,
     private val systemBlocklistSyncCoordinatorOverride: SystemBlocklistSyncCoordinator? = null,
+    private val financeAuthSessionManagerOverride: FinanceAuthSessionManager? = null,
 ) : BroadcastReceiver() {
     constructor() : this(
         outboundSmsHandlerOverride = null,
@@ -358,6 +376,33 @@ class NotificationActionReceiver(
                 ?: NotificationActionDependencyResolver.resolveAuthSessionManager(context)
         authSessionManager.awaitHydration()
         return authSessionManager.isWholeAppLocked()
+    }
+
+    private suspend fun isFinanceLockedAfterHydration(context: Context): Boolean {
+        val authSessionManager =
+            financeAuthSessionManagerOverride
+                ?: NotificationActionDependencyResolver.resolveFinanceAuthSessionManager(context)
+        authSessionManager.awaitHydration()
+        return authSessionManager.isFinanceLocked()
+    }
+
+    private suspend fun isBlockedByFinanceLockForReminder(
+        context: Context,
+        intent: Intent,
+        reminderId: String,
+        coordinator: DirectBootScheduleCoordinator?,
+        alwaysRequireFinanceUnlocked: Boolean = false,
+    ): Boolean {
+        if (!isFinanceLockedAfterHydration(context)) return false
+        if (alwaysRequireFinanceUnlocked) return true
+        val declaredType = intent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_TYPE)?.trim()
+        if (declaredType.equals(ReminderType.BILL.name, ignoreCase = true)) {
+            return true
+        }
+        if (reminderId.isEmpty() || coordinator == null) return false
+        return runCatching { coordinator.isBillReminder(reminderId) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(true)
     }
 
     private fun hasAllReplyOverrides(): Boolean =
@@ -1044,10 +1089,20 @@ class NotificationActionReceiver(
             NotificationActionContract.resolveSnoozeDurationMillis(
                 intent.getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
             )
-        launchUnlockedNotificationAction(context, intent) {
+        launchConditionalNotificationAction(context, intent) {
             val coordinator =
                 directBootScheduleCoordinatorOverride
                     ?: NotificationActionDependencyResolver.resolve(context).directBootScheduleCoordinator
+            if (
+                isBlockedByFinanceLockForReminder(
+                    context = context,
+                    intent = intent,
+                    reminderId = reminderId,
+                    coordinator = coordinator,
+                )
+            ) {
+                return@launchConditionalNotificationAction false
+            }
             if (reminderId.isNotEmpty() && coordinator != null) {
                 runCatching {
                     coordinator.snoozeReminder(
@@ -1057,6 +1112,7 @@ class NotificationActionReceiver(
                     )
                 }.onFailure { if (it is CancellationException) throw it }
             }
+            true
         }
     }
 
@@ -1065,13 +1121,26 @@ class NotificationActionReceiver(
         intent: Intent,
     ) {
         val reminderId = intent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID)?.trim().orEmpty()
-        launchUnlockedNotificationAction(context, intent) {
+        val isExplicitBillAction = intent.action == NotificationActionContract.ACTION_MARK_BILL_PAID
+        launchConditionalNotificationAction(context, intent) {
             val coordinator =
                 directBootScheduleCoordinatorOverride
                     ?: NotificationActionDependencyResolver.resolve(context).directBootScheduleCoordinator
+            if (
+                isBlockedByFinanceLockForReminder(
+                    context = context,
+                    intent = intent,
+                    reminderId = reminderId,
+                    coordinator = coordinator,
+                    alwaysRequireFinanceUnlocked = isExplicitBillAction,
+                )
+            ) {
+                return@launchConditionalNotificationAction false
+            }
             if (reminderId.isNotEmpty() && coordinator != null) {
                 runCatching { coordinator.markReminderCompleted(reminderId = reminderId) }
             }
+            true
         }
     }
 
@@ -1079,8 +1148,12 @@ class NotificationActionReceiver(
         context: Context,
         intent: Intent,
     ) {
-        launchUnlockedNotificationAction(context, intent) {
+        launchConditionalNotificationAction(context, intent) {
+            if (isFinanceLockedAfterHydration(context)) {
+                return@launchConditionalNotificationAction false
+            }
             launchSafeBillPaymentIntent(context)
+            true
         }
     }
 
@@ -1182,11 +1255,27 @@ class NotificationActionReceiver(
         defaultNotificationId: Int = -1,
         action: suspend () -> Unit,
     ) {
+        launchConditionalNotificationAction(
+            context = context,
+            intent = intent,
+            defaultNotificationId = defaultNotificationId,
+        ) {
+            action()
+            true
+        }
+    }
+
+    private fun launchConditionalNotificationAction(
+        context: Context,
+        intent: Intent,
+        defaultNotificationId: Int = -1,
+        action: suspend () -> Boolean,
+    ) {
         val notificationId =
             intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, defaultNotificationId)
         launchUnlockedAsync(context) {
-            action()
-            if (notificationId > 0) {
+            val executed = action()
+            if (executed && notificationId > 0) {
                 runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
             }
         }

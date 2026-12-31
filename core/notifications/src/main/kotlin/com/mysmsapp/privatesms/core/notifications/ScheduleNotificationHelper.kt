@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
 import com.mysmsapp.privatesms.core.model.PendingIntentRequestCodes
 import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -24,24 +25,38 @@ import javax.inject.Singleton
  *
  * Enforces [NotificationChannelsContract] channel IDs (`reminders`, `bills`,
  * `scheduled_messages`, `failed_messages`), `VISIBILITY_PRIVATE` lock-screen redaction
- * (`SECURITY.md:L68`), Whole-App Lock redaction, and [NotificationPreviewPrivacyMode]
- * non-message alert redaction (`SHOW_SENDER_ONLY` and `HIDE_SENDER_AND_CONTENT`)
- * with fail-closed fallback.
+ * (`SECURITY.md:L68`), Whole-App Lock redaction, Finance Lock redaction for bill reminders,
+ * and [NotificationPreviewPrivacyMode] non-message alert redaction (`SHOW_SENDER_ONLY` and
+ * `HIDE_SENDER_AND_CONTENT`) with fail-closed fallback.
  */
 @Singleton
 class ScheduleNotificationHelper private constructor(
     private val context: Context,
     private val vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
+    private val financeAuthSessionManagerProvider: (() -> FinanceAuthSessionManager?)?,
     private val previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)?,
 ) {
     @Inject
     constructor(
         @ApplicationContext context: Context,
         vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
+        financeAuthSessionManager: Lazy<FinanceAuthSessionManager>,
         previewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>,
     ) : this(
         context = context,
         vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
+        financeAuthSessionManagerProvider = { financeAuthSessionManager.get() },
+        previewPreferencesStoreProvider = { previewPreferencesStore.get() },
+    )
+
+    constructor(
+        context: Context,
+        vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
+        previewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>,
+    ) : this(
+        context = context,
+        vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
+        financeAuthSessionManagerProvider = null,
         previewPreferencesStoreProvider = { previewPreferencesStore.get() },
     )
 
@@ -50,14 +65,19 @@ class ScheduleNotificationHelper private constructor(
         context: Context,
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
         previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
+        financeAuthSessionManager: FinanceAuthSessionManager? = null,
     ) : this(
         context = context,
         vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
+        financeAuthSessionManagerProvider = financeAuthSessionManager?.let { manager -> { manager } },
         previewPreferencesStoreProvider = previewPreferencesStore?.let { store -> { store } },
     )
 
     private val isWholeAppLocked: Boolean
         get() = NotificationPrivacyLockSupport.isWholeAppLocked(vaultAuthSessionManagerProvider)
+
+    private val isFinanceLocked: Boolean
+        get() = NotificationPrivacyLockSupport.isFinanceLocked(financeAuthSessionManagerProvider)
 
     private suspend fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode {
         val provider = previewPreferencesStoreProvider
@@ -78,6 +98,10 @@ class ScheduleNotificationHelper private constructor(
 
     fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
+    }
+
+    fun cancelActiveBillReminderNotifications() {
+        cancelActiveBillReminderNotifications(context)
     }
 
     /**
@@ -193,8 +217,12 @@ class ScheduleNotificationHelper private constructor(
             )
 
         val shouldRedact =
-            isWholeAppLocked ||
-                resolvePreviewPrivacyMode().redactsNonMessageAlertDetails
+            shouldRedactHydratedReminder(
+                reminderType = reminderType,
+                isWholeAppLocked = isWholeAppLocked,
+                isFinanceLocked = isFinanceLocked,
+                previewPrivacyMode = resolvePreviewPrivacyMode(),
+            )
         val redactedTitle =
             if (reminderType == ReminderType.BILL) {
                 context.getString(R.string.notification_redacted_bill_reminder_title)
@@ -241,6 +269,7 @@ class ScheduleNotificationHelper private constructor(
                                 salt = ACTION_SALT_SNOOZE_REMINDER,
                                 scheduleId = scheduleId,
                                 reminderId = effectiveReminderId,
+                                reminderType = reminderType,
                                 snoozeDurationMillis = effectiveSnoozeDurationMillis,
                             ),
                         )
@@ -259,6 +288,7 @@ class ScheduleNotificationHelper private constructor(
                                 salt = ACTION_SALT_MARK_REMINDER_DONE,
                                 scheduleId = scheduleId,
                                 reminderId = effectiveReminderId,
+                                reminderType = reminderType,
                             ),
                         )
                         if (reminderType == ReminderType.BILL) {
@@ -394,6 +424,7 @@ class ScheduleNotificationHelper private constructor(
         salt: Int,
         scheduleId: String,
         reminderId: String? = null,
+        reminderType: ReminderType? = null,
         snoozeDurationMillis: Long? = null,
     ): NotificationCompat.Action {
         val intent =
@@ -405,6 +436,9 @@ class ScheduleNotificationHelper private constructor(
                     )
                 if (!reminderId.isNullOrBlank()) {
                     putExtra(NotificationActionContract.EXTRA_REMINDER_ID, reminderId)
+                }
+                if (reminderType != null) {
+                    putExtra(NotificationActionContract.EXTRA_REMINDER_TYPE, reminderType.name)
                 }
                 if (snoozeDurationMillis != null) {
                     putExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, snoozeDurationMillis)
@@ -434,5 +468,32 @@ class ScheduleNotificationHelper private constructor(
         private const val ACTION_SALT_MARK_REMINDER_DONE = 12
         private const val ACTION_SALT_RETRY_SCHEDULED_SMS = 13
         private const val ACTION_SALT_PAY_BILL = 14
+
+        fun cancelActiveBillReminderNotifications(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val activeBillNotifications =
+                runCatching {
+                    manager.activeNotifications
+                        .filter { sbn -> sbn.notification.channelId == CHANNEL_BILLS }
+                        .map { sbn -> sbn.tag to sbn.id }
+                }.getOrDefault(emptyList())
+            for ((tag, id) in activeBillNotifications) {
+                if (tag != null) {
+                    manager.cancel(tag, id)
+                } else {
+                    manager.cancel(id)
+                }
+            }
+        }
     }
 }
+
+private fun shouldRedactHydratedReminder(
+    reminderType: ReminderType,
+    isWholeAppLocked: Boolean,
+    isFinanceLocked: Boolean,
+    previewPrivacyMode: NotificationPreviewPrivacyMode,
+): Boolean =
+    isWholeAppLocked ||
+        (reminderType == ReminderType.BILL && isFinanceLocked) ||
+        previewPrivacyMode.redactsNonMessageAlertDetails

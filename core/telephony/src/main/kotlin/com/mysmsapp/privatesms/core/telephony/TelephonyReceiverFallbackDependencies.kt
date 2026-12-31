@@ -2,6 +2,11 @@ package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Context
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.FinancePinKeyPolicy
+import com.mysmsapp.privatesms.core.security.FinancePinRecord
+import com.mysmsapp.privatesms.core.security.FinancePinStore
+import com.mysmsapp.privatesms.core.security.KeystoreFinancePinStore
 import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
@@ -15,6 +20,16 @@ internal object FailClosedVaultPinStore : VaultPinStore {
     override fun read(): VaultPinRecord = VaultPinRecord(appLockEnabled = true)
 
     override fun write(record: VaultPinRecord) = Unit
+
+    override fun clear() = Unit
+}
+
+internal object FailClosedFinancePinStore : FinancePinStore {
+    override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy()
+
+    override fun read(): FinancePinRecord = FinancePinRecord(financeLockEnabled = true)
+
+    override fun write(record: FinancePinRecord) = Unit
 
     override fun clear() = Unit
 }
@@ -40,6 +55,18 @@ internal object TelephonyReceiverFallbackFactory {
             VaultAuthSessionManager(pinStoreFactory(appContext))
         }.getOrElse {
             VaultAuthSessionManager(FailClosedVaultPinStore)
+        }
+    }
+
+    fun createFinanceAuthSessionManager(
+        context: Context,
+        pinStoreFactory: (Context) -> FinancePinStore = { KeystoreFinancePinStore(it) },
+    ): FinanceAuthSessionManager {
+        val appContext = context.applicationContext ?: context
+        return runCatching {
+            FinanceAuthSessionManager(pinStoreFactory(appContext))
+        }.getOrElse {
+            FinanceAuthSessionManager(FailClosedFinancePinStore)
         }
     }
 
