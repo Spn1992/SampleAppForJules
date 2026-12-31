@@ -3207,6 +3207,8 @@ data class PassbookUiState(
     val budgetAlertNotificationsEnabled: Boolean = true,
     internal val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+    val recurringRenewalAlertsEnabled: Boolean = true,
+    val recurringRenewalDefaultLeadDays: Int = PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS,
     val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
     val manualRecurringOccurrences: Map<String, ManualRecurringOccurrenceRecord> = emptyMap(),
     val dueManualRecurringOccurrences: List<DueManualRecurringOccurrence> = emptyList(),
@@ -3941,6 +3943,8 @@ class PassbookViewModel(
                     budgetWarningThresholdsByScope = budgetStore.warningThresholdsByScope.value,
                     budgetAlertNotificationsEnabled = budgetStore.budgetAlertNotificationsEnabled.value,
                     recurringCommitmentOverrides = recurringCommitmentStore.overrides.value,
+                    recurringRenewalAlertsEnabled = recurringCommitmentStore.renewalAlertNotificationsEnabled.value,
+                    recurringRenewalDefaultLeadDays = recurringCommitmentStore.renewalAlertDefaultLeadDays.value,
                     manualRecurringTemplates = manualRecurringStore.templates.value,
                     manualRecurringOccurrences = manualRecurringStore.occurrences.value,
                     savingsGoals = savingsGoalStore.goals.value,
@@ -4401,6 +4405,31 @@ class PassbookViewModel(
         }
     }
 
+    private fun observeRecurringRenewalAlertSettings() {
+        viewModelScope.launch {
+            recurringCommitmentStore.renewalAlertNotificationsEnabled.collect { enabled ->
+                _uiState.update { current ->
+                    if (current.recurringRenewalAlertsEnabled == enabled) {
+                        current
+                    } else {
+                        current.copy(recurringRenewalAlertsEnabled = enabled)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            recurringCommitmentStore.renewalAlertDefaultLeadDays.collect { leadDays ->
+                _uiState.update { current ->
+                    if (current.recurringRenewalDefaultLeadDays == leadDays) {
+                        current
+                    } else {
+                        current.copy(recurringRenewalDefaultLeadDays = leadDays)
+                    }
+                }
+            }
+        }
+    }
+
     @Suppress("LongMethod")
     private fun observeAuxiliaryStores() {
         viewModelScope.launch {
@@ -4451,6 +4480,7 @@ class PassbookViewModel(
                 }
             }
         }
+        observeRecurringRenewalAlertSettings()
         viewModelScope.launch {
             savingsGoalStore.goals.collect { goals ->
                 _uiState.update { current ->
@@ -6672,6 +6702,44 @@ class PassbookViewModel(
         syncRecurringCommitmentOverrides()
     }
 
+    @Volatile
+    private var recurringRenewalReconciler: ((Boolean) -> Unit)? = null
+
+    fun setRecurringRenewalReconciler(reconciler: ((cancelAllNotifications: Boolean) -> Unit)?) {
+        recurringRenewalReconciler = reconciler
+    }
+
+    private fun reconcileRecurringRenewalAlerts(cancelAllNotifications: Boolean = false) {
+        recurringRenewalReconciler?.invoke(cancelAllNotifications)
+    }
+
+    fun setRecurringRenewalAlertsEnabled(enabled: Boolean) {
+        if (isFinanceMutationBlocked()) return
+        recurringCommitmentStore.setRenewalAlertNotificationsEnabled(enabled)
+        _uiState.update { current ->
+            if (current.recurringRenewalAlertsEnabled == enabled) {
+                current
+            } else {
+                current.copy(recurringRenewalAlertsEnabled = enabled)
+            }
+        }
+        reconcileRecurringRenewalAlerts(cancelAllNotifications = !enabled)
+    }
+
+    fun setRecurringRenewalDefaultLeadDays(leadDays: Int) {
+        if (isFinanceMutationBlocked()) return
+        val sanitized = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(leadDays) ?: return
+        recurringCommitmentStore.setRenewalAlertDefaultLeadDays(sanitized)
+        _uiState.update { current ->
+            if (current.recurringRenewalDefaultLeadDays == sanitized) {
+                current
+            } else {
+                current.copy(recurringRenewalDefaultLeadDays = sanitized)
+            }
+        }
+        reconcileRecurringRenewalAlerts()
+    }
+
     fun clearRecurringCommitmentOverride(merchantKey: String) {
         if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.clearOverride(merchantKey)
@@ -6687,6 +6755,7 @@ class PassbookViewModel(
                 current.copy(recurringCommitmentOverrides = latest)
             }
         }
+        reconcileRecurringRenewalAlerts()
     }
 
     private fun observeManualRecurringStore() {
@@ -6846,6 +6915,7 @@ class PassbookViewModel(
             }
         }
         processDueManualRecurringOccurrences()
+        reconcileRecurringRenewalAlerts()
     }
 
     private fun processDueManualRecurringOccurrences(referenceTimeMillisOverride: Long? = null) {

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.annotation.StringRes
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -634,6 +635,7 @@ object PassbookRecurringCommitmentsEngine {
             accountId = anchorTxn.accountId,
             reminderEnabled = override?.reminderEnabled ?: true,
             reminderLeadDays = override?.reminderLeadDays,
+            currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(anchorTxn.currencyCode),
         )
     }
 

@@ -148,6 +148,25 @@ class AppMetadataNotificationPreviewPreferencesStore
 internal object NotificationPreviewPrivacyModeResolver {
     private const val OTP_MASK_PLACEHOLDER = "••••••"
 
+    suspend fun resolveSuspendFailClosed(
+        provider: (() -> NotificationPreviewPreferencesStore?)?,
+        stores: NotificationRoutingStores? = null,
+    ): NotificationPreviewPrivacyMode {
+        val preferencesStore =
+            if (provider == null) {
+                null
+            } else {
+                runCatching { provider.invoke() }.getOrElse { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+                }
+            }
+        return resolveSuspend(
+            preferencesStore = preferencesStore,
+            stores = stores,
+        )
+    }
+
     suspend fun resolveSuspend(
         preferencesStore: NotificationPreviewPreferencesStore?,
         stores: NotificationRoutingStores?,

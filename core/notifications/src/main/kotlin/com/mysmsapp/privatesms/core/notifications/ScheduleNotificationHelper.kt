@@ -15,7 +15,6 @@ import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -79,22 +78,11 @@ class ScheduleNotificationHelper private constructor(
     private val isFinanceLocked: Boolean
         get() = NotificationPrivacyLockSupport.isFinanceLocked(financeAuthSessionManagerProvider)
 
-    private suspend fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode {
-        val provider = previewPreferencesStoreProvider
-        val store =
-            if (provider == null) {
-                null
-            } else {
-                runCatching { provider.invoke() }.getOrElse { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
-                }
-            }
-        return NotificationPreviewPrivacyModeResolver.resolveSuspend(
-            preferencesStore = store,
+    private suspend fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode =
+        NotificationPreviewPrivacyModeResolver.resolveSuspendFailClosed(
+            provider = previewPreferencesStoreProvider,
             stores = null,
         )
-    }
 
     fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
