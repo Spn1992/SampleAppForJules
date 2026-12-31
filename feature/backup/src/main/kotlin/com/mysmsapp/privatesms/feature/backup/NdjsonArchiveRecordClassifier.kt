@@ -92,16 +92,19 @@ object NdjsonArchiveRecordClassifier {
             -> RestoreDatasetBucket.NON_COUNTED_METADATA
         }
 
-    fun countHeaderSettings(settings: Map<String, String>): HeaderSettingsBucketCounts {
+    fun countHeaderSettings(
+        settings: Map<String, String>,
+        includeProtectedVault: Boolean = true,
+    ): HeaderSettingsBucketCounts {
         if (settings.isEmpty()) return HeaderSettingsBucketCounts(financeCount = 0, settingsCount = 0)
         val allowed = BackupSettingsAllowlist.filterAllowed(settings)
         var financeCount = 0
         var settingsCount = 0
         for (key in allowed.keys) {
-            if (key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS) {
-                financeCount++
-            } else {
-                settingsCount++
+            when (key) {
+                in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS -> financeCount++
+                in BackupSettingsAllowlist.VAULT_METADATA_KEYS -> if (includeProtectedVault) settingsCount++
+                else -> settingsCount++
             }
         }
         return HeaderSettingsBucketCounts(

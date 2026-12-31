@@ -118,6 +118,57 @@ class WaveN671ArchivePreviewClassifierTest {
     }
 
     @Test
+    fun countHeaderSettings_gatesVaultMetadataKeysOnIncludeProtectedVault() {
+        val vaultOnlySettings =
+            mapOf(
+                BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATIONS_ENABLED_KEY to "true",
+                BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATION_LABEL_KEY to "Private alert",
+                BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY to
+                    """[{"normalizedAddress":"+15552220002","displayAddress":"+1 555-222-0002","displayName":"Vault Contact","createdAtMillis":5000}]""",
+            )
+        val mixedSettings =
+            vaultOnlySettings +
+                mapOf(
+                    BackupSettingsAllowlist.PASSBOOK_HIDE_BALANCES_DEFAULT_KEY to "true",
+                    "theme_preference" to "DARK",
+                    "dynamic_color" to "true",
+                )
+
+        assertEquals(
+            HeaderSettingsBucketCounts(financeCount = 0, settingsCount = 0),
+            NdjsonArchiveRecordClassifier.countHeaderSettings(
+                settings = vaultOnlySettings,
+                includeProtectedVault = false,
+            ),
+        )
+        assertEquals(
+            HeaderSettingsBucketCounts(financeCount = 0, settingsCount = 3),
+            NdjsonArchiveRecordClassifier.countHeaderSettings(
+                settings = vaultOnlySettings,
+                includeProtectedVault = true,
+            ),
+        )
+        assertEquals(
+            HeaderSettingsBucketCounts(financeCount = 1, settingsCount = 2),
+            NdjsonArchiveRecordClassifier.countHeaderSettings(
+                settings = mixedSettings,
+                includeProtectedVault = false,
+            ),
+        )
+        assertEquals(
+            HeaderSettingsBucketCounts(financeCount = 1, settingsCount = 5),
+            NdjsonArchiveRecordClassifier.countHeaderSettings(
+                settings = mixedSettings,
+                includeProtectedVault = true,
+            ),
+        )
+        assertEquals(
+            HeaderSettingsBucketCounts(financeCount = 1, settingsCount = 5),
+            NdjsonArchiveRecordClassifier.countHeaderSettings(mixedSettings),
+        )
+    }
+
+    @Test
     fun restorePreview_enablesFinanceToggleForPassbookOnlyArchivesAndPassbookHeaderKeys() =
         runTest {
             val passbookHeaderSettings =

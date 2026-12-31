@@ -52,6 +52,7 @@ object BackupSettingsAllowlist {
     const val THREAD_SIGNATURE_KEY_PREFIX: String = SmsSignatureResolver.KEY_THREAD_SIGNATURE_PREFIX
     const val COMPOSE_SAVED_RECIPIENT_LISTS_KEY: String = "compose_saved_recipient_lists_v1"
     const val AUTO_REMIND_BOOKMARKED_OFFERS_KEY: String = "auto_remind_bookmarked_offers"
+    const val VAULT_DISCREET_NOTIFICATIONS_ENABLED_KEY: String = "vault_discreet_notifications_enabled"
     const val VAULT_DISCREET_NOTIFICATION_LABEL_KEY: String = "vault_discreet_notification_label"
     const val VAULT_PRE_REGISTERED_CONTACTS_KEY: String =
         VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS
@@ -101,6 +102,13 @@ object BackupSettingsAllowlist {
             PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
         )
 
+    val VAULT_METADATA_KEYS: Set<String> =
+        setOf(
+            VAULT_DISCREET_NOTIFICATIONS_ENABLED_KEY,
+            VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
+            VAULT_PRE_REGISTERED_CONTACTS_KEY,
+        )
+
     val ALLOWED_KEYS: Set<String> =
         setOf(
             "default_inbox_tab",
@@ -124,9 +132,6 @@ object BackupSettingsAllowlist {
             "otp_clipboard_auto_clear_seconds",
             "notification_preview_privacy_mode",
             "notification_hide_sensitive_previews",
-            "vault_discreet_notifications_enabled",
-            VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
-            VAULT_PRE_REGISTERED_CONTACTS_KEY,
             NOTIFICATION_REPEAT_UNREAD_INTERVAL_MINUTES_KEY,
             NOTIFICATION_REPEAT_UNREAD_MAX_COUNT_KEY,
             "notification_per_sim_channels_enabled",
@@ -172,7 +177,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
             COMPOSE_SAVED_RECIPIENT_LISTS_KEY,
             AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
-        ) + AwayModeMetadataKeys.ALL_SETTING_KEYS
+        ) + VAULT_METADATA_KEYS + AwayModeMetadataKeys.ALL_SETTING_KEYS
 
     fun isAllowedKey(key: String): Boolean =
         key in ALLOWED_KEYS ||

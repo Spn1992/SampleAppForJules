@@ -1,10 +1,15 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import android.app.Application
 import android.content.Context
 import androidx.lifecycle.ViewModelStore
+import androidx.room.Room
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPartRecord
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
@@ -21,10 +26,12 @@ import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummary
@@ -47,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -67,6 +75,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+import javax.inject.Provider
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -358,6 +367,231 @@ class WaveN423RestorePreviewVaultGatingTest {
                 assertTrue(lockedHandoff.selection.selectedConversationKeys.isEmpty())
             }
         }
+
+    @Test
+    fun restorePreview_vaultOnlyHeaderSettings_reportsZeroWhenLockedAndThreeWhenUnlocked() =
+        runBlocking {
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val recoveryKey = RecoveryKey.generate()
+            val vaultOnlySettings =
+                mapOf(
+                    BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATIONS_ENABLED_KEY to "true",
+                    BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATION_LABEL_KEY to "Private alert",
+                    BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY to
+                        """[{"normalizedAddress":"+15552220002","displayAddress":"+1 555-222-0002","displayName":"Restored Vault Contact","createdAtMillis":5000}]""",
+                )
+            val archiveFile =
+                buildEncryptedPsmsbk01Archive(
+                    recoveryKey = recoveryKey,
+                    settings = vaultOnlySettings,
+                ) { }
+
+            val lockedPreview = previewArchive(archiveFile, recoveryKey, includeProtected = false)
+            assertEquals(0, lockedPreview.settingsCount)
+            assertFalse(lockedPreview.defaultSelection().includeSettings)
+
+            val unlockedPreview = previewArchive(archiveFile, recoveryKey, includeProtected = true)
+            assertEquals(3, unlockedPreview.settingsCount)
+            assertTrue(unlockedPreview.defaultSelection().includeSettings)
+
+            val indexer = BackupArchiveViewerIndexer(factoryProvider = testFactoryProvider)
+            indexer
+                .indexPsmsbakArchive(
+                    context = context,
+                    cacheRoot = tempFolder.newFolder("viewer_cache_vault_settings_locked"),
+                    openArchiveStream = { FileInputStream(archiveFile) },
+                    credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
+                    includeProtectedVaultInPreview = false,
+                ).use { indexed ->
+                    assertEquals(0, indexed.preview.settingsCount)
+                }
+            indexer
+                .indexPsmsbakArchive(
+                    context = context,
+                    cacheRoot = tempFolder.newFolder("viewer_cache_vault_settings_unlocked"),
+                    openArchiveStream = { FileInputStream(archiveFile) },
+                    credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
+                    includeProtectedVaultInPreview = true,
+                ).use { indexed ->
+                    assertEquals(3, indexed.preview.settingsCount)
+                }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun restoreAppSettings_lockedSkipsVaultMetadataAndPreservesPreRegisteredContacts_unlockedMergesAll() =
+        runBlocking {
+            val application = ApplicationProvider.getApplicationContext<Application>()
+            val database = buildInMemoryPrivateSmsDatabase(application)
+            try {
+                val contactsStore = VaultPreRegisteredContactsStore(database.appMetadataDao())
+                seedLocalVaultMetadata(database, contactsStore)
+                val recoveryKey = RecoveryKey.generate()
+                val archiveFile = buildVaultAndGeneralSettingsArchive(recoveryKey)
+                val restoreManager =
+                    BackupRestoreManager(
+                        createPersistentRestoreStore(application, database),
+                        PrivacySafeLogger(),
+                    )
+
+                val lockedOutcome =
+                    restoreVaultSettingsArchive(
+                        restoreManager = restoreManager,
+                        archiveFile = archiveFile,
+                        recoveryKey = recoveryKey,
+                        stagingDirName = "staging_locked_vault_settings",
+                        includeProtectedVault = false,
+                    )
+                assertTrue(lockedOutcome is RestoreOutcome.Completed)
+                assertEquals("dark", database.appMetadataDao().getByKey("theme_preference")?.metadataValue)
+                assertVaultMetadataState(
+                    database = database,
+                    contactsStore = contactsStore,
+                    expectedDiscreetEnabled = "false",
+                    expectedLabel = "Local label",
+                    expectedContactAddresses = setOf("+15551110001"),
+                )
+
+                val unlockedOutcome =
+                    restoreVaultSettingsArchive(
+                        restoreManager = restoreManager,
+                        archiveFile = archiveFile,
+                        recoveryKey = recoveryKey,
+                        stagingDirName = "staging_unlocked_vault_settings",
+                        includeProtectedVault = true,
+                    )
+                assertTrue(unlockedOutcome is RestoreOutcome.Completed)
+                assertVaultMetadataState(
+                    database = database,
+                    contactsStore = contactsStore,
+                    expectedDiscreetEnabled = "true",
+                    expectedLabel = "Restored label",
+                    expectedContactAddresses = setOf("+15551110001", "+15552220002"),
+                )
+            } finally {
+                if (database.isOpen) {
+                    database.close()
+                }
+            }
+        }
+
+    private fun buildInMemoryPrivateSmsDatabase(application: Application): PrivateSmsDatabase =
+        Room
+            .inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
+            .build()
+
+    private suspend fun seedLocalVaultMetadata(
+        database: PrivateSmsDatabase,
+        contactsStore: VaultPreRegisteredContactsStore,
+    ) {
+        assertTrue(
+            contactsStore
+                .registerContact(
+                    rawAddress = "+1 555-111-0001",
+                    displayName = "Existing Local Contact",
+                    nowMillis = 1_000L,
+                ).isSuccess,
+        )
+        database.appMetadataDao().upsertAll(
+            listOf(
+                AppMetadataEntity(
+                    metadataKey = BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATIONS_ENABLED_KEY,
+                    metadataValue = "false",
+                    createdAtEpochMillis = 1_000L,
+                    updatedAtEpochMillis = 1_000L,
+                ),
+                AppMetadataEntity(
+                    metadataKey = BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
+                    metadataValue = "Local label",
+                    createdAtEpochMillis = 1_000L,
+                    updatedAtEpochMillis = 1_000L,
+                ),
+            ),
+        )
+    }
+
+    private fun buildVaultAndGeneralSettingsArchive(recoveryKey: RecoveryKey): File =
+        buildEncryptedPsmsbk01Archive(
+            recoveryKey = recoveryKey,
+            settings =
+                mapOf(
+                    "theme_preference" to "dark",
+                    BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATIONS_ENABLED_KEY to "true",
+                    BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATION_LABEL_KEY to "Restored label",
+                    BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY to
+                        """[{"normalizedAddress":"+15552220002","displayAddress":"+1 555-222-0002","displayName":"Restored Vault Contact","createdAtMillis":5000}]""",
+                ),
+        ) { }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun createPersistentRestoreStore(
+        application: Application,
+        database: PrivateSmsDatabase,
+    ): PersistentSmsRestoreStore =
+        PersistentSmsRestoreStore(
+            context = application,
+            databaseProvider = Provider { database },
+            smsRoleController = AlwaysDefaultSmsRoleController,
+            logger = PrivacySafeLogger(),
+            scheduleCoordinatorProvider = null,
+            dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+            providerGateway = FakeTelephonyProviderGateway(),
+            attachmentCrypto =
+                TinkStreamingAttachmentCrypto(
+                    tempFolder.newFolder("vault_settings_crypto"),
+                    PassThroughMasterKeyWrapper(),
+                ),
+            externalPreferencesContributors = emptySet(),
+        )
+
+    private suspend fun restoreVaultSettingsArchive(
+        restoreManager: BackupRestoreManager,
+        archiveFile: File,
+        recoveryKey: RecoveryKey,
+        stagingDirName: String,
+        includeProtectedVault: Boolean,
+    ): RestoreOutcome =
+        restoreManager.restoreFromArchiveStream(
+            openArchiveStream = { FileInputStream(archiveFile) },
+            credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
+            conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+            stagingDirectory = tempFolder.newFolder(stagingDirName),
+            contentSelection =
+                RestoreContentSelection(
+                    includeSettings = true,
+                    includeProtectedVault = includeProtectedVault,
+                ),
+        )
+
+    private suspend fun assertVaultMetadataState(
+        database: PrivateSmsDatabase,
+        contactsStore: VaultPreRegisteredContactsStore,
+        expectedDiscreetEnabled: String,
+        expectedLabel: String,
+        expectedContactAddresses: Set<String>,
+    ) {
+        assertEquals(
+            expectedDiscreetEnabled,
+            database
+                .appMetadataDao()
+                .getByKey(BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATIONS_ENABLED_KEY)
+                ?.metadataValue,
+        )
+        assertEquals(
+            expectedLabel,
+            database
+                .appMetadataDao()
+                .getByKey(BackupSettingsAllowlist.VAULT_DISCREET_NOTIFICATION_LABEL_KEY)
+                ?.metadataValue,
+        )
+        assertEquals(
+            expectedContactAddresses,
+            contactsStore.getContacts().map { it.normalizedAddress }.toSet(),
+        )
+    }
 
     private fun buildMixedVaultMetadataArchive(
         recoveryKey: RecoveryKey,
