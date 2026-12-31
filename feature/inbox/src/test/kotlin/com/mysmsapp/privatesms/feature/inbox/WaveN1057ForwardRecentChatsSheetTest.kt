@@ -262,6 +262,8 @@ class WaveN1057ForwardRecentChatsSheetTest {
                     query = "Dav",
                     existingChats = chats,
                     contactsResolver = contacts,
+                    vaultedThreadLookupDao = db.vaultTrashDao(),
+                    isPrivateVaultLocked = true,
                     ioDispatcher = Dispatchers.Unconfined,
                 )
             assertEquals(1, contactFallback.size)
@@ -365,6 +367,96 @@ class WaveN1057ForwardRecentChatsSheetTest {
             coEvery { cancellingDao.getAllVaultedThreads() } throws CancellationException("cancelled")
             try {
                 loadChatsWithResolver(resolver = null, lookupDao = cancellingDao, isPrivateVaultLocked = true)
+                fail("Expected CancellationException to be rethrown")
+            } catch (_: CancellationException) {
+                // Expected
+            }
+        }
+
+    @Test
+    fun searchAdditionalContacts_filtersVaultedAndPreRegisteredContactsWhenLocked() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            db.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(threadId = 40L, normalizedAddressKey = "+15550000004", lockedAtMillis = baseTs),
+            )
+            VaultPreRegisteredContactsStore(db.appMetadataDao())
+                .registerContact("+1 (555) 000-0077", "PreRegistered Secret", baseTs)
+            val contacts = mockk<ContactsResolver>()
+            every { contacts.searchContacts("a", any()) } returns
+                listOf(
+                    ContactSummary("Alice Public", "+15550000001"),
+                    ContactSummary("Secret Vaulted", "+1 (555) 000-0004"),
+                    ContactSummary("PreRegistered Secret", "+15550000077"),
+                )
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+
+            val lockedResults =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    vaultMembershipResolver = resolver,
+                    isPrivateVaultLocked = true,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertEquals(listOf("+15550000001"), lockedResults.flatMap { it.recipientAddresses })
+
+            val unlockedResults =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    vaultMembershipResolver = resolver,
+                    isPrivateVaultLocked = false,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertEquals(
+                listOf("+15550000001", "+1 (555) 000-0004", "+15550000077"),
+                unlockedResults.flatMap { it.recipientAddresses },
+            )
+        }
+
+    @Test
+    fun searchAdditionalContacts_failsClosedWhenVaultSourceNullOrThrowsAndRethrowsCancellation() =
+        runTest {
+            val contacts = mockk<ContactsResolver>()
+            every { contacts.searchContacts("a", any()) } returns listOf(ContactSummary("Alice", "+15550000001"))
+
+            val nullResolverResults =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    isPrivateVaultLocked = true,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertTrue(nullResolverResults.isEmpty())
+
+            val throwingDao = mockk<VaultTrashDao>()
+            coEvery { throwingDao.getAllVaultedThreads() } throws IllegalStateException("vault db failure")
+            val throwingResults =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    vaultMembershipResolver = VaultMembershipResolver(throwingDao, db.appMetadataDao()),
+                    isPrivateVaultLocked = true,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertTrue(throwingResults.isEmpty())
+
+            val cancellingDao = mockk<VaultedThreadLookupDao>()
+            coEvery { cancellingDao.getAllVaultedThreads() } throws CancellationException("cancelled")
+            try {
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "a",
+                    existingChats = emptyList(),
+                    contactsResolver = contacts,
+                    vaultedThreadLookupDao = cancellingDao,
+                    isPrivateVaultLocked = true,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
                 fail("Expected CancellationException to be rethrown")
             } catch (_: CancellationException) {
                 // Expected

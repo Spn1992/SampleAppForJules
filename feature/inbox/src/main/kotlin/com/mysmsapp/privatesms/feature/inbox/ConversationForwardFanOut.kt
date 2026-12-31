@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultedThreadLookupDao
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
@@ -47,6 +48,12 @@ private sealed interface PreparedForwardTarget {
     data class Mms(
         val recipients: List<String>,
     ) : PreparedForwardTarget
+
+    data class VaultMms(
+        val threadId: Long,
+        val recipient: String,
+        val displayTitle: String,
+    ) : PreparedForwardTarget
 }
 
 private enum class TargetDispatchOutcome {
@@ -78,7 +85,6 @@ internal object ConversationForwardFanOutDispatcher {
         }
         val vaultSnapshot =
             loadVaultSnapshotFailClosed(
-                isPrivateVaultLocked = isPrivateVaultLocked,
                 vaultMembershipResolver = vaultMembershipResolver,
                 vaultedThreadLookupDao = vaultedThreadLookupDao,
                 appMetadataDao = appMetadataDao,
@@ -114,6 +120,7 @@ internal object ConversationForwardFanOutDispatcher {
             resolvedAttachments = resolvedAttachments,
             subId = subId,
             effectiveSubId = effectiveSubId,
+            isPrivateVaultLocked = isPrivateVaultLocked,
             vaultSnapshot = vaultSnapshot,
             outboundSmsCustodyHandler = outboundSmsCustodyHandler,
             mmsTransportCoordinator = mmsTransportCoordinator,
@@ -130,6 +137,7 @@ internal object ConversationForwardFanOutDispatcher {
         resolvedAttachments: List<MmsAttachmentInput>,
         subId: Int,
         effectiveSubId: Int,
+        isPrivateVaultLocked: Boolean,
         vaultSnapshot: VaultMembershipSnapshot,
         outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
         mmsTransportCoordinator: MmsTransportCoordinator?,
@@ -143,6 +151,7 @@ internal object ConversationForwardFanOutDispatcher {
                     target = target,
                     resolvedAttachments = resolvedAttachments,
                     vaultSnapshot = vaultSnapshot,
+                    isPrivateVaultLocked = isPrivateVaultLocked,
                 )
             }
         val needsGroupMmsCheck =
@@ -188,12 +197,15 @@ internal object ConversationForwardFanOutDispatcher {
         )
     }
 
+    @Suppress("ReturnCount")
     private fun prepareTarget(
         target: ForwardRecentChatItem,
         resolvedAttachments: List<MmsAttachmentInput>,
         vaultSnapshot: VaultMembershipSnapshot,
+        isPrivateVaultLocked: Boolean,
     ): PreparedForwardTarget {
-        if (isTargetVaultBlocked(target, vaultSnapshot)) {
+        val isVaulted = isTargetVaulted(target, vaultSnapshot)
+        if (isVaulted && isPrivateVaultLocked) {
             return PreparedForwardTarget.VaultBlocked
         }
         val recipients =
@@ -204,6 +216,27 @@ internal object ConversationForwardFanOutDispatcher {
                 .distinct()
                 .toList()
         if (recipients.isEmpty()) return PreparedForwardTarget.EmptyRecipients
+        val isGroupOrMultiRecipient =
+            target.isGroup || recipients.size > 1 || recipients.any(::isMultiRecipientAddress)
+        if (isVaulted) {
+            if (isGroupOrMultiRecipient) {
+                return PreparedForwardTarget.VaultBlocked
+            }
+            val singleRecipient = recipients.first()
+            return if (resolvedAttachments.isNotEmpty()) {
+                val resolvedThreadId =
+                    target.threadId.takeIf { it > 0L }
+                        ?: resolveVaultedThreadId(singleRecipient, vaultSnapshot)
+                        ?: 0L
+                PreparedForwardTarget.VaultMms(
+                    threadId = resolvedThreadId,
+                    recipient = singleRecipient,
+                    displayTitle = target.displayLabel.trim().ifEmpty { singleRecipient },
+                )
+            } else {
+                PreparedForwardTarget.Sms(singleRecipient)
+            }
+        }
         val useMms = target.isGroup || recipients.size > 1 || resolvedAttachments.isNotEmpty()
         return if (useMms) {
             PreparedForwardTarget.Mms(recipients)
@@ -234,6 +267,22 @@ internal object ConversationForwardFanOutDispatcher {
                         dispatchSingleSmsTarget(
                             recipient = prepared.recipient,
                             body = body,
+                            subId = subId,
+                            outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                            ioDispatcher = ioDispatcher,
+                        )
+                    }
+                if (failureReason == null) TargetDispatchOutcome.SENT else TargetDispatchOutcome.FAILED
+            }
+            is PreparedForwardTarget.VaultMms -> {
+                val failureReason =
+                    semaphore.withPermit {
+                        dispatchSingleVaultMmsTarget(
+                            threadId = prepared.threadId,
+                            recipient = prepared.recipient,
+                            displayTitle = prepared.displayTitle,
+                            body = body,
+                            attachments = resolvedAttachments,
                             subId = subId,
                             outboundSmsCustodyHandler = outboundSmsCustodyHandler,
                             ioDispatcher = ioDispatcher,
@@ -288,6 +337,41 @@ internal object ConversationForwardFanOutDispatcher {
             "permission"
         } catch (_: Throwable) {
             "sms_failed"
+        }
+
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    private suspend fun dispatchSingleVaultMmsTarget(
+        threadId: Long,
+        recipient: String,
+        displayTitle: String,
+        body: String,
+        attachments: List<MmsAttachmentInput>,
+        subId: Int,
+        outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
+        ioDispatcher: CoroutineDispatcher,
+    ): String? =
+        try {
+            val result =
+                withContext(ioDispatcher) {
+                    outboundSmsCustodyHandler.sendVaultMmsSuspend(
+                        threadId = threadId,
+                        recipient = recipient,
+                        displayTitle = displayTitle,
+                        textBody = body.takeIf { it.isNotBlank() },
+                        attachments = attachments,
+                        subId = subId,
+                    )
+                }
+            when (result) {
+                is OutboundSmsResult.Sent -> null
+                is OutboundSmsResult.Failed -> result.reason.ifBlank { "vault_mms_failed" }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: SecurityException) {
+            "permission"
+        } catch (_: Throwable) {
+            "vault_mms_failed"
         }
 
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
@@ -349,14 +433,12 @@ internal object ConversationForwardFanOutDispatcher {
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun loadVaultSnapshotFailClosed(
-        isPrivateVaultLocked: Boolean,
         vaultMembershipResolver: VaultMembershipResolver?,
         vaultedThreadLookupDao: VaultedThreadLookupDao?,
         appMetadataDao: AppMetadataDao?,
         ioDispatcher: CoroutineDispatcher,
-    ): VaultMembershipSnapshot? {
-        if (!isPrivateVaultLocked) return VaultMembershipSnapshot.EMPTY
-        return try {
+    ): VaultMembershipSnapshot? =
+        try {
             withContext(ioDispatcher) {
                 when {
                     vaultMembershipResolver != null -> vaultMembershipResolver.loadSnapshot()
@@ -379,9 +461,8 @@ internal object ConversationForwardFanOutDispatcher {
         } catch (_: Throwable) {
             null
         }
-    }
 
-    private fun isTargetVaultBlocked(
+    private fun isTargetVaulted(
         target: ForwardRecentChatItem,
         vaultSnapshot: VaultMembershipSnapshot,
     ): Boolean {
@@ -394,4 +475,20 @@ internal object ConversationForwardFanOutDispatcher {
                 .any { token -> vaultSnapshot.isVaulted(null, token) }
         }
     }
+}
+
+private fun isMultiRecipientAddress(address: String): Boolean =
+    ',' in address || ';' in address || address.contains("Group MMS", ignoreCase = true)
+
+private fun resolveVaultedThreadId(
+    recipient: String,
+    vaultSnapshot: VaultMembershipSnapshot,
+): Long? {
+    val normalized = SenderAddressNormalizer.DEFAULT.normalize(recipient)
+    if (normalized.isEmpty()) return null
+    return vaultSnapshot.vaultedThreads
+        .firstOrNull { entry ->
+            entry.threadId > 0L &&
+                SenderAddressNormalizer.DEFAULT.normalize(entry.normalizedAddressKey) == normalized
+        }?.threadId
 }
