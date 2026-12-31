@@ -117,6 +117,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
@@ -135,6 +136,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
@@ -2040,6 +2042,8 @@ private fun SuggestedReminderCard(
     }
 }
 
+private val AUTO_PAY_CARD_MIN_INLINE_WIDTH = AdaptiveLayoutDefaults.REFLOW_MIN_WIDTH - 64.dp
+
 @Composable
 private fun AutoPayNoticeCard(
     item: SmartReminderItem,
@@ -2093,54 +2097,82 @@ private fun AutoPayNoticeCard(
                     onClick = onOpenSourceSms,
                 ).testTag("autopay_notice_${item.reminderId}"),
     ) {
-        FlowRow(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            itemVerticalAlignment = Alignment.Top,
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
+            val reflow =
+                shouldReflowAdaptiveLayout(
+                    maxWidth = maxWidth,
+                    fontScale = LocalDensity.current.fontScale,
+                    minWidthForInline = AUTO_PAY_CARD_MIN_INLINE_WIDTH,
                 )
-                Text(
-                    text =
-                        stringResource(
-                            R.string.reminders_autopay_provider_schedule,
-                            item.provider,
-                            formattedDueDate,
-                        ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                item.umnOrMandateRef?.let { umn ->
-                    Text(
-                        text = stringResource(R.string.reminders_autopay_mandate_source, umn),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = badgeBg,
+            val metadataContent: @Composable (Modifier) -> Unit = { columnModifier ->
+                Column(
+                    modifier = columnModifier,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = badgeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = badgeFg,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.reminders_autopay_provider_schedule,
+                                item.provider,
+                                formattedDueDate,
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    item.umnOrMandateRef?.let { umn ->
+                        Text(
+                            text = stringResource(R.string.reminders_autopay_mandate_source, umn),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = badgeBg,
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeFg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
-            Text(
-                text = InrCurrencyFormatter.formatRupeesFromPaise(item.amountPaise),
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            val amountContent: @Composable () -> Unit = {
+                Text(
+                    text = InrCurrencyFormatter.formatRupeesFromPaise(item.amountPaise),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (reflow) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.Top,
+                ) {
+                    metadataContent(Modifier)
+                    amountContent()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    metadataContent(Modifier.weight(1f))
+                    amountContent()
+                }
+            }
         }
     }
 }
