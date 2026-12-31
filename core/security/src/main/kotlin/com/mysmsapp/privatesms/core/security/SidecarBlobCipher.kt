@@ -48,6 +48,8 @@ object SidecarBlobCipher {
     const val BLOBS_SUBFOLDER_NAME = "blobs"
     const val KEY_TAG_HEX_LENGTH = 32
     const val DEFAULT_STAGE_IN_MEMORY_LIMIT_BYTES = 512 * 1024
+    const val STAGE_TEMP_FILE_PREFIX = "psms-blob-stage-"
+    const val STAGE_TEMP_FILE_SUFFIX = ".tink.tmp"
     private const val LEGACY_SHA256_HEX_LENGTH = 64
     private const val SHORT_KEY_TAG_HEX_LENGTH = 16
     private const val STREAM_BUFFER_SIZE_BYTES = 64 * 1024
