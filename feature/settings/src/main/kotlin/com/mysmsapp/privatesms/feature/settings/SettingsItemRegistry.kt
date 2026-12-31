@@ -45,6 +45,8 @@ internal object SettingsItemKeys {
 
     // Backup & Storage
     const val BS_BACKUP_RESTORE = "bs_backup_restore"
+    const val BS_EXPORT_SETTINGS_RULES = "bs_export_settings_rules"
+    const val BS_IMPORT_SETTINGS_RULES = "bs_import_settings_rules"
     const val BS_DRILLDOWN_AUTO_DELETE = "bs_drilldown_auto_delete"
     const val BS_DRILLDOWN_SMART_SORTING = "bs_drilldown_smart_sorting"
 
@@ -64,6 +66,7 @@ internal data class SettingsCallbackAvailability(
     val hasVaultAndBin: Boolean = false,
     val hasSpamAndBlocked: Boolean = false,
     val hasBackup: Boolean = false,
+    val hasSettingsAndRulesTransfer: Boolean = false,
 )
 
 internal enum class SettingsDirectAction {
@@ -726,6 +729,32 @@ private val BackupStorageEntries: List<SettingsRegistryEntry> =
                 ),
             directAction = SettingsDirectAction.BACKUP,
             isVisible = { _, callbacks -> callbacks.hasBackup },
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.BS_EXPORT_SETTINGS_RULES,
+            searchKey = "export_settings_rules",
+            hostSubScreen = SettingsSubScreen.BACKUP_STORAGE,
+            titleRes = R.string.settings_export_settings_rules_title,
+            keywords = "export settings rules json preferences folders blocklist portable backup",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_export_settings_rules_title,
+                    R.string.settings_export_settings_rules_subtitle,
+                ),
+            isVisible = { _, callbacks -> callbacks.hasSettingsAndRulesTransfer },
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.BS_IMPORT_SETTINGS_RULES,
+            searchKey = "import_settings_rules",
+            hostSubScreen = SettingsSubScreen.BACKUP_STORAGE,
+            titleRes = R.string.settings_import_settings_rules_title,
+            keywords = "import settings rules json preferences folders blocklist merge restore",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_import_settings_rules_title,
+                    R.string.settings_import_settings_rules_subtitle,
+                ),
+            isVisible = { _, callbacks -> callbacks.hasSettingsAndRulesTransfer },
         ),
         SettingsRegistryEntry(
             itemKey = SettingsItemKeys.BS_DRILLDOWN_AUTO_DELETE,

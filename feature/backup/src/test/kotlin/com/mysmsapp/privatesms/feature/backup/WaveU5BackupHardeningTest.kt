@@ -293,7 +293,10 @@ class WaveU5BackupHardeningTest {
                 locale = Locale.US,
                 resources = resources,
             )
-        assertTrue("Expected localized Weekly frequency in summary, got: $summary", summary.startsWith("Weekly at "))
+        assertTrue(
+            "Expected localized Weekly weekday summary, got: $summary",
+            summary.startsWith("Weekly on Sunday at "),
+        )
         assertTrue("Expected formatted time in summary, got: $summary", summary.contains("2:30"))
     }
 

@@ -19,6 +19,8 @@ internal data class RestorePreviewMessageSnapshot(
     val conversations: List<RestoreConversationSummary>,
     val earliestTimestampEpochMs: Long?,
     val latestTimestampEpochMs: Long?,
+    val newMessageCount: Int = 0,
+    val duplicateMessageCount: Int = 0,
 )
 
 /**
@@ -37,6 +39,8 @@ internal class RestorePreviewMessageTracker(
         var smsCount: Int = 0,
         var mmsCount: Int = 0,
         var trashCount: Int = 0,
+        var newSmsCount: Int = 0,
+        var duplicateSmsCount: Int = 0,
     )
 
     private val nonProtectedAccumulator = RestoreConversationSummaryAccumulator()
@@ -50,17 +54,32 @@ internal class RestorePreviewMessageTracker(
     private var rawMmsCount: Int = 0
     private var rawTrashCount: Int = 0
     private var rawProtectedVaultRecordCount: Int = 0
+    private var rawNewSmsCount: Int = 0
+    private var rawDuplicateSmsCount: Int = 0
 
     fun recordSms(
         conversationKey: String,
         displayLabel: String,
         timestampEpochMs: Long,
         rawSnippet: String?,
+        matchStatus: SmsPreviewMatchStatus? = null,
     ) {
         rawSmsCount++
-        perConversationPublicCounts.getOrPut(conversationKey) { PerConversationPublicCounts() }.smsCount++
-        nonProtectedAccumulator.recordMessage(conversationKey, displayLabel, timestampEpochMs, rawSnippet)
-        allAccumulator?.recordMessage(conversationKey, displayLabel, timestampEpochMs, rawSnippet)
+        val perConversation = perConversationPublicCounts.getOrPut(conversationKey) { PerConversationPublicCounts() }
+        perConversation.smsCount++
+        when (matchStatus) {
+            SmsPreviewMatchStatus.NEW -> {
+                rawNewSmsCount++
+                perConversation.newSmsCount++
+            }
+            SmsPreviewMatchStatus.EXACT_DUPLICATE -> {
+                rawDuplicateSmsCount++
+                perConversation.duplicateSmsCount++
+            }
+            SmsPreviewMatchStatus.SLOT_CONFLICT, null -> Unit
+        }
+        nonProtectedAccumulator.recordMessage(conversationKey, displayLabel, timestampEpochMs, rawSnippet, matchStatus)
+        allAccumulator?.recordMessage(conversationKey, displayLabel, timestampEpochMs, rawSnippet, matchStatus)
     }
 
     fun recordMms(
@@ -106,11 +125,15 @@ internal class RestorePreviewMessageTracker(
         var vaultedThreadSmsCount = 0
         var vaultedThreadMmsCount = 0
         var vaultedThreadTrashCount = 0
+        var vaultedThreadNewSmsCount = 0
+        var vaultedThreadDuplicateSmsCount = 0
         for (key in vaultedThreadKeys) {
             val counts = perConversationPublicCounts[key] ?: continue
             vaultedThreadSmsCount += counts.smsCount
             vaultedThreadMmsCount += counts.mmsCount
             vaultedThreadTrashCount += counts.trashCount
+            vaultedThreadNewSmsCount += counts.newSmsCount
+            vaultedThreadDuplicateSmsCount += counts.duplicateSmsCount
         }
         val totalProtectedVaultCount =
             rawProtectedVaultRecordCount + vaultedThreadSmsCount + vaultedThreadMmsCount + vaultedThreadTrashCount
@@ -133,6 +156,8 @@ internal class RestorePreviewMessageTracker(
                 conversations = accumulator.buildSummaries(protectedKeys = allProtectedKeys),
                 earliestTimestampEpochMs = accumulator.earliestTimestampEpochMs,
                 latestTimestampEpochMs = accumulator.latestTimestampEpochMs,
+                newMessageCount = rawNewSmsCount,
+                duplicateMessageCount = rawDuplicateSmsCount,
             )
         } else {
             val summaries = nonProtectedAccumulator.buildSummariesExcluding(vaultedThreadKeys)
@@ -147,6 +172,8 @@ internal class RestorePreviewMessageTracker(
                 conversations = summaries,
                 earliestTimestampEpochMs = earliest,
                 latestTimestampEpochMs = latest,
+                newMessageCount = (rawNewSmsCount - vaultedThreadNewSmsCount).coerceAtLeast(0),
+                duplicateMessageCount = (rawDuplicateSmsCount - vaultedThreadDuplicateSmsCount).coerceAtLeast(0),
             )
         }
     }

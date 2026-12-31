@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms.core.model
 
 import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
 
 @Serializable
 data class SmsMessageRecord(
@@ -442,6 +445,7 @@ data class BackupScheduleConfig(
     val skipScheduledIfUnchanged: Boolean = false,
     val requiresBatteryNotLow: Boolean = false,
     val requiresDeviceIdle: Boolean = false,
+    val dayOfWeek: Int = DEFAULT_WEEKLY_DAY_OF_WEEK,
 ) {
     fun toRetentionPolicy(): BackupRetentionPolicy =
         BackupRetentionPolicy(
@@ -463,7 +467,20 @@ data class BackupScheduleConfig(
         val amPm = if (hourOfDay < 12) "AM" else "PM"
         val timeFormatted = "%02d:%02d %s".format(hour12, minute, amPm)
         val networkSuffix = if (wifiOnlyForDriveMirror) " · Wi-Fi only" else ""
+        if (frequency == ScheduleFrequency.WEEKLY) {
+            val dayLabel =
+                DayOfWeek
+                    .of(dayOfWeek.coerceIn(MIN_DAY_OF_WEEK, MAX_DAY_OF_WEEK))
+                    .getDisplayName(TextStyle.FULL, Locale.US)
+            return "${frequency.label} on $dayLabel at $timeFormatted$networkSuffix"
+        }
         return "${frequency.label} at $timeFormatted$networkSuffix"
+    }
+
+    companion object {
+        const val MIN_DAY_OF_WEEK: Int = 1
+        const val MAX_DAY_OF_WEEK: Int = 7
+        const val DEFAULT_WEEKLY_DAY_OF_WEEK: Int = 7
     }
 }
 

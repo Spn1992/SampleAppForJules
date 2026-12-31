@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.export
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummaryAccumulator
+import com.mysmsapp.privatesms.feature.backup.restore.SmsPreviewMatchStatus
 
 private const val SMIL_CONTENT_TYPE = "application/smil"
 private const val TEXT_PLAIN_CONTENT_TYPE_PREFIX = "text/plain"
@@ -19,20 +20,34 @@ internal class BackupPreviewScanBuilder {
         private set
     var attachmentCount: Int = 0
         private set
+    var newMessageCount: Int = 0
+        private set
+    var duplicateMessageCount: Int = 0
+        private set
+    var conflictingMessageCount: Int = 0
+        private set
 
     fun recordSms(
         conversationKey: String,
         displayLabel: String,
         timestampEpochMs: Long,
         rawSnippet: String?,
+        matchStatus: SmsPreviewMatchStatus? = null,
     ) {
         accumulator.recordMessage(
             conversationKey = conversationKey,
             displayLabel = displayLabel,
             timestampEpochMs = timestampEpochMs,
             rawSnippet = rawSnippet,
+            matchStatus = matchStatus,
         )
         smsCount++
+        when (matchStatus) {
+            SmsPreviewMatchStatus.NEW -> newMessageCount++
+            SmsPreviewMatchStatus.EXACT_DUPLICATE -> duplicateMessageCount++
+            SmsPreviewMatchStatus.SLOT_CONFLICT -> conflictingMessageCount++
+            null -> Unit
+        }
     }
 
     fun recordMms(
@@ -57,6 +72,9 @@ internal class BackupPreviewScanBuilder {
             smsCount = smsCount,
             mmsCount = mmsCount,
             attachmentCount = attachmentCount,
+            conflictingMessageCount = conflictingMessageCount,
+            newMessageCount = newMessageCount,
+            duplicateMessageCount = duplicateMessageCount,
             conversations = accumulator.buildSummaries(),
             earliestTimestampEpochMs = accumulator.earliestTimestampEpochMs,
             latestTimestampEpochMs = accumulator.latestTimestampEpochMs,

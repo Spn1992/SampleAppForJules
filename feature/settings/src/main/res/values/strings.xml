@@ -1603,4 +1603,30 @@
     <string name="settings_promo_opt_outs_restored_snackbar">Restored promotional mute for %1$s.</string>
     <string name="settings_promo_opt_outs_clear_failed_error">Couldn\'t re-enable promotional alerts for %1$s. Please try again.</string>
     <string name="settings_promo_opt_outs_restore_failed_error">Couldn\'t restore promotional mute for %1$s. Please try again.</string>
+
+    <!-- Wave N1293: Standalone settings & rules JSON export/import -->
+    <string name="settings_export_settings_rules_title">Export settings &amp; rules</string>
+    <string name="settings_export_settings_rules_subtitle">Save non-sensitive preferences, folders, sorting rules, and blocklist as a portable JSON file (no SMS messages or secrets).</string>
+    <string name="settings_import_settings_rules_title">Import settings &amp; rules</string>
+    <string name="settings_import_settings_rules_subtitle">Preview and merge preferences, folders, sorting rules, and blocklist from a JSON file without touching SMS messages.</string>
+    <string name="settings_export_settings_rules_success">Exported %1$d settings and %2$d rules &amp; folders to JSON.</string>
+    <string name="settings_export_settings_rules_failed">Couldn\'t export settings &amp; rules. Please try again.</string>
+    <string name="settings_import_settings_rules_success">Applied %1$d settings and merged %2$d rules &amp; folders.</string>
+    <string name="settings_import_settings_rules_file_too_large">That file is too large to import as settings &amp; rules.</string>
+    <string name="settings_import_settings_rules_invalid_json">Couldn\'t read that file. Make sure it is a valid settings &amp; rules JSON export.</string>
+    <string name="settings_import_settings_rules_unsupported_version">This settings &amp; rules file was created by a newer version of the app.</string>
+    <string name="settings_import_settings_rules_io_failed">Couldn\'t read or apply settings &amp; rules. Please try again.</string>
+    <string name="settings_import_settings_rules_picker_unavailable">No file picker is available on this device.</string>
+    <string name="settings_import_settings_rules_preview_title">Import settings &amp; rules</string>
+    <string name="settings_import_settings_rules_preview_subtitle">Review what was detected in this file. Existing SMS and MMS messages will not be changed, and rules are merged safely.</string>
+    <string name="settings_import_settings_rules_preview_settings_count">Preferences: %1$d</string>
+    <string name="settings_import_settings_rules_preview_folders_count">Custom folders: %1$d</string>
+    <string name="settings_import_settings_rules_preview_sender_rules_count">Sender sorting rules: %1$d</string>
+    <string name="settings_import_settings_rules_preview_keyword_rules_count">Keyword sorting rules: %1$d</string>
+    <string name="settings_import_settings_rules_preview_block_rules_count">Block rules: %1$d</string>
+    <string name="settings_import_settings_rules_preview_trusted_senders_count">Trusted senders: %1$d</string>
+    <string name="settings_import_settings_rules_preview_skipped_note">%1$d unsupported or sensitive entries were automatically ignored.</string>
+    <string name="settings_import_settings_rules_preview_empty_note">No supported settings or rules were found in this file.</string>
+    <string name="settings_import_settings_rules_confirm_cta">Apply &amp; merge</string>
+    <string name="settings_import_settings_rules_cancel_cta">Cancel</string>
 </resources>

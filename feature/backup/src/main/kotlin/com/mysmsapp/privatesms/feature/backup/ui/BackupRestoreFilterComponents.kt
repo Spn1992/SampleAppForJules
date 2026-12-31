@@ -169,6 +169,26 @@ internal fun RestorePreviewMessageFiltersSection(
                         .semantics { liveRegion = LiveRegionMode.Polite }
                         .testTag("restore_preview_filtered_count"),
             )
+            if (effectivePreview.hasDuplicateClassification) {
+                val estimatedNew =
+                    effectivePreview.estimatedSelectedNewMessageCount(selection, includeProtected = isVaultUnlocked)
+                val estimatedDuplicates =
+                    effectivePreview.estimatedSelectedDuplicateMessageCount(selection, includeProtected = isVaultUnlocked)
+                Text(
+                    text =
+                        stringResource(
+                            R.string.backup_restore_preview_filtered_breakdown,
+                            estimatedNew,
+                            estimatedDuplicates,
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("restore_preview_filtered_duplicate_breakdown"),
+                )
+            }
         }
     }
 }

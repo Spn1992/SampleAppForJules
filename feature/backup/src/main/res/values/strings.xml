@@ -248,6 +248,8 @@
     <string name="backup_restore_preview_clear_filters_btn">Clear filters</string>
     <string name="backup_restore_preview_filtered_count">%1$d matching filters (of %2$d in backup)</string>
     <string name="backup_restore_preview_filtered_count_up_to">Up to %1$d matching filters (of %2$d in backup)</string>
+    <string name="backup_restore_preview_sms_breakdown">%1$d items · %2$d new · %3$d already on device (skipped)</string>
+    <string name="backup_restore_preview_filtered_breakdown">%1$d new · %2$d already on device (skipped)</string>
     <string name="backup_xml_preview_scanning">Scanning backup…</string>
     <string name="backup_schedule_frequency_daily">Daily</string>
     <string name="backup_schedule_frequency_weekly">Weekly</string>
@@ -255,6 +257,8 @@
     <string name="backup_schedule_frequency_manual">Manual only</string>
     <string name="backup_schedule_summary_manual">Manual backups only</string>
     <string name="backup_schedule_summary_scheduled">%1$s at %2$s</string>
+    <string name="backup_schedule_summary_weekly">%1$s on %2$s at %3$s</string>
+    <string name="backup_schedule_weekday_label">Backup day</string>
     <string name="backup_schedule_summary_charging_only">Charging only</string>
     <string name="backup_schedule_summary_battery_not_low">Battery not low</string>
     <string name="backup_schedule_summary_device_idle">Device idle</string>
