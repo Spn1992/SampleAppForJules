@@ -7,12 +7,12 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.database.ActiveBillReminderSummary
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
-import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
-import com.mysmsapp.privatesms.core.model.ReminderStatus
-import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import kotlinx.coroutines.CancellationException
@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -40,6 +41,8 @@ internal data class UpcomingBillWidgetRow(
 internal sealed interface UpcomingBillsWidgetState {
     data object Locked : UpcomingBillsWidgetState
 
+    data object PreviewsHidden : UpcomingBillsWidgetState
+
     data object LoadError : UpcomingBillsWidgetState
 
     data object Empty : UpcomingBillsWidgetState
@@ -47,17 +50,19 @@ internal sealed interface UpcomingBillsWidgetState {
     data class Content(
         val unpaidBillsCount: Int,
         val overdueBillsCount: Int,
-        val unpaidBillsTotalPaise: Long,
+        val unpaidBillsTotalPaise: Long?,
         val hideBalances: Boolean,
         val rows: List<UpcomingBillWidgetRow>,
     ) : UpcomingBillsWidgetState
 }
 
+@Suppress("LongParameterList")
 internal data class UpcomingBillsWidgetDependencies(
     val vaultAuthSessionManager: VaultAuthSessionManager,
     val financeAuthSessionManager: FinanceAuthSessionManager,
     val reminderScheduleDao: ReminderScheduleDao,
     val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
+    val previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
     val hideBalancesOverride: (suspend () -> Boolean)? = null,
     val nowEpochMs: Long = System.currentTimeMillis(),
     val defaultBillTitle: String = DEFAULT_UPCOMING_BILL_TITLE,
@@ -78,15 +83,22 @@ internal suspend fun loadUpcomingBillsWidgetState(
         return UpcomingBillsWidgetState.Locked
     }
 
+    val previewPrivacyMode =
+        resolveUpcomingBillsPreviewPrivacyMode(dependencies.previewPreferencesStore)
+            ?: return UpcomingBillsWidgetState.LoadError
+    if (previewPrivacyMode.redactsNonMessageAlertDetails) {
+        return UpcomingBillsWidgetState.PreviewsHidden
+    }
+
     val hideBalances =
         resolveHideBalancesPreference(
             store = dependencies.passbookPrivacyPreferencesStore,
             override = dependencies.hideBalancesOverride,
         ) ?: return UpcomingBillsWidgetState.LoadError
 
-    val allReminders = dependencies.reminderScheduleDao.observeNonDismissedRemindersWithSchedules().first()
+    val activeBills = dependencies.reminderScheduleDao.observeActiveBillSummaries().first()
     return buildUpcomingBillsContentState(
-        reminders = allReminders,
+        activeBills = activeBills,
         hideBalances = hideBalances,
         nowEpochMs = dependencies.nowEpochMs,
         defaultBillTitle = dependencies.defaultBillTitle,
@@ -106,6 +118,18 @@ private fun shouldRedactUpcomingBillsWidget(
             financeAuth.isFinanceLockEnabled.value ||
             financeAuth.hasPinStorageReadError.value
     return vaultLockedOrError || financeLockedOrError
+}
+
+private suspend fun resolveUpcomingBillsPreviewPrivacyMode(
+    previewPreferencesStore: NotificationPreviewPreferencesStore?,
+): NotificationPreviewPrivacyMode? {
+    val store = previewPreferencesStore ?: return NotificationPreviewPrivacyMode.DEFAULT
+    return runCatching {
+        store.getMode()
+    }.getOrElse { throwable ->
+        if (throwable is CancellationException) throw throwable
+        null
+    }
 }
 
 private suspend fun resolveHideBalancesPreference(
@@ -129,40 +153,36 @@ private suspend fun resolveHideBalancesPreference(
 }
 
 internal fun buildUpcomingBillsContentState(
-    reminders: List<ReminderWithSchedules>,
+    activeBills: List<ActiveBillReminderSummary>,
     hideBalances: Boolean,
     nowEpochMs: Long,
     defaultBillTitle: String = DEFAULT_UPCOMING_BILL_TITLE,
 ): UpcomingBillsWidgetState {
-    val activeBills =
-        reminders.filter { bundle ->
-            bundle.reminder.status.equals(ReminderStatus.ACTIVE.name, ignoreCase = true) &&
-                bundle.reminder.reminderType.equals(ReminderType.BILL.name, ignoreCase = true)
-        }
     if (activeBills.isEmpty()) return UpcomingBillsWidgetState.Empty
 
     var unpaidBillsTotalPaise = 0L
+    var hasPricedBill = false
     var overdueBillsCount = 0
     val mappedRows =
-        activeBills.map { bundle ->
-            val reminder = bundle.reminder
-            val remaining = bundle.remainingAmountPaise ?: reminder.amountPaise
+        activeBills.map { bill ->
+            val remaining = bill.remainingAmountPaise
             if (remaining != null && remaining > 0L) {
                 unpaidBillsTotalPaise += remaining
+                hasPricedBill = true
             }
-            val isOverdue = reminder.eventEpochMillis in 1L until nowEpochMs
+            val isOverdue = bill.eventEpochMillis in 1L until nowEpochMs
             if (isOverdue) {
                 overdueBillsCount++
             }
             val title =
-                reminder.title
+                bill.title
                     .trim()
-                    .ifBlank { reminder.providerName?.trim().orEmpty() }
+                    .ifBlank { bill.providerName?.trim().orEmpty() }
                     .ifBlank { defaultBillTitle.ifBlank { DEFAULT_UPCOMING_BILL_TITLE } }
             UpcomingBillWidgetRow(
-                reminderId = reminder.reminderId,
+                reminderId = bill.reminderId,
                 displayTitle = title,
-                dueEpochMs = reminder.eventEpochMillis,
+                dueEpochMs = bill.eventEpochMillis,
                 remainingAmountPaise = remaining,
                 isOverdue = isOverdue,
             )
@@ -180,7 +200,7 @@ internal fun buildUpcomingBillsContentState(
     return UpcomingBillsWidgetState.Content(
         unpaidBillsCount = activeBills.size,
         overdueBillsCount = overdueBillsCount,
-        unpaidBillsTotalPaise = unpaidBillsTotalPaise,
+        unpaidBillsTotalPaise = unpaidBillsTotalPaise.takeIf { hasPricedBill },
         hideBalances = hideBalances,
         rows = sortedRows,
     )
@@ -224,12 +244,16 @@ internal object UpcomingBillsWidgetRenderer {
     fun buildRemoteViews(
         context: Context,
         state: UpcomingBillsWidgetState,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_upcoming_bills)
         val openRemindersPendingIntent = buildOpenRemindersPendingIntent(context)
+        views.setOnClickPendingIntent(R.id.widget_bills_root, openRemindersPendingIntent)
         views.setOnClickPendingIntent(R.id.widget_bills_header, openRemindersPendingIntent)
         views.setOnClickPendingIntent(R.id.widget_bills_locked_container, openRemindersPendingIntent)
         views.setOnClickPendingIntent(R.id.widget_bills_empty_container, openRemindersPendingIntent)
+        views.setOnClickPendingIntent(R.id.widget_bills_rows_container, openRemindersPendingIntent)
 
         clearAllHeaderAndRowSlots(views)
         when (state) {
@@ -240,6 +264,13 @@ internal object UpcomingBillsWidgetRenderer {
                     titleResId = R.string.widget_bills_locked_title,
                     subtitleResId = R.string.widget_bills_locked_subtitle,
                 )
+            UpcomingBillsWidgetState.PreviewsHidden ->
+                bindRedactedState(
+                    context = context,
+                    views = views,
+                    titleResId = R.string.widget_bills_previews_hidden_title,
+                    subtitleResId = R.string.widget_bills_previews_hidden_subtitle,
+                )
             UpcomingBillsWidgetState.LoadError ->
                 bindRedactedState(
                     context = context,
@@ -248,7 +279,7 @@ internal object UpcomingBillsWidgetRenderer {
                     subtitleResId = R.string.widget_bills_load_error_subtitle,
                 )
             UpcomingBillsWidgetState.Empty -> bindEmptyState(views)
-            is UpcomingBillsWidgetState.Content -> bindContentState(context, views, state)
+            is UpcomingBillsWidgetState.Content -> bindContentState(context, views, state, nowEpochMs, zoneId)
         }
         return views
     }
@@ -301,11 +332,12 @@ internal object UpcomingBillsWidgetRenderer {
         context: Context,
         views: RemoteViews,
         state: UpcomingBillsWidgetState.Content,
+        nowEpochMs: Long,
+        zoneId: ZoneId,
     ) {
         views.setViewVisibility(R.id.widget_bills_locked_container, View.GONE)
         views.setViewVisibility(R.id.widget_bills_empty_container, View.GONE)
         views.setViewVisibility(R.id.widget_bills_rows_container, View.VISIBLE)
-        views.setViewVisibility(R.id.widget_bills_summary_row, View.VISIBLE)
 
         val hiddenAmountCd = context.getString(R.string.widget_bills_hidden_amount_cd)
         views.setTextViewText(
@@ -331,17 +363,21 @@ internal object UpcomingBillsWidgetRenderer {
             views.setViewVisibility(R.id.widget_bills_overdue_badge, View.VISIBLE)
         }
 
-        val totalDisplay =
-            InrCurrencyFormatter.formatMaskedAmountDisplay(
-                paise = state.unpaidBillsTotalPaise,
-                hideBalances = state.hideBalances,
-                hiddenAmountLabel = hiddenAmountCd,
+        val unpaidTotalPaise = state.unpaidBillsTotalPaise
+        if (unpaidTotalPaise != null) {
+            val totalDisplay =
+                InrCurrencyFormatter.formatMaskedAmountDisplay(
+                    paise = unpaidTotalPaise,
+                    hideBalances = state.hideBalances,
+                    hiddenAmountLabel = hiddenAmountCd,
+                )
+            views.setTextViewText(R.id.widget_bills_total_amount, totalDisplay.visualText)
+            views.setContentDescription(
+                R.id.widget_bills_total_amount,
+                context.getString(R.string.widget_bills_total_remaining_cd, totalDisplay.spokenText),
             )
-        views.setTextViewText(R.id.widget_bills_total_amount, totalDisplay.visualText)
-        views.setContentDescription(
-            R.id.widget_bills_total_amount,
-            context.getString(R.string.widget_bills_total_remaining_cd, totalDisplay.spokenText),
-        )
+            views.setViewVisibility(R.id.widget_bills_summary_row, View.VISIBLE)
+        }
 
         val overdueColor = ContextCompat.getColor(context, R.color.widget_overdue_text)
         val secondaryColor = ContextCompat.getColor(context, R.color.widget_secondary_text)
@@ -357,6 +393,8 @@ internal object UpcomingBillsWidgetRenderer {
                 hiddenAmountCd = hiddenAmountCd,
                 overdueColor = overdueColor,
                 secondaryColor = secondaryColor,
+                nowEpochMs = nowEpochMs,
+                zoneId = zoneId,
             )
         }
     }
@@ -372,10 +410,21 @@ internal object UpcomingBillsWidgetRenderer {
         hiddenAmountCd: String,
         overdueColor: Int,
         secondaryColor: Int,
+        nowEpochMs: Long,
+        zoneId: ZoneId,
     ) {
         views.setViewVisibility(ids.containerId, View.VISIBLE)
         views.setTextViewText(ids.titleId, row.displayTitle)
-        views.setTextViewText(ids.dueId, formatBillDueStatus(context, row.dueEpochMs, row.isOverdue))
+        views.setTextViewText(
+            ids.dueId,
+            formatBillDueStatus(
+                context = context,
+                dueEpochMs = row.dueEpochMs,
+                isOverdue = row.isOverdue,
+                nowEpochMs = nowEpochMs,
+                zoneId = zoneId,
+            ),
+        )
         views.setTextColor(ids.dueId, if (row.isOverdue) overdueColor else secondaryColor)
 
         val remaining = row.remainingAmountPaise
@@ -392,11 +441,14 @@ internal object UpcomingBillsWidgetRenderer {
         }
         views.setOnClickPendingIntent(
             ids.containerId,
-            buildOpenRemindersRowPendingIntent(context, index),
+            buildOpenRemindersRowPendingIntent(context, index, row.reminderId),
         )
     }
 
-    internal fun buildOpenRemindersIntent(context: Context): Intent =
+    internal fun buildOpenRemindersIntent(
+        context: Context,
+        reminderId: String? = null,
+    ): Intent =
         Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -404,6 +456,12 @@ internal object UpcomingBillsWidgetRenderer {
                 NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
                 NotificationActionContract.DESTINATION_REMINDERS,
             )
+            reminderId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { targetId ->
+                    putExtra(NotificationActionContract.EXTRA_REMINDER_ID, targetId)
+                }
         }
 
     private fun buildOpenRemindersPendingIntent(context: Context): PendingIntent =
@@ -417,11 +475,12 @@ internal object UpcomingBillsWidgetRenderer {
     private fun buildOpenRemindersRowPendingIntent(
         context: Context,
         index: Int,
+        reminderId: String,
     ): PendingIntent =
         PendingIntent.getActivity(
             context,
             BILLS_WIDGET_ROW_REQUEST_CODE_BASE + index,
-            buildOpenRemindersIntent(context),
+            buildOpenRemindersIntent(context, reminderId = reminderId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -466,28 +525,42 @@ private fun formatOverdueBillsCountCd(
     }
 
 private val BILLS_WIDGET_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private val BILLS_WIDGET_DATE_WITH_YEAR_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
-private fun formatBillDueStatus(
+internal fun formatBillDueStatus(
     context: Context,
     dueEpochMs: Long,
     isOverdue: Boolean,
+    nowEpochMs: Long = System.currentTimeMillis(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ): String {
     if (dueEpochMs <= 0L) {
         return if (isOverdue) context.getString(R.string.widget_bills_overdue_label) else ""
     }
+    val nowDate = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId).toLocalDate()
+    val dueDate = Instant.ofEpochMilli(dueEpochMs).atZone(zoneId).toLocalDate()
+    val daysDiff = ChronoUnit.DAYS.between(nowDate, dueDate)
     val locale = Locale.getDefault()
     val formatter =
-        BILLS_WIDGET_DATE_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
-            DateTimeFormatter.ofPattern("MMM d", targetLocale)
+        if (dueDate.year == nowDate.year) {
+            BILLS_WIDGET_DATE_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+                DateTimeFormatter.ofPattern("MMM d", targetLocale)
+            }
+        } else {
+            BILLS_WIDGET_DATE_WITH_YEAR_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+                DateTimeFormatter.ofPattern("MMM d, yyyy", targetLocale)
+            }
         }
-    val dateText =
-        Instant
-            .ofEpochMilli(dueEpochMs)
-            .atZone(ZoneId.systemDefault())
-            .format(formatter)
-    return if (isOverdue) {
-        context.getString(R.string.widget_bills_overdue_with_date, dateText)
-    } else {
-        context.getString(R.string.widget_bills_due_date, dateText)
+    val dateText = dueDate.format(formatter)
+    return when {
+        isOverdue && daysDiff < 0L -> {
+            val overdueDays = (-daysDiff).coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
+            context.resources.getQuantityString(R.plurals.widget_bills_overdue_days, overdueDays, overdueDays, dateText)
+        }
+        isOverdue && daysDiff == 0L -> context.getString(R.string.widget_bills_overdue_today)
+        isOverdue -> context.getString(R.string.widget_bills_overdue_with_date, dateText)
+        daysDiff == 0L -> context.getString(R.string.widget_bills_due_today)
+        daysDiff == 1L -> context.getString(R.string.widget_bills_due_tomorrow)
+        else -> context.getString(R.string.widget_bills_due_date, dateText)
     }
 }

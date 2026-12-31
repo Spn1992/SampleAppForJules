@@ -191,6 +191,28 @@ data class ReminderWithSchedules(
         get() = reminder.amountPaise?.let { total -> (total - paidAmountPaise).coerceAtLeast(0L) }
 }
 
+/**
+ * Lightweight projection for active bill reminders and their current-cycle payment totals,
+ * avoiding `reminder_schedules` joins and `SUGGESTED`/`COMPLETED` union branches.
+ */
+data class ActiveBillReminderSummary(
+    @ColumnInfo(name = "reminder_id")
+    val reminderId: String,
+    @ColumnInfo(name = "title")
+    val title: String,
+    @ColumnInfo(name = "provider_name")
+    val providerName: String? = null,
+    @ColumnInfo(name = "event_epoch_millis")
+    val eventEpochMillis: Long,
+    @ColumnInfo(name = "amount_paise")
+    val amountPaise: Long? = null,
+    @ColumnInfo(name = "paid_amount_paise")
+    val paidAmountPaise: Long = 0L,
+) {
+    val remainingAmountPaise: Long?
+        get() = amountPaise?.let { total -> (total - paidAmountPaise).coerceAtLeast(0L) }
+}
+
 data class AutoReconciledPaymentsBatchResult(
     val existingPayments: List<ReminderPaymentEntity>,
     val insertedRowIds: List<Long>,
@@ -643,6 +665,32 @@ interface ReminderScheduleDao {
         """,
     )
     fun observeNonDismissedRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
+
+    @Query(
+        """
+        SELECT
+            r.reminder_id,
+            r.title,
+            r.provider_name,
+            r.event_epoch_millis,
+            r.amount_paise,
+            COALESCE(
+                (
+                    SELECT SUM(CASE WHEN p.amount_paise > 0 THEN p.amount_paise ELSE 0 END)
+                    FROM reminder_payments p
+                    WHERE p.reminder_id = r.reminder_id
+                      AND p.cycle_event_epoch_millis = r.event_epoch_millis
+                ),
+                0
+            ) AS paid_amount_paise
+        FROM reminders r
+        WHERE r.status = 'ACTIVE'
+          AND r.reminder_type = 'BILL'
+          AND $REMINDER_NOT_SUPPRESSED_SQL
+        ORDER BY r.event_epoch_millis ASC
+        """,
+    )
+    fun observeActiveBillSummaries(): Flow<List<ActiveBillReminderSummary>>
 
     @Transaction
     @Query(

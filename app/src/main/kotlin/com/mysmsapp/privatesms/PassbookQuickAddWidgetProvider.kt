@@ -33,6 +33,20 @@ import java.util.concurrent.atomic.AtomicReference
  * [PassbookPrivacyPreferencesStore.observeHideBalancesDefault] is enabled.
  */
 class PassbookQuickAddWidgetProvider : AppWidgetProvider() {
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        (context.applicationContext as? PrivateSmsApplication)?.onWidgetProviderEnabled(
+            PassbookQuickAddWidgetProvider::class.java,
+        )
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        (context.applicationContext as? PrivateSmsApplication)?.onWidgetProviderDisabled(
+            PassbookQuickAddWidgetProvider::class.java,
+        )
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,

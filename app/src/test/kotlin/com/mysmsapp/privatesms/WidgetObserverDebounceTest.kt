@@ -5,14 +5,11 @@ import android.os.Build
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.ActiveBillReminderSummary
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.database.ReminderEntity
-import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import com.mysmsapp.privatesms.core.model.ReminderStatus
-import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
@@ -24,6 +21,7 @@ import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
 import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -31,6 +29,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -271,10 +270,10 @@ class WidgetObserverDebounceTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun rapidBillReminderUpdatesCoalesceAfterDebounceAndNonBillUpdatesTriggerZeroRefreshes() =
+    fun rapidBillReminderUpdatesCoalesceAfterDebounceAndIdenticalSnapshotsTriggerZeroRefreshes() =
         runTest {
             val baseTs = 1_760_000_000_000L
-            val initialBill = sampleReminderWithSchedules("bill-1", ReminderType.BILL, "Electricity", baseTs, 100_000L)
+            val initialBill = sampleActiveBillSummary("bill-1", "Electricity", baseTs, 100_000L)
             val remindersFlow = MutableStateFlow(listOf(initialBill))
             val refreshCount = AtomicInteger(0)
             val observerJob =
@@ -287,19 +286,14 @@ class WidgetObserverDebounceTest {
                 }
             runCurrent()
 
-            val travelReminder = sampleReminderWithSchedules("travel-1", ReminderType.TRAVEL, "Flight", baseTs + 10_000L, null)
-            remindersFlow.value = listOf(initialBill, travelReminder)
+            // Duplicate emission with identical signature triggers zero refreshes
+            remindersFlow.value = listOf(initialBill.copy())
             advanceTimeBy(1_000L)
             runCurrent()
-            assertEquals("Non-bill reminder updates must not refresh upcoming bills widget", 0, refreshCount.get())
+            assertEquals("Identical bill snapshots must not refresh upcoming bills widget", 0, refreshCount.get())
 
             for (i in 1..5) {
-                remindersFlow.value =
-                    listOf(
-                        initialBill.copy(
-                            reminder = initialBill.reminder.copy(amountPaise = 100_000L + i * 1_000L),
-                        ),
-                    )
+                remindersFlow.value = listOf(initialBill.copy(amountPaise = 100_000L + i * 1_000L))
                 advanceTimeBy(20L)
                 runCurrent()
             }
@@ -311,27 +305,202 @@ class WidgetObserverDebounceTest {
             observerJob.cancel()
         }
 
-    private fun sampleReminderWithSchedules(
+    private fun sampleActiveBillSummary(
         id: String,
-        type: ReminderType,
         title: String,
         eventEpochMs: Long,
         amountPaise: Long?,
-    ): ReminderWithSchedules =
-        ReminderWithSchedules(
-            reminder =
-                ReminderEntity(
-                    reminderId = id,
-                    reminderType = type.name,
-                    title = title,
-                    eventEpochMillis = eventEpochMs,
-                    amountPaise = amountPaise,
-                    status = ReminderStatus.ACTIVE.name,
-                    createdAtEpochMillis = eventEpochMs,
-                    updatedAtEpochMillis = eventEpochMs,
-                ),
-            schedules = emptyList(),
+    ): ActiveBillReminderSummary =
+        ActiveBillReminderSummary(
+            reminderId = id,
+            title = title,
+            eventEpochMillis = eventEpochMs,
+            amountPaise = amountPaise,
         )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun zeroPinnedWidgetsLaunchesZeroObserversAndInitializesZeroLazyCollectorsWhileAppLockStillClearsShortcuts() =
+        runTest {
+            val initCounts = mutableMapOf<String, AtomicInteger>()
+            val collectors = trackingCollectors(initCounts)
+
+            val coordinator =
+                WidgetObserverCoordinator(
+                    context = context,
+                    scope = backgroundScope,
+                    collectors = collectors,
+                    activeWidgetIdsProvider = { _, _ -> IntArray(0) },
+                )
+            coordinator.syncObserversForActiveWidgets()
+            runCurrent()
+
+            assertEquals("Zero observers must run when no widgets are pinned", 0, coordinator.activeObserverCountForTesting())
+            assertTrue("Zero lazy widget collectors must initialize", initCounts.values.all { it.get() == 0 })
+
+            // Also verify missing/restricted AppWidgetManager throwing never crashes startup
+            val throwingCoordinator =
+                WidgetObserverCoordinator(
+                    context = context,
+                    scope = backgroundScope,
+                    collectors = collectors,
+                    activeWidgetIdsProvider = { _, _ -> throw SecurityException("launcher service restricted") },
+                )
+            throwingCoordinator.syncObserversForActiveWidgets()
+            runCurrent()
+            assertEquals(0, throwingCoordinator.activeObserverCountForTesting())
+
+            // App-lock shortcut clearing stays independent of widget presence
+            val auth =
+                VaultAuthSessionManager(
+                    pinStore = InMemoryVaultPinStore(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                ).apply { setAppLockEnabled(false) }
+            seedUnreadSummaryAndShortcut()
+            assertEquals(1, ShortcutManagerCompat.getDynamicShortcuts(context).size)
+
+            val appLockJob =
+                launch {
+                    collectAppLockWidgetRefreshes(
+                        isAppLockEnabledFlow = auth.isAppLockEnabled,
+                        onClearShortcuts = { ConversationShortcutManager.clearAllShortcuts(context) },
+                        onRefreshWidget = {},
+                    )
+                }
+            runCurrent()
+            auth.setAppLockEnabled(true)
+            runCurrent()
+            assertTrue(
+                "Shortcuts must still be cleared on app lock even when zero widgets are pinned",
+                ShortcutManagerCompat.getDynamicShortcuts(context).isEmpty(),
+            )
+            appLockJob.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun onWidgetEnabledAndDisabledDynamicallyStartAndCancelMatchingObservers() =
+        runTest {
+            val initCounts = mutableMapOf<String, AtomicInteger>()
+            val coordinator =
+                WidgetObserverCoordinator(
+                    context = context,
+                    scope = backgroundScope,
+                    collectors = trackingCollectors(initCounts),
+                    activeWidgetIdsProvider = { _, _ -> IntArray(0) },
+                )
+            coordinator.syncObserversForActiveWidgets()
+            runCurrent()
+            assertEquals(0, coordinator.activeObserverCountForTesting())
+
+            // Enable Inbox Unread -> starts inboxThreads, blockingRules, previewPrivacy only
+            coordinator.onWidgetEnabled(InboxUnreadWidgetProvider::class.java)
+            runCurrent()
+            assertTrue(coordinator.isObserverActiveForTesting("inboxThreads"))
+            assertTrue(coordinator.isObserverActiveForTesting("blockingRules"))
+            assertTrue(coordinator.isObserverActiveForTesting("previewPrivacy"))
+            assertFalse(coordinator.isObserverActiveForTesting("upcomingBills"))
+            assertFalse(coordinator.isObserverActiveForTesting("financeLock"))
+            assertFalse(coordinator.isObserverActiveForTesting("hideBalances"))
+            assertEquals(3, coordinator.activeObserverCountForTesting())
+
+            // Enable Upcoming Bills -> adds upcomingBills, financeLock, hideBalances; keeps shared previewPrivacy
+            coordinator.onWidgetEnabled(UpcomingBillsWidgetProvider::class.java)
+            runCurrent()
+            assertTrue(coordinator.isObserverActiveForTesting("upcomingBills"))
+            assertTrue(coordinator.isObserverActiveForTesting("financeLock"))
+            assertTrue(coordinator.isObserverActiveForTesting("hideBalances"))
+            assertTrue(coordinator.isObserverActiveForTesting("previewPrivacy"))
+            assertEquals(6, coordinator.activeObserverCountForTesting())
+
+            // Disable Inbox Unread -> cancels inboxThreads & blockingRules, keeps previewPrivacy for Upcoming Bills
+            coordinator.onWidgetDisabled(InboxUnreadWidgetProvider::class.java)
+            runCurrent()
+            assertFalse(coordinator.isObserverActiveForTesting("inboxThreads"))
+            assertFalse(coordinator.isObserverActiveForTesting("blockingRules"))
+            assertTrue(coordinator.isObserverActiveForTesting("previewPrivacy"))
+            assertTrue(coordinator.isObserverActiveForTesting("upcomingBills"))
+            assertEquals(4, coordinator.activeObserverCountForTesting())
+
+            // Disable Upcoming Bills -> cancels all remaining observers including previewPrivacy
+            coordinator.onWidgetDisabled(UpcomingBillsWidgetProvider::class.java)
+            runCurrent()
+            assertEquals(0, coordinator.activeObserverCountForTesting())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun previewPrivacyModeChangeRefreshesBothInboxUnreadAndUpcomingBillsWidgets() =
+        runTest {
+            val modeFlow = MutableStateFlow(NotificationPreviewPrivacyMode.HIDE_OTP_CODES)
+            val inboxRefreshes = AtomicInteger(0)
+            val billsRefreshes = AtomicInteger(0)
+            val job =
+                launch {
+                    collectPreviewPrivacyWidgetRefreshes(
+                        previewPrivacyModeFlow = modeFlow,
+                        onRefreshWidget = {
+                            inboxRefreshes.incrementAndGet()
+                            billsRefreshes.incrementAndGet()
+                        },
+                    )
+                }
+            runCurrent()
+            assertEquals(0, inboxRefreshes.get())
+            assertEquals(0, billsRefreshes.get())
+
+            modeFlow.value = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY
+            runCurrent()
+            assertEquals(1, inboxRefreshes.get())
+            assertEquals(1, billsRefreshes.get())
+
+            modeFlow.value = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+            runCurrent()
+            assertEquals(2, inboxRefreshes.get())
+            assertEquals(2, billsRefreshes.get())
+
+            job.cancel()
+        }
+
+    private fun trackingCollectors(initCounts: MutableMap<String, AtomicInteger>): WidgetObserverCollectors {
+        fun counter(key: String): AtomicInteger = initCounts.getOrPut(key) { AtomicInteger(0) }
+        return object : WidgetObserverCollectors {
+            override suspend fun collectInboxThreads() {
+                counter("inboxThreads").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectBlockingRules() {
+                counter("blockingRules").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectPreviewPrivacy() {
+                counter("previewPrivacy").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectUpcomingBills() {
+                counter("upcomingBills").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectFinanceLock() {
+                counter("financeLock").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectHideBalances() {
+                counter("hideBalances").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectPassbookManualCash() {
+                counter("passbookManualCash").incrementAndGet()
+                awaitCancellation()
+            }
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
