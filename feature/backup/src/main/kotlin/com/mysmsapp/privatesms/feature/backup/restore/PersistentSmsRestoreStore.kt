@@ -87,6 +87,7 @@ import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookMergedDuplicateLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
@@ -135,6 +136,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecor
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportBatchBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportedTransactionBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookDismissedDuplicatePairBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
@@ -142,6 +144,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookManualAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringTemplateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookMergedDuplicateLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookReceiptAttachmentBackupRecord
@@ -4489,6 +4492,46 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             sanitize = { record -> sanitizeRefundLink(record, resolveSmsProviderId) },
         )
 
+    override suspend fun restorePassbookMergedDuplicateLinksBatch(
+        mergedLinks: List<PassbookMergedDuplicateLinkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int =
+        restoreTimestampedPassbookMetadataBatch(
+            records = mergedLinks,
+            spec = MERGED_DUPLICATE_LINKS_METADATA_SPEC,
+            sanitize = { record -> sanitizeMergedDuplicateLink(record, resolveSmsProviderId) },
+        )
+
+    override suspend fun restorePassbookDismissedDuplicatePairsBatch(
+        dismissedPairs: List<PassbookDismissedDuplicatePairBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int =
+        restorePassbookMetadataBatch(
+            records = dismissedPairs,
+            metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS,
+        ) { existingValue ->
+            val merged =
+                PassbookLocalMetadataJsonCodec
+                    .decodeDismissedDuplicatePairKeys(existingValue)
+                    .toMutableSet()
+            var restored = 0
+            for (record in dismissedPairs) {
+                val pairKey = sanitizeDismissedDuplicatePairKey(record, resolveSmsProviderId) ?: continue
+                if (merged.add(pairKey)) {
+                    restored++
+                }
+            }
+            PassbookMetadataMergeResult(
+                restoredCount = restored,
+                encodedValue =
+                    if (restored > 0) {
+                        PassbookLocalMetadataJsonCodec.encodeDismissedDuplicatePairKeys(merged)
+                    } else {
+                        null
+                    },
+            )
+        }
+
     private fun sanitizeManualCashExpense(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseWireRecord? =
         com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
             .manualCashExpenseToWireRecordOrNull(record)
@@ -4573,6 +4616,53 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             appliedAmountPaise = record.appliedAmountPaise,
             updatedAtEpochMillis = record.updatedAtEpochMillis,
         )
+    }
+
+    private fun sanitizeMergedDuplicateLink(
+        record: PassbookMergedDuplicateLinkBackupRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): PassbookMergedDuplicateLinkWireRecord? {
+        val keptTxId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = record.keptTransactionId,
+                fingerprint = record.keptSourceMessageFingerprint,
+                protocol = record.keptProtocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        val droppedTxId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = record.droppedTransactionId,
+                fingerprint = record.droppedSourceMessageFingerprint,
+                protocol = record.droppedProtocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        if (keptTxId == droppedTxId) return null
+        return PassbookMergedDuplicateLinkWireRecord(
+            keptTransactionId = keptTxId,
+            droppedTransactionId = droppedTxId,
+            mergedAtEpochMillis = record.mergedAtEpochMillis.coerceAtLeast(0L),
+        )
+    }
+
+    private fun sanitizeDismissedDuplicatePairKey(
+        record: PassbookDismissedDuplicatePairBackupRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): String? {
+        val firstTxId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = record.firstTransactionId,
+                fingerprint = record.firstSourceMessageFingerprint,
+                protocol = record.firstProtocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        val secondTxId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = record.secondTransactionId,
+                fingerprint = record.secondSourceMessageFingerprint,
+                protocol = record.secondProtocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        return PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey(firstTxId, secondTxId).takeIf { it.isNotEmpty() }
     }
 
     override suspend fun restoreSavedOfferBookmarksBatch(
@@ -5308,6 +5398,15 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 encode = PassbookLocalMetadataJsonCodec::encodeRefundLinks,
                 keyOf = PassbookRefundLinkWireRecord::refundTransactionId,
                 updatedAtOf = PassbookRefundLinkWireRecord::updatedAtEpochMillis,
+            )
+
+        private val MERGED_DUPLICATE_LINKS_METADATA_SPEC =
+            TimestampedPassbookMetadataSpec(
+                metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS,
+                decode = PassbookLocalMetadataJsonCodec::decodeMergedDuplicateLinks,
+                encode = PassbookLocalMetadataJsonCodec::encodeMergedDuplicateLinks,
+                keyOf = PassbookMergedDuplicateLinkWireRecord::droppedTransactionId,
+                updatedAtOf = PassbookMergedDuplicateLinkWireRecord::mergedAtEpochMillis,
             )
     }
 }

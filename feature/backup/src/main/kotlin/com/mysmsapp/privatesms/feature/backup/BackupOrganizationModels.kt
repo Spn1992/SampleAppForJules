@@ -819,6 +819,27 @@ interface PassbookRefundLinkBackupDataSource {
 }
 
 @Serializable
+data class PassbookMergedDuplicateLinkBackupRecord(
+    val keptTransactionId: String,
+    val droppedTransactionId: String,
+    val mergedAtEpochMillis: Long = 0L,
+    val keptSourceMessageFingerprint: String? = null,
+    val keptProtocol: String? = null,
+    val droppedSourceMessageFingerprint: String? = null,
+    val droppedProtocol: String? = null,
+)
+
+@Serializable
+data class PassbookDismissedDuplicatePairBackupRecord(
+    val firstTransactionId: String,
+    val secondTransactionId: String,
+    val firstSourceMessageFingerprint: String? = null,
+    val firstProtocol: String? = null,
+    val secondSourceMessageFingerprint: String? = null,
+    val secondProtocol: String? = null,
+)
+
+@Serializable
 data class PassbookHiddenAccountBackupRecord(
     val accountId: String,
 )
@@ -1203,6 +1224,8 @@ data class RestoredOrganizationCounts(
     val savedOfferBookmarksRestored: Int = 0,
     val threadCustomizationsRestored: Int = 0,
     val passbookRefundLinksRestored: Int = 0,
+    val passbookMergedDuplicateLinksRestored: Int = 0,
+    val passbookDismissedDuplicatePairsRestored: Int = 0,
     val passbookRecurringCommitmentsRestored: Int = 0,
     val passbookManualRecurringTemplatesRestored: Int = 0,
     val passbookManualRecurringOccurrencesRestored: Int = 0,
@@ -1242,6 +1265,8 @@ data class RestoredOrganizationCounts(
                 savedOfferBookmarksRestored +
                 threadCustomizationsRestored +
                 passbookRefundLinksRestored +
+                passbookMergedDuplicateLinksRestored +
+                passbookDismissedDuplicatePairsRestored +
                 passbookRecurringCommitmentsRestored +
                 passbookManualRecurringTemplatesRestored +
                 passbookManualRecurringOccurrencesRestored +

@@ -177,6 +177,10 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun passbookAccountNicknames(): Flow<PassbookAccountNicknameBackupRecord> = emptyFlow()
 
+    fun passbookMergedDuplicateLinks(): Flow<PassbookMergedDuplicateLinkBackupRecord> = emptyFlow()
+
+    fun passbookDismissedDuplicatePairs(): Flow<PassbookDismissedDuplicatePairBackupRecord> = emptyFlow()
+
     fun passbookRecurringCommitments(): Flow<PassbookRecurringCommitmentBackupRecord> = emptyFlow()
 
     fun passbookManualRecurringTemplates(): Flow<PassbookManualRecurringTemplateBackupRecord> = emptyFlow()

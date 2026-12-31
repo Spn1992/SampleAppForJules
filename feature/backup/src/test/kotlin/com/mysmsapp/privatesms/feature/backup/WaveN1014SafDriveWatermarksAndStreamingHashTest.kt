@@ -619,6 +619,18 @@ private object WatermarkDatasetMutations {
             "hiddenAccounts" to { state.passbookHiddenAccounts.add(PassbookHiddenAccountBackupRecord("acc-1")) },
             "accountNicknames" to { state.passbookAccountNicknames.add(PassbookAccountNicknameBackupRecord("acc-1", "Salary")) },
             "refundLinks" to { state.passbookRefundLinks.add(PassbookRefundLinkBackupRecord("r1", "d1", 1_000L, 1L)) },
+            "mergedDuplicateLinks" to
+                {
+                    state.passbookMergedDuplicateLinks.add(
+                        PassbookMergedDuplicateLinkBackupRecord("kept-1", "drop-1", mergedAtEpochMillis = 1L),
+                    )
+                },
+            "dismissedDuplicatePairs" to
+                {
+                    state.passbookDismissedDuplicatePairs.add(
+                        PassbookDismissedDuplicatePairBackupRecord("tx-a", "tx-b"),
+                    )
+                },
         )
 
     fun passbookRecurringMutations(state: MutableWatermarkDatasetState): List<Pair<String, () -> Unit>> =
@@ -834,6 +846,8 @@ private class MutableWatermarkDatasetState {
     val passbookHiddenAccounts = mutableListOf<PassbookHiddenAccountBackupRecord>()
     val passbookAccountNicknames = mutableListOf<PassbookAccountNicknameBackupRecord>()
     val passbookRefundLinks = mutableListOf<PassbookRefundLinkBackupRecord>()
+    val passbookMergedDuplicateLinks = mutableListOf<PassbookMergedDuplicateLinkBackupRecord>()
+    val passbookDismissedDuplicatePairs = mutableListOf<PassbookDismissedDuplicatePairBackupRecord>()
     val passbookRecurringCommitments = mutableListOf<PassbookRecurringCommitmentBackupRecord>()
     val passbookManualRecurringTemplates = mutableListOf<PassbookManualRecurringTemplateBackupRecord>()
     val passbookManualRecurringOccurrences = mutableListOf<PassbookManualRecurringOccurrenceBackupRecord>()
@@ -910,6 +924,12 @@ private class MutableWatermarkDatasetState {
             override fun passbookAccountNicknames(): Flow<PassbookAccountNicknameBackupRecord> = passbookAccountNicknames.toList().asFlow()
 
             override fun passbookRefundLinks(): Flow<PassbookRefundLinkBackupRecord> = passbookRefundLinks.toList().asFlow()
+
+            override fun passbookMergedDuplicateLinks(): Flow<PassbookMergedDuplicateLinkBackupRecord> =
+                passbookMergedDuplicateLinks.toList().asFlow()
+
+            override fun passbookDismissedDuplicatePairs(): Flow<PassbookDismissedDuplicatePairBackupRecord> =
+                passbookDismissedDuplicatePairs.toList().asFlow()
 
             override fun passbookRecurringCommitments(): Flow<PassbookRecurringCommitmentBackupRecord> =
                 passbookRecurringCommitments.toList().asFlow()

@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookMergedDuplicateLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
@@ -34,6 +35,8 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingBackupSourceProvider
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.worker.enrichDismissedDuplicatePairRecord
+import com.mysmsapp.privatesms.feature.backup.worker.enrichMergedDuplicateLinkRecord
 import com.mysmsapp.privatesms.feature.backup.worker.enrichRefundLinkRecord
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1075,6 +1078,384 @@ class PassbookLocalMetadataBackupRestoreTest {
         }
 
     @Test
+    fun ndjsonCodec_roundTripsMergedDuplicateLinksAndDismissedDuplicatePairs() {
+        val mergedLink =
+            PassbookMergedDuplicateLinkBackupRecord(
+                keptTransactionId = "txn_sms:101",
+                droppedTransactionId = "txn_sms:202",
+                mergedAtEpochMillis = 1_765_900_000_000L,
+                keptSourceMessageFingerprint = "fp-kept-101",
+                keptProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                droppedSourceMessageFingerprint = "fp-dropped-202",
+                droppedProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+            )
+        val dismissedPair =
+            PassbookDismissedDuplicatePairBackupRecord(
+                firstTransactionId = "manual_cash_12",
+                secondTransactionId = "txn_sms:303",
+                firstSourceMessageFingerprint = null,
+                firstProtocol = null,
+                secondSourceMessageFingerprint = "fp-dismissed-303",
+                secondProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+            )
+        val out = ByteArrayOutputStream()
+        val writer = BackupArchiveNdjsonCodec.openWriter(out)
+        writer.writeRecord(NdjsonArchiveRecord.PassbookMergedDuplicateLink(mergedLink))
+        writer.writeRecord(NdjsonArchiveRecord.PassbookDismissedDuplicatePair(dismissedPair))
+        writer.flush()
+
+        val serialized = out.toString(StandardCharsets.UTF_8.name())
+        assertTrue(serialized.contains("\"type\":\"passbook_merged_duplicate_link\""))
+        assertTrue(serialized.contains("\"type\":\"passbook_dismissed_duplicate_pair\""))
+
+        val decoded = mutableListOf<NdjsonArchiveRecord>()
+        BackupArchiveNdjsonCodec.forEachRecord(ByteArrayInputStream(out.toByteArray())) { record ->
+            decoded.add(record)
+        }
+        assertEquals(2, decoded.size)
+        assertEquals(NdjsonArchiveRecord.PassbookMergedDuplicateLink(mergedLink), decoded[0])
+        assertEquals(NdjsonArchiveRecord.PassbookDismissedDuplicatePair(dismissedPair), decoded[1])
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun exportAndRestore_roundTripsDuplicateMergesAndDismissedPairsWithTimestampMergeUnionAndPreviewCounts() =
+        runBlocking {
+            val now = 1_765_850_000_000L
+            seedPassbookMergedDuplicateLinks(
+                db = sourceDb,
+                links =
+                    listOf(
+                        PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn_sms:501",
+                            droppedTransactionId = "txn_sms:401",
+                            mergedAtEpochMillis = now,
+                        ),
+                        PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn_sms:502",
+                            droppedTransactionId = "manual_cash_88",
+                            mergedAtEpochMillis = now + 50_000L,
+                        ),
+                    ),
+                now = now,
+            )
+            seedPassbookDismissedDuplicatePairs(
+                db = sourceDb,
+                pairKeys =
+                    setOf(
+                        PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey("txn_sms:701", "txn_sms:702"),
+                        PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey("manual_cash_11", "txn_sms:703"),
+                    ),
+                now = now,
+            )
+
+            // Target has one newer local merge for txn_sms:401, one older local merge for manual_cash_88,
+            // and one overlapping + one distinct dismissed pair.
+            seedPassbookMergedDuplicateLinks(
+                db = targetDb,
+                links =
+                    listOf(
+                        PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn_sms:999",
+                            droppedTransactionId = "txn_sms:401",
+                            mergedAtEpochMillis = now + 100_000L,
+                        ),
+                        PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn_sms:111",
+                            droppedTransactionId = "manual_cash_88",
+                            mergedAtEpochMillis = now,
+                        ),
+                    ),
+                now = now,
+            )
+            seedPassbookDismissedDuplicatePairs(
+                db = targetDb,
+                pairKeys =
+                    setOf(
+                        PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey("txn_sms:701", "txn_sms:702"),
+                        PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey("txn_sms:800", "txn_sms:801"),
+                    ),
+                now = now,
+            )
+
+            val passphrase = "dup-merge-roundtrip-pass!".toCharArray()
+            val archiveFile = writeArchiveFromSourceDb(sourceDb, passphrase, now)
+
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val previewManager =
+                BackupRestoreManager(
+                    store =
+                        PersistentSmsRestoreStore(
+                            context = application,
+                            databaseProvider = Provider { targetDb },
+                            smsRoleController = AlwaysDefaultSmsRoleController,
+                            logger = PrivacySafeLogger(),
+                            dispatcherProvider = dispatcherProvider,
+                        ),
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = dispatcherProvider,
+                )
+            val previewOutcome =
+                previewManager.restoreFromArchiveStream(
+                    openArchiveStream = { archiveFile.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    requirePreview = true,
+                ) as RestoreOutcome.PreviewReady
+            assertEquals(4, previewOutcome.preview.financeCount)
+            previewOutcome.pendingSession?.close()
+
+            val firstOutcome = restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
+            assertEquals(1, firstOutcome.organizationCounts.passbookMergedDuplicateLinksRestored)
+            assertEquals(1, firstOutcome.organizationCounts.passbookDismissedDuplicatePairsRestored)
+            assertEquals(2, firstOutcome.organizationCounts.totalItems)
+
+            val restoredLinks =
+                PassbookLocalMetadataJsonCodec
+                    .decodeMergedDuplicateLinks(
+                        targetDb
+                            .appMetadataDao()
+                            .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS)
+                            ?.metadataValue,
+                    ).associateBy { it.droppedTransactionId }
+            assertEquals(2, restoredLinks.size)
+            // Newer local merge wins for txn_sms:401
+            assertEquals("txn_sms:999", restoredLinks.getValue("txn_sms:401").keptTransactionId)
+            // Newer backup merge wins for manual_cash_88
+            assertEquals("txn_sms:502", restoredLinks.getValue("manual_cash_88").keptTransactionId)
+
+            val restoredDismissed =
+                PassbookLocalMetadataJsonCodec.decodeDismissedDuplicatePairKeys(
+                    targetDb
+                        .appMetadataDao()
+                        .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS)
+                        ?.metadataValue,
+                )
+            assertEquals(
+                setOf(
+                    PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey("txn_sms:701", "txn_sms:702"),
+                    PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey("manual_cash_11", "txn_sms:703"),
+                    PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey("txn_sms:800", "txn_sms:801"),
+                ),
+                restoredDismissed,
+            )
+
+            // Re-restore is idempotent
+            val secondOutcome = restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
+            assertEquals(0, secondOutcome.organizationCounts.passbookMergedDuplicateLinksRestored)
+            assertEquals(0, secondOutcome.organizationCounts.passbookDismissedDuplicatePairsRestored)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun enrichAndRestoreDuplicateMetadata_relinksDualSmsEndpointsPreservesManualCashAndRejectsInvalid() =
+        runBlocking {
+            val smsFingerprints =
+                mapOf(
+                    101L to "fp-kept-sms-101",
+                    202L to "fp-dropped-sms-202",
+                    103L to "fp-kept-sms-103",
+                    301L to "fp-dismiss-sms-301",
+                    302L to "fp-dismiss-sms-302",
+                )
+            val smsToSmsMerge =
+                enrichMergedDuplicateLinkRecord(
+                    mergedLink =
+                        PassbookMergedDuplicateLinkBackupRecord(
+                            keptTransactionId = "txn_sms:101",
+                            droppedTransactionId = "txn_sms:202",
+                            mergedAtEpochMillis = 1_765_900_000_000L,
+                        ),
+                    smsFingerprintsByProviderId = smsFingerprints,
+                    mmsFingerprintsByProviderId = emptyMap(),
+                )
+            assertEquals("fp-kept-sms-101", smsToSmsMerge.keptSourceMessageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, smsToSmsMerge.keptProtocol)
+            assertEquals("fp-dropped-sms-202", smsToSmsMerge.droppedSourceMessageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, smsToSmsMerge.droppedProtocol)
+
+            val smsToManualCashMerge =
+                enrichMergedDuplicateLinkRecord(
+                    mergedLink =
+                        PassbookMergedDuplicateLinkBackupRecord(
+                            keptTransactionId = "txn_sms:103",
+                            droppedTransactionId = "manual_cash_42",
+                            mergedAtEpochMillis = 1_765_900_001_000L,
+                        ),
+                    smsFingerprintsByProviderId = smsFingerprints,
+                    mmsFingerprintsByProviderId = emptyMap(),
+                )
+            assertEquals("fp-kept-sms-103", smsToManualCashMerge.keptSourceMessageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, smsToManualCashMerge.keptProtocol)
+            assertNull(smsToManualCashMerge.droppedSourceMessageFingerprint)
+            assertNull(smsToManualCashMerge.droppedProtocol)
+
+            val smsToSmsDismissed =
+                enrichDismissedDuplicatePairRecord(
+                    dismissedPair =
+                        PassbookDismissedDuplicatePairBackupRecord(
+                            firstTransactionId = "txn_sms:301",
+                            secondTransactionId = "txn_sms:302",
+                        ),
+                    smsFingerprintsByProviderId = smsFingerprints,
+                    mmsFingerprintsByProviderId = emptyMap(),
+                )
+            val manualToSmsDismissed =
+                enrichDismissedDuplicatePairRecord(
+                    dismissedPair =
+                        PassbookDismissedDuplicatePairBackupRecord(
+                            firstTransactionId = "manual_cash_99",
+                            secondTransactionId = "txn_sms:301",
+                        ),
+                    smsFingerprintsByProviderId = smsFingerprints,
+                    mmsFingerprintsByProviderId = emptyMap(),
+                )
+
+            val invalidMerges =
+                listOf(
+                    PassbookMergedDuplicateLinkBackupRecord("", "manual_cash_1", 1_000L),
+                    PassbookMergedDuplicateLinkBackupRecord("txn_sms:101", "   ", 1_000L),
+                    PassbookMergedDuplicateLinkBackupRecord("txn_sms:101", "txn_sms:101", 1_000L),
+                    PassbookMergedDuplicateLinkBackupRecord(
+                        keptTransactionId = "txn_sms:777",
+                        droppedTransactionId = "manual_cash_1",
+                        mergedAtEpochMillis = 1_000L,
+                        keptSourceMessageFingerprint = "fp-missing-kept",
+                        keptProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                    ),
+                    PassbookMergedDuplicateLinkBackupRecord(
+                        keptTransactionId = "txn_sms:101",
+                        droppedTransactionId = "txn_sms:888",
+                        mergedAtEpochMillis = 1_000L,
+                        keptSourceMessageFingerprint = "fp-kept-sms-101",
+                        keptProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                        droppedSourceMessageFingerprint = "fp-missing-dropped",
+                        droppedProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                    ),
+                )
+            val invalidDismissed =
+                listOf(
+                    PassbookDismissedDuplicatePairBackupRecord("", "manual_cash_1"),
+                    PassbookDismissedDuplicatePairBackupRecord("txn_sms:301", "txn_sms:301"),
+                    PassbookDismissedDuplicatePairBackupRecord(
+                        firstTransactionId = "txn_sms:301",
+                        secondTransactionId = "txn_sms:999",
+                        firstSourceMessageFingerprint = "fp-dismiss-sms-301",
+                        firstProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                        secondSourceMessageFingerprint = "fp-missing-second",
+                        secondProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                    ),
+                )
+
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { targetDb },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = dispatcherProvider,
+                )
+            val newDeviceLookup =
+                mapOf(
+                    "fp-kept-sms-101" to 901L,
+                    "fp-dropped-sms-202" to 902L,
+                    "fp-kept-sms-103" to 903L,
+                    // Intentionally reverse ordering on new device so canonical a|b recomputation is exercised
+                    "fp-dismiss-sms-301" to 950L,
+                    "fp-dismiss-sms-302" to 910L,
+                )
+
+            val restoredMergesCount =
+                restoreStore.restorePassbookMergedDuplicateLinksBatch(
+                    mergedLinks = listOf(smsToSmsMerge, smsToManualCashMerge) + invalidMerges,
+                    resolveSmsProviderId = { fp -> newDeviceLookup[fp] },
+                )
+            val restoredDismissedCount =
+                restoreStore.restorePassbookDismissedDuplicatePairsBatch(
+                    dismissedPairs = listOf(smsToSmsDismissed, manualToSmsDismissed) + invalidDismissed,
+                    resolveSmsProviderId = { fp -> newDeviceLookup[fp] },
+                )
+
+            assertEquals(2, restoredMergesCount)
+            assertEquals(2, restoredDismissedCount)
+
+            val restoredMerges =
+                PassbookLocalMetadataJsonCodec
+                    .decodeMergedDuplicateLinks(
+                        targetDb
+                            .appMetadataDao()
+                            .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS)
+                            ?.metadataValue,
+                    ).associateBy { it.droppedTransactionId }
+            assertEquals(2, restoredMerges.size)
+            assertEquals("txn_sms:901", restoredMerges.getValue("txn_sms:902").keptTransactionId)
+            assertEquals("txn_sms:903", restoredMerges.getValue("manual_cash_42").keptTransactionId)
+
+            val restoredDismissed =
+                PassbookLocalMetadataJsonCodec.decodeDismissedDuplicatePairKeys(
+                    targetDb
+                        .appMetadataDao()
+                        .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS)
+                        ?.metadataValue,
+                )
+            assertEquals(
+                setOf("txn_sms:910|txn_sms:950", "manual_cash_99|txn_sms:950"),
+                restoredDismissed,
+            )
+        }
+
+    @Test
+    fun restore_legacyPsmsbk01ArchiveWithoutDuplicateRecords_preservesExistingLocalDuplicateState() =
+        runBlocking {
+            val now = 1_765_960_000_000L
+            // Pre-seed target device with existing duplicate state
+            seedPassbookMergedDuplicateLinks(
+                db = targetDb,
+                links =
+                    listOf(
+                        PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn_sms:10",
+                            droppedTransactionId = "txn_sms:11",
+                            mergedAtEpochMillis = now,
+                        ),
+                    ),
+                now = now,
+            )
+            seedPassbookDismissedDuplicatePairs(
+                db = targetDb,
+                pairKeys = setOf("txn_sms:20|txn_sms:21"),
+                now = now,
+            )
+
+            // Create a legacy PSMSBK01 archive with no duplicate merge or dismissed pair records
+            val passphrase = "legacy-psmsbk01-pass!".toCharArray()
+            val archiveFile = writeArchiveFromSourceDb(sourceDb, passphrase, now)
+
+            val outcome = restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
+            assertEquals(0, outcome.organizationCounts.passbookMergedDuplicateLinksRestored)
+            assertEquals(0, outcome.organizationCounts.passbookDismissedDuplicatePairsRestored)
+
+            val remainingMerges =
+                PassbookLocalMetadataJsonCodec.decodeMergedDuplicateLinks(
+                    targetDb
+                        .appMetadataDao()
+                        .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS)
+                        ?.metadataValue,
+                )
+            assertEquals(1, remainingMerges.size)
+            assertEquals("txn_sms:11", remainingMerges.single().droppedTransactionId)
+
+            val remainingDismissed =
+                PassbookLocalMetadataJsonCodec.decodeDismissedDuplicatePairKeys(
+                    targetDb
+                        .appMetadataDao()
+                        .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS)
+                        ?.metadataValue,
+                )
+            assertEquals(setOf("txn_sms:20|txn_sms:21"), remainingDismissed)
+        }
+
+    @Test
     @Suppress("LongMethod")
     fun budgetAlertNotificationsEnabled_normalizesBooleansGatesByFinanceAndRoundTripsOptOut() =
         runBlocking {
@@ -1690,6 +2071,36 @@ class PassbookLocalMetadataBackupRestoreTest {
         )
     }
 
+    private suspend fun seedPassbookMergedDuplicateLinks(
+        db: PrivateSmsDatabase,
+        links: List<PassbookMergedDuplicateLinkWireRecord>,
+        now: Long,
+    ) {
+        db.appMetadataDao().upsert(
+            AppMetadataEntity(
+                metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS,
+                metadataValue = PassbookLocalMetadataJsonCodec.encodeMergedDuplicateLinks(links),
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+        )
+    }
+
+    private suspend fun seedPassbookDismissedDuplicatePairs(
+        db: PrivateSmsDatabase,
+        pairKeys: Set<String>,
+        now: Long,
+    ) {
+        db.appMetadataDao().upsert(
+            AppMetadataEntity(
+                metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS,
+                metadataValue = PassbookLocalMetadataJsonCodec.encodeDismissedDuplicatePairKeys(pairKeys),
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+        )
+    }
+
     private suspend fun seedPassbookAccountMetadata(
         db: PrivateSmsDatabase,
         hiddenAccountIds: Set<String>,
@@ -1818,6 +2229,12 @@ class PassbookLocalMetadataBackupRestoreTest {
                 }
                 ds.passbookRefundLinks().collect { refundLink ->
                     writer.writeRecord(NdjsonArchiveRecord.PassbookRefundLink(refundLink))
+                }
+                ds.passbookMergedDuplicateLinks().collect { mergedLink ->
+                    writer.writeRecord(NdjsonArchiveRecord.PassbookMergedDuplicateLink(mergedLink))
+                }
+                ds.passbookDismissedDuplicatePairs().collect { dismissedPair ->
+                    writer.writeRecord(NdjsonArchiveRecord.PassbookDismissedDuplicatePair(dismissedPair))
                 }
                 writer.flush()
             }

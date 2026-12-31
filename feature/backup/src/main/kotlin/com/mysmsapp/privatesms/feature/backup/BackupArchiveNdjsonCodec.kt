@@ -218,6 +218,18 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("passbook_merged_duplicate_link")
+    data class PassbookMergedDuplicateLink(
+        val record: PassbookMergedDuplicateLinkBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_dismissed_duplicate_pair")
+    data class PassbookDismissedDuplicatePair(
+        val record: PassbookDismissedDuplicatePairBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("passbook_recurring_commitment")
     data class PassbookRecurringCommitment(
         val record: PassbookRecurringCommitmentBackupRecord,

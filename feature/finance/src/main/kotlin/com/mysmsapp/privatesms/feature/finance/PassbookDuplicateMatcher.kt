@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.LocalDate
@@ -349,12 +350,7 @@ object PassbookDuplicateMatcher {
     fun canonicalDuplicatePairKey(
         firstId: String,
         secondId: String,
-    ): String {
-        val a = firstId.trim()
-        val b = secondId.trim()
-        if (a.isEmpty() || b.isEmpty() || a == b) return ""
-        return if (a < b) "$a|$b" else "$b|$a"
-    }
+    ): String = PassbookLocalMetadataJsonCodec.canonicalDuplicatePairKey(firstId, secondId)
 
     /**
      * Returns true when two transactions are eligible for manual/bulk merge:

@@ -245,8 +245,8 @@ class WaveN671ArchivePreviewClassifierTest {
                     assertEquals(6, restorePreview.rulesCount)
                     // 1 reminder type: Reminder
                     assertEquals(1, restorePreview.remindersCount)
-                    // 23 finance types (Finance + 21 Passbook* + CustomSmsParserRule) + 2 Passbook header keys
-                    assertEquals(25, restorePreview.financeCount)
+                    // 25 finance types (Finance + 23 Passbook* + CustomSmsParserRule) + 2 Passbook header keys
+                    assertEquals(27, restorePreview.financeCount)
                     // 3 thread preference types + 2 allowlisted non-Passbook header keys
                     assertEquals(5, restorePreview.settingsCount)
 
@@ -645,6 +645,19 @@ private fun allSubtypeFixturesWithExpectedBuckets(
                 refundTransactionId = "txn-ref",
                 debitTransactionId = "txn-1",
                 appliedAmountPaise = 10_000L,
+            ),
+        ) to RestoreDatasetBucket.FINANCE,
+        NdjsonArchiveRecord.PassbookMergedDuplicateLink(
+            PassbookMergedDuplicateLinkBackupRecord(
+                keptTransactionId = "txn-1",
+                droppedTransactionId = "txn-2",
+                mergedAtEpochMillis = 1_000L,
+            ),
+        ) to RestoreDatasetBucket.FINANCE,
+        NdjsonArchiveRecord.PassbookDismissedDuplicatePair(
+            PassbookDismissedDuplicatePairBackupRecord(
+                firstTransactionId = "txn-1",
+                secondTransactionId = "txn-3",
             ),
         ) to RestoreDatasetBucket.FINANCE,
         NdjsonArchiveRecord.PassbookRecurringCommitment(

@@ -441,6 +441,14 @@
         <item quantity="one">%1$d refund link</item>
         <item quantity="other">%1$d refund links</item>
     </plurals>
+    <plurals name="backup_restore_org_merged_duplicate_links">
+        <item quantity="one">%1$d merged duplicate</item>
+        <item quantity="other">%1$d merged duplicates</item>
+    </plurals>
+    <plurals name="backup_restore_org_dismissed_duplicate_pairs">
+        <item quantity="one">%1$d dismissed duplicate</item>
+        <item quantity="other">%1$d dismissed duplicates</item>
+    </plurals>
     <plurals name="backup_restore_org_recurring_commitments">
         <item quantity="one">%1$d recurring commitment</item>
         <item quantity="other">%1$d recurring commitments</item>

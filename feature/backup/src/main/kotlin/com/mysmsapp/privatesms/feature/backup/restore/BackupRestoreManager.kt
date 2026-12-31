@@ -48,6 +48,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecor
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportBatchBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportedTransactionBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookDismissedDuplicatePairBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
@@ -55,6 +56,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookManualAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringTemplateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookMergedDuplicateLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookReceiptAttachmentBackupRecord
@@ -695,6 +697,16 @@ interface SmsRestoreStore {
 
     suspend fun restorePassbookRefundLinksBatch(
         refundLinks: List<PassbookRefundLinkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
+
+    suspend fun restorePassbookMergedDuplicateLinksBatch(
+        mergedLinks: List<PassbookMergedDuplicateLinkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
+
+    suspend fun restorePassbookDismissedDuplicatePairsBatch(
+        dismissedPairs: List<PassbookDismissedDuplicatePairBackupRecord>,
         resolveSmsProviderId: (String) -> Long? = { null },
     ): Int = 0
 
@@ -1644,9 +1656,15 @@ private fun logStreamingRestoreCompleted(
                 "simRemappingState" to simRemappingReport.state.name,
                 "simRemappedCount" to simRemappingReport.remappedSimCount.toString(),
                 "schemaVersion" to schemaVersion.toString(),
-            ),
+            ) + passbookDuplicateRestoreLogAttributes(orgCounts),
     )
 }
+
+private fun passbookDuplicateRestoreLogAttributes(orgCounts: RestoredOrganizationCounts): Map<String, String> =
+    mapOf(
+        "passbookMergedDuplicateLinksRestored" to orgCounts.passbookMergedDuplicateLinksRestored.toString(),
+        "passbookDismissedDuplicatePairsRestored" to orgCounts.passbookDismissedDuplicatePairsRestored.toString(),
+    )
 
 @Suppress("LongParameterList")
 private fun buildStreamingRestoreOutcome(
@@ -2318,6 +2336,18 @@ private fun bufferPassbookGoalOrIouRecord(
             acc.passbookReceiptAttachmentBuffer.add(record.record)
         is NdjsonArchiveRecord.CustomSmsParserRule ->
             acc.customSmsParserRuleBuffer.add(record.record)
+        else -> bufferPassbookDuplicateRecord(record, acc)
+    }
+
+private fun bufferPassbookDuplicateRecord(
+    record: NdjsonArchiveRecord,
+    acc: StreamingApplyAccumulator,
+): Boolean =
+    when (record) {
+        is NdjsonArchiveRecord.PassbookMergedDuplicateLink ->
+            acc.passbookMergedDuplicateLinkBuffer.add(record.record)
+        is NdjsonArchiveRecord.PassbookDismissedDuplicatePair ->
+            acc.passbookDismissedDuplicatePairBuffer.add(record.record)
         else -> false
     }
 
@@ -2332,6 +2362,8 @@ private fun NdjsonArchiveRecord.isCorePassbookRecord(): Boolean =
         this is NdjsonArchiveRecord.PassbookHiddenAccount ||
         this is NdjsonArchiveRecord.PassbookAccountNickname ||
         this is NdjsonArchiveRecord.PassbookRefundLink ||
+        this is NdjsonArchiveRecord.PassbookMergedDuplicateLink ||
+        this is NdjsonArchiveRecord.PassbookDismissedDuplicatePair ||
         this is NdjsonArchiveRecord.PassbookRecurringCommitment
 
 private fun NdjsonArchiveRecord.isExtendedPassbookRecord(): Boolean =
@@ -2625,6 +2657,8 @@ private class StreamingApplyAccumulator(
     val passbookHiddenAccountBuffer = ArrayList<PassbookHiddenAccountBackupRecord>()
     val passbookAccountNicknameBuffer = ArrayList<PassbookAccountNicknameBackupRecord>()
     val passbookRefundLinkBuffer = ArrayList<PassbookRefundLinkBackupRecord>()
+    val passbookMergedDuplicateLinkBuffer = ArrayList<PassbookMergedDuplicateLinkBackupRecord>()
+    val passbookDismissedDuplicatePairBuffer = ArrayList<PassbookDismissedDuplicatePairBackupRecord>()
     val passbookRecurringCommitmentBuffer = ArrayList<PassbookRecurringCommitmentBackupRecord>()
     val passbookManualRecurringTemplateBuffer = ArrayList<PassbookManualRecurringTemplateBackupRecord>()
     val passbookManualRecurringOccurrenceBuffer = ArrayList<PassbookManualRecurringOccurrenceBackupRecord>()
@@ -2661,6 +2695,8 @@ private class StreamingApplyAccumulator(
     var passbookHiddenAccountsRestored = 0
     var passbookAccountNicknamesRestored = 0
     var passbookRefundLinksRestored = 0
+    var passbookMergedDuplicateLinksRestored = 0
+    var passbookDismissedDuplicatePairsRestored = 0
     var passbookRecurringCommitmentsRestored = 0
     var passbookManualRecurringTemplatesRestored = 0
     var passbookManualRecurringOccurrencesRestored = 0
@@ -2819,6 +2855,8 @@ private suspend fun flushOrganizationRecords(
         savedOfferBookmarksRestored = acc.savedOfferBookmarksRestored,
         threadCustomizationsRestored = acc.threadCustomizationsRestored,
         passbookRefundLinksRestored = acc.passbookRefundLinksRestored,
+        passbookMergedDuplicateLinksRestored = acc.passbookMergedDuplicateLinksRestored,
+        passbookDismissedDuplicatePairsRestored = acc.passbookDismissedDuplicatePairsRestored,
         passbookRecurringCommitmentsRestored = acc.passbookRecurringCommitmentsRestored,
         passbookManualRecurringTemplatesRestored = acc.passbookManualRecurringTemplatesRestored,
         passbookManualRecurringOccurrencesRestored = acc.passbookManualRecurringOccurrencesRestored,
@@ -3136,10 +3174,7 @@ private suspend fun flushPassbookOverrideBuffers(
         flushChunkedOrgBuffer(acc.passbookAccountNicknameBuffer) { chunk ->
             store.restorePassbookAccountNicknamesBatch(chunk, overwriteExisting = overwriteExisting)
         }
-    acc.passbookRefundLinksRestored +=
-        flushChunkedOrgBuffer(acc.passbookRefundLinkBuffer) { chunk ->
-            store.restorePassbookRefundLinksBatch(chunk, session::resolveSmsProviderIdByFingerprint)
-        }
+    flushPassbookLinkAndDuplicateBuffers(store, acc, session)
     acc.passbookRecurringCommitmentsRestored +=
         flushChunkedOrgBuffer(acc.passbookRecurringCommitmentBuffer) { chunk ->
             store.restorePassbookRecurringCommitmentsBatch(chunk)
@@ -3163,6 +3198,25 @@ private suspend fun flushPassbookOverrideBuffers(
     acc.savedOfferBookmarksRestored +=
         flushChunkedOrgBuffer(acc.savedOfferBookmarkBuffer) { chunk ->
             store.restoreSavedOfferBookmarksBatch(chunk, session::resolveSmsProviderIdByFingerprint)
+        }
+}
+
+private suspend fun flushPassbookLinkAndDuplicateBuffers(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    session: SmsRestoreSession,
+) {
+    acc.passbookRefundLinksRestored +=
+        flushChunkedOrgBuffer(acc.passbookRefundLinkBuffer) { chunk ->
+            store.restorePassbookRefundLinksBatch(chunk, session::resolveSmsProviderIdByFingerprint)
+        }
+    acc.passbookMergedDuplicateLinksRestored +=
+        flushChunkedOrgBuffer(acc.passbookMergedDuplicateLinkBuffer) { chunk ->
+            store.restorePassbookMergedDuplicateLinksBatch(chunk, session::resolveSmsProviderIdByFingerprint)
+        }
+    acc.passbookDismissedDuplicatePairsRestored +=
+        flushChunkedOrgBuffer(acc.passbookDismissedDuplicatePairBuffer) { chunk ->
+            store.restorePassbookDismissedDuplicatePairsBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
 }
 
