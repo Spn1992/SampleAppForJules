@@ -68,6 +68,11 @@ class MySmsThemeTokensAndShapesTest {
         )
         assertEquals(Color.Black.copy(alpha = 0.72f), resolved.mediaOverlay.container)
         assertEquals(Color.White, resolved.mediaOverlay.content)
+        assertEquals(
+            ColorPair(container = DarkColors.primary, content = DarkColors.onPrimary),
+            resolved.mediaOverlay.accent,
+        )
+        assertEquals(StitchOutlineVariant, resolved.mediaOverlay.border)
     }
 
     @Test
