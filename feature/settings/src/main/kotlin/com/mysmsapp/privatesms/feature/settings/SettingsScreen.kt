@@ -1250,18 +1250,23 @@ fun SettingsScreen(
         }
         val summaries = SettingsHubSummaries(uiState = uiState)
 
+        val isHubSearching = isSearching && currentSubScreen == SettingsSubScreen.HUB
         val visibility =
-            evaluateSettingsSearchVisibility(
-                searchQuery = searchQuery,
-                uiState = uiState,
-                hasAppLockCallback = callbackAvailability.hasAppLock,
-                hasVaultAndBinCallback = callbackAvailability.hasVaultAndBin,
-                hasSpamAndBlockedCallback = callbackAvailability.hasSpamAndBlocked,
-                hasBackupCallback = callbackAvailability.hasBackup,
-                hasAppIconDisguiseCallback = callbackAvailability.hasAppIconDisguise,
-            )
+            if (isHubSearching) {
+                evaluateSettingsSearchVisibility(
+                    searchQuery = searchQuery,
+                    uiState = uiState,
+                    hasAppLockCallback = callbackAvailability.hasAppLock,
+                    hasVaultAndBinCallback = callbackAvailability.hasVaultAndBin,
+                    hasSpamAndBlockedCallback = callbackAvailability.hasSpamAndBlocked,
+                    hasBackupCallback = callbackAvailability.hasBackup,
+                    hasAppIconDisguiseCallback = callbackAvailability.hasAppIconDisguise,
+                )
+            } else {
+                SettingsSearchVisibility.EMPTY
+            }
         val searchResults =
-            if (isSearching && visibility.hasAnyMatch) {
+            if (isHubSearching && visibility.hasAnyMatch) {
                 buildSettingsSearchResults(
                     visibility = visibility,
                     onOpenAppLockClick = onOpenAppLockClick,

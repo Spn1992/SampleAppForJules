@@ -1,18 +1,22 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsNavigationCard
-import com.mysmsapp.privatesms.core.designsystem.localizedLabel
+import com.mysmsapp.privatesms.core.designsystem.labelRes
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
@@ -130,6 +134,12 @@ internal data class SettingsSearchResultItem(
     val targetItemKey: String? = null,
 )
 
+private val MessagingShortcutsCount: Int =
+    SettingsItemRegistry.entries.count { entry ->
+        entry.hostSubScreen == SettingsSubScreen.MESSAGING_SIM &&
+            entry.searchTargetSubScreen != SettingsSubScreen.MESSAGING_SIM
+    }
+
 @Composable
 internal fun buildSettingsSearchResults(
     visibility: SettingsSearchVisibility,
@@ -138,205 +148,230 @@ internal fun buildSettingsSearchResults(
     onOpenSpamAndBlockedClick: (() -> Unit)?,
     onOpenBackupClick: (() -> Unit)?,
     onOpenAppIconDisguiseClick: (() -> Unit)? = null,
-): List<SettingsSearchResultItem> =
-    SettingsItemRegistry.entries
-        .filter { entry -> visibility.isMatched(entry.itemKey) }
-        .map { entry ->
-            val directAction =
-                when (entry.directAction) {
-                    SettingsDirectAction.APP_LOCK -> onOpenAppLockClick
-                    SettingsDirectAction.APP_ICON_DISGUISE -> onOpenAppIconDisguiseClick
-                    SettingsDirectAction.VAULT_AND_BIN -> onOpenVaultAndRecycleBinClick
-                    SettingsDirectAction.SPAM_AND_BLOCKED -> onOpenSpamAndBlockedClick
-                    SettingsDirectAction.BACKUP -> onOpenBackupClick
-                    null -> null
-                }
-            SettingsSearchResultItem(
-                key = entry.searchKey,
-                title = stringResource(entry.titleRes),
-                categoryTitle = entry.hostSubScreen.titleText(),
-                targetSubScreen = entry.searchTargetSubScreen,
-                directAction = directAction,
-                targetItemKey = entry.searchTargetItemKey,
-            )
-        }
+): List<SettingsSearchResultItem> {
+    val configuration = LocalConfiguration.current
+    val resources = LocalResources.current
+    return remember(
+        configuration,
+        resources,
+        visibility,
+        onOpenAppLockClick,
+        onOpenVaultAndRecycleBinClick,
+        onOpenSpamAndBlockedClick,
+        onOpenBackupClick,
+        onOpenAppIconDisguiseClick,
+    ) {
+        SettingsItemRegistry.entries
+            .filter { entry -> visibility.isMatched(entry.itemKey) }
+            .map { entry ->
+                val directAction =
+                    when (entry.directAction) {
+                        SettingsDirectAction.APP_LOCK -> onOpenAppLockClick
+                        SettingsDirectAction.APP_ICON_DISGUISE -> onOpenAppIconDisguiseClick
+                        SettingsDirectAction.VAULT_AND_BIN -> onOpenVaultAndRecycleBinClick
+                        SettingsDirectAction.SPAM_AND_BLOCKED -> onOpenSpamAndBlockedClick
+                        SettingsDirectAction.BACKUP -> onOpenBackupClick
+                        null -> null
+                    }
+                SettingsSearchResultItem(
+                    key = entry.searchKey,
+                    title = resources.getString(entry.titleRes),
+                    categoryTitle = resources.getString(entry.hostSubScreen.titleRes),
+                    targetSubScreen = entry.searchTargetSubScreen,
+                    directAction = directAction,
+                    targetItemKey = entry.searchTargetItemKey,
+                )
+            }
+    }
+}
 
 @Composable
 internal fun SettingsHubSummaries(
     uiState: SettingsUiState,
-    nowEpochMillis: Long = System.currentTimeMillis(),
+    nowEpochMillis: Long = remember(uiState.awayModeSettings) { System.currentTimeMillis() },
     zoneId: ZoneId = ZoneId.systemDefault(),
 ): SettingsHubSummaryTexts {
-    val themeLabel =
-        when (uiState.themePreference) {
-            ThemePreference.SYSTEM -> stringResource(R.string.settings_appearance_mode_system)
-            ThemePreference.LIGHT -> stringResource(R.string.settings_appearance_mode_light)
-            ThemePreference.DARK -> stringResource(R.string.settings_appearance_mode_dark)
-            ThemePreference.AMOLED -> stringResource(R.string.settings_appearance_mode_amoled)
-        }
-    val fontSizeLabel = uiState.chatFontSize.localizedLabel()
-    val tabLabel = uiState.defaultInboxTab.localizedLabel()
-    val onLabel = stringResource(R.string.settings_hub_status_on)
-    val offLabel = stringResource(R.string.settings_hub_status_off)
-    val versionDisplay =
-        uiState.appVersionLabel.ifBlank {
-            stringResource(R.string.settings_summary_version_unknown)
-        }
-    val totalRules = uiState.savedMoveRules.size + uiState.savedKeywordRules.size
-    val rulesCountLabel = pluralStringResource(R.plurals.settings_rules_count, totalRules, totalRules)
-    val customFoldersCountLabel =
-        pluralStringResource(
-            R.plurals.settings_custom_folders_count,
-            uiState.customFolders.size,
-            uiState.customFolders.size,
-        )
+    val configuration = LocalConfiguration.current
+    val resources = LocalResources.current
+    val locale = LocalLocale.current.platformLocale
 
-    val messagingShortcutsCount =
-        SettingsItemRegistry.entries.count { entry ->
-            entry.hostSubScreen == SettingsSubScreen.MESSAGING_SIM &&
-                entry.searchTargetSubScreen != SettingsSubScreen.MESSAGING_SIM
-        }
-    val messagingShortcutsLabel =
-        pluralStringResource(
-            R.plurals.settings_hub_shortcuts_count,
-            messagingShortcutsCount,
-            messagingShortcutsCount,
-        )
+    return remember(configuration, resources, locale, uiState, nowEpochMillis, zoneId) {
+        val themeLabel =
+            when (uiState.themePreference) {
+                ThemePreference.SYSTEM -> resources.getString(R.string.settings_appearance_mode_system)
+                ThemePreference.LIGHT -> resources.getString(R.string.settings_appearance_mode_light)
+                ThemePreference.DARK -> resources.getString(R.string.settings_appearance_mode_dark)
+                ThemePreference.AMOLED -> resources.getString(R.string.settings_appearance_mode_amoled)
+            }
+        val fontSizeLabel = resources.getString(uiState.chatFontSize.labelRes())
+        val tabLabel = resources.getString(uiState.defaultInboxTab.labelRes())
+        val onLabel = resources.getString(R.string.settings_hub_status_on)
+        val offLabel = resources.getString(R.string.settings_hub_status_off)
+        val versionDisplay =
+            uiState.appVersionLabel.ifBlank {
+                resources.getString(R.string.settings_summary_version_unknown)
+            }
+        val totalRules = uiState.savedMoveRules.size + uiState.savedKeywordRules.size
+        val rulesCountLabel =
+            resources.getQuantityString(R.plurals.settings_rules_count, totalRules, totalRules)
+        val customFoldersCountLabel =
+            resources.getQuantityString(
+                R.plurals.settings_custom_folders_count,
+                uiState.customFolders.size,
+                uiState.customFolders.size,
+            )
+        val messagingShortcutsLabel =
+            resources.getQuantityString(
+                R.plurals.settings_hub_shortcuts_count,
+                MessagingShortcutsCount,
+                MessagingShortcutsCount,
+            )
+        val quietHoursSummary = quietHoursSummaryText(uiState = uiState, resources = resources)
+        val recycleBinDaysLabel =
+            resources.getQuantityString(
+                R.plurals.settings_recycle_bin_days_count,
+                uiState.retentionPreferences.recycleBin.days,
+                uiState.retentionPreferences.recycleBin.days,
+            )
+        val otpRetentionLabel = resources.getString(uiState.retentionPreferences.otp.labelRes())
+        val promotionsRetentionLabel =
+            resources.getString(uiState.retentionPreferences.promotions.labelRes())
 
-    val quietHoursSummary = quietHoursSummaryText(uiState)
-    val recycleBinDaysLabel =
-        pluralStringResource(
-            R.plurals.settings_recycle_bin_days_count,
-            uiState.retentionPreferences.recycleBin.days,
-            uiState.retentionPreferences.recycleBin.days,
+        SettingsHubSummaryTexts(
+            appearanceInbox =
+                resources.getString(
+                    R.string.settings_hub_appearance_inbox_summary_format,
+                    themeLabel,
+                    fontSizeLabel,
+                    tabLabel,
+                    rulesCountLabel,
+                ),
+            messagingSim =
+                resources.getString(
+                    R.string.settings_hub_messaging_sim_summary_format,
+                    if (uiState.smsDeliveryReportsEnabled) onLabel else offLabel,
+                    if (uiState.askSimEveryTimeEnabled) onLabel else offLabel,
+                    messagingShortcutsLabel,
+                ),
+            notifications =
+                resources.getString(
+                    R.string.settings_hub_notifications_summary_format,
+                    if (uiState.isNotificationsGranted) onLabel else offLabel,
+                    quietHoursSummary,
+                ),
+            privacySecurity =
+                resources.getString(
+                    R.string.settings_hub_privacy_security_summary_format,
+                    if (uiState.wholeAppFlagSecureEnabled) onLabel else offLabel,
+                    if (uiState.incognitoKeyboardEnabled) onLabel else offLabel,
+                ),
+            backupStorage =
+                resources.getString(
+                    R.string.settings_hub_backup_summary_format,
+                    otpRetentionLabel,
+                    recycleBinDaysLabel,
+                ),
+            advanced = resources.getString(R.string.settings_hub_advanced_summary),
+            aboutSupport = resources.getString(R.string.settings_hub_about_summary_format, versionDisplay),
+            smsSignatures =
+                if (uiState.isSmsSignatureEnabled) {
+                    resources.getString(R.string.settings_subscreen_sms_signatures_summary_on)
+                } else {
+                    resources.getString(R.string.settings_subscreen_sms_signatures_summary_off)
+                },
+            quickReplies =
+                resources.getQuantityString(
+                    R.plurals.settings_quick_replies_count_format,
+                    uiState.quickReplyTemplates.size,
+                    uiState.quickReplyTemplates.size,
+                ),
+            autoReply =
+                awayModeSummaryText(
+                    settings = uiState.awayModeSettings,
+                    nowEpochMillis = nowEpochMillis,
+                    zoneId = zoneId,
+                    resources = resources,
+                    locale = locale,
+                ),
+            autoDelete =
+                resources.getString(
+                    R.string.settings_subscreen_auto_delete_summary_format,
+                    otpRetentionLabel,
+                    promotionsRetentionLabel,
+                ),
+            smartSorting =
+                resources.getString(
+                    R.string.settings_subscreen_smart_sorting_summary_plural_format,
+                    rulesCountLabel,
+                    customFoldersCountLabel,
+                ),
+            repeatUnreadAlerts = repeatUnreadAlertsSummaryText(uiState = uiState, resources = resources),
+            notificationActionButtons =
+                notificationActionButtonsSummaryText(uiState = uiState, resources = resources),
+            quietHours = quietHoursSummary,
+            perSimNotificationChannels =
+                perSimNotificationChannelsSummaryText(uiState = uiState, resources = resources),
+            promoOptOuts = promoOptOutsSummaryText(uiState = uiState, resources = resources),
         )
-
-    return SettingsHubSummaryTexts(
-        appearanceInbox =
-            stringResource(
-                R.string.settings_hub_appearance_inbox_summary_format,
-                themeLabel,
-                fontSizeLabel,
-                tabLabel,
-                rulesCountLabel,
-            ),
-        messagingSim =
-            stringResource(
-                R.string.settings_hub_messaging_sim_summary_format,
-                if (uiState.smsDeliveryReportsEnabled) onLabel else offLabel,
-                if (uiState.askSimEveryTimeEnabled) onLabel else offLabel,
-                messagingShortcutsLabel,
-            ),
-        notifications =
-            stringResource(
-                R.string.settings_hub_notifications_summary_format,
-                if (uiState.isNotificationsGranted) onLabel else offLabel,
-                quietHoursSummary,
-            ),
-        privacySecurity =
-            stringResource(
-                R.string.settings_hub_privacy_security_summary_format,
-                if (uiState.wholeAppFlagSecureEnabled) onLabel else offLabel,
-                if (uiState.incognitoKeyboardEnabled) onLabel else offLabel,
-            ),
-        backupStorage =
-            stringResource(
-                R.string.settings_hub_backup_summary_format,
-                uiState.retentionPreferences.otp.localizedLabel(),
-                recycleBinDaysLabel,
-            ),
-        advanced = stringResource(R.string.settings_hub_advanced_summary),
-        aboutSupport = stringResource(R.string.settings_hub_about_summary_format, versionDisplay),
-        smsSignatures =
-            if (uiState.isSmsSignatureEnabled) {
-                stringResource(R.string.settings_subscreen_sms_signatures_summary_on)
-            } else {
-                stringResource(R.string.settings_subscreen_sms_signatures_summary_off)
-            },
-        quickReplies =
-            pluralStringResource(
-                R.plurals.settings_quick_replies_count_format,
-                uiState.quickReplyTemplates.size,
-                uiState.quickReplyTemplates.size,
-            ),
-        autoReply =
-            awayModeSummaryText(
-                settings = uiState.awayModeSettings,
-                nowEpochMillis = nowEpochMillis,
-                zoneId = zoneId,
-            ),
-        autoDelete =
-            stringResource(
-                R.string.settings_subscreen_auto_delete_summary_format,
-                uiState.retentionPreferences.otp.localizedLabel(),
-                uiState.retentionPreferences.promotions.localizedLabel(),
-            ),
-        smartSorting =
-            stringResource(
-                R.string.settings_subscreen_smart_sorting_summary_plural_format,
-                rulesCountLabel,
-                customFoldersCountLabel,
-            ),
-        repeatUnreadAlerts = repeatUnreadAlertsSummaryText(uiState),
-        notificationActionButtons = notificationActionButtonsSummaryText(uiState),
-        quietHours = quietHoursSummary,
-        perSimNotificationChannels = perSimNotificationChannelsSummaryText(uiState),
-        promoOptOuts = promoOptOutsSummaryText(uiState),
-    )
+    }
 }
 
-@Composable
-private fun repeatUnreadAlertsSummaryText(uiState: SettingsUiState): String =
+private fun repeatUnreadAlertsSummaryText(
+    uiState: SettingsUiState,
+    resources: Resources,
+): String =
     if (uiState.repeatUnreadIntervalMinutes <= 0) {
-        stringResource(R.string.settings_subscreen_repeat_unread_summary_off)
+        resources.getString(R.string.settings_subscreen_repeat_unread_summary_off)
     } else {
         val intervalLabel =
-            pluralStringResource(
+            resources.getQuantityString(
                 R.plurals.settings_repeat_unread_interval_minutes_option,
                 uiState.repeatUnreadIntervalMinutes,
                 uiState.repeatUnreadIntervalMinutes,
             )
-        stringResource(
+        resources.getString(
             R.string.settings_subscreen_repeat_unread_summary_on_format,
             intervalLabel,
             uiState.repeatUnreadMaxCount,
         )
     }
 
-@Composable
-private fun notificationActionButtonsSummaryText(uiState: SettingsUiState): String {
+private fun notificationActionButtonsSummaryText(
+    uiState: SettingsUiState,
+    resources: Resources,
+): String {
     val normalized = uiState.notificationActionSlots.normalize()
     val activeLabels =
         normalized.orderedSlots
             .filter { it != NotificationActionSlotOption.NONE }
-            .map { stringResource(it.labelRes()) }
+            .map { resources.getString(it.labelRes()) }
     val privacyMode = uiState.notificationPreviewPrivacyMode
     if (activeLabels.isEmpty()) {
         return if (privacyMode.hidesMessageContent) {
-            stringResource(
+            resources.getString(
                 R.string.settings_subscreen_notification_actions_summary_paused_empty_format,
-                stringResource(privacyMode.labelRes()),
+                resources.getString(privacyMode.labelRes()),
             )
         } else {
-            stringResource(R.string.settings_notification_actions_preview_no_actions)
+            resources.getString(R.string.settings_notification_actions_preview_no_actions)
         }
     }
-    val separator = stringResource(R.string.settings_subscreen_notification_actions_separator)
+    val separator = resources.getString(R.string.settings_subscreen_notification_actions_separator)
     val actionsList = activeLabels.joinToString(separator = separator)
     val configuredSummary =
         if (normalized.hasMuteAction) {
-            stringResource(
+            resources.getString(
                 R.string.settings_subscreen_notification_actions_summary_with_mute_format,
                 actionsList,
-                stringResource(normalized.defaultMuteDuration.labelRes()),
+                resources.getString(normalized.defaultMuteDuration.labelRes()),
             )
         } else {
             actionsList
         }
     return if (privacyMode.hidesMessageContent) {
-        stringResource(
+        resources.getString(
             R.string.settings_subscreen_notification_actions_summary_paused_format,
-            stringResource(privacyMode.labelRes()),
+            resources.getString(privacyMode.labelRes()),
             configuredSummary,
         )
     } else {
@@ -344,21 +379,23 @@ private fun notificationActionButtonsSummaryText(uiState: SettingsUiState): Stri
     }
 }
 
-@Composable
-private fun quietHoursSummaryText(uiState: SettingsUiState): String {
+private fun quietHoursSummaryText(
+    uiState: SettingsUiState,
+    resources: Resources,
+): String {
     val config = uiState.quietHoursConfig
     if (!config.enabled) {
-        return stringResource(R.string.settings_subscreen_quiet_hours_summary_off)
+        return resources.getString(R.string.settings_subscreen_quiet_hours_summary_off)
     }
     val modeLabel =
-        stringResource(
+        resources.getString(
             if (config.deliveryMode == QuietHoursDeliveryMode.SUPPRESS) {
                 R.string.settings_quiet_hours_mode_suppress_title
             } else {
                 R.string.settings_quiet_hours_mode_silent_title
             },
         )
-    return stringResource(
+    return resources.getString(
         R.string.settings_quiet_hours_summary_active_format,
         formatMinuteOfDay(config.startMinutesOfDay),
         formatMinuteOfDay(config.endMinutesOfDay),
@@ -366,15 +403,17 @@ private fun quietHoursSummaryText(uiState: SettingsUiState): String {
     )
 }
 
-@Composable
-private fun perSimNotificationChannelsSummaryText(uiState: SettingsUiState): String =
+private fun perSimNotificationChannelsSummaryText(
+    uiState: SettingsUiState,
+    resources: Resources,
+): String =
     when {
         !uiState.perSimNotificationChannelsEnabled ->
-            stringResource(R.string.settings_subscreen_per_sim_channels_summary_off)
+            resources.getString(R.string.settings_subscreen_per_sim_channels_summary_off)
         uiState.simNotificationChannels.isEmpty() ->
-            stringResource(R.string.settings_subscreen_per_sim_channels_summary_on_empty)
+            resources.getString(R.string.settings_subscreen_per_sim_channels_summary_on_empty)
         else ->
-            pluralStringResource(
+            resources.getQuantityString(
                 R.plurals.settings_subscreen_per_sim_channels_summary_on_count,
                 uiState.simNotificationChannels.size,
                 uiState.simNotificationChannels.size,

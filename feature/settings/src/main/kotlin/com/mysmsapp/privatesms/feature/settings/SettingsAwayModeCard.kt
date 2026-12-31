@@ -2,6 +2,8 @@
 
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.res.Resources
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -36,8 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -561,40 +563,53 @@ internal fun awayModeSummaryText(
     settings: AwayModeSettings,
     nowEpochMillis: Long,
     zoneId: ZoneId,
-): String {
-    val locale = LocalLocale.current.platformLocale
-    return when (val status = settings.resolveStatus(nowEpochMillis = nowEpochMillis, zoneId = zoneId)) {
+): String =
+    awayModeSummaryText(
+        settings = settings,
+        nowEpochMillis = nowEpochMillis,
+        zoneId = zoneId,
+        resources = LocalResources.current,
+        locale = LocalLocale.current.platformLocale,
+    )
+
+internal fun awayModeSummaryText(
+    settings: AwayModeSettings,
+    nowEpochMillis: Long,
+    zoneId: ZoneId,
+    resources: Resources,
+    locale: java.util.Locale,
+): String =
+    when (val status = settings.resolveStatus(nowEpochMillis = nowEpochMillis, zoneId = zoneId)) {
         is AwayModeStatus.ManualActive ->
-            stringResource(
+            resources.getString(
                 R.string.settings_subscreen_auto_reply_summary_on_format,
-                awayModePresetLabel(status.preset),
+                resources.getString(awayModePresetLabelRes(status.preset)),
             )
         is AwayModeStatus.ScheduledActive -> {
             val ruleLabel =
                 status.rule.label
                     .trim()
-                    .ifEmpty { awayModePresetLabel(status.rule.preset) }
-            stringResource(
+                    .ifEmpty { resources.getString(awayModePresetLabelRes(status.rule.preset)) }
+            resources.getString(
                 R.string.settings_subscreen_auto_reply_summary_scheduled_format,
                 ruleLabel,
             )
         }
         is AwayModeStatus.SchedulePaused -> {
             val formattedResumeTime = formatAwayModeTimestamp(status.pausedUntilEpochMillis, locale, zoneId)
-            stringResource(
+            resources.getString(
                 R.string.settings_subscreen_auto_reply_summary_paused_format,
                 formattedResumeTime,
             )
         }
         is AwayModeStatus.SchedulesArmed ->
-            pluralStringResource(
+            resources.getQuantityString(
                 R.plurals.settings_subscreen_auto_reply_summary_armed_count,
                 status.enabledCount,
                 status.enabledCount,
             )
-        AwayModeStatus.Off -> stringResource(R.string.settings_subscreen_auto_reply_summary_off)
+        AwayModeStatus.Off -> resources.getString(R.string.settings_subscreen_auto_reply_summary_off)
     }
-}
 
 @Composable
 private fun AwayModeScheduleStatusBanner(
@@ -1373,13 +1388,16 @@ private sealed interface AwayModeExpiryChoice {
     data object Custom : AwayModeExpiryChoice
 }
 
-@Composable
-internal fun awayModePresetLabel(preset: AwayModePreset): String =
+@StringRes
+internal fun awayModePresetLabelRes(preset: AwayModePreset): Int =
     when (preset) {
-        AwayModePreset.DRIVING -> stringResource(R.string.settings_auto_reply_preset_driving)
-        AwayModePreset.MEETING -> stringResource(R.string.settings_auto_reply_preset_meeting)
-        AwayModePreset.VACATION -> stringResource(R.string.settings_auto_reply_preset_vacation)
+        AwayModePreset.DRIVING -> R.string.settings_auto_reply_preset_driving
+        AwayModePreset.MEETING -> R.string.settings_auto_reply_preset_meeting
+        AwayModePreset.VACATION -> R.string.settings_auto_reply_preset_vacation
     }
+
+@Composable
+internal fun awayModePresetLabel(preset: AwayModePreset): String = stringResource(awayModePresetLabelRes(preset))
 
 @Composable
 private fun expiryDurationLabel(minutes: Int): String =

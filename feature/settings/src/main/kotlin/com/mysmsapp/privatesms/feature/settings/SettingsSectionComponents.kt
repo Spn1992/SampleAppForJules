@@ -7,7 +7,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -99,6 +102,11 @@ internal fun SettingsSearchEmptyState(
     }
 }
 
+private val SettingsLocalizedSearchResIds: List<Int> =
+    SettingsItemRegistry.entries
+        .flatMap { it.localizedSearchResIds }
+        .distinct()
+
 internal data class SettingsSearchVisibility(
     val matchedItemKeys: Set<String>,
 ) {
@@ -106,6 +114,10 @@ internal data class SettingsSearchVisibility(
         get() = matchedItemKeys.isNotEmpty()
 
     fun isMatched(itemKey: String): Boolean = itemKey in matchedItemKeys
+
+    companion object {
+        val EMPTY = SettingsSearchVisibility(emptySet())
+    }
 }
 
 @Composable
@@ -126,20 +138,22 @@ internal fun evaluateSettingsSearchVisibility(
             hasSpamAndBlocked = hasSpamAndBlockedCallback,
             hasBackup = hasBackupCallback,
         )
+    val configuration = LocalConfiguration.current
+    val resources = LocalResources.current
     val localizedStringsByResId =
-        SettingsItemRegistry.entries
-            .flatMap { it.localizedSearchResIds }
-            .distinct()
-            .associateWith { resId -> stringResource(resId) }
+        remember(configuration, resources) {
+            SettingsLocalizedSearchResIds.associateWith { resId -> resources.getString(resId) }
+        }
 
-    val matchedKeys =
-        SettingsItemRegistry
-            .matchingEntries(
-                query = searchQuery,
-                uiState = uiState,
-                callbacks = callbacks,
-                resolveString = { resId -> localizedStringsByResId[resId].orEmpty() },
-            ).mapTo(linkedSetOf()) { it.itemKey }
-
-    return SettingsSearchVisibility(matchedItemKeys = matchedKeys)
+    return remember(searchQuery, uiState, callbacks, localizedStringsByResId) {
+        val matchedKeys =
+            SettingsItemRegistry
+                .matchingEntries(
+                    query = searchQuery,
+                    uiState = uiState,
+                    callbacks = callbacks,
+                    resolveString = { resId -> localizedStringsByResId[resId].orEmpty() },
+                ).mapTo(linkedSetOf()) { it.itemKey }
+        SettingsSearchVisibility(matchedItemKeys = matchedKeys)
+    }
 }
