@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,7 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +109,20 @@ object PassbookCategoryVisualTestTags {
 
     fun groupRenameSaveButton(groupId: String): String = "passbook_category_group_rename_save_$groupId"
 
+    fun groupRenameCancelButton(groupId: String): String = "passbook_category_group_rename_cancel_$groupId"
+
+    fun groupIconPickerOption(iconKey: String): String = "passbook_category_group_icon_pick_$iconKey"
+
+    fun groupRenameColorPickerOption(
+        groupId: String,
+        colorToken: String,
+    ): String = "passbook_category_group_rename_color_pick_${groupId}_$colorToken"
+
+    fun groupRenameIconPickerOption(
+        groupId: String,
+        iconKey: String,
+    ): String = "passbook_category_group_rename_icon_pick_${groupId}_$iconKey"
+
     fun groupDeleteButton(groupId: String): String = "passbook_category_group_delete_$groupId"
 }
 
@@ -122,7 +137,7 @@ data class PassbookCategoryColorSwatchColors(
 
 data class PassbookCategoryColorOption(
     val token: String,
-    val label: String,
+    @StringRes val labelResId: Int,
     val lightContainer: Color,
     val lightContent: Color,
     val lightAccent: Color,
@@ -148,7 +163,7 @@ data class PassbookCategoryColorOption(
 
 data class PassbookCategoryIconOption(
     val key: String,
-    val label: String,
+    @StringRes val labelResId: Int,
     val vector: ImageVector,
 )
 
@@ -161,7 +176,7 @@ object PassbookCategoryVisualPalette {
         listOf(
             PassbookCategoryColorOption(
                 token = "teal",
-                label = "Teal",
+                labelResId = R.string.passbook_category_color_teal,
                 lightContainer = Color(0xFFCCF2EC),
                 lightContent = Color(0xFF00574B),
                 lightAccent = Color(0xFF006D5B),
@@ -171,7 +186,7 @@ object PassbookCategoryVisualPalette {
             ),
             PassbookCategoryColorOption(
                 token = "blue",
-                label = "Blue",
+                labelResId = R.string.passbook_category_color_blue,
                 lightContainer = Color(0xFFD4E6FF),
                 lightContent = Color(0xFF0B4691),
                 lightAccent = Color(0xFF1565C0),
@@ -181,7 +196,7 @@ object PassbookCategoryVisualPalette {
             ),
             PassbookCategoryColorOption(
                 token = "indigo",
-                label = "Indigo",
+                labelResId = R.string.passbook_category_color_indigo,
                 lightContainer = Color(0xFFDFDFFF),
                 lightContent = Color(0xFF33308F),
                 lightAccent = Color(0xFF3F51B5),
@@ -191,7 +206,7 @@ object PassbookCategoryVisualPalette {
             ),
             PassbookCategoryColorOption(
                 token = "purple",
-                label = "Purple",
+                labelResId = R.string.passbook_category_color_purple,
                 lightContainer = Color(0xFFF1DAFF),
                 lightContent = Color(0xFF621B8A),
                 lightAccent = Color(0xFF7B1FA2),
@@ -201,7 +216,7 @@ object PassbookCategoryVisualPalette {
             ),
             PassbookCategoryColorOption(
                 token = "rose",
-                label = "Rose",
+                labelResId = R.string.passbook_category_color_rose,
                 lightContainer = Color(0xFFFFD9E3),
                 lightContent = Color(0xFF8C1438),
                 lightAccent = Color(0xFFC2185B),
@@ -211,7 +226,7 @@ object PassbookCategoryVisualPalette {
             ),
             PassbookCategoryColorOption(
                 token = "amber",
-                label = "Amber",
+                labelResId = R.string.passbook_category_color_amber,
                 lightContainer = Color(0xFFFFE7B8),
                 lightContent = Color(0xFF7A4400),
                 lightAccent = Color(0xFFB26A00),
@@ -221,7 +236,7 @@ object PassbookCategoryVisualPalette {
             ),
             PassbookCategoryColorOption(
                 token = "green",
-                label = "Green",
+                labelResId = R.string.passbook_category_color_green,
                 lightContainer = Color(0xFFD4F2D9),
                 lightContent = Color(0xFF145C24),
                 lightAccent = Color(0xFF2E7D32),
@@ -231,7 +246,7 @@ object PassbookCategoryVisualPalette {
             ),
             PassbookCategoryColorOption(
                 token = "slate",
-                label = "Slate",
+                labelResId = R.string.passbook_category_color_slate,
                 lightContainer = Color(0xFFDFE6EE),
                 lightContent = Color(0xFF334155),
                 lightAccent = Color(0xFF475569),
@@ -246,26 +261,42 @@ object PassbookCategoryVisualPalette {
 
     val iconOptions: List<PassbookCategoryIconOption> =
         listOf(
-            PassbookCategoryIconOption("restaurant", "Dining", Icons.Outlined.Restaurant),
-            PassbookCategoryIconOption("receipt_long", "Bills", Icons.AutoMirrored.Outlined.ReceiptLong),
-            PassbookCategoryIconOption("shopping_bag", "Shopping", Icons.Outlined.ShoppingBag),
-            PassbookCategoryIconOption("flight", "Travel", Icons.Outlined.Flight),
-            PassbookCategoryIconOption("autorenew", "Subscriptions", Icons.Outlined.Autorenew),
-            PassbookCategoryIconOption("account_balance", "Bank", Icons.Outlined.AccountBalance),
-            PassbookCategoryIconOption("trending_up", "Investments", Icons.AutoMirrored.Outlined.TrendingUp),
-            PassbookCategoryIconOption("swap_horiz", "Transfers", Icons.Outlined.SwapHoriz),
-            PassbookCategoryIconOption("home", "Home", Icons.Outlined.Home),
-            PassbookCategoryIconOption("local_cafe", "Coffee", Icons.Outlined.LocalCafe),
-            PassbookCategoryIconOption("directions_car", "Transport", Icons.Outlined.DirectionsCar),
-            PassbookCategoryIconOption("medical_services", "Health", Icons.Outlined.MedicalServices),
-            PassbookCategoryIconOption("school", "Education", Icons.Outlined.School),
-            PassbookCategoryIconOption("fitness_center", "Fitness", Icons.Outlined.FitnessCenter),
-            PassbookCategoryIconOption("pets", "Pets", Icons.Outlined.Pets),
-            PassbookCategoryIconOption("card_giftcard", "Gifts", Icons.Outlined.CardGiftcard),
-            PassbookCategoryIconOption("savings", "Savings", Icons.Outlined.Savings),
-            PassbookCategoryIconOption("weekend", "Lifestyle", Icons.Outlined.Weekend),
-            PassbookCategoryIconOption("category", "Category", Icons.Outlined.Category),
-            PassbookCategoryIconOption("more_horiz", "Other", Icons.Outlined.MoreHoriz),
+            PassbookCategoryIconOption("restaurant", R.string.passbook_category_icon_restaurant, Icons.Outlined.Restaurant),
+            PassbookCategoryIconOption(
+                "receipt_long",
+                R.string.passbook_category_icon_receipt_long,
+                Icons.AutoMirrored.Outlined.ReceiptLong,
+            ),
+            PassbookCategoryIconOption("shopping_bag", R.string.passbook_category_icon_shopping_bag, Icons.Outlined.ShoppingBag),
+            PassbookCategoryIconOption("flight", R.string.passbook_category_icon_flight, Icons.Outlined.Flight),
+            PassbookCategoryIconOption("autorenew", R.string.passbook_category_icon_autorenew, Icons.Outlined.Autorenew),
+            PassbookCategoryIconOption(
+                "account_balance",
+                R.string.passbook_category_icon_account_balance,
+                Icons.Outlined.AccountBalance,
+            ),
+            PassbookCategoryIconOption(
+                "trending_up",
+                R.string.passbook_category_icon_trending_up,
+                Icons.AutoMirrored.Outlined.TrendingUp,
+            ),
+            PassbookCategoryIconOption("swap_horiz", R.string.passbook_category_icon_swap_horiz, Icons.Outlined.SwapHoriz),
+            PassbookCategoryIconOption("home", R.string.passbook_category_icon_home, Icons.Outlined.Home),
+            PassbookCategoryIconOption("local_cafe", R.string.passbook_category_icon_local_cafe, Icons.Outlined.LocalCafe),
+            PassbookCategoryIconOption("directions_car", R.string.passbook_category_icon_directions_car, Icons.Outlined.DirectionsCar),
+            PassbookCategoryIconOption(
+                "medical_services",
+                R.string.passbook_category_icon_medical_services,
+                Icons.Outlined.MedicalServices,
+            ),
+            PassbookCategoryIconOption("school", R.string.passbook_category_icon_school, Icons.Outlined.School),
+            PassbookCategoryIconOption("fitness_center", R.string.passbook_category_icon_fitness_center, Icons.Outlined.FitnessCenter),
+            PassbookCategoryIconOption("pets", R.string.passbook_category_icon_pets, Icons.Outlined.Pets),
+            PassbookCategoryIconOption("card_giftcard", R.string.passbook_category_icon_card_giftcard, Icons.Outlined.CardGiftcard),
+            PassbookCategoryIconOption("savings", R.string.passbook_category_icon_savings, Icons.Outlined.Savings),
+            PassbookCategoryIconOption("weekend", R.string.passbook_category_icon_weekend, Icons.Outlined.Weekend),
+            PassbookCategoryIconOption("category", R.string.passbook_category_icon_category, Icons.Outlined.Category),
+            PassbookCategoryIconOption("more_horiz", R.string.passbook_category_icon_more_horiz, Icons.Outlined.MoreHoriz),
         )
 
     private val iconsByKey: Map<String, ImageVector> = iconOptions.associate { it.key to it.vector }
@@ -416,6 +447,7 @@ internal fun PassbookCategoryIconPicker(
     colorToken: String,
     onSelectIconKey: (String) -> Unit,
     modifier: Modifier = Modifier,
+    optionTestTag: (String) -> String = PassbookCategoryVisualTestTags::iconPickerOption,
 ) {
     val colors = PassbookCategoryVisualPalette.resolveColors(colorToken)
     Column(
@@ -437,7 +469,8 @@ internal fun PassbookCategoryIconPicker(
         ) {
             PassbookCategoryVisualPalette.iconOptions.forEach { option ->
                 val isSelected = selectedIconKey.equals(option.key, ignoreCase = true)
-                val optionCd = stringResource(R.string.passbook_category_icon_option_cd, option.label)
+                val optionLabel = stringResource(option.labelResId)
+                val optionCd = stringResource(R.string.passbook_category_icon_option_cd, optionLabel)
                 Box(
                     modifier =
                         Modifier
@@ -450,7 +483,7 @@ internal fun PassbookCategoryIconPicker(
                                 contentDescription = optionCd
                                 selected = isSelected
                                 role = Role.RadioButton
-                            }.testTag(PassbookCategoryVisualTestTags.iconPickerOption(option.key)),
+                            }.testTag(optionTestTag(option.key)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -497,6 +530,7 @@ internal fun PassbookCategoryColorPicker(
     selectedColorToken: String,
     onSelectColorToken: (String) -> Unit,
     modifier: Modifier = Modifier,
+    optionTestTag: (String) -> String = PassbookCategoryVisualTestTags::colorPickerOption,
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Column(
@@ -519,7 +553,8 @@ internal fun PassbookCategoryColorPicker(
             PassbookCategoryVisualPalette.colorOptions.forEach { option ->
                 val isSelected = selectedColorToken.equals(option.token, ignoreCase = true)
                 val resolved = option.resolve(isDark)
-                val optionCd = stringResource(R.string.passbook_category_color_option_cd, option.label)
+                val optionLabel = stringResource(option.labelResId)
+                val optionCd = stringResource(R.string.passbook_category_color_option_cd, optionLabel)
                 Box(
                     modifier =
                         Modifier
@@ -532,7 +567,7 @@ internal fun PassbookCategoryColorPicker(
                                 contentDescription = optionCd
                                 selected = isSelected
                                 role = Role.RadioButton
-                            }.testTag(PassbookCategoryVisualTestTags.colorPickerOption(option.token)),
+                            }.testTag(optionTestTag(option.token)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -692,6 +727,8 @@ internal fun PassbookCustomCategoryCreatorPanel(
     }
 }
 
+private const val DEFAULT_CATEGORY_GROUP_COLOR_TOKEN: String = "teal"
+
 /**
  * Inline manager for creating, renaming, and deleting custom parent category groups.
  * Deleting a custom group safely reassigns its child categories to [PassbookDefaultCategoryGroups.OTHER].
@@ -710,13 +747,24 @@ internal fun PassbookCategoryGroupManagerSection(
     onDeleteCategoryGroup: (groupId: String) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var newGroupName by remember { mutableStateOf("") }
-    var newGroupColorToken by remember { mutableStateOf("teal") }
-    var newGroupError by remember { mutableStateOf<PassbookCategoryGroupValidationError?>(null) }
-    var editingGroupId by remember { mutableStateOf<String?>(null) }
-    var editingGroupName by remember { mutableStateOf("") }
-    var editingGroupError by remember { mutableStateOf<PassbookCategoryGroupValidationError?>(null) }
-    var pendingDeleteGroup by remember { mutableStateOf<PassbookCategoryGroup?>(null) }
+    var newGroupName by rememberSaveable { mutableStateOf("") }
+    var newGroupIconKey by rememberSaveable { mutableStateOf(DEFAULT_CUSTOM_CATEGORY_ICON_KEY) }
+    var newGroupColorToken by rememberSaveable { mutableStateOf(DEFAULT_CATEGORY_GROUP_COLOR_TOKEN) }
+    var newGroupError by rememberSaveable { mutableStateOf<PassbookCategoryGroupValidationError?>(null) }
+    var editingGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingGroupName by rememberSaveable { mutableStateOf("") }
+    var editingGroupIconKey by rememberSaveable { mutableStateOf(DEFAULT_CUSTOM_CATEGORY_ICON_KEY) }
+    var editingGroupColorToken by rememberSaveable { mutableStateOf(DEFAULT_CATEGORY_GROUP_COLOR_TOKEN) }
+    var editingGroupError by rememberSaveable { mutableStateOf<PassbookCategoryGroupValidationError?>(null) }
+    var pendingDeleteGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val resetEditingState = {
+        editingGroupId = null
+        editingGroupName = ""
+        editingGroupIconKey = DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+        editingGroupColorToken = DEFAULT_CATEGORY_GROUP_COLOR_TOKEN
+        editingGroupError = null
+    }
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -758,9 +806,11 @@ internal fun PassbookCategoryGroupManagerSection(
                 secondaryAction = { secondaryModifier ->
                     PrivateSmsTonalButton(
                         onClick = {
-                            when (val result = onAddCategoryGroup(newGroupName, DEFAULT_CUSTOM_CATEGORY_ICON_KEY, newGroupColorToken)) {
+                            when (val result = onAddCategoryGroup(newGroupName, newGroupIconKey, newGroupColorToken)) {
                                 is PassbookCategoryGroupSaveResult.Saved -> {
                                     newGroupName = ""
+                                    newGroupIconKey = DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+                                    newGroupColorToken = DEFAULT_CATEGORY_GROUP_COLOR_TOKEN
                                     newGroupError = null
                                 }
 
@@ -784,6 +834,13 @@ internal fun PassbookCategoryGroupManagerSection(
                 onSelectColorToken = { newGroupColorToken = it },
             )
 
+            PassbookCategoryIconPicker(
+                selectedIconKey = newGroupIconKey,
+                colorToken = newGroupColorToken,
+                onSelectIconKey = { newGroupIconKey = it },
+                optionTestTag = PassbookCategoryVisualTestTags::groupIconPickerOption,
+            )
+
             if (customGroups.isEmpty()) {
                 AccessibleInlineStatusText(
                     text = stringResource(R.string.passbook_category_group_empty_custom),
@@ -801,46 +858,73 @@ internal fun PassbookCategoryGroupManagerSection(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (isEditing) {
-                            AdaptiveActionRow(
-                                primaryAction = { primaryModifier ->
-                                    PrivateSmsLabeledTextField(
-                                        value = editingGroupName,
-                                        onValueChange = {
-                                            editingGroupName = it
-                                            editingGroupError = null
-                                        },
-                                        label = stringResource(R.string.passbook_category_group_name_label),
-                                        errorMessage = editingGroupError?.let { groupValidationErrorMessage(it) },
-                                        singleLine = true,
-                                        modifier =
-                                            primaryModifier
-                                                .testTag(PassbookCategoryVisualTestTags.groupRenameInput(group.id)),
-                                    )
+                            PrivateSmsLabeledTextField(
+                                value = editingGroupName,
+                                onValueChange = {
+                                    editingGroupName = it
+                                    editingGroupError = null
                                 },
-                                secondaryAction = { secondaryModifier ->
-                                    TextButton(
-                                        onClick = {
-                                            when (val result = onRenameCategoryGroup(group.id, editingGroupName, null, null)) {
-                                                is PassbookCategoryGroupSaveResult.Saved -> {
-                                                    editingGroupId = null
-                                                    editingGroupName = ""
-                                                    editingGroupError = null
-                                                }
-
-                                                is PassbookCategoryGroupSaveResult.Invalid -> {
-                                                    editingGroupError = result.error
-                                                }
-                                            }
-                                        },
-                                        modifier =
-                                            secondaryModifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag(PassbookCategoryVisualTestTags.groupRenameSaveButton(group.id)),
-                                    ) {
-                                        Text(stringResource(R.string.passbook_category_group_rename_save_action))
-                                    }
+                                label = stringResource(R.string.passbook_category_group_name_label),
+                                errorMessage = editingGroupError?.let { groupValidationErrorMessage(it) },
+                                singleLine = true,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .testTag(PassbookCategoryVisualTestTags.groupRenameInput(group.id)),
+                            )
+                            PassbookCategoryColorPicker(
+                                selectedColorToken = editingGroupColorToken,
+                                onSelectColorToken = { editingGroupColorToken = it },
+                                optionTestTag = { token ->
+                                    PassbookCategoryVisualTestTags.groupRenameColorPickerOption(group.id, token)
                                 },
                             )
+                            PassbookCategoryIconPicker(
+                                selectedIconKey = editingGroupIconKey,
+                                colorToken = editingGroupColorToken,
+                                onSelectIconKey = { editingGroupIconKey = it },
+                                optionTestTag = { iconKey ->
+                                    PassbookCategoryVisualTestTags.groupRenameIconPickerOption(group.id, iconKey)
+                                },
+                            )
+                            AdaptiveActionRow {
+                                TextButton(
+                                    onClick = resetEditingState,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(PassbookCategoryVisualTestTags.groupRenameCancelButton(group.id)),
+                                ) {
+                                    Text(stringResource(R.string.passbook_cancel))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        when (
+                                            val result =
+                                                onRenameCategoryGroup(
+                                                    group.id,
+                                                    editingGroupName,
+                                                    editingGroupIconKey,
+                                                    editingGroupColorToken,
+                                                )
+                                        ) {
+                                            is PassbookCategoryGroupSaveResult.Saved -> {
+                                                resetEditingState()
+                                            }
+
+                                            is PassbookCategoryGroupSaveResult.Invalid -> {
+                                                editingGroupError = result.error
+                                            }
+                                        }
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(PassbookCategoryVisualTestTags.groupRenameSaveButton(group.id)),
+                                ) {
+                                    Text(stringResource(R.string.passbook_category_group_rename_save_action))
+                                }
+                            }
                         } else {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -871,6 +955,8 @@ internal fun PassbookCategoryGroupManagerSection(
                                         onClick = {
                                             editingGroupId = group.id
                                             editingGroupName = group.label
+                                            editingGroupIconKey = group.effectiveIconKey
+                                            editingGroupColorToken = group.effectiveColorToken
                                             editingGroupError = null
                                         },
                                         modifier =
@@ -889,7 +975,7 @@ internal fun PassbookCategoryGroupManagerSection(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { pendingDeleteGroup = group },
+                                        onClick = { pendingDeleteGroupId = group.id },
                                         modifier =
                                             Modifier
                                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -914,7 +1000,7 @@ internal fun PassbookCategoryGroupManagerSection(
         }
     }
 
-    val groupToDelete = pendingDeleteGroup
+    val groupToDelete = pendingDeleteGroupId?.let { id -> customGroups.firstOrNull { it.id == id } }
     if (groupToDelete != null) {
         DestructiveActionConfirmDialog(
             title = stringResource(R.string.passbook_category_group_delete_confirm_title, groupToDelete.label),
@@ -926,15 +1012,13 @@ internal fun PassbookCategoryGroupManagerSection(
             confirmLabel = stringResource(R.string.passbook_category_group_delete_confirm_action),
             cancelLabel = stringResource(R.string.passbook_cancel),
             onConfirm = {
-                pendingDeleteGroup = null
+                pendingDeleteGroupId = null
                 if (editingGroupId == groupToDelete.id) {
-                    editingGroupId = null
-                    editingGroupName = ""
-                    editingGroupError = null
+                    resetEditingState()
                 }
                 onDeleteCategoryGroup(groupToDelete.id)
             },
-            onDismiss = { pendingDeleteGroup = null },
+            onDismiss = { pendingDeleteGroupId = null },
             dialogTestTag = PassbookCategoryVisualTestTags.GROUP_DELETE_CONFIRM_DIALOG,
             confirmTestTag = PassbookCategoryVisualTestTags.GROUP_DELETE_CONFIRM_BUTTON,
             dismissTestTag = PassbookCategoryVisualTestTags.GROUP_DELETE_CANCEL_BUTTON,

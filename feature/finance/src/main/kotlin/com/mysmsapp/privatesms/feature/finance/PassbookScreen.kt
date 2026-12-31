@@ -7638,7 +7638,7 @@ private fun TransactionDetailUnsavedChangesDialog(
 
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
-private fun CategoryOverrideSelector(
+internal fun CategoryOverrideSelector(
     transaction: FinancialTransaction,
     currentCategoryKeyOverride: PassbookCategoryKey?,
     customCategories: List<PassbookCustomCategory>,
@@ -7686,15 +7686,15 @@ private fun CategoryOverrideSelector(
             resolved.builtIn?.let { resources.getString(it.labelResId) } ?: resolved.label
         }
 
-    var showCreator by remember(transaction.id) { mutableStateOf(false) }
-    var showGroupManager by remember(transaction.id) { mutableStateOf(false) }
-    var newCategoryName by remember(transaction.id) { mutableStateOf("") }
-    var newCategoryGroupId by remember(transaction.id) { mutableStateOf(PassbookDefaultCategoryGroups.OTHER_ID) }
-    var newCategoryIconKey by remember(transaction.id) { mutableStateOf(DEFAULT_CUSTOM_CATEGORY_ICON_KEY) }
-    var newCategoryColorToken by remember(transaction.id) { mutableStateOf(DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN) }
-    var creatorError by remember(transaction.id) { mutableStateOf<PassbookCustomCategoryValidationError?>(null) }
-    var pendingDeleteCustomCategory by remember(transaction.id) { mutableStateOf<PassbookCustomCategory?>(null) }
-    var showClearMerchantRuleConfirm by remember(transaction.id, merchantRuleKey, activeMerchantRuleKey) {
+    var showCreator by rememberSaveable(transaction.id) { mutableStateOf(false) }
+    var showGroupManager by rememberSaveable(transaction.id) { mutableStateOf(false) }
+    var newCategoryName by rememberSaveable(transaction.id) { mutableStateOf("") }
+    var newCategoryGroupId by rememberSaveable(transaction.id) { mutableStateOf(PassbookDefaultCategoryGroups.OTHER_ID) }
+    var newCategoryIconKey by rememberSaveable(transaction.id) { mutableStateOf(DEFAULT_CUSTOM_CATEGORY_ICON_KEY) }
+    var newCategoryColorToken by rememberSaveable(transaction.id) { mutableStateOf(DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN) }
+    var creatorError by rememberSaveable(transaction.id) { mutableStateOf<PassbookCustomCategoryValidationError?>(null) }
+    var pendingDeleteCustomCategoryId by rememberSaveable(transaction.id) { mutableStateOf<String?>(null) }
+    var showClearMerchantRuleConfirm by rememberSaveable(transaction.id, merchantRuleKey, activeMerchantRuleKey) {
         mutableStateOf(false)
     }
     val allAvailableGroups = remember(customCategoryGroups) { resolveAllPassbookCategoryGroups(customCategoryGroups) }
@@ -7853,7 +7853,7 @@ private fun CategoryOverrideSelector(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     IconButton(
-                        onClick = { pendingDeleteCustomCategory = customCategory },
+                        onClick = { pendingDeleteCustomCategoryId = customCategory.id },
                         modifier =
                             Modifier
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -7874,7 +7874,8 @@ private fun CategoryOverrideSelector(
         }
     }
 
-    val categoryPendingDelete = pendingDeleteCustomCategory
+    val categoryPendingDelete =
+        pendingDeleteCustomCategoryId?.let { id -> customCategories.firstOrNull { it.id == id } }
     if (categoryPendingDelete != null) {
         DestructiveActionConfirmDialog(
             title = stringResource(R.string.passbook_custom_category_delete_confirm_title, categoryPendingDelete.label),
@@ -7886,10 +7887,10 @@ private fun CategoryOverrideSelector(
             confirmLabel = stringResource(R.string.passbook_custom_category_delete_confirm_action),
             cancelLabel = stringResource(R.string.passbook_cancel),
             onConfirm = {
-                pendingDeleteCustomCategory = null
+                pendingDeleteCustomCategoryId = null
                 onDeleteCustomCategory(categoryPendingDelete.id)
             },
-            onDismiss = { pendingDeleteCustomCategory = null },
+            onDismiss = { pendingDeleteCustomCategoryId = null },
             dialogTestTag = PassbookCustomCategoryDeleteTestTags.DIALOG,
             confirmTestTag = PassbookCustomCategoryDeleteTestTags.CONFIRM_BUTTON,
             dismissTestTag = PassbookCustomCategoryDeleteTestTags.CANCEL_BUTTON,
