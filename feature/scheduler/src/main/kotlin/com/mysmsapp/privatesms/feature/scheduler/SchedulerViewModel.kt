@@ -799,33 +799,23 @@ private fun buildSchedulerResolvedSnapshot(
                                 fallbackOnBlankFailureReason = true,
                             ),
                         metadata =
-                            SearchableMetadata(
+                            buildSearchableMetadata(
+                                bundle = bundle,
                                 recipientTitle = recipientTitle,
                                 rawRecipientAddresses = rawRecipientAddresses,
-                                bodyText = bundle.message.bodyText,
-                                mmsSubject = bundle.message.mmsSubject,
                                 isPaused = false,
                                 hasRecurrence = hasRecurrence,
                             ),
                     )
                 editableDetails[bundle.message.scheduleUuid] =
-                    ScheduledMessageActionSheetTarget(
-                        scheduleUuid = bundle.message.scheduleUuid,
+                    buildActionSheetTarget(
+                        bundle = bundle,
                         recipientTitle = recipientTitle,
                         scheduleSubtitle = formattedTime,
-                        bodyText = bundle.message.bodyText,
-                        scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
                         sentPartCount = sentPartCount,
-                        subId = bundle.message.subId,
-                        simLabel = bundle.message.simLabel,
-                        recurrenceRule = normalizedRecurrenceRule,
-                        isMms = bundle.message.isMms,
-                        mmsSubject = bundle.message.mmsSubject,
+                        normalizedRecurrenceRule = normalizedRecurrenceRule,
                         attachmentCount = attachmentCount,
                         groupRecipientCount = groupRecipientCount,
-                        recurrenceEndEpochMillis = bundle.message.recurrenceEndEpochMillis,
-                        recurrenceMaxOccurrences = bundle.message.recurrenceMaxOccurrences,
-                        recurrenceCompletedCount = bundle.message.recurrenceCompletedCount ?: 0,
                         isPaused = false,
                         isPending = false,
                     )
@@ -888,33 +878,23 @@ private fun buildSchedulerResolvedSnapshot(
                                 isPaused = isPaused,
                             ),
                         metadata =
-                            SearchableMetadata(
+                            buildSearchableMetadata(
+                                bundle = bundle,
                                 recipientTitle = recipientTitle,
                                 rawRecipientAddresses = rawRecipientAddresses,
-                                bodyText = bundle.message.bodyText,
-                                mmsSubject = bundle.message.mmsSubject,
                                 isPaused = isPaused,
                                 hasRecurrence = hasRecurrence,
                             ),
                     )
                 editableDetails[bundle.message.scheduleUuid] =
-                    ScheduledMessageActionSheetTarget(
-                        scheduleUuid = bundle.message.scheduleUuid,
+                    buildActionSheetTarget(
+                        bundle = bundle,
                         recipientTitle = recipientTitle,
                         scheduleSubtitle = formattedTime,
-                        bodyText = bundle.message.bodyText,
-                        scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
                         sentPartCount = sentPartCount,
-                        subId = bundle.message.subId,
-                        simLabel = bundle.message.simLabel,
-                        recurrenceRule = normalizedRecurrenceRule,
-                        isMms = bundle.message.isMms,
-                        mmsSubject = bundle.message.mmsSubject,
+                        normalizedRecurrenceRule = normalizedRecurrenceRule,
                         attachmentCount = attachmentCount,
                         groupRecipientCount = groupRecipientCount,
-                        recurrenceEndEpochMillis = bundle.message.recurrenceEndEpochMillis,
-                        recurrenceMaxOccurrences = bundle.message.recurrenceMaxOccurrences,
-                        recurrenceCompletedCount = bundle.message.recurrenceCompletedCount ?: 0,
                         isPaused = isPaused,
                         isPending = canEditOrManage,
                     )
@@ -954,11 +934,10 @@ private fun buildSchedulerResolvedSnapshot(
                                 groupRecipientCount = groupRecipientCount,
                             ),
                         metadata =
-                            SearchableMetadata(
+                            buildSearchableMetadata(
+                                bundle = bundle,
                                 recipientTitle = recipientTitle,
                                 rawRecipientAddresses = rawRecipientAddresses,
-                                bodyText = bundle.message.bodyText,
-                                mmsSubject = bundle.message.mmsSubject,
                                 isPaused = false,
                                 hasRecurrence = false,
                             ),
@@ -977,6 +956,55 @@ private fun buildSchedulerResolvedSnapshot(
         editableDetailsByUuid = editableDetails,
     )
 }
+
+private fun buildSearchableMetadata(
+    bundle: ScheduledMessageWithParts,
+    recipientTitle: String,
+    rawRecipientAddresses: List<String>,
+    isPaused: Boolean,
+    hasRecurrence: Boolean,
+): SearchableMetadata =
+    SearchableMetadata(
+        recipientTitle = recipientTitle,
+        rawRecipientAddresses = rawRecipientAddresses,
+        bodyText = bundle.message.bodyText,
+        mmsSubject = bundle.message.mmsSubject,
+        isPaused = isPaused,
+        hasRecurrence = hasRecurrence,
+    )
+
+@Suppress("LongParameterList")
+private fun buildActionSheetTarget(
+    bundle: ScheduledMessageWithParts,
+    recipientTitle: String,
+    scheduleSubtitle: String,
+    sentPartCount: Int,
+    normalizedRecurrenceRule: String?,
+    attachmentCount: Int,
+    groupRecipientCount: Int,
+    isPaused: Boolean,
+    isPending: Boolean,
+): ScheduledMessageActionSheetTarget =
+    ScheduledMessageActionSheetTarget(
+        scheduleUuid = bundle.message.scheduleUuid,
+        recipientTitle = recipientTitle,
+        scheduleSubtitle = scheduleSubtitle,
+        bodyText = bundle.message.bodyText,
+        scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+        sentPartCount = sentPartCount,
+        subId = bundle.message.subId,
+        simLabel = bundle.message.simLabel,
+        recurrenceRule = normalizedRecurrenceRule,
+        isMms = bundle.message.isMms,
+        mmsSubject = bundle.message.mmsSubject,
+        attachmentCount = attachmentCount,
+        groupRecipientCount = groupRecipientCount,
+        recurrenceEndEpochMillis = bundle.message.recurrenceEndEpochMillis,
+        recurrenceMaxOccurrences = bundle.message.recurrenceMaxOccurrences,
+        recurrenceCompletedCount = bundle.message.recurrenceCompletedCount ?: 0,
+        isPaused = isPaused,
+        isPending = isPending,
+    )
 
 private val SCHEDULER_WHITESPACE_REGEX = Regex("\\s+")
 
