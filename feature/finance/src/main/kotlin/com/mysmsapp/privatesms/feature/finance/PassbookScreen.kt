@@ -3240,13 +3240,12 @@ fun PassbookScreen(
             onOpenDetailMergePreview = duplicateMergeController.openMergePreviewPair,
         )
 
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier =
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .testTag(PassbookBulkSelectionTestTags.SNACKBAR_HOST),
+        PassbookScreenSnackbarHost(
+            snackbarHostState = snackbarHostState,
+            unavailableTransactionId = state.unavailableSelectedTransactionId,
+            isFinanceLocked = state.isFinanceLocked,
+            onClearSelection = onSelectTransaction,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }
@@ -9233,4 +9232,29 @@ private fun PassbookManageAccountsAndFxModalsHost(
             onDismiss = onDismissOfflineFxRates,
         )
     }
+}
+
+@Composable
+private fun PassbookScreenSnackbarHost(
+    snackbarHostState: SnackbarHostState,
+    unavailableTransactionId: String?,
+    isFinanceLocked: Boolean,
+    onClearSelection: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val resources = LocalResources.current
+    LaunchedEffect(unavailableTransactionId, isFinanceLocked) {
+        if (isFinanceLocked || unavailableTransactionId == null) return@LaunchedEffect
+        val message = resources.getString(R.string.passbook_linked_transaction_unavailable_notice)
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarHostState.showSnackbar(message = message)
+        onClearSelection(null)
+    }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier =
+            modifier
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .testTag(PassbookBulkSelectionTestTags.SNACKBAR_HOST),
+    )
 }

@@ -1277,6 +1277,7 @@ class MainActivity : FragmentActivity() {
                         }
                         var highlightedSmsId by remember { mutableStateOf<String?>(null) }
                         var focusedBillReminderId by remember { mutableStateOf<String?>(null) }
+                        var focusedPassbookTransactionId by remember { mutableStateOf<String?>(null) }
                         var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                         var preLockPinError by remember { mutableStateOf<String?>(null) }
                         var isConfiguringPreLockPin by remember { mutableStateOf(false) }
@@ -2340,6 +2341,10 @@ class MainActivity : FragmentActivity() {
                                         onHighlightSms = { highlightedSmsId = it },
                                         focusedReminderId = focusedBillReminderId,
                                         onFocusedReminderConsumed = { focusedBillReminderId = null },
+                                        onOpenPassbookTransaction = { transactionId ->
+                                            focusedPassbookTransactionId = transactionId
+                                            selectHubSection(PrimarySectionTab.FINANCE)
+                                        },
                                         financeContent = {
                                             FinancePassbookSection(
                                                 activity = this@MainActivity,
@@ -2359,6 +2364,8 @@ class MainActivity : FragmentActivity() {
                                                     focusedBillReminderId = reminderId
                                                     selectHubSection(PrimarySectionTab.REMINDERS)
                                                 },
+                                                focusedTransactionId = focusedPassbookTransactionId,
+                                                onFocusedTransactionConsumed = { focusedPassbookTransactionId = null },
                                                 onDraftIouReminderSms = { draftBody ->
                                                     financeAuthSessionManager.get().lockSession()
                                                     navController.navigate(ComposeDestination(body = draftBody)) {
@@ -4846,6 +4853,7 @@ internal fun MainWorkspaceShell(
     onHighlightSms: (String?) -> Unit = {},
     focusedReminderId: String? = null,
     onFocusedReminderConsumed: () -> Unit = {},
+    onOpenPassbookTransaction: (String) -> Unit = {},
     visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>? = null,
     financeContent: @Composable () -> Unit = {},
     remindersContent: (@Composable () -> Unit)? = null,
@@ -5044,6 +5052,7 @@ internal fun MainWorkspaceShell(
                                     onHighlightSms(smsId)
                                     onSelectSection(PrimarySectionTab.MESSAGES)
                                 },
+                                onOpenPassbookTransaction = onOpenPassbookTransaction,
                                 onUnlockFinanceClick = onUnlockFinanceClick,
                                 focusedReminderId = focusedReminderId,
                                 onFocusedReminderConsumed = onFocusedReminderConsumed,

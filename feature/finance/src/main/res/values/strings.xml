@@ -1746,6 +1746,7 @@
     <string name="passbook_amount_calc_evaluate_cd">Calculate amount</string>
     <string name="passbook_amount_calc_preview">= %1$s</string>
     <string name="passbook_amount_calc_preview_cd">Calculated total %1$s</string>
+    <string name="passbook_linked_transaction_unavailable_notice">This linked transaction is no longer available in Passbook. It may have been deleted or moved to Trash.</string>
 
     <!-- Recurring Renewal Reminder Alerts -->
     <string name="passbook_recurring_reminder_section_label">Renewal reminder</string>

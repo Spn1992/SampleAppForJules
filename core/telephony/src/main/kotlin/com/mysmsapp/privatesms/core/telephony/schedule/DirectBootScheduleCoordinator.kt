@@ -119,6 +119,7 @@ data class ManualBillPaymentOutcome(
     val logged: Boolean,
     val settledCurrentCycle: Boolean = false,
     val advancedToNextCycleEpochMillis: Long? = null,
+    val duplicateLinkedTransaction: Boolean = false,
 )
 
 interface FallbackWorkScheduler {
@@ -1157,14 +1158,17 @@ class DirectBootScheduleCoordinator(
      * settlement metadata indicating whether the payment completed the current cycle and, for
      * recurring bills, the next cycle due timestamp.
      */
+    @Suppress("LongMethod", "LongParameterList")
     suspend fun logManualBillPaymentWithOutcome(
         reminderId: String,
         amountPaise: Long,
         paidAtEpochMillis: Long = System.currentTimeMillis(),
         note: String? = null,
         nowEpochMillis: Long = System.currentTimeMillis(),
+        linkedTransactionId: String? = null,
     ): ManualBillPaymentOutcome {
         if (amountPaise <= 0L) return ManualBillPaymentOutcome(logged = false)
+        val normalizedLinkedTransactionId = linkedTransactionId?.trim()?.takeIf { it.isNotEmpty() }
         var shouldReconcile = false
         val outcome =
             withContext(ioDispatcher) {
@@ -1176,19 +1180,26 @@ class DirectBootScheduleCoordinator(
                     reminderDao.getReminderWithSchedules(reminderId)
                         ?: return@withContext ManualBillPaymentOutcome(logged = false)
                 val reminder = bundle.reminder
-                reminderDao.insertReminderPaymentIgnoreConflict(
-                    ReminderPaymentEntity(
-                        paymentId = UUID.randomUUID().toString().lowercase(),
-                        reminderId = reminder.reminderId,
-                        amountPaise = amountPaise,
-                        paidAtEpochMillis = paidAtEpochMillis,
-                        sourceType = ReminderPaymentSource.MANUAL,
-                        note = note?.trim()?.takeIf { it.isNotEmpty() },
-                        linkedTransactionId = null,
-                        cycleEventEpochMillis = reminder.eventEpochMillis,
-                        createdAtEpochMillis = nowEpochMillis,
-                    ),
-                )
+                val insertedRowId =
+                    reminderDao.insertReminderPaymentIgnoreConflict(
+                        ReminderPaymentEntity(
+                            paymentId = UUID.randomUUID().toString().lowercase(),
+                            reminderId = reminder.reminderId,
+                            amountPaise = amountPaise,
+                            paidAtEpochMillis = paidAtEpochMillis,
+                            sourceType = ReminderPaymentSource.MANUAL,
+                            note = note?.trim()?.takeIf { it.isNotEmpty() },
+                            linkedTransactionId = normalizedLinkedTransactionId,
+                            cycleEventEpochMillis = reminder.eventEpochMillis,
+                            createdAtEpochMillis = nowEpochMillis,
+                        ),
+                    )
+                if (insertedRowId == -1L && normalizedLinkedTransactionId != null) {
+                    return@withContext ManualBillPaymentOutcome(
+                        logged = false,
+                        duplicateLinkedTransaction = true,
+                    )
+                }
                 val totalBillPaise = reminder.amountPaise
                 val cumulativePaidPaise = bundle.paidAmountPaise + amountPaise
                 if (totalBillPaise != null && totalBillPaise > 0L && cumulativePaidPaise >= totalBillPaise) {
@@ -1196,7 +1207,7 @@ class DirectBootScheduleCoordinator(
                         completeSingleReminderLocked(
                             reminderDao = reminderDao,
                             reminderId = reminder.reminderId,
-                            matchedTransactionId = null,
+                            matchedTransactionId = normalizedLinkedTransactionId,
                             nowEpochMillis = nowEpochMillis,
                             preloadedBundle = bundle,
                         )

@@ -3254,6 +3254,7 @@ data class PassbookUiState(
     internal val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
     internal val persistedExcludedIncomeSmsIds: Set<String> = emptySet(),
     internal val loadedSelectedTransaction: FinancialTransaction? = null,
+    val unavailableSelectedTransactionId: String? = null,
     internal val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
     internal val forecastSettledActivity: List<FinancialTransaction>? = null,
     internal val forecastRecurringCadenceHistory: List<RecurringCadenceDebitProjection>? = null,
@@ -4118,6 +4119,7 @@ class PassbookViewModel(
                     duplicateCandidatePairs = emptyList(),
                     loadedSelectedTransaction = null,
                     loadedSelectedSourceSms = null,
+                    unavailableSelectedTransactionId = null,
                     highlightedSmsId = null,
                     showExportCsvDialog = false,
                     fullSettledExportCount = null,
@@ -8356,13 +8358,51 @@ class PassbookViewModel(
         )
     }
 
+    fun dismissUnavailableSelectedTransactionNotice() {
+        _uiState.update { current ->
+            if (current.unavailableSelectedTransactionId == null) {
+                current
+            } else {
+                current.copy(unavailableSelectedTransactionId = null)
+            }
+        }
+    }
+
     fun selectTransaction(transactionId: String?) {
         sourceSmsLookupJob?.cancel()
+        if (transactionId != null && _uiState.value.isFinanceLocked) {
+            return
+        }
         val txn =
             transactionId?.let { id ->
                 _uiState.value.summary.allTransactions
                     .firstOrNull { it.id == id }
             }
+        val repo = repository
+        val canLookupOutOfWindow =
+            transactionId != null && repo != null && !isManualCashTransactionId(transactionId)
+        val isUnavailableImmediately =
+            transactionId != null && txn == null && !canLookupOutOfWindow && baseSummaryFlow.value.isHydrated
+        applySelectedTransactionState(
+            transactionId = transactionId,
+            txn = txn,
+            isUnavailableImmediately = isUnavailableImmediately,
+        )
+        if (repo == null || transactionId == null || isManualCashTransactionId(transactionId)) return
+        if (txn != null) {
+            if (_uiState.value.loadedSelectedSourceSms == null) {
+                loadSelectedTransactionSourceSms(repo, transactionId, txn.sourceSmsId)
+            }
+        } else {
+            loadOutOfWindowSelectedTransaction(repo, transactionId)
+        }
+    }
+
+    private fun applySelectedTransactionState(
+        transactionId: String?,
+        txn: FinancialTransaction?,
+        isUnavailableImmediately: Boolean,
+    ) {
         _uiState.update { current ->
             val cached =
                 txn?.let { t ->
@@ -8370,25 +8410,17 @@ class PassbookViewModel(
                         ?: current.messages.firstOrNull { it.smsId == t.sourceSmsId }
                 }
             val retainedLoaded =
-                if (txn != null || transactionId == null) {
+                if (txn != null || transactionId == null || isUnavailableImmediately) {
                     null
                 } else {
                     current.loadedSelectedTransaction?.takeIf { it.id == transactionId }
                 }
             current.copy(
-                selectedTransactionId = transactionId,
+                selectedTransactionId = if (isUnavailableImmediately) null else transactionId,
                 loadedSelectedTransaction = retainedLoaded,
                 loadedSelectedSourceSms = cached,
+                unavailableSelectedTransactionId = if (isUnavailableImmediately) transactionId else null,
             )
-        }
-        val repo = repository ?: return
-        if (transactionId == null || isManualCashTransactionId(transactionId)) return
-        if (txn != null) {
-            if (_uiState.value.loadedSelectedSourceSms == null) {
-                loadSelectedTransactionSourceSms(repo, transactionId, txn.sourceSmsId)
-            }
-        } else {
-            loadOutOfWindowSelectedTransaction(repo, transactionId)
         }
     }
 
@@ -8435,10 +8467,20 @@ class PassbookViewModel(
                     }
                 _uiState.update { current ->
                     if (!current.isFinanceLocked && current.selectedTransactionId == transactionId) {
-                        current.copy(
-                            loadedSelectedTransaction = resolvedTxn,
-                            loadedSelectedSourceSms = loadedSms,
-                        )
+                        if (resolvedTxn != null) {
+                            current.copy(
+                                loadedSelectedTransaction = resolvedTxn,
+                                loadedSelectedSourceSms = loadedSms,
+                                unavailableSelectedTransactionId = null,
+                            )
+                        } else {
+                            current.copy(
+                                selectedTransactionId = null,
+                                loadedSelectedTransaction = null,
+                                loadedSelectedSourceSms = null,
+                                unavailableSelectedTransactionId = transactionId,
+                            )
+                        }
                     } else {
                         current
                     }

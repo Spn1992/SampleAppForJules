@@ -324,4 +324,65 @@ class FinancePassbookSectionLockTest {
             database.close()
         }
     }
+
+    @Test
+    fun financePassbookSection_focusedTransactionIdWaitsForUnlock_preservesFlagSecure_andOpensAfterUnlock() {
+        val now = 1_736_935_200_000L
+        val financeAuth =
+            FinanceAuthSessionManager(
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                configureFinancePin("2468".toCharArray())
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                lockSession()
+            }
+        val viewModel = PassbookViewModel(initialReferenceTimeMillis = now, financeAuthSessionManager = financeAuth)
+        runBlocking { viewModel.ingestMessages(messages = listOf(sampleDebitSmsRecord(now)), referenceTimeMillis = now) }
+        val targetTxnId =
+            viewModel.uiState.value.summary.settledActivity
+                .first()
+                .id
+
+        var focusedTransactionId by mutableStateOf<String?>(targetTxnId)
+        var consumedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                FinancePassbookSection(
+                    activity = composeRule.activity,
+                    financeAuthSessionManager = financeAuth,
+                    vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                    onOpenSourceSms = {},
+                    focusedTransactionId = focusedTransactionId,
+                    onFocusedTransactionConsumed = {
+                        consumedCount += 1
+                        focusedTransactionId = null
+                    },
+                    passbookViewModel = viewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // While locked: must NOT select transaction, must NOT consume focus token, and FLAG_SECURE must be active
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        assertEquals(null, viewModel.uiState.value.selectedTransactionId)
+        assertEquals(0, consumedCount)
+        assertTrue(
+            com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+                .isFlagSecureActive(composeRule.activity.window),
+        )
+
+        // Unlock -> selects the focused transaction and consumes the focus token
+        financeAuth.unlockWithBiometricSuccess()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            !viewModel.uiState.value.isFinanceLocked &&
+                viewModel.uiState.value.selectedTransactionId == targetTxnId &&
+                consumedCount == 1
+        }
+        assertEquals(targetTxnId, viewModel.uiState.value.selectedTransactionId)
+        assertEquals(1, consumedCount)
+        assertEquals(null, focusedTransactionId)
+    }
 }

@@ -599,6 +599,81 @@ class BillPaymentLedgerCoordinatorTest {
         }
     }
 
+    @Test
+    fun `manual bill payment with linkedTransactionId persists link and sets matchedTransactionId on settlement`() =
+        runTest {
+            seedBillReminder(reminderId = "bill-linked", amountPaise = 500_000L, recurrenceRule = null)
+
+            val partialOutcome =
+                coordinator.logManualBillPaymentWithOutcome(
+                    reminderId = "bill-linked",
+                    amountPaise = 200_000L,
+                    paidAtEpochMillis = dueEpoch - 200_000L,
+                    note = "First linked UPI",
+                    linkedTransactionId = "txn-manual-1",
+                )
+            assertTrue(partialOutcome.logged)
+            assertTrue(!partialOutcome.duplicateLinkedTransaction)
+            assertTrue(!partialOutcome.settledCurrentCycle)
+
+            val afterPartial = db.reminderScheduleDao().getReminderWithSchedules("bill-linked")!!
+            assertEquals(ReminderStatus.ACTIVE.name, afterPartial.reminder.status)
+            assertNull(afterPartial.reminder.matchedTransactionId)
+            assertEquals(1, afterPartial.payments.size)
+            assertEquals("txn-manual-1", afterPartial.payments.single().linkedTransactionId)
+            assertEquals(ReminderPaymentSource.MANUAL, afterPartial.payments.single().sourceType)
+
+            val settlingOutcome =
+                coordinator.logManualBillPaymentWithOutcome(
+                    reminderId = "bill-linked",
+                    amountPaise = 300_000L,
+                    paidAtEpochMillis = dueEpoch - 100_000L,
+                    note = "Final linked UPI",
+                    linkedTransactionId = "txn-manual-2",
+                )
+            assertTrue(settlingOutcome.logged)
+            assertTrue(settlingOutcome.settledCurrentCycle)
+
+            val afterSettled = db.reminderScheduleDao().getReminderWithSchedules("bill-linked")!!
+            assertEquals(ReminderStatus.COMPLETED.name, afterSettled.reminder.status)
+            assertEquals("txn-manual-2", afterSettled.reminder.matchedTransactionId)
+            assertEquals(2, afterSettled.payments.size)
+            assertEquals(setOf("txn-manual-1", "txn-manual-2"), afterSettled.payments.mapNotNull { it.linkedTransactionId }.toSet())
+        }
+
+    @Test
+    fun `duplicate linkedTransactionId for same reminder is rejected without double counting or settling`() =
+        runTest {
+            seedBillReminder(reminderId = "bill-dup", amountPaise = 500_000L, recurrenceRule = null)
+
+            val firstOutcome =
+                coordinator.logManualBillPaymentWithOutcome(
+                    reminderId = "bill-dup",
+                    amountPaise = 300_000L,
+                    paidAtEpochMillis = dueEpoch - 200_000L,
+                    linkedTransactionId = "txn-dup-1",
+                )
+            assertTrue(firstOutcome.logged)
+            assertTrue(!firstOutcome.settledCurrentCycle)
+
+            val duplicateOutcome =
+                coordinator.logManualBillPaymentWithOutcome(
+                    reminderId = "bill-dup",
+                    amountPaise = 300_000L,
+                    paidAtEpochMillis = dueEpoch - 100_000L,
+                    linkedTransactionId = "txn-dup-1",
+                )
+            assertTrue(!duplicateOutcome.logged)
+            assertTrue(duplicateOutcome.duplicateLinkedTransaction)
+            assertTrue(!duplicateOutcome.settledCurrentCycle)
+
+            val stateAfterDup = db.reminderScheduleDao().getReminderWithSchedules("bill-dup")!!
+            assertEquals(ReminderStatus.ACTIVE.name, stateAfterDup.reminder.status)
+            assertEquals(300_000L, stateAfterDup.paidAmountPaise)
+            assertEquals(1, stateAfterDup.payments.size)
+            assertNull(stateAfterDup.reminder.matchedTransactionId)
+        }
+
     private suspend fun seedBillReminder(
         reminderId: String,
         amountPaise: Long,
