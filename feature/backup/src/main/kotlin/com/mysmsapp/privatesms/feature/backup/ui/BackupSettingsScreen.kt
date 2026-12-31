@@ -264,6 +264,7 @@ fun BackupSettingsRoute(
     var offerPinSetupInBanner by remember { mutableStateOf(false) }
     var recoveryAuthError by remember { mutableStateOf<String?>(null) }
     var isLaunchingPlaintextExportPicker by remember { mutableStateOf(false) }
+    var isLaunchingArchiveViewerExportPicker by remember { mutableStateOf(false) }
     val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
@@ -347,6 +348,7 @@ fun BackupSettingsRoute(
                         recoveryAuthError = null
                         viewModel.onRevokeBackupAuthState(
                             preservePendingPlaintextExport = isLaunchingPlaintextExportPicker,
+                            preserveArchiveViewerForExport = isLaunchingArchiveViewerExportPicker,
                         )
                     }
                     Lifecycle.Event.ON_RESUME -> {
@@ -540,6 +542,7 @@ fun BackupSettingsRoute(
     }
 
     var pendingPlaintextExport by remember { mutableStateOf<PendingPlaintextExportRequest?>(null) }
+    var pendingArchiveViewerExport by remember { mutableStateOf<PendingArchiveViewerThreadExportRequest?>(null) }
 
     val openXmlImportLauncher =
         rememberLauncherForActivityResult(
@@ -580,6 +583,30 @@ fun BackupSettingsRoute(
                 )
             } else {
                 viewModel.onCancelPlaintextExportAuth()
+            }
+        }
+
+    val createArchiveViewerExportLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("*/*"),
+        ) { targetUri: Uri? ->
+            isLaunchingArchiveViewerExportPicker = false
+            val request = pendingArchiveViewerExport
+            pendingArchiveViewerExport = null
+            if (targetUri != null && request != null) {
+                val appContentResolver = context.contentResolver
+                viewModel.onExportArchiveViewerThreadToStream(
+                    conversationKey = request.conversationKey,
+                    format = request.format,
+                    includeProtected = request.includeProtected,
+                    generation = request.generation,
+                    openOutputStream = { appContentResolver.openOutputStream(targetUri) },
+                    onDeleteEmptyDestination = {
+                        DocumentsContract.deleteDocument(appContentResolver, targetUri)
+                    },
+                )
+            } else {
+                viewModel.onCancelArchiveViewerThreadExportPicker()
             }
         }
 
@@ -868,6 +895,20 @@ fun BackupSettingsRoute(
                 launchBackupAuth(PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER)
             },
             onArchiveViewerRestoreConversation = viewModel::onArchiveViewerRestoreConversation,
+            onArchiveViewerOpenThreadExportDialog = viewModel::onArchiveViewerOpenThreadExportDialog,
+            onArchiveViewerDismissThreadExportDialog = viewModel::onDismissArchiveViewerThreadExportDialog,
+            onArchiveViewerConfirmThreadExport = { format ->
+                viewModel.onConfirmArchiveViewerThreadExport(
+                    format = format,
+                    onReadyToLaunchPicker = { request ->
+                        pendingArchiveViewerExport = request
+                        isLaunchingArchiveViewerExportPicker = true
+                        createArchiveViewerExportLauncher.launch(request.suggestedFileName)
+                    },
+                )
+            },
+            onArchiveViewerCancelThreadExport = viewModel::onCancelArchiveViewerThreadExport,
+            onArchiveViewerDismissThreadExportStatus = viewModel::onDismissArchiveViewerThreadExportStatus,
             onRetryArchiveViewer = viewModel::onRetryArchiveViewer,
             onCloseArchiveViewer = viewModel::onCloseArchiveViewer,
             onLoadArchiveViewerAttachmentPreview = viewModel::loadArchiveViewerPreviewBitmap,
@@ -1171,6 +1212,11 @@ fun BackupSettingsScreen(
     onArchiveViewerBackToConversations: () -> Unit = {},
     onArchiveViewerUnlockVault: () -> Unit = {},
     onArchiveViewerRestoreConversation: (String) -> Unit = {},
+    onArchiveViewerOpenThreadExportDialog: () -> Unit = {},
+    onArchiveViewerDismissThreadExportDialog: () -> Unit = {},
+    onArchiveViewerConfirmThreadExport: (PlaintextExportFormat) -> Unit = {},
+    onArchiveViewerCancelThreadExport: () -> Unit = {},
+    onArchiveViewerDismissThreadExportStatus: () -> Unit = {},
     onRetryArchiveViewer: () -> Unit = {},
     onCloseArchiveViewer: () -> Unit = {},
     onLoadArchiveViewerAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
@@ -1262,6 +1308,11 @@ fun BackupSettingsScreen(
                     onLoadMoreMessages = onArchiveViewerLoadMoreMessages,
                     onRestoreConversation = onArchiveViewerRestoreConversation,
                     onRequestUnlockVault = onArchiveViewerUnlockVault,
+                    onOpenThreadExportDialog = onArchiveViewerOpenThreadExportDialog,
+                    onDismissThreadExportDialog = onArchiveViewerDismissThreadExportDialog,
+                    onConfirmThreadExport = onArchiveViewerConfirmThreadExport,
+                    onCancelThreadExport = onArchiveViewerCancelThreadExport,
+                    onDismissThreadExportStatus = onArchiveViewerDismissThreadExportStatus,
                     onRetry = onRetryArchiveViewer,
                     onCloseViewer = {
                         onCloseArchiveViewer()
