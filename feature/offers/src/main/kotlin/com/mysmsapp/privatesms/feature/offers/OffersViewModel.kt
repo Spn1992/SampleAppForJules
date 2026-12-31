@@ -590,6 +590,9 @@ class OffersViewModel
         initialAutoRemindBookmarkedOffers: Boolean = true,
         private val loadAutoRemindBookmarkedOffers: (() -> Boolean)? = null,
         private val persistAutoRemindBookmarkedOffers: (Boolean) -> Unit = {},
+        initialViewMode: OffersViewMode = OffersViewMode.GRID,
+        private val loadViewMode: (() -> OffersViewMode)? = null,
+        private val persistViewMode: (OffersViewMode) -> Unit = {},
         onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
         onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)? = null,
         onScheduleExpiryRemindersBatch: (suspend (List<OfferExpiryReminderRequest>) -> Unit)? = null,
@@ -613,6 +616,9 @@ class OffersViewModel
             initialAutoRemindBookmarkedOffers = true,
             loadAutoRemindBookmarkedOffers = { readAutoRemindPreference(context) },
             persistAutoRemindBookmarkedOffers = { enabled -> writeAutoRemindPreference(context, enabled) },
+            initialViewMode = OffersViewMode.GRID,
+            loadViewMode = { readViewModePreference(context) },
+            persistViewMode = { viewMode -> writeViewModePreference(context, viewMode) },
             promoOptOutStore = null,
         )
 
@@ -635,6 +641,9 @@ class OffersViewModel
             initialAutoRemindBookmarkedOffers = true,
             loadAutoRemindBookmarkedOffers = { readAutoRemindPreference(context) },
             persistAutoRemindBookmarkedOffers = { enabled -> writeAutoRemindPreference(context, enabled) },
+            initialViewMode = OffersViewMode.GRID,
+            loadViewMode = { readViewModePreference(context) },
+            persistViewMode = { viewMode -> writeViewModePreference(context, viewMode) },
             promoOptOutStore = promoOptOutStore,
         )
 
@@ -643,7 +652,9 @@ class OffersViewModel
         private val selectedBrandFlow = MutableStateFlow<String?>(null)
         private val selectedCategoryFlow = MutableStateFlow<OfferCategory?>(null)
         private val selectedOfferIdFlow = MutableStateFlow<String?>(null)
-        private val viewModeFlow = MutableStateFlow(OffersViewMode.GRID)
+        private val viewModeFlow = MutableStateFlow(initialViewMode)
+        private val viewModeLock = Any()
+        private var hasLocalViewModeOverride: Boolean = false
         private val collapsedMerchantKeysFlow = MutableStateFlow<Set<String>>(emptySet())
         private val clockTickFlow = MutableStateFlow(clockMillis())
         private val errorFlow = MutableStateFlow<OffersErrorState?>(null)
@@ -665,6 +676,20 @@ class OffersViewModel
                     synchronized(autoRemindLock) {
                         if (!hasLocalAutoRemindOverride) {
                             autoRemindBookmarkedOffersFlow.value = savedValue
+                        }
+                    }
+                }
+            }
+            if (loadViewMode != null) {
+                viewModelScope.launch(ioDispatcher) {
+                    val savedViewMode =
+                        runCatching { loadViewMode() }
+                            .onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrDefault(OffersViewMode.GRID)
+                    synchronized(viewModeLock) {
+                        if (!hasLocalViewModeOverride) {
+                            viewModeFlow.value = savedViewMode
                         }
                     }
                 }
@@ -1006,7 +1031,16 @@ class OffersViewModel
         }
 
         fun onSelectViewMode(viewMode: OffersViewMode) {
-            viewModeFlow.value = viewMode
+            synchronized(viewModeLock) {
+                hasLocalViewModeOverride = true
+                viewModeFlow.value = viewMode
+            }
+            viewModelScope.launch(ioDispatcher) {
+                runCatching { persistViewMode(viewMode) }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }
+            }
         }
 
         fun onToggleMerchantGroup(merchantKey: String) {
@@ -1506,6 +1540,7 @@ class OffersViewModel
             private const val REMINDER_SYNC_ERROR_MESSAGE = "Could not sync pre-expiry alerts for saved offers."
             internal const val OFFERS_PREFS_NAME = "private_sms_offers_prefs"
             internal const val KEY_AUTO_REMIND_BOOKMARKED_OFFERS = "auto_remind_bookmarked_offers"
+            internal const val KEY_OFFERS_VIEW_MODE = "offers_view_mode"
 
             internal fun readAutoRemindPreference(context: Context): Boolean =
                 runCatching {
@@ -1523,6 +1558,29 @@ class OffersViewModel
                         .getSharedPreferences(OFFERS_PREFS_NAME, Context.MODE_PRIVATE)
                         .edit {
                             putBoolean(KEY_AUTO_REMIND_BOOKMARKED_OFFERS, enabled)
+                        }
+                }
+            }
+
+            internal fun readViewModePreference(context: Context): OffersViewMode =
+                runCatching {
+                    val storedName =
+                        context
+                            .getSharedPreferences(OFFERS_PREFS_NAME, Context.MODE_PRIVATE)
+                            .getString(KEY_OFFERS_VIEW_MODE, null)
+                    storedName?.let { name -> OffersViewMode.entries.firstOrNull { it.name == name } }
+                        ?: OffersViewMode.GRID
+                }.getOrDefault(OffersViewMode.GRID)
+
+            internal fun writeViewModePreference(
+                context: Context,
+                viewMode: OffersViewMode,
+            ) {
+                runCatching {
+                    context
+                        .getSharedPreferences(OFFERS_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit {
+                            putString(KEY_OFFERS_VIEW_MODE, viewMode.name)
                         }
                 }
             }

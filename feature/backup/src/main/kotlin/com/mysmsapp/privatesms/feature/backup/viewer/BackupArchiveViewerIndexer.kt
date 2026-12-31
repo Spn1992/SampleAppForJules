@@ -7,6 +7,7 @@ import android.provider.Telephony
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.Xml
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
@@ -18,6 +19,7 @@ import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
+import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
@@ -35,11 +37,13 @@ import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummaryAccumulator
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreMetadataKeyNormalizer
 import com.mysmsapp.privatesms.feature.backup.restore.RestorePreviewMessageTracker
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreSnippetFormatter
 import com.mysmsapp.privatesms.feature.backup.restore.SidecarBlobSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.json.JSONException
 import org.xmlpull.v1.XmlPullParser
 import java.io.Closeable
 import java.io.File
@@ -345,10 +349,19 @@ class BackupArchiveViewerIndexer(
             store.insertMessageBatch(state.batch)
             state.batch.clear()
         }
-        if (state.vaultedThreadKeys.isNotEmpty()) {
-            store.markConversationsAsVault(state.vaultedThreadKeys)
+        if (state.failClosedVaultMetadata && !state.includeProtectedVaultInPreview) {
+            store.markAllConversationsAsVault()
+        } else if (state.vaultedThreadKeys.isNotEmpty()) {
+            val keysToMark = LinkedHashSet<String>(state.vaultedThreadKeys)
+            for (publicKey in state.seenPublicConversationKeys) {
+                if (RestoreMetadataKeyNormalizer.isBlockedByVaultKeys(publicKey, state.vaultedThreadKeys)) {
+                    keysToMark += publicKey
+                }
+            }
+            store.markConversationsAsVault(keysToMark)
         }
-        if (blobSource != null && state.pendingBlobImages.isNotEmpty()) {
+        val shouldSkipSidecarPreviewCaching = state.failClosedVaultMetadata && !state.includeProtectedVaultInPreview
+        if (!shouldSkipSidecarPreviewCaching && blobSource != null && state.pendingBlobImages.isNotEmpty()) {
             if (deferSidecarPreviewCaching) {
                 onDeferredSidecarPreviewWork(
                     DeferredSidecarPreviewWork(
@@ -392,6 +405,7 @@ class BackupArchiveViewerIndexer(
                 state.settingsCount += headerCounts.settingsCount
                 state.simSubscriptions = record.simSubscriptions
                 state.simLabelsBySlot = buildSimLabelsBySlot(record.simSubscriptions)
+                collectHeaderPreRegisteredVaultContacts(record.settings, state)
             }
 
             is NdjsonArchiveRecord.BlobRef -> {
@@ -435,6 +449,30 @@ class BackupArchiveViewerIndexer(
             }
 
             else -> recordClassifiedCount(record, state)
+        }
+    }
+
+    private fun collectHeaderPreRegisteredVaultContacts(
+        settings: Map<String, String>,
+        state: NdjsonIndexingState,
+    ) {
+        val rawJson = settings[BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY] ?: return
+        if (rawJson.isBlank()) return
+        try {
+            val normalizedAddresses = VaultPreRegisteredContactsStore.decodeNormalizedAddressesStrict(rawJson)
+            for (address in normalizedAddresses) {
+                val canonical = RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(address) ?: address
+                if (canonical.isNotEmpty()) {
+                    state.vaultedThreadKeys += canonical
+                    state.messageTracker.recordVaultedThread(canonical)
+                }
+            }
+        } catch (_: JSONException) {
+            state.failClosedVaultMetadata = true
+            state.messageTracker.markVaultMetadataFailClosed()
+        } catch (_: IllegalArgumentException) {
+            state.failClosedVaultMetadata = true
+            state.messageTracker.markVaultMetadataFailClosed()
         }
     }
 
@@ -1374,6 +1412,8 @@ private class NdjsonIndexingState(
     var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
     var simLabelsBySlot: Map<Int, String> = emptyMap()
     val vaultedThreadKeys = LinkedHashSet<String>()
+    val seenPublicConversationKeys = HashSet<String>()
+    var failClosedVaultMetadata: Boolean = false
     val blobTable = LinkedHashMap<String, SidecarBlobReference>()
     val pendingBlobImages = LinkedHashMap<String, String>()
     val mediaBudget = ArchiveMediaPreviewSessionBudget(previewBudget)
@@ -1386,6 +1426,7 @@ private class NdjsonIndexingState(
         isMms: Boolean,
         store: EphemeralArchiveViewerStore,
     ) {
+        seenPublicConversationKeys += row.conversationKey
         if (isMms) {
             messageTracker.recordMms(row.conversationKey, row.senderLabel, row.timestampEpochMs, rawSnippet)
         } else {

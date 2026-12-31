@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
@@ -85,6 +86,7 @@ class SchedulerViewModel(
         ) -> Unit
     )? = null,
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -99,6 +101,7 @@ class SchedulerViewModel(
         vaultAuthSessionManager: VaultAuthSessionManager,
         vaultTrashDaoProvider: Provider<VaultTrashDao>,
         vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
+        savedStateHandle: SavedStateHandle,
     ) : this(
         ledgerDao = ledgerDao,
         coordinator = coordinator,
@@ -111,52 +114,27 @@ class SchedulerViewModel(
         vaultAuthSessionManager = vaultAuthSessionManager,
         vaultTrashDao = vaultTrashDaoProvider.get(),
         vaultMembershipResolver = vaultMembershipResolverProvider.get(),
-    )
-
-    private data class SchedulerErrorBannerState(
-        val fallbackMessage: String,
-        @StringRes val messageRes: Int? = null,
-        val isStreamLoadError: Boolean = false,
-    )
-
-    private sealed interface ObservedMessagesState {
-        data object Loading : ObservedMessagesState
-
-        data class Loaded(
-            val messages: List<ScheduledMessageWithParts>,
-        ) : ObservedMessagesState
-
-        data class Error(
-            val previousMessages: List<ScheduledMessageWithParts>,
-        ) : ObservedMessagesState
-    }
-
-    private data class SchedulerActionOverlayState(
-        val statusMessage: SchedulerStatusBannerState? = null,
-        val errorMessage: SchedulerErrorBannerState? = null,
-        val retryingScheduleUuids: Set<String> = emptySet(),
-    )
-
-    private data class SchedulerFilterCriteria(
-        val query: String = "",
-        val statusFilter: SchedulerStatusFilter = SchedulerStatusFilter.ALL,
+        savedStateHandle = savedStateHandle,
     )
 
     internal val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
-    private val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
+    internal val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
     private val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
     private val streamRetryTrigger = MutableStateFlow(0)
     private val simRefreshTrigger = MutableStateFlow(0)
     private val searchQueryState = MutableStateFlow("")
     private val selectedStatusFilterState = MutableStateFlow(SchedulerStatusFilter.ALL)
     val searchQuery: StateFlow<String> = searchQueryState.asStateFlow()
+    private val sheetStateController = SchedulerSheetStateController(savedStateHandle)
+    val sheetHostState: StateFlow<SchedulerSheetHostState> = sheetStateController.hostState
+    val actionSheetDraftState: StateFlow<SchedulerActionSheetDraftState?> = sheetStateController.draftState
 
     @Volatile
     private var lastLoadedMessages: List<ScheduledMessageWithParts> = emptyList()
 
     @Volatile
     private var streamLoadFailed: Boolean = false
-    private var lastFailedAction: (() -> Unit)? = null
+    internal var lastFailedAction: (() -> Unit)? = null
     private val contactDisplayNameCache = ContactDisplayNameCache()
     private val contactsPermissionTracker =
         ContactsPermissionRefreshTracker(
@@ -331,6 +309,36 @@ class SchedulerViewModel(
                     ),
             )
 
+    val activeActionSheetTarget: StateFlow<ScheduledMessageActionSheetTarget?> =
+        combine(uiState, sheetHostState) { state, host ->
+            host.activeSheetUuid?.let { resolveActionSheetTarget(state, it) }
+        }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val activeInlineEditTarget: StateFlow<ScheduledMessageActionSheetTarget?> =
+        combine(uiState, sheetHostState) { state, host ->
+            host.editingUuid?.let { resolveActionSheetTarget(state, it) }
+        }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun onInitialSelectedScheduleUuid(scheduleUuid: String?) = sheetStateController.onInitialSelectedScheduleUuid(scheduleUuid)
+
+    fun openActionSheet(scheduleUuid: String) = sheetStateController.openActionSheet(scheduleUuid)
+
+    fun dismissActionSheet() = sheetStateController.dismissActionSheet()
+
+    fun openInlineEdit(scheduleUuid: String) = sheetStateController.openInlineEdit(scheduleUuid)
+
+    fun dismissInlineEdit() = sheetStateController.dismissInlineEdit()
+
+    fun openNeedsAttentionSheet(scheduleUuid: String) = sheetStateController.openNeedsAttentionSheet(scheduleUuid)
+
+    fun dismissNeedsAttentionSheet() = sheetStateController.dismissNeedsAttentionSheet()
+
+    fun requestCancelConfirmation(scheduleUuid: String) = sheetStateController.requestCancelConfirmation(scheduleUuid)
+
+    fun dismissCancelConfirmation() = sheetStateController.dismissCancelConfirmation()
+
+    fun onUpdateActionSheetDraft(draft: SchedulerActionSheetDraftState?) = sheetStateController.updateDraft(draft)
+
     fun onSearchQueryChange(query: String) {
         searchQueryState.value = query
     }
@@ -476,7 +484,7 @@ class SchedulerViewModel(
         }
     }
 
-    @Suppress("LongParameterList", "LongMethod")
+    @Suppress("LongParameterList")
     fun onEditScheduledMessage(
         scheduleUuid: String,
         scheduledForEpochMillis: Long,
@@ -491,93 +499,20 @@ class SchedulerViewModel(
         recurrenceMaxOccurrences: Int? = null,
         updateRecurrenceEndRules: Boolean = false,
     ) {
-        if (scheduledForEpochMillis <= nowEpochMillis) {
-            transientStatusMessage.value =
-                SchedulerStatusBannerState(
-                    fallbackMessage = appContext.getString(R.string.scheduler_status_choose_future_time),
-                    statusDisplay = SchedulerStatusMessage.ChooseFutureTime,
-                )
-            return
-        }
-        val retryAction = {
-            onEditScheduledMessage(
-                scheduleUuid = scheduleUuid,
-                scheduledForEpochMillis = scheduledForEpochMillis,
-                bodyText = bodyText,
-                subId = subId,
-                updateSubId = updateSubId,
-                simLabel = simLabel,
-                nowEpochMillis = System.currentTimeMillis(),
-                recurrenceRule = recurrenceRule,
-                updateRecurrenceRule = updateRecurrenceRule,
-                recurrenceEndEpochMillis = recurrenceEndEpochMillis,
-                recurrenceMaxOccurrences = recurrenceMaxOccurrences,
-                updateRecurrenceEndRules = updateRecurrenceEndRules,
-            )
-        }
-        viewModelScope.launch {
-            val isVaulted =
-                runCatching {
-                    vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)
-                }.getOrElse { error ->
-                    if (error is CancellationException) throw error
-                    lastFailedAction = retryAction
-                    errorMessageState.value =
-                        SchedulerErrorBannerState(
-                            fallbackMessage = appContext.getString(R.string.scheduler_error_update),
-                            messageRes = R.string.scheduler_error_update,
-                        )
-                    return@launch
-                }
-            if (isVaulted) {
-                return@launch
-            }
-            val result =
-                runCatching {
-                    radioDispatcher.updateScheduledMessage(
-                        scheduleUuid = scheduleUuid,
-                        scheduledForEpochMillis = scheduledForEpochMillis,
-                        bodyText = bodyText,
-                        subId = subId,
-                        updateSubId = updateSubId,
-                        simLabel = simLabel,
-                        nowEpochMillis = nowEpochMillis,
-                        recurrenceRule = recurrenceRule,
-                        updateRecurrenceRule = updateRecurrenceRule,
-                        recurrenceEndEpochMillis = recurrenceEndEpochMillis,
-                        recurrenceMaxOccurrences = recurrenceMaxOccurrences,
-                        updateRecurrenceEndRules = updateRecurrenceEndRules,
-                    )
-                }
-            result
-                .onSuccess { updated ->
-                    if (updated != null) {
-                        onDismissError()
-                        val formattedTime = TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)
-                        transientStatusMessage.value =
-                            SchedulerStatusBannerState(
-                                fallbackMessage =
-                                    appContext.getString(R.string.scheduler_status_updated_format, formattedTime),
-                                statusDisplay = SchedulerStatusMessage.UpdatedFor(formattedTime),
-                            )
-                    } else {
-                        lastFailedAction = retryAction
-                        errorMessageState.value =
-                            SchedulerErrorBannerState(
-                                fallbackMessage = appContext.getString(R.string.scheduler_error_update),
-                                messageRes = R.string.scheduler_error_update,
-                            )
-                    }
-                }.onFailure { error ->
-                    if (error is CancellationException) throw error
-                    lastFailedAction = retryAction
-                    errorMessageState.value =
-                        SchedulerErrorBannerState(
-                            fallbackMessage = appContext.getString(R.string.scheduler_error_update),
-                            messageRes = R.string.scheduler_error_update,
-                        )
-                }
-        }
+        executeEditScheduledMessage(
+            scheduleUuid = scheduleUuid,
+            scheduledForEpochMillis = scheduledForEpochMillis,
+            bodyText = bodyText,
+            subId = subId,
+            updateSubId = updateSubId,
+            simLabel = simLabel,
+            nowEpochMillis = nowEpochMillis,
+            recurrenceRule = recurrenceRule,
+            updateRecurrenceRule = updateRecurrenceRule,
+            recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+            recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+            updateRecurrenceEndRules = updateRecurrenceEndRules,
+        )
     }
 
     fun onUpdateScheduledMessage(
@@ -705,6 +640,139 @@ class SchedulerViewModel(
 
     companion object {
         const val DEFAULT_SEARCH_DEBOUNCE_MILLIS: Long = 150L
+    }
+}
+
+internal data class SchedulerErrorBannerState(
+    val fallbackMessage: String,
+    @StringRes val messageRes: Int? = null,
+    val isStreamLoadError: Boolean = false,
+)
+
+private sealed interface ObservedMessagesState {
+    data object Loading : ObservedMessagesState
+
+    data class Loaded(
+        val messages: List<ScheduledMessageWithParts>,
+    ) : ObservedMessagesState
+
+    data class Error(
+        val previousMessages: List<ScheduledMessageWithParts>,
+    ) : ObservedMessagesState
+}
+
+private data class SchedulerActionOverlayState(
+    val statusMessage: SchedulerStatusBannerState? = null,
+    val errorMessage: SchedulerErrorBannerState? = null,
+    val retryingScheduleUuids: Set<String> = emptySet(),
+)
+
+private data class SchedulerFilterCriteria(
+    val query: String = "",
+    val statusFilter: SchedulerStatusFilter = SchedulerStatusFilter.ALL,
+)
+
+@Suppress("LongParameterList", "LongMethod")
+private fun SchedulerViewModel.executeEditScheduledMessage(
+    scheduleUuid: String,
+    scheduledForEpochMillis: Long,
+    bodyText: String?,
+    subId: Int?,
+    updateSubId: Boolean,
+    simLabel: String?,
+    nowEpochMillis: Long,
+    recurrenceRule: String?,
+    updateRecurrenceRule: Boolean,
+    recurrenceEndEpochMillis: Long?,
+    recurrenceMaxOccurrences: Int?,
+    updateRecurrenceEndRules: Boolean,
+) {
+    if (scheduledForEpochMillis <= nowEpochMillis) {
+        transientStatusMessage.value =
+            SchedulerStatusBannerState(
+                fallbackMessage = appContext.getString(R.string.scheduler_status_choose_future_time),
+                statusDisplay = SchedulerStatusMessage.ChooseFutureTime,
+            )
+        return
+    }
+    val retryAction = {
+        onEditScheduledMessage(
+            scheduleUuid = scheduleUuid,
+            scheduledForEpochMillis = scheduledForEpochMillis,
+            bodyText = bodyText,
+            subId = subId,
+            updateSubId = updateSubId,
+            simLabel = simLabel,
+            nowEpochMillis = System.currentTimeMillis(),
+            recurrenceRule = recurrenceRule,
+            updateRecurrenceRule = updateRecurrenceRule,
+            recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+            recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+            updateRecurrenceEndRules = updateRecurrenceEndRules,
+        )
+    }
+    viewModelScope.launch {
+        val isVaulted =
+            runCatching {
+                vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                lastFailedAction = retryAction
+                errorMessageState.value =
+                    SchedulerErrorBannerState(
+                        fallbackMessage = appContext.getString(R.string.scheduler_error_update),
+                        messageRes = R.string.scheduler_error_update,
+                    )
+                return@launch
+            }
+        if (isVaulted) {
+            return@launch
+        }
+        val result =
+            runCatching {
+                radioDispatcher.updateScheduledMessage(
+                    scheduleUuid = scheduleUuid,
+                    scheduledForEpochMillis = scheduledForEpochMillis,
+                    bodyText = bodyText,
+                    subId = subId,
+                    updateSubId = updateSubId,
+                    simLabel = simLabel,
+                    nowEpochMillis = nowEpochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
+                )
+            }
+        result
+            .onSuccess { updated ->
+                if (updated != null) {
+                    onDismissError()
+                    val formattedTime = TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)
+                    transientStatusMessage.value =
+                        SchedulerStatusBannerState(
+                            fallbackMessage =
+                                appContext.getString(R.string.scheduler_status_updated_format, formattedTime),
+                            statusDisplay = SchedulerStatusMessage.UpdatedFor(formattedTime),
+                        )
+                } else {
+                    lastFailedAction = retryAction
+                    errorMessageState.value =
+                        SchedulerErrorBannerState(
+                            fallbackMessage = appContext.getString(R.string.scheduler_error_update),
+                            messageRes = R.string.scheduler_error_update,
+                        )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                lastFailedAction = retryAction
+                errorMessageState.value =
+                    SchedulerErrorBannerState(
+                        fallbackMessage = appContext.getString(R.string.scheduler_error_update),
+                        messageRes = R.string.scheduler_error_update,
+                    )
+            }
     }
 }
 
@@ -898,6 +966,9 @@ private fun buildSchedulerResolvedSnapshot(
                                 groupRecipientCount = groupRecipientCount,
                                 recurrenceProgressLabel = recurrenceProgressLabel,
                                 isPaused = isPaused,
+                                subId = bundle.message.subId,
+                                scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                                recurrenceRule = normalizedRecurrenceRule,
                             ),
                         metadata =
                             buildSearchableMetadata(
@@ -954,6 +1025,9 @@ private fun buildSchedulerResolvedSnapshot(
                                 mmsSubject = bundle.message.mmsSubject,
                                 attachmentCount = attachmentCount,
                                 groupRecipientCount = groupRecipientCount,
+                                subId = bundle.message.subId,
+                                scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                                recurrenceRule = normalizedRecurrenceRule,
                             ),
                         metadata =
                             buildSearchableMetadata(

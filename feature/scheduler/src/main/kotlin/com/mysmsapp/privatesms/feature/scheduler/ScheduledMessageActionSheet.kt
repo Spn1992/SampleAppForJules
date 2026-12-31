@@ -163,25 +163,6 @@ data class ScheduledMessageActionSheetTarget(
     val isSentHistory: Boolean = false,
 )
 
-private enum class ActionSheetMode {
-    ACTIONS,
-    EDIT,
-    DUPLICATE,
-}
-
-private enum class PendingEditDiscardTarget {
-    BACK_TO_ACTIONS,
-    DISMISS_SHEET,
-}
-
-private enum class ReschedulePreset {
-    KEEP_CURRENT,
-    PLUS_15_MIN,
-    PLUS_1_HOUR,
-    TOMORROW_MORNING,
-    CUSTOM,
-}
-
 private const val FIFTEEN_MINUTES_MILLIS = 15L * 60L * 1_000L
 private const val ONE_HOUR_MILLIS = 60L * 60L * 1_000L
 
@@ -257,44 +238,62 @@ fun ScheduledMessageActionSheet(
             updateRecurrenceEndRules: Boolean,
         ) -> Unit
     )? = null,
+    draftState: SchedulerActionSheetDraftState? = null,
+    onDraftStateChange: ((SchedulerActionSheetDraftState) -> Unit)? = null,
 ) {
     val canEditInline =
         onSaveEditWithRecurrenceEndRules != null ||
             onSaveEditWithRecurrence != null ||
             onSaveEditWithDetails != null ||
             onSaveEdit != null
-    var mode by remember(target.scheduleUuid, openDirectlyInEditMode) {
-        mutableStateOf(if (openDirectlyInEditMode) ActionSheetMode.EDIT else ActionSheetMode.ACTIONS)
+    var localDraft by remember(target.scheduleUuid, openDirectlyInEditMode) {
+        mutableStateOf(SchedulerActionSheetDraftState.fromTarget(target, openDirectlyInEditMode))
     }
+    val effectiveDraft =
+        if (onDraftStateChange != null) {
+            if (draftState != null &&
+                draftState.scheduleUuid == target.scheduleUuid &&
+                draftState.openedDirectlyInEditMode == openDirectlyInEditMode
+            ) {
+                draftState
+            } else {
+                SchedulerActionSheetDraftState.fromTarget(target, openDirectlyInEditMode)
+            }
+        } else {
+            localDraft
+        }
+    val latestDraft by rememberUpdatedState(effectiveDraft)
+    val updateDraft: (SchedulerActionSheetDraftState.() -> SchedulerActionSheetDraftState) -> Unit = { transform ->
+        val next = latestDraft.transform()
+        if (onDraftStateChange != null) {
+            onDraftStateChange(next)
+        } else {
+            localDraft = next
+        }
+    }
+
+    val mode = effectiveDraft.mode
     val isCloneMode = mode == ActionSheetMode.DUPLICATE
     val isFormMode = mode == ActionSheetMode.EDIT || isCloneMode
     val isBodyLocked = !isCloneMode && target.sentPartCount > 0
-    var showCancelConfirmDialog by remember(target.scheduleUuid) { mutableStateOf(false) }
-    var showDatePicker by remember(target.scheduleUuid) { mutableStateOf(false) }
-    var showTimePicker by remember(target.scheduleUuid) { mutableStateOf(false) }
-    var draftBody by remember(target.scheduleUuid, target.bodyText) { mutableStateOf(target.bodyText) }
-    var bodyDirty by remember(target.scheduleUuid, target.bodyText) { mutableStateOf(false) }
-    var submitAttempted by remember(target.scheduleUuid) { mutableStateOf(false) }
-    var initialFormPreset by remember(target.scheduleUuid) { mutableStateOf(ReschedulePreset.KEEP_CURRENT) }
-    var selectedPreset by remember(target.scheduleUuid) { mutableStateOf(ReschedulePreset.KEEP_CURRENT) }
-    var customEpochMillis by remember(target.scheduleUuid, target.scheduledForEpochMillis) {
-        mutableStateOf<Long?>(null)
-    }
-    var selectedSubId by remember(target.scheduleUuid, target.subId) { mutableStateOf(target.subId) }
-    var simSelectionChanged by remember(target.scheduleUuid) { mutableStateOf(false) }
-    var selectedRecurrenceRule by remember(target.scheduleUuid, target.recurrenceRule) {
-        mutableStateOf(target.recurrenceRule)
-    }
-    var recurrenceSelectionChanged by remember(target.scheduleUuid) { mutableStateOf(false) }
-    var selectedRecurrenceEndEpochMillis by remember(target.scheduleUuid, target.recurrenceEndEpochMillis) {
-        mutableStateOf(target.recurrenceEndEpochMillis)
-    }
-    var selectedRecurrenceMaxOccurrences by remember(target.scheduleUuid, target.recurrenceMaxOccurrences) {
-        mutableStateOf(target.recurrenceMaxOccurrences)
-    }
-    var recurrenceEndRulesChanged by remember(target.scheduleUuid) { mutableStateOf(false) }
-    var showPastTimeError by remember(target.scheduleUuid) { mutableStateOf(false) }
-    var pendingDiscardTarget by remember(target.scheduleUuid) { mutableStateOf<PendingEditDiscardTarget?>(null) }
+    val showCancelConfirmDialog = effectiveDraft.showCancelConfirmDialog
+    val showDatePicker = effectiveDraft.showDatePicker
+    val showTimePicker = effectiveDraft.showTimePicker
+    val draftBody = effectiveDraft.draftBody
+    val bodyDirty = effectiveDraft.bodyDirty
+    val submitAttempted = effectiveDraft.submitAttempted
+    val initialFormPreset = effectiveDraft.initialFormPreset
+    val selectedPreset = effectiveDraft.selectedPreset
+    val customEpochMillis = effectiveDraft.customEpochMillis
+    val selectedSubId = effectiveDraft.selectedSubId
+    val simSelectionChanged = effectiveDraft.simSelectionChanged
+    val selectedRecurrenceRule = effectiveDraft.selectedRecurrenceRule
+    val recurrenceSelectionChanged = effectiveDraft.recurrenceSelectionChanged
+    val selectedRecurrenceEndEpochMillis = effectiveDraft.selectedRecurrenceEndEpochMillis
+    val selectedRecurrenceMaxOccurrences = effectiveDraft.selectedRecurrenceMaxOccurrences
+    val recurrenceEndRulesChanged = effectiveDraft.recurrenceEndRulesChanged
+    val showPastTimeError = effectiveDraft.showPastTimeError
+    val pendingDiscardTarget = effectiveDraft.pendingDiscardTarget
 
     val nowEpochMillis = clockMillis()
     val effectiveEpochMillis =
@@ -322,23 +321,6 @@ fun ScheduledMessageActionSheet(
         isFormMode &&
             (bodyChanged || scheduleTimeChanged || simChanged || recurrenceChanged || endRulesChanged)
 
-    val resetEditDrafts: (ReschedulePreset) -> Unit = { defaultPreset ->
-        draftBody = target.bodyText
-        bodyDirty = false
-        submitAttempted = false
-        initialFormPreset = defaultPreset
-        selectedPreset = defaultPreset
-        customEpochMillis = null
-        selectedSubId = target.subId
-        simSelectionChanged = false
-        selectedRecurrenceRule = target.recurrenceRule
-        recurrenceSelectionChanged = false
-        selectedRecurrenceEndEpochMillis = target.recurrenceEndEpochMillis
-        selectedRecurrenceMaxOccurrences = target.recurrenceMaxOccurrences
-        recurrenceEndRulesChanged = false
-        showPastTimeError = false
-    }
-
     val latestHasUnsavedEditChanges by rememberUpdatedState(hasUnsavedEditChanges)
     val latestHasInnerModal by rememberUpdatedState(
         showCancelConfirmDialog || showDatePicker || showTimePicker || pendingDiscardTarget != null,
@@ -347,12 +329,17 @@ fun ScheduledMessageActionSheet(
 
     val requestExitEdit: (PendingEditDiscardTarget) -> Unit = { exitTarget ->
         if (latestHasUnsavedEditChanges) {
-            pendingDiscardTarget = exitTarget
+            updateDraft { copy(pendingDiscardTarget = exitTarget) }
         } else {
             when (exitTarget) {
                 PendingEditDiscardTarget.BACK_TO_ACTIONS -> {
-                    resetEditDrafts(ReschedulePreset.KEEP_CURRENT)
-                    mode = ActionSheetMode.ACTIONS
+                    updateDraft {
+                        resetForForm(
+                            target = target,
+                            defaultPreset = ReschedulePreset.KEEP_CURRENT,
+                            nextMode = ActionSheetMode.ACTIONS,
+                        )
+                    }
                 }
                 PendingEditDiscardTarget.DISMISS_SHEET -> onDismiss()
             }
@@ -379,12 +366,13 @@ fun ScheduledMessageActionSheet(
             if (latestHasInnerModal) {
                 false
             } else if (latestMode != ActionSheetMode.ACTIONS && latestHasUnsavedEditChanges) {
-                pendingDiscardTarget =
+                val exitTarget =
                     if (openDirectlyInEditMode && latestMode == ActionSheetMode.EDIT) {
                         PendingEditDiscardTarget.DISMISS_SHEET
                     } else {
                         PendingEditDiscardTarget.BACK_TO_ACTIONS
                     }
+                updateDraft { copy(pendingDiscardTarget = exitTarget) }
                 false
             } else {
                 true
@@ -441,8 +429,13 @@ fun ScheduledMessageActionSheet(
                         if (!target.isSentHistory) {
                             {
                                 if (canEditInline) {
-                                    resetEditDrafts(ReschedulePreset.KEEP_CURRENT)
-                                    mode = ActionSheetMode.EDIT
+                                    updateDraft {
+                                        resetForForm(
+                                            target = target,
+                                            defaultPreset = ReschedulePreset.KEEP_CURRENT,
+                                            nextMode = ActionSheetMode.EDIT,
+                                        )
+                                    }
                                 } else {
                                     onEditInComposer?.invoke(target.scheduleUuid)
                                     onDismiss()
@@ -451,22 +444,32 @@ fun ScheduledMessageActionSheet(
                         } else {
                             null
                         },
-                    onDuplicateClick = {
-                        val liveNow = clockMillis()
-                        val defaultClonePreset =
-                            if (target.scheduledForEpochMillis > liveNow) {
-                                ReschedulePreset.KEEP_CURRENT
-                            } else {
-                                ReschedulePreset.PLUS_15_MIN
+                    onDuplicateClick =
+                        if (onDuplicate != null) {
+                            {
+                                val liveNow = clockMillis()
+                                val defaultClonePreset =
+                                    if (target.scheduledForEpochMillis > liveNow) {
+                                        ReschedulePreset.KEEP_CURRENT
+                                    } else {
+                                        ReschedulePreset.PLUS_15_MIN
+                                    }
+                                updateDraft {
+                                    resetForForm(
+                                        target = target,
+                                        defaultPreset = defaultClonePreset,
+                                        nextMode = ActionSheetMode.DUPLICATE,
+                                    )
+                                }
                             }
-                        resetEditDrafts(defaultClonePreset)
-                        mode = ActionSheetMode.DUPLICATE
-                    },
+                        } else {
+                            null
+                        },
                     onCancelClick =
                         if (!target.isSentHistory) {
                             {
                                 if (confirmCancelInternally) {
-                                    showCancelConfirmDialog = true
+                                    updateDraft { copy(showCancelConfirmDialog = true) }
                                 } else {
                                     onConfirmCancel(target.scheduleUuid)
                                     onDismiss()
@@ -500,8 +503,7 @@ fun ScheduledMessageActionSheet(
                     showBodyError = showBodyError,
                     onDraftBodyChange = {
                         if (!isBodyLocked) {
-                            draftBody = it
-                            bodyDirty = true
+                            updateDraft { copy(draftBody = it, bodyDirty = true) }
                         }
                     },
                     selectedPreset = selectedPreset,
@@ -510,33 +512,47 @@ fun ScheduledMessageActionSheet(
                     availableSims = availableSims,
                     selectedSubId = selectedSubId,
                     onSelectSim = { nextSubId ->
-                        selectedSubId = nextSubId
-                        simSelectionChanged = true
+                        updateDraft { copy(selectedSubId = nextSubId, simSelectionChanged = true) }
                     },
                     selectedRecurrenceRule = selectedRecurrenceRule,
                     onSelectRecurrenceRule = { nextRule ->
-                        selectedRecurrenceRule = nextRule
-                        recurrenceSelectionChanged = true
-                        if (nextRule == null) {
-                            selectedRecurrenceEndEpochMillis = null
-                            selectedRecurrenceMaxOccurrences = null
-                            recurrenceEndRulesChanged = true
+                        updateDraft {
+                            if (nextRule == null) {
+                                copy(
+                                    selectedRecurrenceRule = null,
+                                    recurrenceSelectionChanged = true,
+                                    selectedRecurrenceEndEpochMillis = null,
+                                    selectedRecurrenceMaxOccurrences = null,
+                                    recurrenceEndRulesChanged = true,
+                                )
+                            } else {
+                                copy(
+                                    selectedRecurrenceRule = nextRule,
+                                    recurrenceSelectionChanged = true,
+                                )
+                            }
                         }
                     },
                     selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
                     selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
                     onSelectRecurrenceEndEpochMillis = { nextEnd ->
-                        selectedRecurrenceEndEpochMillis = nextEnd
-                        recurrenceEndRulesChanged = true
+                        updateDraft {
+                            copy(selectedRecurrenceEndEpochMillis = nextEnd, recurrenceEndRulesChanged = true)
+                        }
                     },
                     onSelectRecurrenceMaxOccurrences = { nextMax ->
-                        selectedRecurrenceMaxOccurrences = nextMax
-                        recurrenceEndRulesChanged = true
+                        updateDraft {
+                            copy(selectedRecurrenceMaxOccurrences = nextMax, recurrenceEndRulesChanged = true)
+                        }
                     },
                     onSelectPreset = { preset ->
-                        selectedPreset = preset
-                        customEpochMillis = null
-                        showPastTimeError = false
+                        updateDraft {
+                            copy(
+                                selectedPreset = preset,
+                                customEpochMillis = null,
+                                showPastTimeError = false,
+                            )
+                        }
                     },
                     onAdjustTime = { deltaDays, deltaMinutes ->
                         val liveNow = clockMillis()
@@ -553,12 +569,16 @@ fun ScheduledMessageActionSheet(
                                 deltaDays = deltaDays,
                                 deltaMinutes = deltaMinutes,
                             )
-                        selectedPreset = ReschedulePreset.CUSTOM
-                        customEpochMillis = adjusted
-                        showPastTimeError = adjusted <= liveNow
+                        updateDraft {
+                            copy(
+                                selectedPreset = ReschedulePreset.CUSTOM,
+                                customEpochMillis = adjusted,
+                                showPastTimeError = adjusted <= liveNow,
+                            )
+                        }
                     },
-                    onOpenDatePicker = { showDatePicker = true },
-                    onOpenTimePicker = { showTimePicker = true },
+                    onOpenDatePicker = { updateDraft { copy(showDatePicker = true) } },
+                    onOpenTimePicker = { updateDraft { copy(showTimePicker = true) } },
                     onBack = {
                         val exitTarget =
                             if (openDirectlyInEditMode && !isCloneMode) {
@@ -569,7 +589,6 @@ fun ScheduledMessageActionSheet(
                         requestExitEdit(exitTarget)
                     },
                     onSave = {
-                        submitAttempted = true
                         val liveNow = clockMillis()
                         val updatedEpochMillis =
                             resolveRescheduleEpochMillis(
@@ -579,11 +598,12 @@ fun ScheduledMessageActionSheet(
                                 nowEpochMillis = liveNow,
                             )
                         if (updatedEpochMillis <= liveNow) {
-                            showPastTimeError = true
+                            updateDraft { copy(submitAttempted = true, showPastTimeError = true) }
                             return@ActionSheetEditContent
                         }
                         val trimmed = draftBody.trim()
                         if (!isBodyLocked && trimmed.isEmpty() && !hasMmsPayload) {
+                            updateDraft { copy(submitAttempted = true) }
                             return@ActionSheetEditContent
                         }
                         val selectedSimLabel =
@@ -665,9 +685,9 @@ fun ScheduledMessageActionSheet(
             dialogTestTag = ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_DIALOG,
             confirmTestTag = ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_BUTTON,
             dismissTestTag = ScheduledMessageActionSheetTestTags.CANCEL_DISMISS_BUTTON,
-            onDismiss = { showCancelConfirmDialog = false },
+            onDismiss = { updateDraft { copy(showCancelConfirmDialog = false) } },
             onConfirm = {
-                showCancelConfirmDialog = false
+                updateDraft { copy(showCancelConfirmDialog = false) }
                 onConfirmCancel(target.scheduleUuid)
                 onDismiss()
             },
@@ -679,7 +699,7 @@ fun ScheduledMessageActionSheet(
         val initialZoned = Instant.ofEpochMilli(effectiveEpochMillis).atZone(zone)
         MySmsDatePickerModal(
             initialEpochDay = initialZoned.toLocalDate().toEpochDay(),
-            onDismiss = { showDatePicker = false },
+            onDismiss = { updateDraft { copy(showDatePicker = false) } },
             onConfirmEpochDay = { selectedEpochDay ->
                 val liveNow = clockMillis()
                 val base =
@@ -696,10 +716,14 @@ fun ScheduledMessageActionSheet(
                         baseEpochMillis = base,
                         zoneId = zone,
                     )
-                selectedPreset = ReschedulePreset.CUSTOM
-                customEpochMillis = updated
-                showPastTimeError = updated <= liveNow
-                showDatePicker = false
+                updateDraft {
+                    copy(
+                        selectedPreset = ReschedulePreset.CUSTOM,
+                        customEpochMillis = updated,
+                        showPastTimeError = updated <= liveNow,
+                        showDatePicker = false,
+                    )
+                }
             },
             confirmTestTag = ScheduledMessageActionSheetTestTags.DATE_PICKER_CONFIRM,
             dismissTestTag = ScheduledMessageActionSheetTestTags.DATE_PICKER_DISMISS,
@@ -712,7 +736,7 @@ fun ScheduledMessageActionSheet(
         MySmsTimePickerModal(
             initialHour = initialZoned.hour,
             initialMinute = initialZoned.minute,
-            onDismiss = { showTimePicker = false },
+            onDismiss = { updateDraft { copy(showTimePicker = false) } },
             onConfirmTime = { hour, minute ->
                 val liveNow = clockMillis()
                 val base =
@@ -729,10 +753,14 @@ fun ScheduledMessageActionSheet(
                         minute = minute,
                         zoneId = zone,
                     )
-                selectedPreset = ReschedulePreset.CUSTOM
-                customEpochMillis = updated
-                showPastTimeError = updated <= liveNow
-                showTimePicker = false
+                updateDraft {
+                    copy(
+                        selectedPreset = ReschedulePreset.CUSTOM,
+                        customEpochMillis = updated,
+                        showPastTimeError = updated <= liveNow,
+                        showTimePicker = false,
+                    )
+                }
             },
             modalTestTag = ScheduledMessageActionSheetTestTags.TIME_PICKER_MODAL,
             confirmTestTag = ScheduledMessageActionSheetTestTags.TIME_PICKER_CONFIRM,
@@ -751,14 +779,28 @@ fun ScheduledMessageActionSheet(
             confirmTestTag = ScheduledMessageActionSheetTestTags.EDIT_DISCARD_CONFIRM_BUTTON,
             dismissTestTag = ScheduledMessageActionSheetTestTags.EDIT_DISCARD_KEEP_BUTTON,
             onConfirm = {
-                pendingDiscardTarget = null
-                resetEditDrafts(ReschedulePreset.KEEP_CURRENT)
                 when (discardTarget) {
-                    PendingEditDiscardTarget.BACK_TO_ACTIONS -> mode = ActionSheetMode.ACTIONS
-                    PendingEditDiscardTarget.DISMISS_SHEET -> onDismiss()
+                    PendingEditDiscardTarget.BACK_TO_ACTIONS -> {
+                        updateDraft {
+                            resetForForm(
+                                target = target,
+                                defaultPreset = ReschedulePreset.KEEP_CURRENT,
+                                nextMode = ActionSheetMode.ACTIONS,
+                            )
+                        }
+                    }
+                    PendingEditDiscardTarget.DISMISS_SHEET -> {
+                        updateDraft {
+                            resetForForm(
+                                target = target,
+                                defaultPreset = ReschedulePreset.KEEP_CURRENT,
+                            )
+                        }
+                        onDismiss()
+                    }
                 }
             },
-            onDismiss = { pendingDiscardTarget = null },
+            onDismiss = { updateDraft { copy(pendingDiscardTarget = null) } },
         )
     }
 }
@@ -771,7 +813,7 @@ private fun ActionSheetMainContent(
     onSkipNextClick: (() -> Unit)?,
     onTogglePauseClick: (() -> Unit)?,
     onEditClick: (() -> Unit)?,
-    onDuplicateClick: () -> Unit,
+    onDuplicateClick: (() -> Unit)?,
     onCancelClick: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -811,14 +853,16 @@ private fun ActionSheetMainContent(
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (target.isSentHistory) {
-                ActionSheetRowCard(
-                    title = stringResource(R.string.scheduler_sheet_schedule_again_title),
-                    subtitle = stringResource(R.string.scheduler_sheet_schedule_again_subtitle),
-                    icon = Icons.Outlined.Schedule,
-                    testTag = ScheduledMessageActionSheetTestTags.SCHEDULE_AGAIN_ROW,
-                    isDestructive = false,
-                    onClick = onDuplicateClick,
-                )
+                if (onDuplicateClick != null) {
+                    ActionSheetRowCard(
+                        title = stringResource(R.string.scheduler_sheet_schedule_again_title),
+                        subtitle = stringResource(R.string.scheduler_sheet_schedule_again_subtitle),
+                        icon = Icons.Outlined.Schedule,
+                        testTag = ScheduledMessageActionSheetTestTags.SCHEDULE_AGAIN_ROW,
+                        isDestructive = false,
+                        onClick = onDuplicateClick,
+                    )
+                }
             } else {
                 if (onSendNowClick != null) {
                     ActionSheetRowCard(
@@ -879,14 +923,16 @@ private fun ActionSheetMainContent(
                         onClick = onEditClick,
                     )
                 }
-                ActionSheetRowCard(
-                    title = stringResource(R.string.scheduler_sheet_duplicate_title),
-                    subtitle = stringResource(R.string.scheduler_sheet_duplicate_subtitle),
-                    icon = Icons.Outlined.ContentCopy,
-                    testTag = ScheduledMessageActionSheetTestTags.DUPLICATE_ROW,
-                    isDestructive = false,
-                    onClick = onDuplicateClick,
-                )
+                if (onDuplicateClick != null) {
+                    ActionSheetRowCard(
+                        title = stringResource(R.string.scheduler_sheet_duplicate_title),
+                        subtitle = stringResource(R.string.scheduler_sheet_duplicate_subtitle),
+                        icon = Icons.Outlined.ContentCopy,
+                        testTag = ScheduledMessageActionSheetTestTags.DUPLICATE_ROW,
+                        isDestructive = false,
+                        onClick = onDuplicateClick,
+                    )
+                }
                 if (onCancelClick != null) {
                     ActionSheetRowCard(
                         title = stringResource(R.string.scheduler_sheet_cancel_title),

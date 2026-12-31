@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.BlockRuleValidator
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import org.json.JSONArray
 import org.json.JSONException
@@ -140,37 +141,15 @@ internal object BlocklistTransferCodec {
         kind: BlockingRuleKind,
         rawPattern: String,
     ): ImportedBlockRuleCandidate? {
-        val cleaned = rawPattern.trim()
-        if (cleaned.length > MAX_PATTERN_LENGTH) return null
-        if (cleaned.any { it.isISOControl() }) return null
-        if (kind.isExtended) {
-            val validation = ExtendedBlockRuleMatcher.validateAndNormalize(kind, cleaned)
-            val valid = validation as? ExtendedRuleValidationResult.Valid ?: return null
-            return ImportedBlockRuleCandidate(
-                kind = kind,
-                displayPattern = valid.rule.displayPattern,
-                normalizedPattern = valid.rule.normalizedPattern,
-            )
-        }
-        if (cleaned.isEmpty()) return null
-        if (kind == BlockingRuleKind.KEYWORD && cleaned.length < BlockingRepository.MIN_KEYWORD_RULE_LENGTH) {
-            return null
-        }
-        if (!cleaned.any { it.isLetterOrDigit() }) return null
-        val patternForNormalization =
-            if ((kind == BlockingRuleKind.SENDER || kind == BlockingRuleKind.PREFIX) &&
-                cleaned.none { it.isLetter() }
-            ) {
-                cleaned.replace("(", "").replace(")", "")
-            } else {
-                cleaned
-            }
-        val normalized = BlockRuleMatcher.normalizePattern(kind.legacyType, patternForNormalization)
-        if (normalized.isEmpty()) return null
+        val validated =
+            BlockRuleValidator.validateAndNormalize(
+                rawRuleType = kind.storageType,
+                rawPattern = rawPattern,
+            ) ?: return null
         return ImportedBlockRuleCandidate(
             kind = kind,
-            displayPattern = cleaned,
-            normalizedPattern = normalized,
+            displayPattern = validated.displayPattern,
+            normalizedPattern = validated.normalizedPattern,
         )
     }
 

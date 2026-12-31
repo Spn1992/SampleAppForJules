@@ -74,6 +74,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -159,6 +160,7 @@ internal fun PrivateVaultNewChatSheet(
     onClearInlineError: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
     searchDebounceMs: Long = VAULT_SEARCH_DEBOUNCE_MS,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     val scope = rememberCoroutineScope()
@@ -192,7 +194,7 @@ internal fun PrivateVaultNewChatSheet(
         if (uri != null) {
             scope.launch {
                 val resolved =
-                    withContext(Dispatchers.IO) {
+                    withContext(ioDispatcher) {
                         runCatching {
                             latestContactsResolver?.resolveContactFromPickedUri(uri).orEmpty()
                         }.getOrDefault(emptyList())
@@ -219,7 +221,7 @@ internal fun PrivateVaultNewChatSheet(
             onResult = handlePickedUri,
         )
 
-    LaunchedEffect(phoneInput, contactsResolver, searchDebounceMs) {
+    LaunchedEffect(phoneInput, contactsResolver, searchDebounceMs, ioDispatcher) {
         val query = phoneInput.trim()
         val resolver = contactsResolver
         if (resolver == null || query.length < 2) {
@@ -230,7 +232,7 @@ internal fun PrivateVaultNewChatSheet(
             delay(searchDebounceMs)
         }
         val matches =
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 runCatching {
                     if (resolver.hasReadContactsPermission()) {
                         resolver.searchContactsCancellable(query = query, limit = 5)

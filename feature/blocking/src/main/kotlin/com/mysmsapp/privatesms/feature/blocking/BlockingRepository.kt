@@ -9,9 +9,9 @@ import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.BlockedDerivedArtifactPurger
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
-import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
@@ -53,7 +53,6 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1600,124 +1599,16 @@ class BlockingRepository internal constructor(
         return result
     }
 
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun runQuietly(block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // Privacy-safe: never log sender addresses, patterns, or message bodies.
-        }
-    }
-
     private suspend fun purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis: Long) {
-        val offerDao = resolvedExtractedOfferDao
-        val reminderDao = resolvedReminderScheduleDao
-        val messagePurger = purgeRemindersForSourceMessageIds
-        val senderPurger = purgeRemindersForNormalizedSenderKeys
-        val messageDao = passbookDao
-        val hasWork =
-            offerDao != null ||
-                (reminderDao != null && messageDao != null && messagePurger != null) ||
-                (reminderDao != null && senderPurger != null)
-        if (!hasWork) return
-
-        val snapshot = blockRuleMatcher.loadCompiledSnapshot()
-        if (snapshot.isEmpty) return
-
-        if (offerDao != null) {
-            runQuietly { pruneBlockedOffers(offerDao, snapshot, nowEpochMillis) }
-        }
-        if (reminderDao != null && messageDao != null && messagePurger != null) {
-            runQuietly {
-                purgeBlockedReminders(
-                    reminderDao = reminderDao,
-                    messageDao = messageDao,
-                    purger = messagePurger,
-                    snapshot = snapshot,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            }
-        }
-        if (reminderDao != null && senderPurger != null) {
-            runQuietly {
-                purgeBlockedRemindersBySenderKey(
-                    reminderDao = reminderDao,
-                    purger = senderPurger,
-                    snapshot = snapshot,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            }
-        }
-    }
-
-    private suspend fun pruneBlockedOffers(
-        offerDao: ExtractedOfferDao,
-        snapshot: CompiledBlockRuleSnapshot,
-        nowEpochMillis: Long,
-    ) {
-        val candidates = offerDao.getOfferMatchCandidates(nowEpochMillis)
-        if (candidates.isEmpty()) return
-        val smsBodyById =
-            passbookDao
-                ?.getSmsByIds(candidates.map { it.sourceSmsId })
-                ?.associate { it.smsId to it.previewBody }
-                .orEmpty()
-        val matchingSmsIds =
-            candidates
-                .asSequence()
-                .filter { candidate ->
-                    val body = smsBodyById[candidate.sourceSmsId] ?: candidate.sourceBodyPreview
-                    blockRuleMatcher.isBlocked(snapshot, candidate.senderAddress, body)
-                }.map { it.sourceSmsId }
-                .distinct()
-                .toList()
-        if (matchingSmsIds.isNotEmpty()) {
-            offerDao.deleteBySourceSmsIdsChunked(matchingSmsIds)
-        }
-    }
-
-    private suspend fun purgeBlockedReminders(
-        reminderDao: ReminderScheduleDao,
-        messageDao: PassbookDao,
-        purger: suspend (Collection<Long>, Long) -> Int,
-        snapshot: CompiledBlockRuleSnapshot,
-        nowEpochMillis: Long,
-    ) {
-        val reminderSourceIds = reminderDao.getDistinctReminderSourceMessageIds()
-        if (reminderSourceIds.isEmpty()) return
-        val candidateSmsIds =
-            reminderSourceIds.flatMap { id ->
-                listOf("sms:$id", id.toString())
-            }
-        val smsById = messageDao.getSmsByIds(candidateSmsIds).associateBy { it.smsId }
-        if (smsById.isEmpty()) return
-        val matchingSourceIds =
-            reminderSourceIds.filter { sourceId ->
-                val sms = smsById["sms:$sourceId"] ?: smsById[sourceId.toString()] ?: return@filter false
-                blockRuleMatcher.isBlocked(snapshot, sms.senderAddress, sms.previewBody)
-            }
-        if (matchingSourceIds.isNotEmpty()) {
-            purger.invoke(matchingSourceIds, nowEpochMillis)
-        }
-    }
-
-    private suspend fun purgeBlockedRemindersBySenderKey(
-        reminderDao: ReminderScheduleDao,
-        purger: suspend (Collection<String>, Long) -> Int,
-        snapshot: CompiledBlockRuleSnapshot,
-        nowEpochMillis: Long,
-    ) {
-        val senderKeys = reminderDao.getDistinctReminderNormalizedSenderKeys()
-        if (senderKeys.isEmpty()) return
-        val matchingSenderKeys =
-            senderKeys.filter { senderKey ->
-                blockRuleMatcher.isBlocked(snapshot, senderKey, "")
-            }
-        if (matchingSenderKeys.isNotEmpty()) {
-            purger.invoke(matchingSenderKeys, nowEpochMillis)
-        }
+        BlockedDerivedArtifactPurger.purgeForActiveBlockRules(
+            blockRuleMatcher = blockRuleMatcher,
+            extractedOfferDao = resolvedExtractedOfferDao,
+            reminderScheduleDao = resolvedReminderScheduleDao,
+            passbookDao = passbookDao,
+            purgeRemindersForSourceMessageIds = purgeRemindersForSourceMessageIds,
+            purgeRemindersForNormalizedSenderKeys = purgeRemindersForNormalizedSenderKeys,
+            nowEpochMillis = nowEpochMillis,
+        )
     }
 
     internal fun normalizeRuleForStorage(
