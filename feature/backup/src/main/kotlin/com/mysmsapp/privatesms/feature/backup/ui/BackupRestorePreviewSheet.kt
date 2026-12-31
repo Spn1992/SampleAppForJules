@@ -28,7 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,9 +85,9 @@ internal fun RestorePreviewBottomSheet(
 ) {
     val preview = pending.preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
     val selection = pending.selection
-    var showConversationPicker by remember { mutableStateOf(false) }
-    var showDateRangeDialog by remember { mutableStateOf(false) }
-    var viewerErrorDismissed by remember(pending.viewerErrorMessage) { mutableStateOf(false) }
+    var showConversationPicker by rememberSaveable { mutableStateOf(false) }
+    var showDateRangeDialog by rememberSaveable { mutableStateOf(false) }
+    var viewerErrorDismissed by rememberSaveable(pending.viewerErrorMessage) { mutableStateOf(false) }
 
     MySmsModalBottomSheet(
         onDismissRequest = { if (!isRestoring) onDismiss() },

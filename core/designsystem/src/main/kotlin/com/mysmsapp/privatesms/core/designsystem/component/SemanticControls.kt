@@ -1024,6 +1024,7 @@ fun PrivateSmsNavigationCard(
     onClickLabel: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     titleModifier: Modifier = Modifier,
     titleStyle: TextStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -1044,6 +1045,7 @@ fun PrivateSmsNavigationCard(
                         Modifier
                     },
                 ).clickable(
+                    enabled = enabled,
                     role = Role.Button,
                     onClickLabel = onClickLabel,
                     onClick = onClick,

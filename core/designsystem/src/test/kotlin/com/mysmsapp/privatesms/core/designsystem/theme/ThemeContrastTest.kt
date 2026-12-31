@@ -1055,6 +1055,62 @@ class QuoteAndInteractiveChipGuardrailTest {
     }
 
     @Test
+    fun `controlBorder meets 3_0 non-text contrast against surfaceContainerHigh across Light, Dark, and AMOLED`() {
+        val matrices =
+            listOf(
+                Triple("Light", LightColors, LightExtendedColors),
+                Triple("Dark", DarkColors, DarkExtendedColors),
+                Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+            )
+        matrices.forEach { (themeName, scheme, extended) ->
+            val ratio = contrastRatio(extended.controlBorder, scheme.surfaceContainerHigh)
+            assertTrue(
+                ratio >= 3.0,
+                "$themeName controlBorder vs surfaceContainerHigh contrast ratio was $ratio (expected >= 3.0)",
+            )
+        }
+    }
+
+    @Test
+    fun `findInteractiveOutlineVariantBorders detects conditional BorderStroke with outlineVariant`() {
+        val sample =
+            """
+            @Composable
+            fun Sample(isSelected: Boolean) {
+                Surface(
+                    border =
+                        BorderStroke(
+                            width = 1.dp,
+                            color =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                        ),
+                    modifier = Modifier.selectable(selected = isSelected, onClick = {}),
+                ) {}
+                OutlinedButton(
+                    onClick = {},
+                    border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                ) {}
+                Surface(
+                    border =
+                        if (isSelected) {
+                            PrivateSmsInteractiveSurfaceDefaults.prominentBorder()
+                        } else {
+                            PrivateSmsInteractiveSurfaceDefaults.border()
+                        },
+                    modifier = Modifier.selectable(selected = isSelected, onClick = {}),
+                ) {}
+            }
+            """.trimIndent()
+
+        val findings = findInteractiveOutlineVariantBorders(sample)
+        assertEquals(2, findings.size, "Expected 2 conditional outlineVariant border findings, got: $findings")
+    }
+
+    @Test
     fun `findInteractiveOutlineVariantBorders detects direct and indirect OutlinedButton outlineVariant borders`() {
         val sample =
             """
@@ -1120,20 +1176,29 @@ class QuoteAndInteractiveChipGuardrailTest {
 
     private fun findInteractiveOutlineVariantBorders(source: String): List<String> {
         val findings = mutableListOf<String>()
-        val borderOutlineVariantRegex = Regex("""\bborder\s*=\s*BorderStroke\([^)]*\boutlineVariant\b""")
+        val borderStrokeCallRegex = Regex("""\bBorderStroke\s*\(""")
+        val outlineVariantTokenRegex = Regex("""\boutlineVariant\b""")
         val interactiveControlRegex =
             Regex("""(\bonClick\s*=|\.clickable\s*\(|\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
         val indirectOutlineVars = findLocalOutlineVariantVars(source)
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\(""")).forEach { args ->
             if (!interactiveControlRegex.containsMatchIn(args)) return@forEach
-            if (borderOutlineVariantRegex.containsMatchIn(args)) {
+            val hasDirectOutlineVariant =
+                extractCallBlocks(args, borderStrokeCallRegex).any { borderArgs ->
+                    outlineVariantTokenRegex.containsMatchIn(borderArgs)
+                }
+            if (hasDirectOutlineVariant) {
                 findings += "Surface(..., border = BorderStroke(..., outlineVariant))"
             } else {
                 findIndirectOutlineVariantBorder(args, indirectOutlineVars)?.let { findings += it }
             }
         }
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])OutlinedButton\s*\(""")).forEach { args ->
-            if (borderOutlineVariantRegex.containsMatchIn(args)) {
+            val hasDirectOutlineVariant =
+                extractCallBlocks(args, borderStrokeCallRegex).any { borderArgs ->
+                    outlineVariantTokenRegex.containsMatchIn(borderArgs)
+                }
+            if (hasDirectOutlineVariant) {
                 findings += "OutlinedButton(..., border = BorderStroke(..., outlineVariant))"
             } else {
                 findIndirectOutlineVariantBorder(args, indirectOutlineVars, controlName = "OutlinedButton")
@@ -1142,7 +1207,7 @@ class QuoteAndInteractiveChipGuardrailTest {
         }
         val chipBorderCallRegex = Regex("""(?:FilterChipDefaults\.filterChipBorder|InputChipDefaults\.inputChipBorder)\s*\(""")
         extractCallBlocks(source, chipBorderCallRegex).forEach { args ->
-            if (Regex("""\boutlineVariant\b""").containsMatchIn(args)) {
+            if (outlineVariantTokenRegex.containsMatchIn(args)) {
                 findings += "ChipDefaults.*ChipBorder(..., outlineVariant)"
             }
         }

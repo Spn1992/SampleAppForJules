@@ -68,10 +68,15 @@ object BackupHubTestTags {
 }
 
 @Composable
-internal fun BackupSubScreen.titleText(): String =
+internal fun BackupSubScreen.titleText(isDriveSupportedInFlavor: Boolean = true): String =
     when (this) {
         BackupSubScreen.HUB -> stringResource(R.string.backup_top_bar_title)
-        BackupSubScreen.CLOUD_SYNC_SCHEDULE -> stringResource(R.string.backup_hub_cloud_sync_schedule_title)
+        BackupSubScreen.CLOUD_SYNC_SCHEDULE ->
+            if (isDriveSupportedInFlavor) {
+                stringResource(R.string.backup_hub_cloud_sync_schedule_title)
+            } else {
+                stringResource(R.string.backup_schedule_retention_header)
+            }
         BackupSubScreen.SECURITY_RECOVERY -> stringResource(R.string.backup_hub_security_recovery_title)
         BackupSubScreen.CONTENT_SELECTION -> stringResource(R.string.backup_content_title)
         BackupSubScreen.IMPORT_EXPORT -> stringResource(R.string.backup_import_export_title)
@@ -235,9 +240,14 @@ internal fun BackupHubNavigationSection(
         )
 
         BackupHubCategoryCard(
-            title = stringResource(R.string.backup_hub_cloud_sync_schedule_title),
+            title =
+                if (state.isDriveSupportedInFlavor) {
+                    stringResource(R.string.backup_hub_cloud_sync_schedule_title)
+                } else {
+                    stringResource(R.string.backup_schedule_retention_header)
+                },
             summary = cloudSyncSummary,
-            icon = Icons.Outlined.Cloud,
+            icon = if (state.isDriveSupportedInFlavor) Icons.Outlined.Cloud else Icons.Outlined.Schedule,
             cardTestTag = BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE,
             onClick = { onNavigateToSubScreen(BackupSubScreen.CLOUD_SYNC_SCHEDULE) },
         )
@@ -297,6 +307,7 @@ internal fun BackupScheduleAndRetentionSection(
     state: BackupSettingsUiState,
     onClickSchedule: () -> Unit,
     onClickRetention: () -> Unit,
+    showTitle: Boolean = true,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
@@ -304,12 +315,14 @@ internal fun BackupScheduleAndRetentionSection(
     val resources = LocalResources.current
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader(
-            title = stringResource(R.string.backup_schedule_retention_header),
-            style = MaterialTheme.typography.labelLarge,
-            color = extendedColors.subtleText,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
+        if (showTitle) {
+            SectionHeader(
+                title = stringResource(R.string.backup_schedule_retention_header),
+                style = MaterialTheme.typography.labelLarge,
+                color = extendedColors.subtleText,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = MaterialTheme.shapes.medium,
@@ -346,15 +359,18 @@ internal fun BackupScheduleAndRetentionSection(
 internal fun BackupSecurityAndRecoverySection(
     onClickSetPassphrase: () -> Unit,
     onClickRecoveryKey: () -> Unit,
+    showTitle: Boolean = true,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader(
-            title = stringResource(R.string.backup_security_recovery_header),
-            style = MaterialTheme.typography.labelLarge,
-            color = extendedColors.subtleText,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
+        if (showTitle) {
+            SectionHeader(
+                title = stringResource(R.string.backup_security_recovery_header),
+                style = MaterialTheme.typography.labelLarge,
+                color = extendedColors.subtleText,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = MaterialTheme.shapes.medium,

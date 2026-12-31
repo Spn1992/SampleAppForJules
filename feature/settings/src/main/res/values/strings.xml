@@ -1629,4 +1629,7 @@
     <string name="settings_import_settings_rules_preview_empty_note">No supported settings or rules were found in this file.</string>
     <string name="settings_import_settings_rules_confirm_cta">Apply &amp; merge</string>
     <string name="settings_import_settings_rules_cancel_cta">Cancel</string>
+    <string name="settings_import_settings_rules_applying_status">Applying settings &amp; rules…</string>
+    <string name="settings_transfer_in_progress_cd">Settings &amp; rules transfer in progress</string>
+    <string name="settings_notifications_per_sim_enable_title">Enable per-SIM channels</string>
 </resources>
