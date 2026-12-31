@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
@@ -939,35 +941,17 @@ private fun OfflineSearchResultsList(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (isConversationsMode) {
-                items(
-                    items = conversationGroups,
-                    key = { "thread_${it.threadId}" },
-                    contentType = { OfflineSearchResultsContentType.CONVERSATION_GROUP_CARD },
-                ) { group ->
-                    OfflineSearchConversationGroupCard(
-                        group = group,
-                        query = query,
-                        isExpanded = group.threadId in expandedThreadIds,
-                        expansionState = expandedThreadStates[group.threadId],
-                        onToggleExpand = {
-                            if (onToggleConversationGroupExpanded != null) {
-                                onToggleConversationGroupExpanded(group.threadId)
-                            } else {
-                                onOpenGroupThread(group)
-                            }
-                        },
-                        onOpenThread = { onOpenGroupThread(group) },
-                        onResultClick = onResultClick,
-                        onLoadMoreMatches =
-                            onLoadMoreConversationGroupMatches?.let { loadMore ->
-                                { loadMore(group.threadId) }
-                            },
-                        onRetryMatches =
-                            onRetryConversationGroupMatches?.let { retry ->
-                                { retry(group.threadId) }
-                            },
-                    )
-                }
+                conversationGroupItems(
+                    conversationGroups = conversationGroups,
+                    expandedThreadIds = expandedThreadIds,
+                    expandedThreadStates = expandedThreadStates,
+                    query = query,
+                    onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
+                    onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
+                    onRetryConversationGroupMatches = onRetryConversationGroupMatches,
+                    onOpenGroupThread = onOpenGroupThread,
+                    onResultClick = onResultClick,
+                )
             } else {
                 items(
                     items = results,
@@ -1005,9 +989,153 @@ private fun OfflineSearchResultsList(
     }
 }
 
+@Suppress("LongParameterList")
+private fun LazyListScope.conversationGroupItems(
+    conversationGroups: List<ConversationSearchGroup>,
+    expandedThreadIds: Set<Long>,
+    expandedThreadStates: Map<Long, ConversationGroupExpansionState>,
+    query: String,
+    onToggleConversationGroupExpanded: ((Long) -> Unit)?,
+    onLoadMoreConversationGroupMatches: ((Long) -> Unit)?,
+    onRetryConversationGroupMatches: ((Long) -> Unit)?,
+    onOpenGroupThread: (ConversationSearchGroup) -> Unit,
+    onResultClick: (MessageMetaRecord) -> Unit,
+) {
+    conversationGroups.forEach { group ->
+        val isExpanded = group.threadId in expandedThreadIds
+        item(
+            key = "thread_${group.threadId}",
+            contentType = OfflineSearchResultsContentType.CONVERSATION_GROUP_CARD,
+        ) {
+            OfflineSearchConversationGroupCard(
+                group = group,
+                query = query,
+                isExpanded = isExpanded,
+                onToggleExpand = {
+                    if (onToggleConversationGroupExpanded != null) {
+                        onToggleConversationGroupExpanded(group.threadId)
+                    } else {
+                        onOpenGroupThread(group)
+                    }
+                },
+                onOpenThread = { onOpenGroupThread(group) },
+            )
+        }
+        if (isExpanded) {
+            expandedConversationGroupItems(
+                group = group,
+                expansionState = expandedThreadStates[group.threadId],
+                query = query,
+                onResultClick = onResultClick,
+                onLoadMoreMatches =
+                    onLoadMoreConversationGroupMatches?.let { loadMore ->
+                        { loadMore(group.threadId) }
+                    },
+                onRetryMatches =
+                    onRetryConversationGroupMatches?.let { retry ->
+                        { retry(group.threadId) }
+                    },
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+private fun LazyListScope.expandedConversationGroupItems(
+    group: ConversationSearchGroup,
+    expansionState: ConversationGroupExpansionState?,
+    query: String,
+    onResultClick: (MessageMetaRecord) -> Unit,
+    onLoadMoreMatches: (() -> Unit)?,
+    onRetryMatches: (() -> Unit)?,
+) {
+    if (expansionState == null) return
+    val threadId = group.threadId
+    val expandedContainerTag = "offline_search_group_expanded_$threadId"
+    val showInitialLoader = expansionState.isLoading && expansionState.messages.isEmpty()
+    val messages = expansionState.messages
+
+    if (showInitialLoader) {
+        item(
+            key = "thread_${threadId}_loading",
+            contentType = OfflineSearchResultsContentType.EXPANDED_GROUP_LOADING,
+        ) {
+            OfflineSearchExpandedGroupLoadingIndicator(
+                threadId = threadId,
+                containerTestTag = expandedContainerTag,
+            )
+        }
+    }
+    if (messages.isNotEmpty()) {
+        itemsIndexed(
+            items = messages,
+            key = { _, matchedMessage -> "thread_${threadId}_msg_${matchedMessage.messageMetaId}" },
+            contentType = { _, _ -> OfflineSearchResultsContentType.EXPANDED_GROUP_MATCH },
+        ) { index, matchedMessage ->
+            OfflineSearchExpandedGroupMatchItem(
+                item = matchedMessage,
+                query = query,
+                category = expansionState.categoriesByMetaId[matchedMessage.messageMetaId],
+                isArchived = group.isArchived || matchedMessage.messageMetaId in expansionState.archivedMetaIds,
+                onClick = { onResultClick(matchedMessage) },
+                containerTestTag = if (index == 0 && !showInitialLoader) expandedContainerTag else null,
+            )
+        }
+    }
+    expandedConversationGroupFooterItem(
+        threadId = threadId,
+        expansionState = expansionState,
+        onLoadMoreMatches = onLoadMoreMatches,
+        onRetryMatches = onRetryMatches,
+        containerTestTag = if (!showInitialLoader && messages.isEmpty()) expandedContainerTag else null,
+    )
+}
+
+private fun LazyListScope.expandedConversationGroupFooterItem(
+    threadId: Long,
+    expansionState: ConversationGroupExpansionState,
+    onLoadMoreMatches: (() -> Unit)?,
+    onRetryMatches: (() -> Unit)?,
+    containerTestTag: String?,
+) {
+    val hasError =
+        (expansionState.errorMessageRes != null || expansionState.errorMessage != null) &&
+            !expansionState.isLoading
+    if (hasError) {
+        item(
+            key = "thread_${threadId}_error",
+            contentType = OfflineSearchResultsContentType.EXPANDED_GROUP_ERROR,
+        ) {
+            OfflineSearchExpandedGroupErrorItem(
+                threadId = threadId,
+                errorMessageRes = expansionState.errorMessageRes,
+                errorMessage = expansionState.errorMessage,
+                onRetry = onRetryMatches,
+                containerTestTag = containerTestTag,
+            )
+        }
+    } else if (expansionState.hasMore && onLoadMoreMatches != null) {
+        item(
+            key = "thread_${threadId}_load_more",
+            contentType = OfflineSearchResultsContentType.EXPANDED_GROUP_LOAD_MORE,
+        ) {
+            OfflineSearchExpandedGroupLoadMoreFooter(
+                threadId = threadId,
+                isLoading = expansionState.isLoading,
+                onLoadMore = onLoadMoreMatches,
+                containerTestTag = containerTestTag,
+            )
+        }
+    }
+}
+
 internal enum class OfflineSearchResultsContentType {
     RESULT_CARD,
     CONVERSATION_GROUP_CARD,
+    EXPANDED_GROUP_LOADING,
+    EXPANDED_GROUP_MATCH,
+    EXPANDED_GROUP_ERROR,
+    EXPANDED_GROUP_LOAD_MORE,
     LOAD_MORE_FOOTER,
 }
 

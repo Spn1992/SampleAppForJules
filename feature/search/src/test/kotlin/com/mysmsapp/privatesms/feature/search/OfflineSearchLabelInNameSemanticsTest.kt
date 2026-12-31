@@ -59,10 +59,8 @@ class OfflineSearchLabelInNameSemanticsTest {
                     group = group,
                     query = "invoice",
                     isExpanded = false,
-                    expansionState = null,
                     onToggleExpand = {},
                     onOpenThread = {},
-                    onResultClick = {},
                 )
             }
         }

@@ -2,9 +2,11 @@
 
 package com.mysmsapp.privatesms.feature.search
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -606,192 +608,203 @@ internal fun OfflineSearchResultsControlRow(
     }
 }
 
-@Suppress("LongParameterList")
 @Composable
 internal fun OfflineSearchConversationGroupCard(
     group: ConversationSearchGroup,
     query: String,
     isExpanded: Boolean,
-    expansionState: ConversationGroupExpansionState?,
     onToggleExpand: () -> Unit,
     onOpenThread: () -> Unit,
-    onResultClick: (MessageMetaRecord) -> Unit,
-    onLoadMoreMatches: (() -> Unit)? = null,
-    onRetryMatches: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val item = group.representative
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        OfflineSearchCardShell(
-            item = item,
-            query = query,
-            cardTestTag = "offline_search_group_${group.threadId}",
-            addressTestTag = "offline_search_group_address_${group.threadId}",
-            footer = { titleText ->
-                val expandActionCd =
-                    stringResource(
-                        if (isExpanded) {
-                            R.string.offline_search_group_collapse_cd
-                        } else {
-                            R.string.offline_search_group_expand_cd
-                        },
-                        titleText,
-                    )
-                val openThreadLabel = stringResource(R.string.offline_search_group_open_thread)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
+    OfflineSearchCardShell(
+        item = item,
+        query = query,
+        cardTestTag = "offline_search_group_${group.threadId}",
+        addressTestTag = "offline_search_group_address_${group.threadId}",
+        footer = { titleText ->
+            val expandActionCd =
+                stringResource(
+                    if (isExpanded) {
+                        R.string.offline_search_group_collapse_cd
+                    } else {
+                        R.string.offline_search_group_expand_cd
+                    },
+                    titleText,
+                )
+            val openThreadLabel = stringResource(R.string.offline_search_group_open_thread)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                SearchMetadataBadge(
+                    label = pluralStringResource(R.plurals.offline_search_group_match_count, group.matchCount, group.matchCount),
+                    containerColor = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                    borderColor = null,
+                    testTag = "offline_search_group_match_count_${group.threadId}",
+                )
+                item.simSlot?.let { slot ->
                     SearchMetadataBadge(
-                        label = pluralStringResource(R.plurals.offline_search_group_match_count, group.matchCount, group.matchCount),
-                        containerColor = colors.primaryContainer,
-                        contentColor = colors.onPrimaryContainer,
-                        borderColor = null,
-                        testTag = "offline_search_group_match_count_${group.threadId}",
+                        label = stringResource(R.string.offline_search_sim_badge, slot),
+                        containerColor = colors.surface,
+                        contentColor = colors.onSurfaceVariant,
+                        borderColor = colors.outline,
+                        testTag = "offline_search_group_sim_${group.threadId}",
                     )
-                    item.simSlot?.let { slot ->
-                        SearchMetadataBadge(
-                            label = stringResource(R.string.offline_search_sim_badge, slot),
-                            containerColor = colors.surface,
-                            contentColor = colors.onSurfaceVariant,
-                            borderColor = colors.outline,
-                            testTag = "offline_search_group_sim_${group.threadId}",
-                        )
-                    }
-                    group.representativeCategory?.let { cat ->
-                        SearchMetadataBadge(
-                            label = stringResource(cat.badgeLabelRes),
-                            containerColor = colors.secondaryContainer,
-                            contentColor = colors.onSecondaryContainer,
-                            borderColor = null,
-                            testTag = "offline_search_group_category_${group.threadId}",
-                        )
-                    }
-                    if (group.isArchived) {
-                        SearchMetadataBadge(
-                            label = stringResource(R.string.offline_search_archived_badge),
-                            containerColor = colors.tertiaryContainer,
-                            contentColor = colors.onTertiaryContainer,
-                            borderColor = null,
-                            testTag = "offline_search_group_archived_${group.threadId}",
-                        )
-                    }
-                    TextButton(
-                        onClick = onOpenThread,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .accessibleLabelWithContext(
-                                    visibleLabel = openThreadLabel,
-                                    supplementalContext = titleText,
-                                ).testTag("offline_search_group_open_thread_${group.threadId}"),
-                    ) {
-                        Text(openThreadLabel)
-                    }
-                    IconButton(
-                        onClick = onToggleExpand,
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .disclosureState(isExpanded)
-                                .testTag("offline_search_group_expand_${group.threadId}"),
-                    ) {
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                            contentDescription = expandActionCd,
-                            tint = colors.onSurfaceVariant,
-                        )
-                    }
                 }
-            },
-        )
-        if (isExpanded) {
-            OfflineSearchExpandedGroupMatches(
-                threadId = group.threadId,
-                query = query,
-                groupIsArchived = group.isArchived,
-                expansionState = expansionState,
-                onResultClick = onResultClick,
-                onLoadMoreMatches = onLoadMoreMatches,
-                onRetryMatches = onRetryMatches,
-            )
-        }
-    }
+                group.representativeCategory?.let { cat ->
+                    SearchMetadataBadge(
+                        label = stringResource(cat.badgeLabelRes),
+                        containerColor = colors.secondaryContainer,
+                        contentColor = colors.onSecondaryContainer,
+                        borderColor = null,
+                        testTag = "offline_search_group_category_${group.threadId}",
+                    )
+                }
+                if (group.isArchived) {
+                    SearchMetadataBadge(
+                        label = stringResource(R.string.offline_search_archived_badge),
+                        containerColor = colors.tertiaryContainer,
+                        contentColor = colors.onTertiaryContainer,
+                        borderColor = null,
+                        testTag = "offline_search_group_archived_${group.threadId}",
+                    )
+                }
+                TextButton(
+                    onClick = onOpenThread,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .accessibleLabelWithContext(
+                                visibleLabel = openThreadLabel,
+                                supplementalContext = titleText,
+                            ).testTag("offline_search_group_open_thread_${group.threadId}"),
+                ) {
+                    Text(openThreadLabel)
+                }
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .disclosureState(isExpanded)
+                            .testTag("offline_search_group_expand_${group.threadId}"),
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = expandActionCd,
+                        tint = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+    )
 }
 
-@Suppress("LongParameterList")
 @Composable
-private fun OfflineSearchExpandedGroupMatches(
-    threadId: Long,
-    query: String,
-    groupIsArchived: Boolean,
-    expansionState: ConversationGroupExpansionState?,
-    onResultClick: (MessageMetaRecord) -> Unit,
-    onLoadMoreMatches: (() -> Unit)?,
-    onRetryMatches: (() -> Unit)? = null,
+private fun OfflineSearchExpandedGroupRowContainer(
+    containerTestTag: String? = null,
+    content: @Composable () -> Unit,
 ) {
-    val inlineErrorMessage =
-        expansionState?.errorMessageRes?.let { stringResource(it) }
-            ?: expansionState?.errorMessage
-    Column(
+    Box(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(start = 12.dp)
-                .testTag("offline_search_group_expanded_$threadId"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+                .let { base ->
+                    if (containerTestTag != null) base.testTag(containerTestTag) else base
+                },
     ) {
-        if (expansionState?.isLoading == true && expansionState.messages.isEmpty()) {
+        content()
+    }
+}
+
+@Composable
+internal fun OfflineSearchExpandedGroupMatchItem(
+    item: MessageMetaRecord,
+    query: String,
+    category: SmsCategory?,
+    isArchived: Boolean,
+    onClick: () -> Unit,
+    containerTestTag: String? = null,
+) {
+    OfflineSearchExpandedGroupRowContainer(containerTestTag = containerTestTag) {
+        OfflineSearchResultCard(
+            item = item,
+            query = query,
+            category = category,
+            isArchived = isArchived,
+            onClick = onClick,
+        )
+    }
+}
+
+@Composable
+internal fun OfflineSearchExpandedGroupLoadingIndicator(
+    threadId: Long,
+    containerTestTag: String? = null,
+) {
+    OfflineSearchExpandedGroupRowContainer(containerTestTag = containerTestTag) {
+        AccessibleProgressIndicator(
+            contentDescription = stringResource(R.string.offline_search_group_loading_cd),
+            variant = AccessibleProgressIndicatorVariant.Circular,
+            modifier =
+                Modifier
+                    .padding(vertical = 8.dp)
+                    .testTag("offline_search_group_loading_$threadId"),
+        )
+    }
+}
+
+@Composable
+internal fun OfflineSearchExpandedGroupErrorItem(
+    threadId: Long,
+    @StringRes errorMessageRes: Int?,
+    errorMessage: String?,
+    onRetry: (() -> Unit)?,
+    containerTestTag: String? = null,
+) {
+    val resolvedMessage = errorMessageRes?.let { stringResource(it) } ?: errorMessage ?: return
+    OfflineSearchExpandedGroupRowContainer(containerTestTag = containerTestTag) {
+        OfflineSearchExpandedGroupErrorBanner(
+            threadId = threadId,
+            errorMessage = resolvedMessage,
+            onRetry = onRetry,
+        )
+    }
+}
+
+@Composable
+internal fun OfflineSearchExpandedGroupLoadMoreFooter(
+    threadId: Long,
+    isLoading: Boolean,
+    onLoadMore: () -> Unit,
+    containerTestTag: String? = null,
+) {
+    OfflineSearchExpandedGroupRowContainer(containerTestTag = containerTestTag) {
+        if (isLoading) {
             AccessibleProgressIndicator(
                 contentDescription = stringResource(R.string.offline_search_group_loading_cd),
                 variant = AccessibleProgressIndicatorVariant.Circular,
                 modifier =
                     Modifier
-                        .padding(vertical = 8.dp)
-                        .testTag("offline_search_group_loading_$threadId"),
+                        .padding(vertical = 4.dp)
+                        .testTag("offline_search_group_loading_more_$threadId"),
             )
-        }
-        expansionState?.messages?.forEach { matchedMessage ->
-            OfflineSearchResultCard(
-                item = matchedMessage,
-                query = query,
-                category = expansionState.categoriesByMetaId[matchedMessage.messageMetaId],
-                isArchived = groupIsArchived || matchedMessage.messageMetaId in expansionState.archivedMetaIds,
-                onClick = { onResultClick(matchedMessage) },
-            )
-        }
-        if (inlineErrorMessage != null && expansionState?.isLoading != true) {
-            OfflineSearchExpandedGroupErrorBanner(
-                threadId = threadId,
-                errorMessage = inlineErrorMessage,
-                onRetry = onRetryMatches,
-            )
-        } else if (expansionState?.hasMore == true && onLoadMoreMatches != null) {
-            if (expansionState.isLoading) {
-                AccessibleProgressIndicator(
-                    contentDescription = stringResource(R.string.offline_search_group_loading_cd),
-                    variant = AccessibleProgressIndicatorVariant.Circular,
-                    modifier =
-                        Modifier
-                            .padding(vertical = 4.dp)
-                            .testTag("offline_search_group_loading_more_$threadId"),
-                )
-            } else {
-                TextButton(
-                    onClick = onLoadMoreMatches,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("offline_search_group_load_more_$threadId"),
-                ) {
-                    Text(stringResource(R.string.offline_search_group_load_more))
-                }
+        } else {
+            TextButton(
+                onClick = onLoadMore,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("offline_search_group_load_more_$threadId"),
+            ) {
+                Text(stringResource(R.string.offline_search_group_load_more))
             }
         }
     }
