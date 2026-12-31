@@ -730,9 +730,32 @@ interface ReminderScheduleDao {
         WHERE protocol = 'SMS'
           AND storage_state != 'PROVIDER_BACKED'
           AND provider_message_id IN (:sourceMessageIds)
+        UNION
+        SELECT DISTINCT CASE
+            WHEN ca.messageId LIKE 'sms:%' THEN CAST(SUBSTR(ca.messageId, 5) AS INTEGER)
+            ELSE CAST(ca.messageId AS INTEGER)
+        END
+        FROM classification_audit_records ca
+        WHERE ca.category = 'SPAM'
+          AND (
+              (
+                  ca.messageId LIKE 'sms:%'
+                  AND CAST(SUBSTR(ca.messageId, 5) AS INTEGER) IN (:sourceMessageIds)
+                  AND ca.messageId = 'sms:' || CAST(SUBSTR(ca.messageId, 5) AS INTEGER)
+              )
+              OR (
+                  ca.messageId NOT LIKE 'sms:%'
+                  AND ca.messageId NOT LIKE 'mms:%'
+                  AND CAST(ca.messageId AS INTEGER) IN (:sourceMessageIds)
+                  AND ca.messageId = CAST(CAST(ca.messageId AS INTEGER) AS TEXT)
+              )
+          )
         """,
     )
     suspend fun getSuppressedSourceMessageIds(sourceMessageIds: List<Long>): List<Long>
+
+    @Query("SELECT DISTINCT source_message_id FROM reminders WHERE source_message_id IS NOT NULL AND source_message_id > 0")
+    suspend fun getDistinctReminderSourceMessageIds(): List<Long>
 
     @Query("SELECT * FROM reminder_schedules WHERE schedule_id = :scheduleId LIMIT 1")
     suspend fun getScheduleById(scheduleId: String): ReminderScheduleEntity?

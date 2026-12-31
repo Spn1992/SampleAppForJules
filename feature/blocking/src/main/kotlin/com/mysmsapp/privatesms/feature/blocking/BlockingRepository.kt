@@ -11,10 +11,13 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
+import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.Trai1909ReportDao
@@ -44,11 +47,13 @@ import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -228,6 +233,9 @@ class BlockingRepository internal constructor(
             appMetadataDao = appMetadataDao,
             blockRuleDao = blockRuleDao,
         ),
+    private val extractedOfferDao: ExtractedOfferDao? = null,
+    private val reminderScheduleDao: ReminderScheduleDao? = null,
+    private val purgeRemindersForSourceMessageIds: (suspend (Collection<Long>, Long) -> Int)? = null,
 ) {
     private val resolvedClassificationAuditDao: ClassificationAuditDao?
         get() = classificationAuditDao ?: database?.classificationAuditDao()
@@ -235,6 +243,10 @@ class BlockingRepository internal constructor(
         get() = inboxThreadSummaryDao ?: database?.inboxThreadSummaryDao()
     private val resolvedTrai1909ReportDao: Trai1909ReportDao?
         get() = trai1909ReportDao ?: database?.trai1909ReportDao()
+    private val resolvedExtractedOfferDao: ExtractedOfferDao?
+        get() = extractedOfferDao ?: database?.extractedOfferDao()
+    private val resolvedReminderScheduleDao: ReminderScheduleDao?
+        get() = reminderScheduleDao ?: database?.reminderScheduleDao()
     private val fallbackUnknownSenderQuarantineMode = MutableStateFlow(UnknownSenderQuarantineMode.OFF)
     private val fallbackSyncSystemBlocklistEnabled = MutableStateFlow(false)
     private val systemSyncIssueVersion = AtomicLong(0L)
@@ -255,6 +267,53 @@ class BlockingRepository internal constructor(
         }
 
     @Inject
+    constructor(
+        blockRuleDao: BlockRuleDao,
+        passbookDao: PassbookDao,
+        singleMessageOverrideDao: SingleMessageOverrideDao,
+        blockRuleMatcher: BlockRuleMatcher,
+        appMetadataDao: AppMetadataDao,
+        vaultTrashDao: VaultTrashDao,
+        vaultTrashStateMachine: VaultTrashStateMachine,
+        contactsResolver: ContactsResolver,
+        trustedSenderDao: TrustedSenderDao,
+        telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        database: PrivateSmsDatabase,
+        activeSimProvider: ActiveSimProvider,
+        systemBlockedNumbersProvider: SystemBlockedNumbersProvider,
+        systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator,
+        scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
+    ) : this(
+        blockRuleDao = blockRuleDao,
+        passbookDao = passbookDao,
+        singleMessageOverrideDao = singleMessageOverrideDao,
+        blockRuleMatcher = blockRuleMatcher,
+        appMetadataDao = appMetadataDao,
+        vaultTrashDao = vaultTrashDao,
+        vaultTrashStateMachine = vaultTrashStateMachine,
+        contactsResolver = contactsResolver,
+        scanConfig = QuarantinedScanConfig(),
+        trustedSenderDao = trustedSenderDao,
+        reconcileProviderUri = { uri ->
+            telephonySyncReconciler.get().reconcileWithProvider(
+                triggeredUri = uri,
+                includeHiddenCounts = false,
+            )
+        },
+        database = database,
+        activeSimProvider = activeSimProvider,
+        systemBlockedNumbersProvider = systemBlockedNumbersProvider,
+        systemBlocklistSyncCoordinator = systemBlocklistSyncCoordinator,
+        extractedOfferDao = database.extractedOfferDao(),
+        reminderScheduleDao = database.reminderScheduleDao(),
+        purgeRemindersForSourceMessageIds = { sourceMessageIds, nowEpochMillis ->
+            scheduleCoordinator.get().purgeRemindersForSourceMessageIds(
+                sourceMessageIds = sourceMessageIds,
+                nowEpochMillis = nowEpochMillis,
+            )
+        },
+    )
+
     constructor(
         blockRuleDao: BlockRuleDao,
         passbookDao: PassbookDao,
@@ -291,6 +350,8 @@ class BlockingRepository internal constructor(
         activeSimProvider = activeSimProvider,
         systemBlockedNumbersProvider = systemBlockedNumbersProvider,
         systemBlocklistSyncCoordinator = systemBlocklistSyncCoordinator,
+        extractedOfferDao = database.extractedOfferDao(),
+        reminderScheduleDao = database.reminderScheduleDao(),
     )
 
     fun resolveSubscriptionIdForSimSlot(simSlot: Int): Int {
@@ -451,6 +512,7 @@ class BlockingRepository internal constructor(
         trustedSenderStore.removeTrustedSender(rawSender, nowEpochMillis).also { result ->
             if (result is TrustedSenderMutationResult.Success) {
                 latestPreviewSnapshot = null
+                purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
             }
         }
 
@@ -659,6 +721,9 @@ class BlockingRepository internal constructor(
             db.withTransaction { blockRuleDao.upsertRules(entities) }
         } else {
             blockRuleDao.upsertRules(entities)
+        }
+        if (entities.isNotEmpty()) {
+            purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
         }
     }
 
@@ -1092,6 +1157,7 @@ class BlockingRepository internal constructor(
                 upserted
             }
         latestPreviewSnapshot = null
+        purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
         if (kind == BlockingRuleKind.SENDER && SystemBlocklistSyncCoordinator.isNumericSyncableSender(displayPattern)) {
             mirrorSystemBlockIfEnabled(displayPattern)
         }
@@ -1161,6 +1227,7 @@ class BlockingRepository internal constructor(
             }
         if (outcome.result.newlyActiveCount > 0 || outcome.result.removedTrustedSenders.isNotEmpty()) {
             latestPreviewSnapshot = null
+            purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
             if (outcome.numericSenderPatternsToMirror.isNotEmpty()) {
                 mirrorSystemChangesIfEnabled(numbersToBlock = outcome.numericSenderPatternsToMirror)
             }
@@ -1432,6 +1499,9 @@ class BlockingRepository internal constructor(
             }
         if (updatedRows > 0) {
             latestPreviewSnapshot = null
+            if (enabled) {
+                purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
+            }
             if (existing != null && existing.isNumericSenderRule()) {
                 if (enabled) {
                     mirrorSystemBlockIfEnabled(existing.pattern)
@@ -1483,6 +1553,7 @@ class BlockingRepository internal constructor(
             }
         latestPreviewSnapshot = null
         if (existing.isEnabled) {
+            purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
             mirrorUpdatedRuleToSystemIfEnabled(
                 previous = existing,
                 newKind = kind,
@@ -1515,8 +1586,97 @@ class BlockingRepository internal constructor(
             )
         val result = applier.apply(parsed = parsed, mode = mode, nowEpochMillis = nowEpochMillis)
         latestPreviewSnapshot = null
+        purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
         mirrorBlocklistImportToSystemIfEnabled(previousEnabledNumericSenders)
         return result
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis: Long) {
+        val offerDao = resolvedExtractedOfferDao
+        val reminderDao = resolvedReminderScheduleDao
+        val hasOfferCleanup = offerDao != null
+        val hasReminderCleanup =
+            reminderDao != null && passbookDao != null && purgeRemindersForSourceMessageIds != null
+        if (!hasOfferCleanup && !hasReminderCleanup) return
+
+        val snapshot = blockRuleMatcher.loadCompiledSnapshot()
+        if (snapshot.isEmpty) return
+
+        if (offerDao != null) {
+            try {
+                pruneBlockedOffers(offerDao, snapshot)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Privacy-safe: never log sender addresses, patterns, or message bodies.
+            }
+        }
+        if (reminderDao != null && passbookDao != null && purgeRemindersForSourceMessageIds != null) {
+            try {
+                purgeBlockedReminders(
+                    reminderDao = reminderDao,
+                    messageDao = passbookDao,
+                    purger = purgeRemindersForSourceMessageIds,
+                    snapshot = snapshot,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Privacy-safe: never log sender addresses, patterns, or message bodies.
+            }
+        }
+    }
+
+    private suspend fun pruneBlockedOffers(
+        offerDao: ExtractedOfferDao,
+        snapshot: CompiledBlockRuleSnapshot,
+    ) {
+        val candidates = offerDao.getOfferMatchCandidates()
+        if (candidates.isEmpty()) return
+        val smsBodyById =
+            passbookDao
+                ?.getSmsByIds(candidates.map { it.sourceSmsId })
+                ?.associate { it.smsId to it.previewBody }
+                .orEmpty()
+        val matchingSmsIds =
+            candidates
+                .asSequence()
+                .filter { candidate ->
+                    val body = smsBodyById[candidate.sourceSmsId] ?: candidate.sourceBodyPreview
+                    blockRuleMatcher.isBlocked(snapshot, candidate.senderAddress, body)
+                }.map { it.sourceSmsId }
+                .distinct()
+                .toList()
+        if (matchingSmsIds.isNotEmpty()) {
+            offerDao.deleteBySourceSmsIdsChunked(matchingSmsIds)
+        }
+    }
+
+    private suspend fun purgeBlockedReminders(
+        reminderDao: ReminderScheduleDao,
+        messageDao: PassbookDao,
+        purger: suspend (Collection<Long>, Long) -> Int,
+        snapshot: CompiledBlockRuleSnapshot,
+        nowEpochMillis: Long,
+    ) {
+        val reminderSourceIds = reminderDao.getDistinctReminderSourceMessageIds()
+        if (reminderSourceIds.isEmpty()) return
+        val candidateSmsIds =
+            reminderSourceIds.flatMap { id ->
+                listOf("sms:$id", id.toString())
+            }
+        val smsById = messageDao.getSmsByIds(candidateSmsIds).associateBy { it.smsId }
+        if (smsById.isEmpty()) return
+        val matchingSourceIds =
+            reminderSourceIds.filter { sourceId ->
+                val sms = smsById["sms:$sourceId"] ?: smsById[sourceId.toString()] ?: return@filter false
+                blockRuleMatcher.isBlocked(snapshot, sms.senderAddress, sms.previewBody)
+            }
+        if (matchingSourceIds.isNotEmpty()) {
+            purger.invoke(matchingSourceIds, nowEpochMillis)
+        }
     }
 
     internal fun normalizeRuleForStorage(

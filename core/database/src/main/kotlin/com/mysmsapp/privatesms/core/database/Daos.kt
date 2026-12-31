@@ -1432,6 +1432,15 @@ interface ReminderDao {
     suspend fun upsert(reminder: ReminderEntity)
 }
 
+data class ExtractedOfferMatchCandidate(
+    @androidx.room.ColumnInfo(name = "source_sms_id")
+    val sourceSmsId: String,
+    @androidx.room.ColumnInfo(name = "sender_address")
+    val senderAddress: String,
+    @androidx.room.ColumnInfo(name = "source_body_preview")
+    val sourceBodyPreview: String,
+)
+
 @Dao
 @Suppress("TooManyFunctions")
 interface ExtractedOfferDao {
@@ -1491,6 +1500,15 @@ interface ExtractedOfferDao {
     suspend fun getAllOffersSnapshot(): List<ExtractedOfferEntity>
 
     suspend fun getSavedOffersSnapshot(): List<ExtractedOfferEntity> = getAllOffersSnapshot().filter { it.isSaved }
+
+    suspend fun getOfferMatchCandidates(): List<ExtractedOfferMatchCandidate> =
+        getAllOffersSnapshot().map { offer ->
+            ExtractedOfferMatchCandidate(
+                sourceSmsId = offer.sourceSmsId,
+                senderAddress = offer.senderAddress,
+                sourceBodyPreview = offer.sourceBodyPreview,
+            )
+        }
 
     @Query(
         """
@@ -1668,6 +1686,9 @@ internal interface RoomScopedMoveRuleDao : ScopedMoveRuleDao {
 @Dao
 @Suppress("OptionalAbstractKeyword", "TooManyFunctions")
 internal interface RoomExtractedOfferDao : ExtractedOfferDao {
+    @Query("SELECT source_sms_id, sender_address, source_body_preview FROM extracted_offers")
+    abstract override suspend fun getOfferMatchCandidates(): List<ExtractedOfferMatchCandidate>
+
     @Query(
         """
         SELECT * FROM (

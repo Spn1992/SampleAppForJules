@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleRepository
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookDao
@@ -73,6 +75,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
     private val customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
+    private val blockRuleMatcher: BlockRuleMatcher = scopedInboxRepository.blockRuleMatcher,
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
@@ -87,6 +90,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         passbookDao: PassbookDao,
         deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
         customSmsParserRuleRepository: CustomSmsParserRuleRepository,
+        blockRuleMatcher: BlockRuleMatcher,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -103,6 +107,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         deletionCleanupCoordinator = deletionCleanupCoordinator,
         zoneIdProvider = ZoneId::systemDefault,
         customSmsParserRuleRepository = customSmsParserRuleRepository,
+        blockRuleMatcher = blockRuleMatcher,
     )
 
     private val passbookDeltaCoordinator =
@@ -148,13 +153,21 @@ class SqlCipherTelephonySmsBatchIngestor(
         hydrateCustomSmsRules()
         recordPassbookDirtyState(evaluated, previouslyFinancialSmsIds)
         autoUnarchiveThreadsForNewMessages(visibleMessages, nowMs)
-        extractSmartCards(evaluated, nowMs)
+        val blockRuleSnapshot =
+            if (scheduleCoordinator != null && evaluated.isNotEmpty()) {
+                blockRuleMatcher.loadCompiledSnapshot()
+            } else {
+                CompiledBlockRuleSnapshot.EMPTY
+            }
+        extractSmartCards(evaluated, nowMs, blockRuleSnapshot)
         reconcileDeliveredPackageReminders(
             coordinator = scheduleCoordinator,
             offlinePassbookRepository = offlinePassbookRepository,
             deliveryReminderReconciler = deliveryReminderReconciler,
             evaluated = evaluated,
             nowMs = nowMs,
+            blockRuleMatcher = blockRuleMatcher,
+            blockRuleSnapshot = blockRuleSnapshot,
         )
         return decisionById
     }
@@ -271,14 +284,13 @@ class SqlCipherTelephonySmsBatchIngestor(
     private suspend fun extractSmartCards(
         evaluated: List<com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage>,
         nowMs: Long,
+        blockRuleSnapshot: CompiledBlockRuleSnapshot,
     ) {
         val coordinator = scheduleCoordinator ?: return
 
         val requests = mutableListOf<ExtractedReminderRequest>()
         for (record in evaluated) {
-            if (record.decision.phishingBanner != null) continue
-            val header = record.decision.traiHeader
-            if (header.suffix == TraiSuffix.P) continue
+            if (!isEligibleForSmartCardExtraction(record, blockRuleSnapshot)) continue
 
             val extracted =
                 smartCardExtractor.extract(
@@ -288,7 +300,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                             sender = record.sms.sender,
                             body = record.sms.body,
                             timestampEpochMillis = record.sms.timestampEpochMs,
-                            parsedHeader = header,
+                            parsedHeader = record.decision.traiHeader,
                             zoneId = zoneIdProvider(),
                         ),
                     nowEpochMillis = nowMs,
@@ -305,6 +317,15 @@ class SqlCipherTelephonySmsBatchIngestor(
             if (throwable is CancellationException) throw throwable
         }
     }
+
+    private fun isEligibleForSmartCardExtraction(
+        record: com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage,
+        blockRuleSnapshot: CompiledBlockRuleSnapshot,
+    ): Boolean =
+        record.decision.phishingBanner == null &&
+            record.decision.category != SmsCategory.SPAM &&
+            record.decision.traiHeader.suffix != TraiSuffix.P &&
+            !blockRuleMatcher.isBlocked(blockRuleSnapshot, record.sms.sender, record.sms.body)
 
     override suspend fun reconcileDeletedTelephonyIds(
         pageSize: Int,
