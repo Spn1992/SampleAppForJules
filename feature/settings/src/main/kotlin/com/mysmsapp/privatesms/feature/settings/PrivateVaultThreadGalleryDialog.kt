@@ -74,7 +74,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -938,8 +937,8 @@ private fun VaultGalleryFailedTileFallback(
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.primary,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = adaptiveMaxLines(standardMaxLines = 1, reflowMaxLines = 2),
+                overflow = adaptiveTextOverflow(),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.testTag("vault_gallery_media_retry_$index"),
             )
@@ -1154,15 +1153,15 @@ private fun VaultGalleryFilesTab(
                 text = item.displayName,
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = adaptiveMaxLines(standardMaxLines = 2),
+                overflow = adaptiveTextOverflow(),
             )
             Text(
                 text = metaText,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = adaptiveMaxLines(standardMaxLines = 2),
+                overflow = adaptiveTextOverflow(),
             )
         }
     }
@@ -1202,8 +1201,8 @@ private fun VaultGalleryLinksTab(
                 text = item.displayUrl,
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.primary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = adaptiveMaxLines(standardMaxLines = 2),
+                overflow = adaptiveTextOverflow(),
             )
             if (dateLabel.isNotBlank()) {
                 Text(
@@ -1217,8 +1216,8 @@ private fun VaultGalleryLinksTab(
                     text = snippet,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = adaptiveMaxLines(standardMaxLines = 2),
+                    overflow = adaptiveTextOverflow(),
                 )
             }
         }

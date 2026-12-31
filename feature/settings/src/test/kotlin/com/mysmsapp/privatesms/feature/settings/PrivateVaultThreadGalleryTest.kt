@@ -7,8 +7,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -27,6 +29,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -1056,6 +1060,254 @@ class PrivateVaultThreadGalleryTest {
             fallbackIconOrTextTop >= visibleBadgeBounds.bottom - 1f,
         )
         assertTrue("Fallback container must remain displayed", fallbackBounds.height > 0f)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h640dp-xxhdpi", fontScale = 2.0f)
+    fun reflowAt200PercentFontScaleAnd320dp_retryCtaWrapsWithoutTruncationOrOverlap() {
+        val cache =
+            PrivateVaultGalleryThumbnailCache(
+                maxSizeKiB = 128,
+                maxConcurrentDecodes = 1,
+                decodeDispatcher = Dispatchers.Unconfined,
+            )
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 101L,
+                    timestampMillis = 1_700_000_101_000L,
+                    body = "Failed encrypted thumbnail",
+                    attachments =
+                        listOf(
+                            sampleAttachment(
+                                displayName = "photo.png",
+                                mimeType = "image/png",
+                                byteSize = 4096L,
+                                relativePath = "vault/retry_reflow.tink",
+                                sha256 = "sha-retry-reflow",
+                            ),
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:a11y-reflow-retry",
+                    threadTitle = "Alice",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    onDecodeVaultImage = { _, _ -> null },
+                    thumbnailCache = cache,
+                    extractionDispatcher = Dispatchers.Unconfined,
+                    initialTab = PrivateVaultGalleryTab.MEDIA,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_gallery_media_retry_0", useUnmergedTree = true).assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+
+        val tileBounds =
+            composeRule
+                .onNodeWithTag("vault_gallery_media_item_0")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val displayNameNode = composeRule.onNodeWithText("photo.png", useUnmergedTree = true)
+        val retryNode = composeRule.onNodeWithTag("vault_gallery_media_retry_0", useUnmergedTree = true)
+
+        val retryLayout =
+            assertTextRendersWithoutEllipsis(
+                node = retryNode,
+                label = "Retry CTA",
+                requireNoWidthOverflow = false,
+            )
+        assertEquals("Retry CTA should relax to 2 lines under reflow", 2, retryLayout.layoutInput.maxLines)
+        assertEquals(
+            "Retry CTA should relax overflow to Clip under reflow",
+            TextOverflow.Clip,
+            retryLayout.layoutInput.overflow,
+        )
+
+        val displayNameBounds = displayNameNode.fetchSemanticsNode().boundsInRoot
+        val retryBounds = retryNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Retry CTA (top=${retryBounds.top}) must not overlap display name (bottom=${displayNameBounds.bottom})",
+            retryBounds.top >= displayNameBounds.bottom - 1f,
+        )
+        assertTrue(
+            "Retry CTA (bottom=${retryBounds.bottom}) must stay within tile bounds (bottom=${tileBounds.bottom})",
+            retryBounds.bottom <= tileBounds.bottom + 1f,
+        )
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h640dp-xxhdpi", fontScale = 2.0f)
+    fun reflowAt200PercentFontScaleAnd320dp_filesTabLabelsWrapWithoutTruncationOrOverlap() {
+        val longFileName =
+            "Quarterly Financial Statement Archive 2026 Confidential Compliance Review Final Signed Document.pdf"
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 102L,
+                    timestampMillis = 1_700_000_102_000L,
+                    body = "Attached compliance archive",
+                    attachments =
+                        listOf(
+                            sampleAttachment(
+                                displayName = longFileName,
+                                mimeType = "application/pdf",
+                                byteSize = 12_582_912L,
+                                relativePath = "vault/long_file.tink",
+                                sha256 = "sha-long-file",
+                            ),
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:a11y-reflow-files",
+                    threadTitle = "Alice",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    extractionDispatcher = Dispatchers.Unconfined,
+                    initialTab = PrivateVaultGalleryTab.FILES,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val nameNode = composeRule.onNodeWithText(longFileName, useUnmergedTree = true).assertIsDisplayed()
+        val metaNode = composeRule.onNode(hasText(" · ", substring = true), useUnmergedTree = true).assertIsDisplayed()
+        val showInChatNode =
+            composeRule.onNodeWithTag("vault_gallery_file_show_in_chat_0", useUnmergedTree = true).assertIsDisplayed()
+
+        val nameLayout = assertTextRendersWithoutEllipsis(nameNode, "File displayName")
+        assertTrue(
+            "Long file name should wrap beyond 2 lines under reflow (lineCount=${nameLayout.lineCount})",
+            nameLayout.lineCount > 2,
+        )
+        assertTextRendersWithoutEllipsis(metaNode, "File metaText")
+
+        val nameBounds = nameNode.fetchSemanticsNode().boundsInRoot
+        val metaBounds = metaNode.fetchSemanticsNode().boundsInRoot
+        val showInChatBounds = showInChatNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "File metadata (top=${metaBounds.top}) must not overlap file name (bottom=${nameBounds.bottom})",
+            metaBounds.top >= nameBounds.bottom - 1f,
+        )
+        assertTrue(
+            "Show in chat (top=${showInChatBounds.top}) must not overlap metadata (bottom=${metaBounds.bottom})",
+            showInChatBounds.top >= metaBounds.bottom - 1f,
+        )
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h640dp-xxhdpi", fontScale = 2.0f)
+    fun reflowAt200PercentFontScaleAnd320dp_linksTabLabelsWrapWithoutTruncationOrOverlap() {
+        val longUrl =
+            "https://secure-vault.example.org/documents/2026/quarterly-compliance-review/encrypted-statement-summary"
+        val snippetPrefix =
+            "Please review the updated encrypted quarterly compliance report and confirm all signatures before Friday"
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 103L,
+                    timestampMillis = 1_700_000_103_000L,
+                    body = "$snippetPrefix: $longUrl",
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:a11y-reflow-links",
+                    threadTitle = "Alice",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    extractionDispatcher = Dispatchers.Unconfined,
+                    initialTab = PrivateVaultGalleryTab.LINKS,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val urlNode = composeRule.onNodeWithText(longUrl, useUnmergedTree = true).assertIsDisplayed()
+        val snippetNode =
+            composeRule.onNode(hasText(snippetPrefix, substring = true), useUnmergedTree = true).assertIsDisplayed()
+
+        val urlLayout = assertTextRendersWithoutEllipsis(urlNode, "Link displayUrl")
+        assertTrue(
+            "Long URL should wrap beyond 2 lines under reflow (lineCount=${urlLayout.lineCount})",
+            urlLayout.lineCount > 2,
+        )
+        val snippetLayout = assertTextRendersWithoutEllipsis(snippetNode, "Link snippet")
+        assertTrue(
+            "Long snippet should wrap beyond 2 lines under reflow (lineCount=${snippetLayout.lineCount})",
+            snippetLayout.lineCount > 2,
+        )
+
+        val urlBounds = urlNode.fetchSemanticsNode().boundsInRoot
+        val snippetBounds = snippetNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Link snippet (top=${snippetBounds.top}) must not overlap URL (bottom=${urlBounds.bottom})",
+            snippetBounds.top >= urlBounds.bottom - 1f,
+        )
+        val showInChatNode =
+            composeRule
+                .onNodeWithTag("vault_gallery_link_show_in_chat_0", useUnmergedTree = true)
+                .performScrollTo()
+                .assertIsDisplayed()
+        val scrolledSnippetBounds = snippetNode.fetchSemanticsNode().boundsInRoot
+        val showInChatBounds = showInChatNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Show in chat (top=${showInChatBounds.top}) must not overlap snippet (bottom=${scrolledSnippetBounds.bottom})",
+            showInChatBounds.top >= scrolledSnippetBounds.bottom - 1f,
+        )
+    }
+
+    private fun assertTextRendersWithoutEllipsis(
+        node: SemanticsNodeInteraction,
+        label: String,
+        requireNoWidthOverflow: Boolean = true,
+    ): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        val action = node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action
+        assertTrue("Expected GetTextLayoutResult semantics action for $label", action?.invoke(results) == true)
+        val layout = results.firstOrNull()
+        assertNotNull("Expected TextLayoutResult for $label", layout)
+        val resolved = layout!!
+        for (line in 0 until resolved.lineCount) {
+            assertFalse("Expected $label line $line not to be ellipsized", resolved.isLineEllipsized(line))
+        }
+        assertFalse(
+            "Expected $label not to overflow vertically (lineCount=${resolved.lineCount}, size=${resolved.size})",
+            resolved.didOverflowHeight,
+        )
+        if (requireNoWidthOverflow) {
+            assertFalse(
+                "Expected $label not to overflow horizontally " +
+                    "(lineCount=${resolved.lineCount}, size=${resolved.size}, line0Right=${resolved.getLineRight(0)})",
+                resolved.didOverflowWidth,
+            )
+        }
+        return resolved
     }
 
     @Test
