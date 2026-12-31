@@ -369,6 +369,8 @@ fun PassbookScreen(
         ) -> Int
     )? = null,
     onLoadAccountHistoryTransactions: (suspend (String) -> List<FinancialTransaction>)? = null,
+    openManualCashEditorRequested: Boolean = false,
+    onOpenManualCashEditorConsumed: () -> Unit = {},
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -870,6 +872,22 @@ fun PassbookScreen(
     var budgetEditorInitialMerchantDisplayName by remember { mutableStateOf<String?>(null) }
     var showManualCashEditor by remember { mutableStateOf(false) }
     var editingManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
+    val latestOpenManualCashEditorRequested by rememberUpdatedState(openManualCashEditorRequested)
+    val latestOnOpenManualCashEditorConsumed by rememberUpdatedState(onOpenManualCashEditorConsumed)
+    LaunchedEffect(openManualCashEditorRequested, state.isFinanceLocked) {
+        if (openManualCashEditorRequested && !state.isFinanceLocked) {
+            editingManualCashExpense = null
+            showManualCashEditor = true
+            latestOnOpenManualCashEditorConsumed()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (latestOpenManualCashEditorRequested) {
+                latestOnOpenManualCashEditorConsumed()
+            }
+        }
+    }
     var pendingDeleteManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var showManageAccountsSheet by remember { mutableStateOf(false) }
     var reconcileAccountId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -887,6 +905,8 @@ fun PassbookScreen(
     var historySheetAccountId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.isFinanceLocked) {
         if (state.isFinanceLocked) {
+            showManualCashEditor = false
+            editingManualCashExpense = null
             showMerchantRulesSheet = false
             merchantRulesInitialPattern = ""
             historySheetAccountId = null

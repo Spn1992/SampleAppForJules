@@ -1127,6 +1127,7 @@ class MainActivity : FragmentActivity() {
                         InboxAvatarBitmapCache.clear()
                         InboxUnreadWidgetProvider.clearWidgetsForErasure(this@MainActivity)
                         UpcomingBillsWidgetProvider.clearWidgetsForErasure(this@MainActivity)
+                        PassbookQuickAddWidgetProvider.clearWidgetsForErasure(this@MainActivity)
                         ConversationShortcutManager.clearAllShortcuts(this@MainActivity)
                         securityPreferencesStore.clearAll()
                         otpExpiryStore.clearAll()
@@ -1281,6 +1282,7 @@ class MainActivity : FragmentActivity() {
                         var highlightedSmsId by remember { mutableStateOf<String?>(null) }
                         var focusedBillReminderId by remember { mutableStateOf<String?>(null) }
                         var focusedPassbookTransactionId by remember { mutableStateOf<String?>(null) }
+                        var pendingPassbookAddCashRequest by rememberSaveable { mutableStateOf(false) }
                         var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                         var preLockPinError by remember { mutableStateOf<String?>(null) }
                         var isConfiguringPreLockPin by remember { mutableStateOf(false) }
@@ -1303,6 +1305,9 @@ class MainActivity : FragmentActivity() {
                                     nextSection != PrimarySectionTab.FINANCE
                             if (leavingFinance || leavingRemindersToNonFinance) {
                                 financeAuthSessionManager.get().lockSession()
+                            }
+                            if (leavingFinance) {
+                                pendingPassbookAddCashRequest = false
                             }
                             activeSection = nextSection
                         }
@@ -1411,6 +1416,10 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
                                 NotificationActionContract.DESTINATION_PASSBOOK -> {
+                                    navigateToHub(PrimarySectionTab.FINANCE)
+                                }
+                                NotificationActionContract.DESTINATION_PASSBOOK_ADD_CASH -> {
+                                    pendingPassbookAddCashRequest = true
                                     navigateToHub(PrimarySectionTab.FINANCE)
                                 }
                                 NotificationActionContract.DESTINATION_BACKUP_SETTINGS -> {
@@ -2369,6 +2378,8 @@ class MainActivity : FragmentActivity() {
                                                 },
                                                 focusedTransactionId = focusedPassbookTransactionId,
                                                 onFocusedTransactionConsumed = { focusedPassbookTransactionId = null },
+                                                openManualCashEditorRequested = pendingPassbookAddCashRequest,
+                                                onOpenManualCashEditorConsumed = { pendingPassbookAddCashRequest = false },
                                                 onDraftIouReminderSms = { draftBody ->
                                                     financeAuthSessionManager.get().lockSession()
                                                     navController.navigate(ComposeDestination(body = draftBody)) {

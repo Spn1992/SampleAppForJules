@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
 import com.mysmsapp.privatesms.feature.blocking.BlockingRepository
 import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
+import com.mysmsapp.privatesms.feature.finance.PassbookLocalMetadataStore
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
@@ -117,6 +118,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var passbookPrivacyPreferencesStore: Lazy<PassbookPrivacyPreferencesStore>
 
+    @Inject
+    lateinit var passbookLocalMetadataStore: Lazy<PassbookLocalMetadataStore>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -145,6 +149,7 @@ class PrivateSmsApplication :
     private val previewPrivacyObserverStarted = AtomicBoolean(false)
     private val upcomingBillsRemindersObserverStarted = AtomicBoolean(false)
     private val passbookHideBalancesObserverStarted = AtomicBoolean(false)
+    private val passbookManualCashObserverStarted = AtomicBoolean(false)
 
     private val userUnlockedReceiver =
         object : BroadcastReceiver() {
@@ -183,6 +188,7 @@ class PrivateSmsApplication :
                         }
                         InboxUnreadWidgetProvider.requestRefresh(context)
                         UpcomingBillsWidgetProvider.requestRefresh(context)
+                        PassbookQuickAddWidgetProvider.requestRefresh(context)
                     }
                     scheduleLegacyBackupTempSweep()
                 }
@@ -271,6 +277,7 @@ class PrivateSmsApplication :
             )
             InboxUnreadWidgetProvider.clearWidgetsForErasure(this)
             UpcomingBillsWidgetProvider.clearWidgetsForErasure(this)
+            PassbookQuickAddWidgetProvider.clearWidgetsForErasure(this)
             ConversationShortcutManager.clearAllShortcuts(this)
             if (::launcherAliasManager.isInitialized) {
                 runCatching { launcherAliasManager.get().resetToDefaultForErasure() }
@@ -295,6 +302,7 @@ class PrivateSmsApplication :
                     onRefreshWidget = {
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                         UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     },
                 )
             }.onFailure { throwable ->
@@ -371,6 +379,7 @@ class PrivateSmsApplication :
                     isFinanceLockEnabledFlow = financeAuthSessionManager.get().isFinanceLockEnabled,
                     onRefreshWidget = {
                         UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     },
                 )
             }.onFailure { throwable ->
@@ -407,11 +416,31 @@ class PrivateSmsApplication :
                         hideBalancesFlow = passbookPrivacyPreferencesStore.get().observeHideBalancesDefault(),
                         onRefreshWidget = {
                             UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                            PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                         },
                     )
                 }.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
                     passbookHideBalancesObserverStarted.set(false)
+                }
+            }
+        }
+        if (
+            ::passbookLocalMetadataStore.isInitialized &&
+            passbookManualCashObserverStarted.compareAndSet(false, true)
+        ) {
+            applicationScope.launch {
+                runCatching {
+                    collectPassbookQuickAddWidgetRefreshes(
+                        manualCashExpensesFlow = passbookLocalMetadataStore.get().manualCashExpenses,
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = {
+                            PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        },
+                    )
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    passbookManualCashObserverStarted.set(false)
                 }
             }
         }
