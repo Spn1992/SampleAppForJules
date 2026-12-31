@@ -4517,12 +4517,14 @@ object DatabaseModule {
 
     @Provides
     @Singleton
+    @Suppress("LongParameterList")
     fun provideScopedInboxRepository(
         database: PrivateSmsDatabase,
         diagnosticLogger: DiagnosticLogger,
         passbookLedgerEngine: com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine,
         passbookRepository: OfflinePassbookRepository,
         enrichmentPipeline: MessageEnrichmentPipeline,
+        reminderPurger: java.util.Optional<SourceMessageReminderPurger>,
     ): ScopedInboxRepository =
         ScopedInboxRepository(
             database = database,
@@ -4530,5 +4532,18 @@ object DatabaseModule {
             passbookLedgerEngine = passbookLedgerEngine,
             passbookRepository = passbookRepository,
             enrichmentPipeline = enrichmentPipeline,
+            purgeRemindersForSourceMessageIds =
+                reminderPurger.orElse(null)?.let { purger ->
+                    { sourceMessageIds, nowEpochMillis ->
+                        purger.purgeRemindersForSourceMessageIds(sourceMessageIds, nowEpochMillis)
+                    }
+                },
         )
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class ScopedInboxOptionalBindingsModule {
+    @dagger.BindsOptionalOf
+    abstract fun bindOptionalSourceMessageReminderPurger(): SourceMessageReminderPurger
 }

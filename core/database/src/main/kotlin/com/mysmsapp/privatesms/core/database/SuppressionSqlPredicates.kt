@@ -57,8 +57,8 @@ internal object SuppressionSqlPredicates {
     /**
      * Parenthesized SQL predicate allowing `reminders` rows that have no linked source SMS
      * (`r.source_message_id IS NULL`) or whose source SMS is neither suppressed in
-     * `suppression_tombstone` (`VAULT_OWNED` or `TRASH_OWNED`) nor marked non-`PROVIDER_BACKED` in
-     * `message_meta`.
+     * `suppression_tombstone` (`VAULT_OWNED` or `TRASH_OWNED`), nor marked non-`PROVIDER_BACKED`
+     * in `message_meta`, nor classified as `SPAM` in `classification_audit_records`.
      *
      * **Required table alias:** Callers MUST alias `reminders` as `r` (e.g., `FROM reminders r`) so
      * all `r.source_message_id` references resolve at Room compile time.
@@ -79,6 +79,11 @@ internal object SuppressionSqlPredicates {
                     WHERE mm.protocol = 'SMS'
                       AND mm.provider_message_id = r.source_message_id
                       AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM classification_audit_records ca
+                    WHERE ca.messageId IN ('sms:' || r.source_message_id, CAST(r.source_message_id AS TEXT))
+                      AND ca.category = 'SPAM'
                 )
             )
         )

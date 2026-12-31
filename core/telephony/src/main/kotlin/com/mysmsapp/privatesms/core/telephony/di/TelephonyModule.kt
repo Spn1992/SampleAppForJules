@@ -308,6 +308,18 @@ abstract class TelephonyModule {
 
         @Provides
         @Singleton
+        fun provideSourceMessageReminderPurger(
+            scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
+        ): com.mysmsapp.privatesms.core.database.SourceMessageReminderPurger =
+            com.mysmsapp.privatesms.core.database.SourceMessageReminderPurger { sourceMessageIds, nowEpochMillis ->
+                scheduleCoordinator.get().purgeRemindersForSourceMessageIds(
+                    sourceMessageIds = sourceMessageIds,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
+
+        @Provides
+        @Singleton
         fun provideOutboundSmsTrackerStore(
             @ApplicationContext context: Context,
         ): OutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context)

@@ -72,6 +72,17 @@ data class KeywordRematerializationSpec(
 )
 
 /**
+ * Cross-module port allowing `:core:database` to purge reminders and cancel OS alarms / Direct
+ * Boot triggers for source SMS IDs without depending on `:core:telephony`.
+ */
+fun interface SourceMessageReminderPurger {
+    suspend fun purgeRemindersForSourceMessageIds(
+        sourceMessageIds: Collection<Long>,
+        nowEpochMillis: Long,
+    ): Int
+}
+
+/**
  * Coordinates deterministic SMS scoring, scoped user Move rules, Passbook ledger gating,
  * and privacy-safe persistence in Room/SQLCipher.
  */
@@ -101,6 +112,12 @@ class ScopedInboxRepository(
             vaultTrashDao = database.vaultTrashDao(),
             appMetadataDao = database.appMetadataDao(),
         ),
+    val blockRuleMatcher: BlockRuleMatcher =
+        BlockRuleMatcher(
+            blockRuleDao = database.blockRuleDao(),
+            trustedSenderDao = database.trustedSenderDao(),
+        ),
+    private val purgeRemindersForSourceMessageIds: (suspend (sourceMessageIds: Collection<Long>, nowEpochMillis: Long) -> Int)? = null,
 ) {
     private val passbookDeltaCoordinator =
         PassbookIncrementalDeltaCoordinator(
@@ -311,44 +328,31 @@ class ScopedInboxRepository(
         val offerEntities = mutableListOf<ExtractedOfferEntity>()
         val ineligibleIds = mutableListOf<String>()
         var resolvedSuppressedIds: Set<String>? = suppressedSmsIds
+        var resolvedBlockRuleSnapshot: CompiledBlockRuleSnapshot? = null
 
         for ((sms, decision) in decisions) {
             if (isSyntheticOrBlankMessageId(sms.messageId)) {
                 continue
             }
-            val isOfferCandidate =
-                decision.phishingBanner == null &&
-                    decision.category == SmsCategory.PROMOTIONS
-            if (!isOfferCandidate) {
+            if (decision.phishingBanner != null || decision.category != SmsCategory.PROMOTIONS) {
                 ineligibleIds += sms.messageId
                 continue
             }
             val suppressedIds =
                 resolvedSuppressedIds
                     ?: passbookRepository.getSuppressedPassbookSmsIds().also { resolvedSuppressedIds = it }
-            if (sms.messageId in suppressedIds) {
-                ineligibleIds += sms.messageId
-                continue
-            }
-            val extracted =
-                couponExtractor.extract(
-                    CouponExtractionInput(
-                        smsId = sms.messageId,
-                        sender = sms.sender,
-                        body = sms.body,
-                        timestampEpochMillis = sms.timestampEpochMs,
-                        phishingFlagged = false,
-                        zoneId = zoneIdProvider(),
-                    ),
+            val blockRuleSnapshot =
+                resolvedBlockRuleSnapshot
+                    ?: blockRuleMatcher.loadCompiledSnapshot().also { resolvedBlockRuleSnapshot = it }
+            val offerEntity =
+                extractOfferEntityIfEligible(
+                    sms = sms,
+                    suppressedIds = suppressedIds,
+                    blockRuleSnapshot = blockRuleSnapshot,
+                    nowEpochMs = nowEpochMs,
                 )
-            if (extracted != null) {
-                offerEntities +=
-                    ExtractedOfferEntity.fromExtracted(
-                        coupon = extracted,
-                        sourceBodyPreview = sms.body,
-                        receivedAtEpochMillis = sms.timestampEpochMs,
-                        nowEpochMillis = nowEpochMs,
-                    )
+            if (offerEntity != null) {
+                offerEntities += offerEntity
             } else {
                 ineligibleIds += sms.messageId
             }
@@ -360,6 +364,37 @@ class ScopedInboxRepository(
                 newOffers = offerEntities,
             )
         }
+    }
+
+    private fun extractOfferEntityIfEligible(
+        sms: IncomingSms,
+        suppressedIds: Set<String>,
+        blockRuleSnapshot: CompiledBlockRuleSnapshot,
+        nowEpochMs: Long,
+    ): ExtractedOfferEntity? {
+        if (sms.messageId in suppressedIds) {
+            return null
+        }
+        if (blockRuleMatcher.isBlocked(blockRuleSnapshot, sms.sender, sms.body)) {
+            return null
+        }
+        val extracted =
+            couponExtractor.extract(
+                CouponExtractionInput(
+                    smsId = sms.messageId,
+                    sender = sms.sender,
+                    body = sms.body,
+                    timestampEpochMillis = sms.timestampEpochMs,
+                    phishingFlagged = false,
+                    zoneId = zoneIdProvider(),
+                ),
+            ) ?: return null
+        return ExtractedOfferEntity.fromExtracted(
+            coupon = extracted,
+            sourceBodyPreview = sms.body,
+            receivedAtEpochMillis = sms.timestampEpochMs,
+            nowEpochMillis = nowEpochMs,
+        )
     }
 
     /**
@@ -1050,6 +1085,10 @@ class ScopedInboxRepository(
             nowEpochMs = nowEpochMs,
             suppressedSmsIds = suppressedSmsIds,
         )
+        purgeRemindersForSpamDecisions(
+            decisions = canonicalDecisions,
+            nowEpochMs = nowEpochMs,
+        )
         val eligibilityDelta =
             collectPassbookEligibilityDelta(
                 decisions = canonicalDecisions,
@@ -1632,7 +1671,45 @@ class ScopedInboxRepository(
             nowEpochMs = state.nowEpochMs,
             suppressedSmsIds = state.suppressedSmsIds,
         )
+        purgeRemindersForSpamDecisions(
+            decisions = changedDecisions,
+            nowEpochMs = state.nowEpochMs,
+        )
         state.updatedCount += auditsToUpsert.size
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun purgeRemindersForSpamDecisions(
+        decisions: List<Pair<IncomingSms, ClassificationDecision>>,
+        nowEpochMs: Long,
+    ) {
+        val purger = purgeRemindersForSourceMessageIds ?: return
+        val spamSourceMessageIds =
+            decisions
+                .asSequence()
+                .filter { (_, decision) -> decision.category == SmsCategory.SPAM }
+                .mapNotNull { (sms, _) -> parseNumericSmsSourceMessageId(sms.messageId) }
+                .distinct()
+                .toList()
+        if (spamSourceMessageIds.isEmpty()) return
+        try {
+            purger.invoke(spamSourceMessageIds, nowEpochMs)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Preserve privacy by never logging sender/body details; SQL SPAM suppression remains defense-in-depth.
+        }
+    }
+
+    private fun parseNumericSmsSourceMessageId(messageId: String): Long? {
+        val trimmed = messageId.trim()
+        val numericPart =
+            when {
+                trimmed.startsWith("sms:", ignoreCase = true) -> trimmed.substring(4)
+                trimmed.startsWith("mms:", ignoreCase = true) -> return null
+                else -> trimmed
+            }
+        return numericPart.toLongOrNull()?.takeIf { it > 0L }
     }
 
     private fun trackPassbookChangeForRematerializedRow(

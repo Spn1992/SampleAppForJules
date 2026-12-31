@@ -1,10 +1,13 @@
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
 import com.mysmsapp.privatesms.intelligence.extractors.DeliveryReminderReconciler
@@ -50,15 +53,24 @@ internal fun buildExtractedReminderRequest(
     )
 }
 
+@Suppress("LongParameterList")
 internal suspend fun reconcileDeliveredPackageReminders(
     coordinator: DirectBootScheduleCoordinator?,
     offlinePassbookRepository: OfflinePassbookRepository,
     deliveryReminderReconciler: DeliveryReminderReconciler,
     evaluated: List<EvaluatedSmsMessage>,
     nowMs: Long,
+    blockRuleMatcher: BlockRuleMatcher? = null,
+    blockRuleSnapshot: CompiledBlockRuleSnapshot = CompiledBlockRuleSnapshot.EMPTY,
 ) {
     if (coordinator == null || evaluated.isEmpty()) return
-    val smsCandidates = toDeliverySmsCandidates(evaluated)
+    val smsCandidates =
+        toDeliverySmsCandidates(
+            evaluated = evaluated,
+            blockRuleMatcher = blockRuleMatcher,
+            blockRuleSnapshot = blockRuleSnapshot,
+        )
+    if (smsCandidates.isEmpty()) return
     val confirmations = deliveryReminderReconciler.parseDeliveredConfirmations(smsCandidates)
     if (confirmations.isEmpty()) return
     runCatching {
@@ -97,8 +109,19 @@ private suspend fun loadReminderSourceSmsTimestamps(
         .associate { record -> record.smsId to record.timestampEpochMillis }
 }
 
-private fun toDeliverySmsCandidates(evaluated: List<EvaluatedSmsMessage>): List<DeliverySmsCandidate> =
-    evaluated.map { record ->
+internal fun toDeliverySmsCandidates(
+    evaluated: List<EvaluatedSmsMessage>,
+    blockRuleMatcher: BlockRuleMatcher? = null,
+    blockRuleSnapshot: CompiledBlockRuleSnapshot = CompiledBlockRuleSnapshot.EMPTY,
+): List<DeliverySmsCandidate> =
+    evaluated.mapNotNull { record ->
+        if (record.decision.category == SmsCategory.SPAM) return@mapNotNull null
+        if (
+            blockRuleMatcher != null &&
+            blockRuleMatcher.isBlocked(blockRuleSnapshot, record.sms.sender, record.sms.body)
+        ) {
+            return@mapNotNull null
+        }
         DeliverySmsCandidate(
             smsId = record.sms.messageId,
             sender = record.sms.sender,
