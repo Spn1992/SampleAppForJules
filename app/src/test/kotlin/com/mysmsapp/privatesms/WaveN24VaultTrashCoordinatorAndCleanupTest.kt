@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftTarget
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import dagger.Lazy
 import kotlinx.coroutines.CancellationException
@@ -451,6 +452,14 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
                 )
 
             assertEquals(2, transitioned.size)
+            assertEquals(1, threadRepository.clearDraftsCalls.size)
+            assertEquals(
+                listOf(
+                    ThreadDraftTarget(91L, "+919800000091"),
+                    ThreadDraftTarget(92L, "+919800000092"),
+                ),
+                threadRepository.clearDraftsCalls.single(),
+            )
             assertEquals(
                 listOf(91L to "+919800000091", 92L to "+919800000092"),
                 threadRepository.clearedDrafts,
@@ -525,6 +534,7 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
 
 private class RecordingDraftThreadRepository : TelephonyThreadRepository {
     val clearedDrafts = mutableListOf<Pair<Long, String?>>()
+    val clearDraftsCalls = mutableListOf<List<ThreadDraftTarget>>()
     var throwOnClearDraft = false
 
     override suspend fun resolveThreadId(address: String): Long? = null
@@ -548,6 +558,11 @@ private class RecordingDraftThreadRepository : TelephonyThreadRepository {
             error("Simulated clearDraft provider failure")
         }
         return 1
+    }
+
+    override suspend fun clearDrafts(targets: List<ThreadDraftTarget>): Int {
+        clearDraftsCalls.add(targets)
+        return super.clearDrafts(targets)
     }
 }
 
