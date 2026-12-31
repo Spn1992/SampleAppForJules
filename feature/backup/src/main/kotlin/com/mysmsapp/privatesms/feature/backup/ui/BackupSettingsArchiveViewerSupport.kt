@@ -4,22 +4,29 @@ package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.Context
 import android.content.res.Resources
+import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.R
+import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.SuspendRestoreTransactionRunner
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMediaPreviewCache
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMediaPreviewSessionBudget
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageProtocol
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.viewer.BackupArchiveViewerIndexer
 import com.mysmsapp.privatesms.feature.backup.viewer.DeferredSidecarPreviewWork
+import com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore
 import com.mysmsapp.privatesms.feature.backup.viewer.IndexedArchiveViewerResult
 import com.mysmsapp.privatesms.feature.backup.viewer.SidecarPreviewCachingOptions
 import com.mysmsapp.privatesms.feature.backup.viewer.SidecarPreviewWorkRequest
@@ -27,13 +34,22 @@ import com.mysmsapp.privatesms.feature.backup.viewer.SidecarPreviewWriteBuffer
 import com.mysmsapp.privatesms.feature.backup.viewer.SqlCipherArchiveViewerFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.viewer.cachePendingSidecarImagePreviewsForViewer
 import com.mysmsapp.privatesms.feature.backup.viewer.flushBufferedPreviewBatch
+import com.mysmsapp.privatesms.feature.backup.viewer.retrySingleSidecarImagePreviewForViewer
+import com.mysmsapp.privatesms.feature.backup.viewer.streamConversationMessages
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -83,7 +99,8 @@ internal class ActiveArchiveViewerSession(
         ArchiveMediaPreviewCache(
             store = indexed.store,
             ioDispatcher = ioDispatcher,
-            awaitPendingMediaKey = previewCoordinator?.let { coordinator -> coordinator::awaitMediaKey },
+            awaitPendingMediaKey = previewCoordinator?.let { coordinator -> { key -> coordinator.awaitOrRetryMediaKey(key) } },
+            onCacheCleared = previewCoordinator?.let { coordinator -> coordinator::cancelInFlightRetries },
         )
 
     val isClosed: Boolean
@@ -124,14 +141,23 @@ internal class ActiveArchiveViewerSession(
     }
 }
 
-private class DeferredSidecarPreviewCoordinator(
-    private val store: com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore,
-    work: DeferredSidecarPreviewWork,
-    ioDispatcher: CoroutineDispatcher,
+internal class DeferredSidecarPreviewCoordinator(
+    private val store: EphemeralArchiveViewerStore,
+    private val work: DeferredSidecarPreviewWork,
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val budget = ArchiveMediaPreviewSessionBudget(work.previewBudget)
+    private val request =
+        SidecarPreviewWorkRequest(
+            pendingBlobImages = work.pendingBlobImages,
+            blobTable = work.blobTable,
+            blobSource = work.blobSource,
+        )
     private val pendingDeferreds = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val waitingKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val retryLock = Any()
+    private val inFlightRetries = HashMap<String, Deferred<Boolean>>()
     private val writeBuffer = SidecarPreviewWriteBuffer()
     private val cachingJob: Job
 
@@ -144,13 +170,8 @@ private class DeferredSidecarPreviewCoordinator(
                 try {
                     cachePendingSidecarImagePreviewsForViewer(
                         store = store,
-                        request =
-                            SidecarPreviewWorkRequest(
-                                pendingBlobImages = work.pendingBlobImages,
-                                blobTable = work.blobTable,
-                                blobSource = work.blobSource,
-                            ),
-                        budget = ArchiveMediaPreviewSessionBudget(work.previewBudget),
+                        request = request,
+                        budget = budget,
                         options =
                             SidecarPreviewCachingOptions(
                                 ioDispatcher = ioDispatcher,
@@ -181,14 +202,82 @@ private class DeferredSidecarPreviewCoordinator(
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    suspend fun awaitOrRetryMediaKey(mediaKey: String): Boolean {
+        if (store.isClosed) return false
+        val deferred = pendingDeferreds[mediaKey] ?: return false
+        if (!deferred.isCompleted) {
+            awaitMediaKey(mediaKey)
+            return !store.isClosed && deferred.isCompleted && !deferred.isCancelled && deferred.getCompleted()
+        }
+        if (!deferred.isCancelled && deferred.getCompleted()) {
+            return true
+        }
+        return retryMediaKey(mediaKey)
+    }
+
+    suspend fun retryMediaKey(mediaKey: String): Boolean {
+        if (store.isClosed || !work.pendingBlobImages.containsKey(mediaKey)) return false
+        if (budget.isCached(mediaKey)) return true
+        val retryDeferred = getOrStartRetryDeferred(mediaKey)
+        return try {
+            val succeeded = retryDeferred.await()
+            if (succeeded) {
+                pendingDeferreds[mediaKey] = CompletableDeferred(true)
+            }
+            succeeded && !store.isClosed
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            false
+        }
+    }
+
+    fun cancelInFlightRetries() {
+        val activeRetries =
+            synchronized(retryLock) {
+                val snapshot = inFlightRetries.values.toList()
+                inFlightRetries.clear()
+                snapshot
+            }
+        for (deferred in activeRetries) {
+            deferred.cancel()
+        }
+    }
+
     suspend fun awaitCompletion() {
         cachingJob.join()
     }
 
     fun cancel() {
+        cancelInFlightRetries()
         scope.cancel()
         completeAllPendingWaiters()
     }
+
+    private fun getOrStartRetryDeferred(mediaKey: String): Deferred<Boolean> =
+        synchronized(retryLock) {
+            inFlightRetries[mediaKey]?.takeIf { it.isActive } ?: run {
+                val created =
+                    scope.async(ioDispatcher) {
+                        if (store.isClosed) return@async false
+                        retrySingleSidecarImagePreviewForViewer(
+                            store = store,
+                            sha256Hex = mediaKey,
+                            request = request,
+                            budget = budget,
+                        )
+                    }
+                inFlightRetries[mediaKey] = created
+                created.invokeOnCompletion {
+                    synchronized(retryLock) {
+                        if (inFlightRetries[mediaKey] === created) {
+                            inFlightRetries.remove(mediaKey)
+                        }
+                    }
+                }
+                created
+            }
+        }
 
     private fun markKeysReady(keys: Collection<String>) {
         for (key in keys) {
@@ -210,6 +299,124 @@ private class DeferredSidecarPreviewCoordinator(
 internal const val ARCHIVE_VIEWER_CONVERSATION_PAGE_SIZE = 30
 internal const val ARCHIVE_VIEWER_MESSAGE_PAGE_SIZE = 60
 internal const val ARCHIVE_VIEWER_SEARCH_PAGE_SIZE = 30
+private const val MAX_EXPORT_FILENAME_STEM_LENGTH = 48
+private val UNSAFE_EXPORT_FILENAME_CHARS = Regex("[^A-Za-z0-9._-]+")
+private val REPEATED_UNDERSCORES = Regex("_+")
+
+internal val ARCHIVE_VIEWER_THREAD_EXPORT_FORMATS: List<PlaintextExportFormat> =
+    listOf(
+        PlaintextExportFormat.HTML,
+        PlaintextExportFormat.CSV,
+        PlaintextExportFormat.PDF,
+        PlaintextExportFormat.TXT,
+        PlaintextExportFormat.JSON,
+    )
+
+data class PendingArchiveViewerThreadExportRequest(
+    val conversationKey: String,
+    val conversationLabel: String,
+    val format: PlaintextExportFormat,
+    val includeProtected: Boolean,
+    val generation: Long,
+    val suggestedFileName: String,
+)
+
+internal class ArchiveViewerExportVaultLockedException :
+    CancellationException("Private Vault locked during archive viewer thread export")
+
+internal fun buildArchiveViewerExportFileName(
+    conversationLabel: String,
+    conversationKey: String,
+    format: PlaintextExportFormat,
+): String {
+    val rawStem = conversationLabel.trim().ifBlank { conversationKey.trim() }
+    val sanitized =
+        rawStem
+            .replace(UNSAFE_EXPORT_FILENAME_CHARS, "_")
+            .replace(REPEATED_UNDERSCORES, "_")
+            .trim('_', '.', '-')
+            .take(MAX_EXPORT_FILENAME_STEM_LENGTH)
+            .ifBlank { "conversation" }
+    return "thread-$sanitized.${format.extension}"
+}
+
+internal fun formatArchiveViewerMessageBodyForExport(message: ArchiveViewerMessage): String {
+    val parts = ArrayList<String>(3)
+    val subject = message.subject?.trim().orEmpty()
+    if (subject.isNotEmpty() && !message.body.contains(subject)) {
+        parts += "Subject: $subject"
+    }
+    if (message.body.isNotBlank()) {
+        parts += message.body
+    }
+    if (message.attachments.isNotEmpty()) {
+        val summary =
+            message.attachments.joinToString(separator = ", ") { attachment ->
+                val label = attachment.fileName.ifBlank { attachment.contentType.ifBlank { "attachment" } }
+                if (attachment.fileName.isNotBlank() && attachment.contentType.isNotBlank()) {
+                    "$label (${attachment.contentType})"
+                } else {
+                    label
+                }
+            }
+        parts += "[Attachments: $summary]"
+    }
+    return parts.joinToString(separator = "\n")
+}
+
+internal fun mapArchiveViewerMessageToExportRecord(message: ArchiveViewerMessage): SmsMessageRecord {
+    val sender =
+        message.senderLabel
+            .trim()
+            .ifBlank { message.senderAddress.trim() }
+            .ifBlank { message.conversationKey }
+    val category =
+        when (message.storageScope) {
+            ArchiveMessageScope.INBOX ->
+                if (message.protocol == ArchiveMessageProtocol.MMS) "MMS" else "Personal"
+            ArchiveMessageScope.VAULT -> "VAULT"
+            ArchiveMessageScope.TRASH -> "TRASH"
+        }
+    return SmsMessageRecord(
+        address = sender,
+        body = formatArchiveViewerMessageBodyForExport(message),
+        timestampEpochMs = message.timestampEpochMs,
+        isIncoming = message.isIncoming,
+        simSlot = message.simSlot ?: 1,
+        category = category,
+        smsType = if (message.isIncoming) 1 else 2,
+    )
+}
+
+internal fun buildArchiveViewerThreadExportDataSource(
+    store: EphemeralArchiveViewerStore,
+    conversationKey: String,
+    includeProtected: Boolean,
+    createdAtEpochMs: Long,
+    isExportAuthorized: () -> Boolean,
+): StreamingBackupDataSource =
+    object : StreamingBackupDataSource {
+        override val createdAtEpochMs: Long = createdAtEpochMs
+
+        override fun smsMessages(): Flow<SmsMessageRecord> =
+            flow {
+                store
+                    .streamConversationMessages(
+                        conversationKey = conversationKey,
+                        includeProtected = includeProtected,
+                        batchSize = EphemeralArchiveViewerStore.DEFAULT_EXPORT_BATCH_SIZE,
+                    ).collect { message ->
+                        currentCoroutineContext().ensureActive()
+                        if (!isExportAuthorized()) {
+                            throw ArchiveViewerExportVaultLockedException()
+                        }
+                        if (!includeProtected && message.storageScope.isProtected) {
+                            return@collect
+                        }
+                        emit(mapArchiveViewerMessageToExportRecord(message))
+                    }
+            }
+    }
 
 internal fun needsUnlockedPreviewHydration(
     preview: RestoreArchivePreview,

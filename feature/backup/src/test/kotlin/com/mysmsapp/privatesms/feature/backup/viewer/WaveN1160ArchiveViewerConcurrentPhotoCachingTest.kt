@@ -238,7 +238,7 @@ class WaveN1160ArchiveViewerConcurrentPhotoCachingTest {
                 val attachments = store.getMessagesPage("+15551112222", includeProtected = false).items[0].attachments
                 assertEquals(valid1.sha256Hex, attachments[0].previewMediaKey)
                 assertNull(attachments[1].previewMediaKey)
-                assertNull(attachments[2].previewMediaKey)
+                assertEquals(throwing.sha256Hex, attachments[2].previewMediaKey)
                 assertNull(attachments[3].previewMediaKey)
                 assertEquals(valid2.sha256Hex, attachments[4].previewMediaKey)
             }

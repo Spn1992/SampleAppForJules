@@ -164,6 +164,8 @@ data class PassbookRecurringBillItem(
     val annualizedPaise: Long = cadence.annualizedPaise(amountPaise),
     val accountId: String = "",
     val manualTemplateId: String? = null,
+    val reminderEnabled: Boolean = true,
+    val reminderLeadDays: Int? = null,
 ) {
     val isPaidOff: Boolean
         get() = remainingInstallments != null && remainingInstallments <= 0

@@ -124,6 +124,8 @@ data class PassbookRecurringCommitmentOverride(
     val cadenceOverride: PassbookRecurringCadence? = null,
     val commitmentKindOverride: PassbookCommitmentKind? = null,
     val updatedAtEpochMillis: Long = 0L,
+    val reminderEnabled: Boolean = true,
+    val reminderLeadDays: Int? = null,
 )
 
 data class PassbookRecurringCommitmentGroup(
@@ -630,6 +632,8 @@ object PassbookRecurringCommitmentsEngine {
             monthlyEquivalentPaise = cadence.monthlyEquivalentPaise(latestCycleAmountPaise),
             annualizedPaise = cadence.annualizedPaise(latestCycleAmountPaise),
             accountId = anchorTxn.accountId,
+            reminderEnabled = override?.reminderEnabled ?: true,
+            reminderLeadDays = override?.reminderLeadDays,
         )
     }
 
@@ -748,6 +752,8 @@ object PassbookRecurringCommitmentsEngine {
             annualizedPaise = template.cadence.annualizedPaise(template.amountPaise),
             accountId = MANUAL_CASH_ACCOUNT_ID,
             manualTemplateId = template.id,
+            reminderEnabled = template.reminderEnabled,
+            reminderLeadDays = template.reminderLeadDays,
         )
     }
 

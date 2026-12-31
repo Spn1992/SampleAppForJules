@@ -13,6 +13,10 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummary
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -194,32 +198,23 @@ class EphemeralArchiveViewerStore private constructor(
     fun getMediaPreviewBlob(
         mediaKey: String,
         includeProtected: Boolean = false,
-    ): ArchiveMediaBlob? {
-        if (mediaKey.isBlank()) return null
-        return withOpenReadLock {
-            val db = helper.readableDatabase
-            db.query(SELECT_MEDIA_BLOB_SQL, arrayOf(mediaKey)).use { cursor ->
-                if (!cursor.moveToFirst()) {
-                    null
-                } else {
-                    val contentType = cursor.getString(0)
-                    val bytes = cursor.getBlob(1)
-                    val isProtectedOnly = cursor.getInt(2) == 1
-                    val isBlockedByLock = !includeProtected && isProtectedOnly
-                    if (isBlockedByLock || bytes == null || bytes.isEmpty()) {
-                        null
-                    } else {
-                        ArchiveMediaBlob(
-                            mediaKey = mediaKey,
-                            contentType = contentType,
-                            previewBytes = bytes,
-                            isProtectedOnly = isProtectedOnly,
-                        )
-                    }
-                }
+    ): ArchiveMediaBlob? =
+        if (mediaKey.isBlank()) {
+            null
+        } else {
+            withOpenReadLock { ArchiveMediaBlobQueries.queryMediaPreviewBlob(helper.readableDatabase, mediaKey, includeProtected) }
+        }
+
+    internal fun isMediaKeyProtectedOnly(mediaKey: String): Boolean =
+        if (mediaKey.isBlank()) {
+            false
+        } else {
+            try {
+                withOpenReadLock { ArchiveMediaBlobQueries.queryIsMediaKeyProtectedOnly(helper.readableDatabase, mediaKey) }
+            } catch (_: IllegalStateException) {
+                false
             }
         }
-    }
 
     internal fun stripUncachedPreviewMediaKeys(uncachedKeys: Set<String>) {
         if (uncachedKeys.isEmpty()) return
@@ -436,6 +431,25 @@ class EphemeralArchiveViewerStore private constructor(
                 hasMore = hasMore,
                 nextOffset = safeOffset + pageItems.size,
                 totalCount = totalCount,
+            )
+        }
+
+    internal fun readConversationMessagesBatch(
+        conversationKey: String,
+        includeProtected: Boolean,
+        afterTimestampMs: Long?,
+        afterId: Long,
+        limit: Int,
+    ): List<ArchiveViewerMessage> =
+        withOpenReadLock {
+            queryConversationMessagesBatch(
+                db = helper.readableDatabase,
+                conversationKey = conversationKey,
+                includeProtected = includeProtected,
+                afterTimestampMs = afterTimestampMs,
+                afterId = afterId,
+                limit = limit,
+                uncachedPreviewMediaKeys = uncachedPreviewMediaKeys,
             )
         }
 
@@ -685,7 +699,8 @@ class EphemeralArchiveViewerStore private constructor(
         const val DEFAULT_CONVERSATION_PAGE_SIZE = 50
         const val DEFAULT_MESSAGE_PAGE_SIZE = 60
         const val DEFAULT_SEARCH_PAGE_SIZE = 40
-        private const val MAX_PAGE_SIZE = 200
+        const val DEFAULT_EXPORT_BATCH_SIZE = 100
+        internal const val MAX_PAGE_SIZE = 200
 
         private const val COL_CONV_KEY = 1
         private const val COL_SENDER_LABEL = 2
@@ -1215,6 +1230,61 @@ private const val SELECT_MEDIA_BLOB_SQL =
     WHERE b.media_key = ?
     """
 
+private const val SELECT_MEDIA_KEY_PROTECTED_ONLY_SQL =
+    """
+    SELECT
+        CASE
+            WHEN EXISTS (
+                SELECT 1
+                FROM viewer_media_refs r
+                INNER JOIN viewer_messages m ON m.id = r.message_id
+                WHERE r.media_key = ?
+                  AND m.storage_scope = 'INBOX'
+            ) OR NOT EXISTS (
+                SELECT 1
+                FROM viewer_media_refs r
+                WHERE r.media_key = ?
+            ) THEN 0
+            ELSE 1
+        END AS is_protected_only
+    """
+
+private object ArchiveMediaBlobQueries {
+    fun queryMediaPreviewBlob(
+        db: SupportSQLiteDatabase,
+        mediaKey: String,
+        includeProtected: Boolean,
+    ): ArchiveMediaBlob? =
+        db.query(SELECT_MEDIA_BLOB_SQL, arrayOf(mediaKey)).use { cursor ->
+            if (!cursor.moveToFirst()) {
+                null
+            } else {
+                val contentType = cursor.getString(0)
+                val bytes = cursor.getBlob(1)
+                val isProtectedOnly = cursor.getInt(2) == 1
+                val isBlockedByLock = !includeProtected && isProtectedOnly
+                if (isBlockedByLock || bytes == null || bytes.isEmpty()) {
+                    null
+                } else {
+                    ArchiveMediaBlob(
+                        mediaKey = mediaKey,
+                        contentType = contentType,
+                        previewBytes = bytes,
+                        isProtectedOnly = isProtectedOnly,
+                    )
+                }
+            }
+        }
+
+    fun queryIsMediaKeyProtectedOnly(
+        db: SupportSQLiteDatabase,
+        mediaKey: String,
+    ): Boolean =
+        db.query(SELECT_MEDIA_KEY_PROTECTED_ONLY_SQL, arrayOf(mediaKey, mediaKey)).use { cursor ->
+            cursor.moveToFirst() && cursor.getInt(0) == 1
+        }
+}
+
 private const val POPULATE_LOCKED_CONVERSATION_SUMMARIES_SQL =
     """
     INSERT INTO viewer_conversation_summaries (
@@ -1349,3 +1419,68 @@ private const val REPLACE_ARCHIVE_STATS_SQL =
         MAX(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END)
     FROM viewer_messages
     """
+
+@Suppress("LongParameterList")
+private fun queryConversationMessagesBatch(
+    db: SupportSQLiteDatabase,
+    conversationKey: String,
+    includeProtected: Boolean,
+    afterTimestampMs: Long?,
+    afterId: Long,
+    limit: Int,
+    uncachedPreviewMediaKeys: Set<String>,
+): List<ArchiveViewerMessage> {
+    val scopeClause = scopeWhereClause(includeProtected)
+    val keysetClause =
+        if (afterTimestampMs != null) "AND (timestamp_ms > ? OR (timestamp_ms = ? AND id > ?))" else ""
+    val sql =
+        "SELECT id, conversation_key, sender_label, sender_address, timestamp_ms, " +
+            "is_incoming, protocol, body, subject, sim_slot, sim_label, storage_scope, attachments_json " +
+            "FROM viewer_messages WHERE conversation_key = ? AND $scopeClause $keysetClause " +
+            "ORDER BY timestamp_ms ASC, id ASC LIMIT ?"
+    val args: Array<Any> =
+        if (afterTimestampMs != null) {
+            arrayOf(conversationKey, afterTimestampMs, afterTimestampMs, afterId, limit)
+        } else {
+            arrayOf(conversationKey, limit)
+        }
+    val items = ArrayList<ArchiveViewerMessage>(limit)
+    db.query(sql, args).use { cursor ->
+        while (cursor.moveToNext()) {
+            items += readMessageRow(cursor, uncachedPreviewMediaKeys)
+        }
+    }
+    return items
+}
+
+fun EphemeralArchiveViewerStore.streamConversationMessages(
+    conversationKey: String,
+    includeProtected: Boolean,
+    batchSize: Int = EphemeralArchiveViewerStore.DEFAULT_EXPORT_BATCH_SIZE,
+): Flow<ArchiveViewerMessage> {
+    val safeBatchSize = batchSize.coerceIn(1, EphemeralArchiveViewerStore.MAX_PAGE_SIZE)
+    return flow {
+        var lastTimestampMs: Long? = null
+        var lastId = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val batch =
+                readConversationMessagesBatch(
+                    conversationKey = conversationKey,
+                    includeProtected = includeProtected,
+                    afterTimestampMs = lastTimestampMs,
+                    afterId = lastId,
+                    limit = safeBatchSize,
+                )
+            if (batch.isEmpty()) break
+            for (message in batch) {
+                currentCoroutineContext().ensureActive()
+                emit(message)
+            }
+            val last = batch.last()
+            lastTimestampMs = last.timestampEpochMs
+            lastId = last.id
+            if (batch.size < safeBatchSize) break
+        }
+    }
+}

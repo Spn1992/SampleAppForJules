@@ -3968,6 +3968,47 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v73 -> v74 (Wave N1240): Non-destructive idempotent additive migration adding
+     * `reminder_enabled` (`INTEGER NOT NULL DEFAULT 1`) and `reminder_lead_days` (`INTEGER`)
+     * columns to `passbook_manual_recurring_templates` and `passbook_recurring_commitments` so
+     * recurring renewal reminder opt-in/out and lead-time preferences persist inside SQLCipher.
+     */
+    val MIGRATION_73_74: Migration =
+        object : Migration(73, 74) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addReminderColumnsIfMissing(db, "passbook_manual_recurring_templates")
+                addReminderColumnsIfMissing(db, "passbook_recurring_commitments")
+            }
+
+            private fun addReminderColumnsIfMissing(
+                db: SupportSQLiteDatabase,
+                tableName: String,
+            ) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("reminder_enabled" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `$tableName` " +
+                            "ADD COLUMN `reminder_enabled` INTEGER NOT NULL DEFAULT 1",
+                    )
+                }
+                if ("reminder_lead_days" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `$tableName` " +
+                            "ADD COLUMN `reminder_lead_days` INTEGER",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -4042,6 +4083,7 @@ object DatabaseMigrations {
             MIGRATION_70_71,
             MIGRATION_71_72,
             MIGRATION_72_73,
+            MIGRATION_73_74,
         )
 }
 
@@ -4102,7 +4144,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 73,
+    version = 74,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

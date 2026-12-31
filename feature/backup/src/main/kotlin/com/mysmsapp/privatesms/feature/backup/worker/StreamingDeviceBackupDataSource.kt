@@ -924,6 +924,8 @@ internal class StreamingDeviceBackupDataSource(
                             },
                         billedInrOverridePaise = wire.billedInrOverridePaise,
                         excludeFromSpendOverride = wire.excludeFromSpendOverride,
+                        reconciliationStatus = wire.reconciliationStatus,
+                        reconciledAtEpochMillis = wire.reconciledAtEpochMillis,
                     ),
                 )
             }

@@ -13,6 +13,9 @@ import com.mysmsapp.privatesms.core.model.PromoOptOutMode
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
+import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
+import com.mysmsapp.privatesms.core.model.decodeAccountReconciliationCheckpoints
+import com.mysmsapp.privatesms.core.model.encodeAccountReconciliationCheckpoints
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeMetadataKeys
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
@@ -78,6 +81,8 @@ object BackupSettingsAllowlist {
         PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
     const val PASSBOOK_OFFLINE_FX_RATES_KEY: String =
         PassbookLocalMetadataJsonCodec.METADATA_KEY_OFFLINE_FX_RATES
+    const val PASSBOOK_RECONCILIATION_CHECKPOINTS_KEY: String =
+        PassbookLocalMetadataJsonCodec.METADATA_KEY_RECONCILIATION_CHECKPOINTS
     const val PASSBOOK_HIDE_BALANCES_DEFAULT_KEY: String = "passbook_hide_balances_default"
     const val PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY: String = "passbook_budget_alert_notifications_enabled"
     const val PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY: String = "passbook_budget_warning_thresholds_v1"
@@ -97,6 +102,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
             PASSBOOK_OFFLINE_FX_RATES_KEY,
+            PASSBOOK_RECONCILIATION_CHECKPOINTS_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
@@ -172,6 +178,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
             PASSBOOK_OFFLINE_FX_RATES_KEY,
+            PASSBOOK_RECONCILIATION_CHECKPOINTS_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
@@ -247,6 +254,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
             PASSBOOK_OFFLINE_FX_RATES_KEY,
+            PASSBOOK_RECONCILIATION_CHECKPOINTS_KEY,
             PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
         )
 
@@ -269,6 +277,11 @@ object BackupSettingsAllowlist {
                     .decodeOfflineFxRates(value)
                     .takeIf { it.isNotEmpty() }
                     ?.let { PassbookLocalMetadataJsonCodec.encodeOfflineFxRates(it) }
+            PASSBOOK_RECONCILIATION_CHECKPOINTS_KEY ->
+                PassbookLocalMetadataJsonCodec
+                    .decodeAccountReconciliationCheckpoints(value)
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { PassbookLocalMetadataJsonCodec.encodeAccountReconciliationCheckpoints(it) }
             PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY ->
                 PassbookBudgetWarningThresholdsBackupCodec.normalize(value)
             else -> null
@@ -800,6 +813,8 @@ data class PassbookTransactionAnnotationBackupRecord(
     val categorySplits: List<PassbookCategorySplitBackupRecord> = emptyList(),
     val billedInrOverridePaise: Long? = null,
     val excludeFromSpendOverride: Boolean? = null,
+    val reconciliationStatus: String = TransactionReconciliationStatus.UNCLEARED.name,
+    val reconciledAtEpochMillis: Long? = null,
 )
 
 @Serializable

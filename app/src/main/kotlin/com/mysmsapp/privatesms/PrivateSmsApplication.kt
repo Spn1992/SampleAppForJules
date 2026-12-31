@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
+import com.mysmsapp.privatesms.core.notifications.PassbookRecurringRenewalNotificationHelper
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
@@ -73,6 +74,9 @@ class PrivateSmsApplication :
     lateinit var retentionCleanupWorkerFactory: Lazy<RetentionCleanupWorkerFactory>
 
     @Inject
+    lateinit var passbookRecurringRenewalWorkerFactory: Lazy<PassbookRecurringRenewalWorkerFactory>
+
+    @Inject
     lateinit var mmsColdStartRecoveryCoordinator: Lazy<MmsColdStartRecoveryCoordinator>
 
     @Inject
@@ -109,6 +113,7 @@ class PrivateSmsApplication :
                     addFactory(backupWorkerFactory.get())
                     addFactory(trashPurgeWorkerFactory.get())
                     addFactory(retentionCleanupWorkerFactory.get())
+                    addFactory(passbookRecurringRenewalWorkerFactory.get())
                 }
             return Configuration
                 .Builder()
@@ -157,6 +162,9 @@ class PrivateSmsApplication :
                             runCatching { awayModeLifecycleReconciler.get().reconcile() }
                                 .onFailure { if (it is CancellationException) throw it }
                         }
+                        runCatching {
+                            PassbookRecurringRenewalWorker.schedulePeriodicCheck(this@PrivateSmsApplication)
+                        }
                         InboxUnreadWidgetProvider.requestRefresh(context)
                     }
                     scheduleLegacyBackupTempSweep()
@@ -186,6 +194,7 @@ class PrivateSmsApplication :
                 }
                 runCatching { TrashPurgeWorker.scheduleDailyPurge(this@PrivateSmsApplication) }
                 runCatching { RetentionCleanupWorker.scheduleDailyCleanup(this@PrivateSmsApplication) }
+                runCatching { PassbookRecurringRenewalWorker.schedulePeriodicCheck(this@PrivateSmsApplication) }
                 if (::mmsColdStartRecoveryCoordinator.isInitialized) {
                     runCatching {
                         mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
@@ -249,6 +258,7 @@ class PrivateSmsApplication :
             if (::passbookLedgerEngine.isInitialized) {
                 runCatching { passbookLedgerEngine.get().clearAllForErasure() }
             }
+            PassbookRecurringRenewalNotificationHelper.cancelAllRenewalNotifications(this)
         }
     }
 

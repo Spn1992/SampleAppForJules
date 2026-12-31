@@ -37,6 +37,10 @@ data class PassbookRecurringCommitmentEntity(
     val commitmentKindOverride: String? = null,
     @ColumnInfo(name = "updated_at_epoch_millis")
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(name = "reminder_enabled", defaultValue = "1")
+    val reminderEnabled: Boolean = true,
+    @ColumnInfo(name = "reminder_lead_days")
+    val reminderLeadDays: Int? = null,
 )
 
 @Dao

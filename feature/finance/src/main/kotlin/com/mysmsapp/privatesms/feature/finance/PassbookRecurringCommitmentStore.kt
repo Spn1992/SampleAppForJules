@@ -39,6 +39,22 @@ interface PassbookRecurringCommitmentStore {
         cadenceOverride: PassbookRecurringCadence?,
     )
 
+    fun setReminderSettings(
+        merchantKey: String,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int?,
+    ) {
+        val normalized = merchantKey.trim()
+        if (normalized.isEmpty()) return
+        val existing = overrides.value[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
+        upsertOverride(
+            existing.copy(
+                reminderEnabled = reminderEnabled,
+                reminderLeadDays = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(reminderLeadDays),
+            ),
+        )
+    }
+
     fun upsertOverride(override: PassbookRecurringCommitmentOverride)
 
     fun updateCommitmentOverride(
@@ -71,6 +87,29 @@ interface PassbookRecurringCommitmentStore {
                 lifecycleState = lifecycleState,
                 remainingInstallments = remainingInstallments?.coerceAtLeast(0),
                 cadenceOverride = cadenceOverride,
+            ),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    fun updateCommitmentOverride(
+        merchantKey: String,
+        lifecycleState: PassbookCommitmentLifecycleState,
+        remainingInstallments: Int?,
+        cadenceOverride: PassbookRecurringCadence?,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int?,
+    ) {
+        val normalized = merchantKey.trim()
+        if (normalized.isEmpty()) return
+        val existing = overrides.value[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
+        upsertOverride(
+            existing.copy(
+                lifecycleState = lifecycleState,
+                remainingInstallments = remainingInstallments?.coerceAtLeast(0),
+                cadenceOverride = cadenceOverride,
+                reminderEnabled = reminderEnabled,
+                reminderLeadDays = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(reminderLeadDays),
             ),
         )
     }
@@ -297,6 +336,7 @@ class RoomPassbookRecurringCommitmentStore(
                 updated.copy(
                     merchantKey = normalized,
                     remainingInstallments = updated.remainingInstallments?.coerceAtLeast(0),
+                    reminderLeadDays = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(updated.reminderLeadDays),
                     updatedAtEpochMillis = now,
                 )
             _overrides.value = current + (normalized to sanitized)
@@ -311,7 +351,7 @@ class RoomPassbookRecurringCommitmentStore(
 private fun List<PassbookRecurringCommitmentEntity>.toDomainMap(): Map<String, PassbookRecurringCommitmentOverride> =
     associate { entity -> entity.merchantKey to entity.toDomain() }
 
-private fun PassbookRecurringCommitmentEntity.toDomain(): PassbookRecurringCommitmentOverride =
+fun PassbookRecurringCommitmentEntity.toDomain(): PassbookRecurringCommitmentOverride =
     PassbookRecurringCommitmentOverride(
         merchantKey = merchantKey,
         lifecycleState =
@@ -321,6 +361,8 @@ private fun PassbookRecurringCommitmentEntity.toDomain(): PassbookRecurringCommi
         cadenceOverride = PassbookRecurringCadence.fromPersistedNameOrNull(cadenceOverride),
         commitmentKindOverride = PassbookCommitmentKind.fromPersistedNameOrNull(commitmentKindOverride),
         updatedAtEpochMillis = updatedAtEpochMillis,
+        reminderEnabled = reminderEnabled,
+        reminderLeadDays = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(reminderLeadDays),
     )
 
 private fun PassbookRecurringCommitmentOverride.toEntity(): PassbookRecurringCommitmentEntity =
@@ -331,6 +373,8 @@ private fun PassbookRecurringCommitmentOverride.toEntity(): PassbookRecurringCom
         cadenceOverride = cadenceOverride?.name,
         commitmentKindOverride = commitmentKindOverride?.name,
         updatedAtEpochMillis = updatedAtEpochMillis,
+        reminderEnabled = reminderEnabled,
+        reminderLeadDays = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(reminderLeadDays),
     )
 
 internal object PassbookRecurringCommitmentStoreRegistry :
