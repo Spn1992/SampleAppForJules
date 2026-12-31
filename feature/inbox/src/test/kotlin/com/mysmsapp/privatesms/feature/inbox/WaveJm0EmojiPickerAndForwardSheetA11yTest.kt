@@ -4,8 +4,12 @@ import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -21,6 +25,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -32,6 +37,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -266,6 +272,118 @@ class WaveJm0EmojiPickerAndForwardSheetA11yTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
+    @Test
+    fun forwardNonPickingSteps_scrollToActionButtonsWithoutCrashAt200PercentScale() {
+        var activePhase by mutableStateOf(ForwardSheetPhase.VAULT_BOUNDARY_CONFIRM)
+        var vaultConfirmed = 0
+        var simCancelled = 0
+        var sentNow = 0
+        var dismissedInFlight = 0
+        var retriedFailed = 0
+        val sessionState = sampleNonPickingSessionState()
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(320.dp).height(260.dp)) {
+                    ForwardNonPickingPhaseContent(
+                        phase = activePhase,
+                        sessionState = sessionState,
+                        selectedCount = 8,
+                        onConfirmVaultBoundary = { vaultConfirmed += 1 },
+                        onSelectSim = {},
+                        onCancelGuardStep = { simCancelled += 1 },
+                        onSendNow = { sentNow += 1 },
+                        onRetryFailed = { retriedFailed += 1 },
+                        onKeepOpenDuringDispatch = {},
+                        onForceDismiss = { dismissedInFlight += 1 },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.scrollAndClickTag(ConversationForwardSheetTestTags.VAULT_WARNING_CONFIRM_BUTTON)
+        assertEquals(1, vaultConfirmed)
+
+        activePhase = ForwardSheetPhase.SIM_SELECTION
+        composeRule.waitForIdle()
+        composeRule.scrollAndClickTag(ConversationForwardSheetTestTags.SIM_SELECTION_CANCEL_BUTTON)
+        assertEquals(1, simCancelled)
+
+        activePhase = ForwardSheetPhase.COUNTDOWN
+        composeRule.waitForIdle()
+        composeRule.scrollAndClickTag(ConversationForwardSheetTestTags.COUNTDOWN_SEND_NOW_BUTTON)
+        assertEquals(1, sentNow)
+
+        activePhase = ForwardSheetPhase.DISPATCHING
+        composeRule.waitForIdle()
+        composeRule.scrollAndClickTag(ConversationForwardSheetTestTags.IN_FLIGHT_DISMISS_ANYWAY_BUTTON)
+        assertEquals(1, dismissedInFlight)
+
+        activePhase = ForwardSheetPhase.PARTIAL_FAILURE
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ConversationForwardSheetTestTags.FAILURE_LIST).assertExists()
+        composeRule.scrollAndClickTag(ConversationForwardSheetTestTags.RETRY_FAILED_BUTTON)
+        composeRule.onNodeWithTag(ConversationForwardSheetTestTags.DISMISS_FAILURE_BUTTON).performScrollTo().assertIsDisplayed()
+        assertEquals(1, retriedFailed)
+    }
+
+    @Test
+    fun replyContextBanners_wrapHeaderAndBodyWithoutOverflowAt200PercentScale() {
+        val longOriginalBody =
+            "Unable to deliver the updated invoice confirmation and delivery window to the primary warehouse contact."
+        val longQuoteBody =
+            "Please double-check the updated arrival gate and parking instructions before heading over this afternoon."
+        var editDismissed = 0
+        var quoteDismissed = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.width(320.dp)) {
+                    EditingFailedMessageBanner(
+                        target =
+                            EditingFailedMessageTarget(
+                                messageId = "sms:99",
+                                providerUri = "content://sms/99",
+                                originalBody = longOriginalBody,
+                            ),
+                        onDismiss = { editDismissed += 1 },
+                    )
+                    QuotedReplyPreviewBanner(
+                        target =
+                            QuotedReplyTarget(
+                                messageId = "sms:100",
+                                senderLabel = "Priya Deshmukh (Operations Lead)",
+                                previewText = longQuoteBody,
+                            ),
+                        onDismiss = { quoteDismissed += 1 },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertWrapsWithoutOverflow("Editing failed message", minLines = 1)
+        assertWrapsWithoutOverflow(longOriginalBody, minLines = 3)
+        assertWrapsWithoutOverflow("Replying to Priya Deshmukh (Operations Lead)", minLines = 2)
+        assertWrapsWithoutOverflow(longQuoteBody, minLines = 3)
+
+        composeRule
+            .onNodeWithTag("conversation_edit_failed_dismiss_button")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag("conversation_quoted_reply_dismiss_button")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, editDismissed)
+        assertEquals(1, quoteDismissed)
+    }
+
     private fun sampleForwardChats(groupLabel: String): List<ForwardRecentChatItem> =
         listOf(
             ForwardRecentChatItem(
@@ -311,4 +429,47 @@ class WaveJm0EmojiPickerAndForwardSheetA11yTest {
         assertTrue("Expected '$text' to wrap across at least $minLines lines (was ${layout.lineCount})", layout.lineCount >= minLines)
         assertFalse("Expected '$text' not to overflow/truncate", layout.hasVisualOverflow)
     }
+}
+
+private fun ComposeContentTestRule.scrollAndClickTag(tag: String) {
+    onNodeWithTag(tag)
+        .performScrollTo()
+        .assertIsDisplayed()
+        .performClick()
+}
+
+private fun sampleNonPickingSessionState(): ConversationForwardSessionState {
+    val failedTargets =
+        (1..8).map { index ->
+            ForwardFailedTargetUiItem(
+                target =
+                    ForwardRecentChatItem(
+                        threadKey = "thread:$index",
+                        threadId = index.toLong(),
+                        recipientAddresses = listOf("+91980000000$index"),
+                        displayLabel = "Recipient $index With A Long Display Name",
+                    ),
+                reason = ForwardFanOutFailureReason.SMS_SEND_FAILED,
+                localizedReason = "Carrier delivery failed due to temporary network outage",
+            )
+        }
+    return ConversationForwardSessionState(
+        payload = PendingForwardPayload(body = "Forwarded message", attachmentUris = emptyList()),
+        availableSims =
+            (1..4).map { slot ->
+                ActiveSimSlot(
+                    subscriptionId = slot,
+                    simSlotIndex = slot - 1,
+                    carrierName = "Carrier $slot Network",
+                    displayName = "SIM $slot",
+                    phoneNumber = "+91 98000 0000$slot",
+                )
+            },
+        countdown = ForwardCountdownUiState(remainingSeconds = 3, totalSeconds = 5, targetCount = 8),
+        progress = ForwardProgressUiState(completedCount = 3, totalCount = 8),
+        sentCount = 2,
+        totalTargetCount = 10,
+        failedTargets = failedTargets,
+        showInFlightDismissWarning = true,
+    )
 }

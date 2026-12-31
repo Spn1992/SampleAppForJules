@@ -134,6 +134,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
@@ -726,7 +727,7 @@ fun RemindersScreen(
     onRetryFailedSmsPartsClick: (String) -> Unit = {},
     onEditOrCancelSmsClick: (String) -> Unit = {},
     onOpenSourceSms: (String) -> Unit = {},
-    onOpenPassbookTransaction: (String) -> Unit = {},
+    onOpenPassbookTransaction: ((String) -> Unit)? = null,
     onCreateReminder: (String, ReminderType, Long, String?) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
     onSnoozeReminderWithDuration: ((String, Long) -> Unit)? = null,
@@ -1685,11 +1686,14 @@ fun RemindersScreen(
                 hidePassbookBalances = state.hidePassbookBalances,
                 passbookDebitCandidates = state.passbookDebitCandidates,
                 onUnlockFinanceClick = onUnlockFinanceClick,
-                onOpenPassbookTransaction = { transactionId ->
-                    onClearBillPaymentFeedback()
-                    paymentLedgerReminderId = null
-                    onOpenPassbookTransaction(transactionId)
-                },
+                onOpenPassbookTransaction =
+                    onOpenPassbookTransaction?.let { openPassbook ->
+                        { transactionId ->
+                            onClearBillPaymentFeedback()
+                            paymentLedgerReminderId = null
+                            openPassbook(transactionId)
+                        }
+                    },
             )
         }
 
@@ -2295,17 +2299,14 @@ private fun CompletedReminderCard(
                             stringResource(R.string.reminders_open_passbook_transaction_cd, item.title)
                         val badgeTag = RemindersTestTags.completedPassbookProvenanceBadge(item.reminderId)
                         if (matchedTxnId != null && onOpenPassbookTransaction != null) {
-                            Surface(
+                            PrivateSmsInteractiveTonalSurface(
                                 onClick = { onOpenPassbookTransaction(matchedTxnId) },
                                 shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
                                 modifier =
                                     Modifier
                                         .padding(top = 2.dp)
                                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                         .semantics(mergeDescendants = true) {
-                                            liveRegion = LiveRegionMode.Polite
-                                            role = Role.Button
                                             contentDescription = openPassbookCd
                                         }.testTag(badgeTag),
                             ) {

@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.backup.restore
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
@@ -98,6 +99,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import org.json.JSONException
 import java.io.Closeable
 import java.io.File
 import java.io.InputStream
@@ -220,6 +222,18 @@ data class ScheduledSmsBatchRestoreResult(
     val missingAttachments: Int = 0,
     val warnings: List<String> = emptyList(),
 )
+
+/**
+ * Snapshot of conversation keys and provider thread IDs currently locked inside on-device
+ * Private Vault (`vaulted_thread_rule` + pre-registered Vault contacts).
+ */
+data class OnDeviceVaultScope(
+    val conversationKeys: Set<String> = emptySet(),
+    val threadIds: Set<Long> = emptySet(),
+) {
+    val isEmpty: Boolean
+        get() = conversationKeys.isEmpty() && threadIds.isEmpty()
+}
 
 data class RestorableReminderRecord(
     val record: ReminderRecord,
@@ -761,6 +775,13 @@ interface SmsRestoreStore {
         offers: List<SavedOfferBookmarkBackupRecord>,
         resolveSmsProviderId: (String) -> Long? = { null },
     ): Int = 0
+
+    /**
+     * Returns the canonical conversation keys and provider thread IDs currently locked inside
+     * on-device Private Vault, or `null` when membership cannot be verified (fail-closed during
+     * locked or Decoy restores).
+     */
+    suspend fun currentOnDeviceVaultScope(): OnDeviceVaultScope? = OnDeviceVaultScope()
 }
 
 private object NullOutputStream : OutputStream() {
@@ -1742,6 +1763,10 @@ private suspend fun processFilteredVaultStreamingRecord(
     blobSource: SidecarBlobSource?,
     contentSelection: RestoreContentSelection,
 ) {
+    if (isBlockedByProtectedVaultGate(record, contentSelection)) {
+        recordBlockedVaultConversationKey(record, acc)
+        return
+    }
     if (!contentSelection.includeSms || !matchesVaultRecordSelection(record, contentSelection)) return
     recordIncludedVaultMetaId(record, acc)
     if (contentSelection.hasMessageFilter) {
@@ -1984,6 +2009,27 @@ private fun recordIncludedVaultConversationKey(
     }
 }
 
+private fun recordBlockedVaultConversationKey(
+    record: NdjsonArchiveRecord,
+    acc: StreamingApplyAccumulator,
+) {
+    val key =
+        when (record) {
+            is NdjsonArchiveRecord.VaultTrashSms ->
+                RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(record.record.address)
+                    ?: RestoreConversationKeyNormalizer.vaultTrashSmsKey(record.record)
+            is NdjsonArchiveRecord.VaultTrashMms ->
+                RestoreConversationKeyNormalizer.vaultTrashMmsKey(record.record)
+            is NdjsonArchiveRecord.VaultedThread ->
+                RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(record.record.normalizedAddressKey)
+                    ?: RestoreConversationKeyNormalizer.vaultedThreadKey(record.record)
+            else -> null
+        }
+    if (!key.isNullOrBlank() && key != RestoreConversationKeyNormalizer.UNKNOWN_CONVERSATION_KEY) {
+        acc.blockedVaultConversationKeys.add(key)
+    }
+}
+
 private fun matchesThreadMetadataAtBufferTime(
     threadKey: String,
     normalizedAddressKey: String?,
@@ -2196,6 +2242,9 @@ private fun accumulateHeaderSettings(
     acc: StreamingApplyAccumulator,
     contentSelection: RestoreContentSelection,
 ) {
+    if (!contentSelection.includeProtectedVault) {
+        collectBlockedPreRegisteredVaultContacts(settings, acc)
+    }
     if (settings.isEmpty() || (!contentSelection.includeSettings && !contentSelection.includeFinance)) return
     val filtered =
         BackupSettingsAllowlist
@@ -2209,6 +2258,27 @@ private fun accumulateHeaderSettings(
                 }
             }
     acc.incomingSettings.putAll(filtered)
+}
+
+private fun collectBlockedPreRegisteredVaultContacts(
+    settings: Map<String, String>,
+    acc: StreamingApplyAccumulator,
+) {
+    val rawJson = settings[BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY] ?: return
+    if (rawJson.isBlank()) return
+    try {
+        val normalizedAddresses = VaultPreRegisteredContactsStore.decodeNormalizedAddressesStrict(rawJson)
+        for (address in normalizedAddresses) {
+            val canonical = RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(address) ?: address
+            if (canonical.isNotEmpty()) {
+                acc.blockedVaultConversationKeys.add(canonical)
+            }
+        }
+    } catch (_: JSONException) {
+        acc.failClosedVaultMetadata = true
+    } catch (_: IllegalArgumentException) {
+        acc.failClosedVaultMetadata = true
+    }
 }
 
 private fun bufferSecondaryOrganizationRecord(
@@ -2614,6 +2684,8 @@ private class StreamingApplyAccumulator(
     val vaultedThreadBuffer = ArrayList<VaultedThreadRecord>(VAULT_META_BATCH_SIZE)
     val suppressionTombstoneBuffer = ArrayList<SuppressionTombstoneRecord>(VAULT_META_BATCH_SIZE)
     val includedVaultMetaIds = HashSet<Long>()
+    val blockedVaultConversationKeys = HashSet<String>()
+    var failClosedVaultMetadata: Boolean = false
     val includedConversationKeys = HashSet<String>()
     val includedSmsFingerprints = HashSet<String>()
     val includedMmsFingerprints = HashSet<String>()
@@ -2901,18 +2973,19 @@ private suspend fun flushRelinkedOrganizationBuffers(
     blobTable: Map<String, SidecarBlobReference> = emptyMap(),
     blobSource: SidecarBlobSource? = null,
 ) {
-    val threadConversationAllowed = buildThreadConversationPredicate(acc, contentSelection)
-    val scheduledConversationAllowed: ((String) -> Boolean)? =
-        if (contentSelection.hasMessageFilter) {
-            { conversationKey -> contentSelection.matchesConversation(conversationKey) }
-        } else {
-            null
-        }
-    val scopedThreadResolver = scopedThreadIdResolver(session, threadConversationAllowed)
-    val scopedScheduledThreadResolver = scopedThreadIdResolver(session, scheduledConversationAllowed)
+    val vaultGate = resolveLockedVaultMetadataGate(store, acc, contentSelection)
+    val threadConversationAllowed = buildThreadConversationPredicate(acc, contentSelection, vaultGate)
+    val scheduledConversationAllowed = buildScheduledConversationPredicate(contentSelection, vaultGate)
+    val scopedThreadResolver =
+        scopedThreadIdResolver(session, threadConversationAllowed, vaultGate?.blockedThreadIds.orEmpty())
+    val scopedScheduledThreadResolver =
+        scopedThreadIdResolver(session, scheduledConversationAllowed, vaultGate?.blockedThreadIds.orEmpty())
 
     if (contentSelection.hasMessageFilter) {
         retainScopedOrganizationBuffers(acc, contentSelection)
+    }
+    if (vaultGate != null) {
+        retainNonVaultedOrganizationBuffers(acc, session, vaultGate)
     }
 
     flushThreadStateOrganizationBuffers(store, acc, scopedThreadResolver, threadConversationAllowed)
@@ -2927,18 +3000,124 @@ private suspend fun flushRelinkedOrganizationBuffers(
     flushMessageMetadataOrganizationBuffers(store, acc, session, scopedThreadResolver)
 }
 
+private class LockedVaultMetadataGate(
+    val blockedConversationKeys: Set<String>,
+    val blockedThreadIds: Set<Long>,
+    val failClosed: Boolean,
+) {
+    fun isConversationAllowed(conversationKey: String): Boolean =
+        !failClosed && !RestoreMetadataKeyNormalizer.isBlockedByVaultKeys(conversationKey, blockedConversationKeys)
+
+    fun isThreadRecordAllowed(
+        threadKey: String,
+        normalizedAddressKey: String?,
+        session: SmsRestoreSession,
+    ): Boolean {
+        if (failClosed) return false
+        val conversationKey =
+            RestoreMetadataKeyNormalizer.threadRecordKeyOrNull(threadKey, normalizedAddressKey)
+                ?: return false
+        if (!isConversationAllowed(conversationKey)) return false
+        val targetThreadId = session.resolveThreadIdByNormalizedAddress(conversationKey)
+        return targetThreadId == null || targetThreadId !in blockedThreadIds
+    }
+
+    fun isScheduledRecordAllowed(
+        record: PendingScheduledSmsBackupRecord,
+        session: SmsRestoreSession,
+    ): Boolean {
+        if (failClosed) return false
+        val conversationKey = RestoreMetadataKeyNormalizer.pendingScheduledSmsKeyOrNull(record) ?: return false
+        if (!isConversationAllowed(conversationKey)) return false
+        val resolvedThreadId = session.resolveThreadIdByNormalizedAddress(conversationKey)?.takeIf { it > 0L }
+        val effectiveThreadId = resolvedThreadId ?: record.conversationId.takeIf { it > 0L }
+        return effectiveThreadId == null || effectiveThreadId !in blockedThreadIds
+    }
+
+    fun isPinnedRecordAllowed(record: PinnedMessageBackupRecord): Boolean {
+        if (failClosed) return false
+        val conversationKey = RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(record.normalizedAddressKey)
+        return conversationKey == null || isConversationAllowed(conversationKey)
+    }
+}
+
+private suspend fun resolveLockedVaultMetadataGate(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    contentSelection: RestoreContentSelection,
+): LockedVaultMetadataGate? {
+    if (contentSelection.includeProtectedVault) return null
+    val onDeviceScope = store.currentOnDeviceVaultScope()
+    val failClosed = acc.failClosedVaultMetadata || onDeviceScope == null
+    val blockedKeys =
+        if (onDeviceScope == null || onDeviceScope.conversationKeys.isEmpty()) {
+            acc.blockedVaultConversationKeys
+        } else {
+            acc.blockedVaultConversationKeys + onDeviceScope.conversationKeys
+        }
+    return LockedVaultMetadataGate(
+        blockedConversationKeys = blockedKeys,
+        blockedThreadIds = onDeviceScope?.threadIds.orEmpty(),
+        failClosed = failClosed,
+    )
+}
+
 private fun buildThreadConversationPredicate(
     acc: StreamingApplyAccumulator,
     contentSelection: RestoreContentSelection,
+    vaultGate: LockedVaultMetadataGate?,
 ): ((String) -> Boolean)? {
-    if (!contentSelection.hasMessageFilter) return null
+    if (!contentSelection.hasMessageFilter && vaultGate == null) return null
     return { conversationKey ->
-        contentSelection.matchesConversation(conversationKey) &&
-            (
-                !contentSelection.hasDateRangeFilter ||
-                    contentSelection.hasConversationFilter ||
-                    conversationKey in acc.includedConversationKeys
-            )
+        val allowedByVault = vaultGate == null || vaultGate.isConversationAllowed(conversationKey)
+        val allowedByFilter =
+            !contentSelection.hasMessageFilter ||
+                (
+                    contentSelection.matchesConversation(conversationKey) &&
+                        (
+                            !contentSelection.hasDateRangeFilter ||
+                                contentSelection.hasConversationFilter ||
+                                conversationKey in acc.includedConversationKeys
+                        )
+                )
+        allowedByVault && allowedByFilter
+    }
+}
+
+private fun buildScheduledConversationPredicate(
+    contentSelection: RestoreContentSelection,
+    vaultGate: LockedVaultMetadataGate?,
+): ((String) -> Boolean)? {
+    if (!contentSelection.hasMessageFilter && vaultGate == null) return null
+    return { conversationKey ->
+        val allowedByVault = vaultGate == null || vaultGate.isConversationAllowed(conversationKey)
+        val allowedByFilter = !contentSelection.hasMessageFilter || contentSelection.matchesConversation(conversationKey)
+        allowedByVault && allowedByFilter
+    }
+}
+
+private fun retainNonVaultedOrganizationBuffers(
+    acc: StreamingApplyAccumulator,
+    session: SmsRestoreSession,
+    vaultGate: LockedVaultMetadataGate,
+) {
+    acc.threadTriageBuffer.retainAll { record ->
+        vaultGate.isThreadRecordAllowed(record.threadKey, record.normalizedAddressKey, session)
+    }
+    acc.conversationNotificationPreferenceBuffer.retainAll { record ->
+        vaultGate.isThreadRecordAllowed(record.threadKey, record.normalizedAddressKey, session)
+    }
+    acc.threadCustomizationBuffer.retainAll { record ->
+        vaultGate.isThreadRecordAllowed(record.threadKey, record.normalizedAddressKey, session)
+    }
+    acc.threadAutoDeleteTimerBuffer.retainAll { record ->
+        vaultGate.isThreadRecordAllowed(record.threadKey, record.normalizedAddressKey, session)
+    }
+    acc.pendingScheduledSmsBuffer.retainAll { record ->
+        vaultGate.isScheduledRecordAllowed(record, session)
+    }
+    acc.pinnedMessageBuffer.retainAll { record ->
+        vaultGate.isPinnedRecordAllowed(record)
     }
 }
 
@@ -3099,12 +3278,15 @@ private suspend fun flushMessageMetadataOrganizationBuffers(
 private fun scopedThreadIdResolver(
     session: SmsRestoreSession,
     isConversationAllowed: ((String) -> Boolean)?,
+    blockedThreadIds: Set<Long> = emptySet(),
 ): (String) -> Long? {
-    if (isConversationAllowed == null) return session::resolveThreadIdByNormalizedAddress
+    if (isConversationAllowed == null && blockedThreadIds.isEmpty()) {
+        return session::resolveThreadIdByNormalizedAddress
+    }
     return { rawAddress ->
         val conversationKey = RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(rawAddress)
-        if (conversationKey != null && isConversationAllowed(conversationKey)) {
-            session.resolveThreadIdByNormalizedAddress(rawAddress)
+        if (conversationKey != null && (isConversationAllowed == null || isConversationAllowed(conversationKey))) {
+            session.resolveThreadIdByNormalizedAddress(rawAddress)?.takeUnless { it in blockedThreadIds }
         } else {
             null
         }

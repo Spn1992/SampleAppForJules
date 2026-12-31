@@ -432,6 +432,17 @@ class BlockingViewModel(
     private var ruleFilterJob: Job? = null
     private var ruleFilterGeneration: Long = 0L
     private var ruleDatasetGeneration: Long = 0L
+    private var cachedRuleSearchIndexGeneration: Long = -1L
+    private var cachedRuleSearchIndex: BlockRuleSearchIndex = BlockRuleSearchIndex.EMPTY
+    private val statsCacheLock = Any()
+    private var cachedSpamStatsRuleGeneration: Long = -1L
+    private var cachedSpamStatsQuarantineGeneration: Long = -1L
+    private var cachedSpamStats: SpamProtectionStats = SpamProtectionStats()
+    private var cachedRuleMetadataGeneration: Long = -1L
+    private var cachedEnabledBlockedSenderPatterns: Set<String> = emptySet()
+    private var cachedSourceRuleIds: Set<String> = emptySet()
+    internal var spamStatsRecomputeCount: Int = 0
+        private set
     internal val currentQuarantineDatasetGeneration: Long
         get() = quarantineDatasetGeneration
     private var activePreviewSnapshot: DraftRulePreviewSnapshot? = null
@@ -1491,6 +1502,7 @@ class BlockingViewModel(
             viewModelScope.launch {
                 repository
                     .observeRules()
+                    .distinctUntilChanged()
                     .catch {
                         _uiState.update { current ->
                             current.copy(
@@ -1502,8 +1514,10 @@ class BlockingViewModel(
                             )
                         }
                     }.collect { rules ->
-                        allRules = rules
-                        ruleDatasetGeneration++
+                        synchronized(statsCacheLock) {
+                            allRules = rules
+                            ruleDatasetGeneration++
+                        }
                         scheduleRuleFiltering(debounce = false)
                     }
             }
@@ -1535,9 +1549,17 @@ class BlockingViewModel(
                             return@collect
                         }
                         hasLoadedInitial = true
-                        allQuarantinedMessages = messages
-                        quarantineDatasetGeneration++
-                        val nextStats = computeSpamProtectionStats(allRules, messages)
+                        val nextStats =
+                            synchronized(statsCacheLock) {
+                                allQuarantinedMessages = messages
+                                quarantineDatasetGeneration++
+                                resolveSpamProtectionStatsLocked(
+                                    rules = allRules,
+                                    rulesGeneration = ruleDatasetGeneration,
+                                    quarantinedMessages = messages,
+                                    quarantineGeneration = quarantineDatasetGeneration,
+                                )
+                            }
                         _uiState.update { current ->
                             val reconciledOverlay =
                                 reconcileQuarantinedOverlay(
@@ -3687,50 +3709,44 @@ class BlockingViewModel(
         ruleFilterJob?.cancel()
         val filterGeneration = ++ruleFilterGeneration
         val shouldDebounce = debounce && ruleSearchDebounceMillis > 0L
-        if (!shouldDebounce) {
-            val snapshot = _uiState.value
-            val expectedQuery = snapshot.ruleSearchQuery
-            val expectedFilterKind = snapshot.effectiveFilterKind
-            val filtered =
-                filterBlockRules(
-                    rules = allRules,
-                    query = expectedQuery,
-                    kindFilter = expectedFilterKind,
-                )
-            publishFilteredRules(
-                filtered = filtered,
-                expectedQuery = expectedQuery,
-                expectedFilterKind = expectedFilterKind,
-                sourceRules = allRules,
-            )
-            return
-        }
         ruleFilterJob =
             viewModelScope.launch {
-                delay(ruleSearchDebounceMillis)
+                if (shouldDebounce) {
+                    delay(ruleSearchDebounceMillis)
+                }
                 val snapshot = _uiState.value
                 val expectedQuery = snapshot.ruleSearchQuery
                 val expectedFilterKind = snapshot.effectiveFilterKind
                 val expectedRules = allRules
                 val expectedDatasetGeneration = ruleDatasetGeneration
-                val filtered =
+                val existingIndex =
+                    if (cachedRuleSearchIndexGeneration == expectedDatasetGeneration) {
+                        cachedRuleSearchIndex
+                    } else {
+                        null
+                    }
+                val (filtered, resolvedIndex) =
                     withContext(computeDispatcher) {
+                        val index = existingIndex ?: BlockRuleSearchIndex.build(expectedRules)
                         filterBlockRules(
-                            rules = expectedRules,
+                            index = index,
                             query = expectedQuery,
                             kindFilter = expectedFilterKind,
-                        )
+                        ) to index
                     }
                 if (filterGeneration != ruleFilterGeneration ||
                     expectedDatasetGeneration != ruleDatasetGeneration
                 ) {
                     return@launch
                 }
+                cachedRuleSearchIndex = resolvedIndex
+                cachedRuleSearchIndexGeneration = expectedDatasetGeneration
                 publishFilteredRules(
                     filtered = filtered,
                     expectedQuery = expectedQuery,
                     expectedFilterKind = expectedFilterKind,
                     sourceRules = expectedRules,
+                    sourceDatasetGeneration = expectedDatasetGeneration,
                 )
             }
     }
@@ -3740,23 +3756,29 @@ class BlockingViewModel(
         expectedQuery: String,
         expectedFilterKind: BlockingRuleKind?,
         sourceRules: List<BlockRuleItem>,
+        sourceDatasetGeneration: Long,
     ) {
         val nextContent = resolveBlockRulesContentState(sourceRules, filtered, expectedQuery, expectedFilterKind)
-        val nextStats = computeSpamProtectionStats(sourceRules, allQuarantinedMessages)
-        val enabledSenderPatterns =
-            sourceRules
-                .asSequence()
-                .filter { it.isEnabled && it.kind == BlockingRuleKind.SENDER }
-                .map { BlockRuleMatcher.normalizePattern(BlockRuleType.SENDER, it.pattern) }
-                .filter { it.isNotBlank() }
-                .toSet()
-        val sourceRuleIds = sourceRules.mapTo(HashSet(sourceRules.size)) { it.ruleId }
+        val (enabledSenderPatterns, sourceRuleIds) =
+            resolveRuleMetadata(
+                sourceRules = sourceRules,
+                sourceDatasetGeneration = sourceDatasetGeneration,
+            )
         _uiState.update { current ->
             if (current.ruleSearchQuery != expectedQuery ||
                 current.effectiveFilterKind != expectedFilterKind
             ) {
                 return@update current
             }
+            val nextStats =
+                synchronized(statsCacheLock) {
+                    resolveSpamProtectionStatsLocked(
+                        rules = allRules,
+                        rulesGeneration = ruleDatasetGeneration,
+                        quarantinedMessages = allQuarantinedMessages,
+                        quarantineGeneration = quarantineDatasetGeneration,
+                    )
+                }
             current.copy(
                 contentState = nextContent,
                 activeOverlay = reconcileOverlayAfterRulesUpdate(current.activeOverlay, sourceRuleIds),
@@ -3766,6 +3788,46 @@ class BlockingViewModel(
                 isRuleSelectionMode = if (sourceRules.isEmpty()) false else current.isRuleSelectionMode,
             )
         }
+    }
+
+    private fun resolveSpamProtectionStatsLocked(
+        rules: List<BlockRuleItem>,
+        rulesGeneration: Long,
+        quarantinedMessages: List<QuarantinedMessageItem>,
+        quarantineGeneration: Long,
+    ): SpamProtectionStats {
+        if (cachedSpamStatsRuleGeneration == rulesGeneration &&
+            cachedSpamStatsQuarantineGeneration == quarantineGeneration
+        ) {
+            return cachedSpamStats
+        }
+        val computed = computeSpamProtectionStats(rules, quarantinedMessages)
+        cachedSpamStats = computed
+        cachedSpamStatsRuleGeneration = rulesGeneration
+        cachedSpamStatsQuarantineGeneration = quarantineGeneration
+        spamStatsRecomputeCount++
+        return computed
+    }
+
+    private fun resolveRuleMetadata(
+        sourceRules: List<BlockRuleItem>,
+        sourceDatasetGeneration: Long,
+    ): Pair<Set<String>, Set<String>> {
+        if (cachedRuleMetadataGeneration == sourceDatasetGeneration) {
+            return cachedEnabledBlockedSenderPatterns to cachedSourceRuleIds
+        }
+        val enabledSenderPatterns =
+            sourceRules
+                .asSequence()
+                .filter { it.isEnabled && it.kind == BlockingRuleKind.SENDER }
+                .map { BlockRuleMatcher.normalizePattern(BlockRuleType.SENDER, it.pattern) }
+                .filter { it.isNotBlank() }
+                .toSet()
+        val sourceRuleIds = sourceRules.mapTo(HashSet(sourceRules.size)) { it.ruleId }
+        cachedEnabledBlockedSenderPatterns = enabledSenderPatterns
+        cachedSourceRuleIds = sourceRuleIds
+        cachedRuleMetadataGeneration = sourceDatasetGeneration
+        return enabledSenderPatterns to sourceRuleIds
     }
 
     private fun resolveBlockRulesContentState(

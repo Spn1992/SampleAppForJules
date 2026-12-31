@@ -3328,7 +3328,7 @@ private suspend fun executeDocumentUriExport(
             loadExportMessagesForFlow(saveContext.state, useFullHistory, snapshotToUse)
         }.getOrElse { error ->
             withContext(Dispatchers.IO) {
-                runCatching { DocumentsContract.deleteDocument(saveContext.context.contentResolver, targetUri) }
+                runSuspendCatching { DocumentsContract.deleteDocument(saveContext.context.contentResolver, targetUri) }
             }
             return Result.failure(error)
         }
@@ -3551,7 +3551,7 @@ private fun deleteOrphanedLocalExportDocument(
 ) {
     val contentResolver = context.contentResolver
     coroutineScope.launch(Dispatchers.IO) {
-        runCatching { DocumentsContract.deleteDocument(contentResolver, targetUri) }
+        runSuspendCatching { DocumentsContract.deleteDocument(contentResolver, targetUri) }
     }
 }
 
@@ -9362,19 +9362,20 @@ private fun ConversationReplyBar(
             pendingAttachments.isEmpty() &&
             !isGroupMmsThread &&
             !hasSubject
+    val isEditingFailedMessage = editingFailedMessage != null
     val replyBarStatus =
         rememberReplyBarStatus(
             draft = draft,
             isDraftSaved = isDraftSaved,
-            pendingAttachments = pendingAttachments,
-            mmsBudget = mmsBudget,
-            isGroupMmsThread = isGroupMmsThread,
+            pendingAttachments = if (isEditingFailedMessage) emptyList() else pendingAttachments,
+            mmsBudget = if (isEditingFailedMessage) null else mmsBudget,
+            isGroupMmsThread = if (isEditingFailedMessage) false else isGroupMmsThread,
             groupTotalPeopleCount = groupTotalPeopleCount,
-            activeSignature = activeSignature,
-            simpleCharactersEnabled = simpleCharactersEnabled,
-            hasSubject = hasSubject,
-            isLongSmsAutoMms = isLongSmsAutoMms,
-            quotedReplyTarget = quotedReplyTarget,
+            activeSignature = if (isEditingFailedMessage) null else activeSignature,
+            simpleCharactersEnabled = if (isEditingFailedMessage) false else simpleCharactersEnabled,
+            hasSubject = if (isEditingFailedMessage) false else hasSubject,
+            isLongSmsAutoMms = if (isEditingFailedMessage) false else isLongSmsAutoMms,
+            quotedReplyTarget = if (isEditingFailedMessage) null else quotedReplyTarget,
         )
 
     Surface(
@@ -9441,14 +9442,16 @@ private fun ConversationReplyBar(
                     )
                 }
 
-                ConversationSimpleCharactersChip(
-                    draft = draft,
-                    activeSignature = activeSignature,
-                    isMms = isMms,
-                    simpleCharactersEnabled = simpleCharactersEnabled,
-                    onToggleSimpleCharacters = onToggleSimpleCharacters,
-                    quotedReplyTarget = quotedReplyTarget,
-                )
+                if (!isEditingFailedMessage) {
+                    ConversationSimpleCharactersChip(
+                        draft = draft,
+                        activeSignature = activeSignature,
+                        isMms = isMms,
+                        simpleCharactersEnabled = simpleCharactersEnabled,
+                        onToggleSimpleCharacters = onToggleSimpleCharacters,
+                        quotedReplyTarget = quotedReplyTarget,
+                    )
+                }
 
                 if (isLongSmsAutoMms) {
                     ConversationLongSmsAutoMmsRow(
@@ -9489,22 +9492,24 @@ private fun ConversationReplyBar(
                 )
 
                 // Middle Strip: Removable draft attachment thumbnails / file chips
-                StagedAttachmentPreviewSection(
-                    pendingAttachments = pendingAttachments,
-                    canPreviewAndEditAttachments = !isSendingReply,
-                    onRemoveAttachment = onRemoveAttachment,
-                    onEditStagedPhoto = onEditStagedPhoto,
-                    openAttachmentInputStream = openAttachmentInputStream,
-                    stripTestTag = "conversation_attachment_strip",
-                    removeButtonTestTag = { index -> "remove_attachment_$index" },
-                    editorTestTagPrefix = "conversation_staged_photo_editor",
-                    stripModifier =
-                        Modifier
-                            .heightIn(max = 144.dp)
-                            .verticalScroll(rememberScrollState()),
-                )
+                if (!isEditingFailedMessage) {
+                    StagedAttachmentPreviewSection(
+                        pendingAttachments = pendingAttachments,
+                        canPreviewAndEditAttachments = !isSendingReply,
+                        onRemoveAttachment = onRemoveAttachment,
+                        onEditStagedPhoto = onEditStagedPhoto,
+                        openAttachmentInputStream = openAttachmentInputStream,
+                        stripTestTag = "conversation_attachment_strip",
+                        removeButtonTestTag = { index -> "remove_attachment_$index" },
+                        editorTestTagPrefix = "conversation_staged_photo_editor",
+                        stripModifier =
+                            Modifier
+                                .heightIn(max = 144.dp)
+                                .verticalScroll(rememberScrollState()),
+                    )
+                }
 
-                if (isSubjectFieldVisible || subject.isNotBlank()) {
+                if (!isEditingFailedMessage && (isSubjectFieldVisible || subject.isNotBlank())) {
                     ConversationReplySubjectField(
                         subject = subject,
                         onSubjectChanged = onSubjectChanged,
@@ -9517,16 +9522,18 @@ private fun ConversationReplyBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    ConversationReplyAttachButton(
-                        onAttachClick = onAttachClick,
-                        onAttachVisualMediaClick = onAttachVisualMediaClick,
-                        onAttachContactClick = onAttachContactClick,
-                        onInsertContactTextClick = onInsertContactTextClick,
-                        onAttachDocumentClick = onAttachDocumentClick,
-                        isSubjectFieldVisible = isSubjectFieldVisible || subject.isNotBlank(),
-                        hasSubjectText = subject.isNotBlank(),
-                        onToggleSubjectField = onToggleSubjectField,
-                    )
+                    if (!isEditingFailedMessage) {
+                        ConversationReplyAttachButton(
+                            onAttachClick = onAttachClick,
+                            onAttachVisualMediaClick = onAttachVisualMediaClick,
+                            onAttachContactClick = onAttachContactClick,
+                            onInsertContactTextClick = onInsertContactTextClick,
+                            onAttachDocumentClick = onAttachDocumentClick,
+                            isSubjectFieldVisible = isSubjectFieldVisible || subject.isNotBlank(),
+                            hasSubjectText = subject.isNotBlank(),
+                            onToggleSubjectField = onToggleSubjectField,
+                        )
+                    }
 
                     PrivateSmsLabeledTextField(
                         value = draft,

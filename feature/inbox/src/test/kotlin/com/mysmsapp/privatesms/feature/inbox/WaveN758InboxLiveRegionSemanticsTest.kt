@@ -165,6 +165,48 @@ class WaveN758InboxLiveRegionSemanticsTest {
     }
 
     @Test
+    fun editingFailedMessageBanner_isolatesLiveRegionFromDismissButton() {
+        var dismissClicks = 0
+        composeRule.setContent {
+            MySmsTheme {
+                EditingFailedMessageBanner(
+                    target =
+                        EditingFailedMessageTarget(
+                            messageId = "sms:42",
+                            providerUri = "content://sms/42",
+                            originalBody = "Original failed message body",
+                        ),
+                    onDismiss = { dismissClicks += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("conversation_edit_failed_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+
+        val liveNode =
+            composeRule
+                .onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .assertIsDisplayed()
+                .assertHasNoClickAction()
+                .fetchSemanticsNode()
+        assertTrue(liveNode.hasNoClickableDescendants())
+
+        composeRule
+            .onNodeWithTag("conversation_edit_failed_dismiss_button")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .performClick()
+        assertEquals(1, dismissClicks)
+    }
+
+    @Test
     fun threadSearchTruncatedBanner_isolatesLiveRegionFromContinueButton() {
         var continueClicks = 0
         composeRule.setContent {

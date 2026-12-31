@@ -1575,9 +1575,9 @@ class LiveConversationViewModel(
         generation: Long,
     ): ThreadChangeSignature? =
         coroutineScope {
-            val persistedSimDeferred =
+            val initialMetadataDeferred =
                 async {
-                    loadPersistedThreadSim(threadId = resolvedThreadId, address = normalized)
+                    loadInitialBindMetadata(threadId = resolvedThreadId, address = normalized)
                 }
             val signatureDeferred =
                 async {
@@ -1603,14 +1603,14 @@ class LiveConversationViewModel(
                     )
                 }
 
-            val loadedPersistedSubId = persistedSimDeferred.await()
+            val loadedInitialMetadata = initialMetadataDeferred.await()
             if (bindGeneration.get() != generation) {
                 initialPageDeferred.cancel()
                 failedMessagesDeferred.cancel()
                 signatureDeferred.cancel()
                 return@coroutineScope null
             }
-            persistedThreadSubscriptionId = loadedPersistedSubId
+            persistedThreadSubscriptionId = loadedInitialMetadata.persistedSubscriptionId
 
             val initialPage = initialPageDeferred.await()
             val failedRefs = failedMessagesDeferred.await()
@@ -1625,6 +1625,7 @@ class LiveConversationViewModel(
                 preserveOlderPages = false,
                 expectedGeneration = generation,
                 failedRefs = failedRefs,
+                keepArchivedChatsArchived = loadedInitialMetadata.keepArchivedChatsArchived,
             )
             if (bindGeneration.get() != generation) {
                 signatureDeferred.cancel()
@@ -2511,6 +2512,7 @@ class LiveConversationViewModel(
         preserveOlderPages: Boolean,
         expectedGeneration: Long,
         failedRefs: List<FailedThreadMessageRef>? = null,
+        keepArchivedChatsArchived: Boolean? = null,
     ): Boolean {
         if (bindGeneration.get() != expectedGeneration) {
             return false
@@ -2558,6 +2560,7 @@ class LiveConversationViewModel(
                 threadId = threadId,
                 address = senderAddress,
                 activityTimestampEpochMs = latestTimestampMs,
+                keepArchivedChatsArchived = keepArchivedChatsArchived,
             )
         }
         return true
@@ -3223,17 +3226,24 @@ class LiveConversationViewModel(
         threadId: Long,
         address: String,
         activityTimestampEpochMs: Long,
+        keepArchivedChatsArchived: Boolean? = null,
     ) {
         val dao = threadTriageStateDao ?: return
         val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
         if (candidateKeys.isEmpty()) return
         val unarchivedAny =
             withContext(ioDispatcher) {
-                val keepArchivedChatsArchived =
-                    parseKeepArchivedChatsArchived(
-                        appMetadataDao?.getByKey(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED)?.metadataValue,
-                    )
-                if (keepArchivedChatsArchived) return@withContext false
+                val shouldKeepArchived =
+                    keepArchivedChatsArchived
+                        ?: parseKeepArchivedChatsArchived(
+                            runSuspendCatching {
+                                appMetadataDao
+                                    ?.getByKeys(listOf(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED))
+                                    ?.firstOrNull { it.metadataKey == KEY_KEEP_ARCHIVED_CHATS_ARCHIVED }
+                                    ?.metadataValue
+                            }.getOrNull(),
+                        )
+                if (shouldKeepArchived) return@withContext false
                 val now = System.currentTimeMillis()
                 val updatedRows =
                     dao
@@ -3556,12 +3566,17 @@ class LiveConversationViewModel(
         }
     }
 
-    private suspend fun loadPersistedThreadSim(
+    private data class InitialBindMetadata(
+        val persistedSubscriptionId: Int?,
+        val keepArchivedChatsArchived: Boolean,
+    )
+
+    private suspend fun loadInitialBindMetadata(
         threadId: Long,
         address: String,
-    ): Int? =
+    ): InitialBindMetadata =
         withContext(ioDispatcher) {
-            val dao = appMetadataDao ?: return@withContext null
+            val dao = appMetadataDao ?: return@withContext InitialBindMetadata(null, false)
             val primaryKey = threadSimMetadataKey(threadId = threadId, address = address)
             val addressKey =
                 if (threadId > 0L) {
@@ -3569,23 +3584,25 @@ class LiveConversationViewModel(
                 } else {
                     null
                 }
-            val keys = listOfNotNull(primaryKey, addressKey).distinct()
-            if (keys.isEmpty()) return@withContext null
+            val keys = listOfNotNull(primaryKey, addressKey, KEY_KEEP_ARCHIVED_CHATS_ARCHIVED).distinct()
             val valuesByKey =
-                runCatching {
+                runSuspendCatching {
                     dao.getByKeys(keys).associateBy({ it.metadataKey }, { it.metadataValue })
-                }.onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
                 }.getOrDefault(emptyMap())
+            val keepArchivedChatsArchived =
+                parseKeepArchivedChatsArchived(valuesByKey[KEY_KEEP_ARCHIVED_CHATS_ARCHIVED])
             val primaryValue = primaryKey?.let { valuesByKey[it]?.toIntOrNull() }
-            if (primaryValue != null && primaryValue >= 0) {
-                return@withContext primaryValue
-            }
             val fallbackValue = addressKey?.let { valuesByKey[it]?.toIntOrNull() }
-            if (fallbackValue != null && fallbackValue >= 0) {
-                return@withContext fallbackValue
-            }
-            null
+            val persistedSubId =
+                when {
+                    primaryValue != null && primaryValue >= 0 -> primaryValue
+                    fallbackValue != null && fallbackValue >= 0 -> fallbackValue
+                    else -> null
+                }
+            InitialBindMetadata(
+                persistedSubscriptionId = persistedSubId,
+                keepArchivedChatsArchived = keepArchivedChatsArchived,
+            )
         }
 
     private suspend fun persistThreadSimSelection(
@@ -6877,6 +6894,8 @@ class LiveConversationViewModel(
 
     fun onStartEditFailedMessage(target: EditingFailedMessageTarget) {
         val uri = runCatching { target.providerUri.toUri() }.getOrNull() ?: return
+        val retryKey = uri.toString()
+        if (retryKey in inFlightRetryUris || target.providerUri in inFlightRetryUris) return
         if (parseMmsIdFromProviderUri(uri) != null) return
         val snapshot = _uiState.value
         if (snapshot.mmsMetaByMessageId[target.messageId] != null) return
@@ -6906,8 +6925,10 @@ class LiveConversationViewModel(
     }
 
     private fun clearEditingFailedMessageIfNoLongerFailed() {
-        val activeEditing = _uiState.value.editingFailedMessage ?: return
-        val refreshedMeta = _uiState.value.outboundMetaByMessageId[activeEditing.messageId]
+        val snapshot = _uiState.value
+        if (snapshot.isSendingReply) return
+        val activeEditing = snapshot.editingFailedMessage ?: return
+        val refreshedMeta = snapshot.outboundMetaByMessageId[activeEditing.messageId]
         if (refreshedMeta?.status != OutboundMessageStatus.FAILED) {
             clearEditingFailedMessageAndRestoreDraft()
         }
@@ -6945,6 +6966,8 @@ class LiveConversationViewModel(
         draft: String,
     ) {
         if (draft.isBlank() || snapshot.isSendingReply) return
+        val normalizedUri = runCatching { editingTarget.providerUri.toUri().toString() }.getOrDefault(editingTarget.providerUri)
+        if (normalizedUri in inFlightRetryUris || editingTarget.providerUri in inFlightRetryUris) return
         if (!snapshot.isSmsRoleHeld) {
             showDefaultSmsRoleRequiredError()
             return
@@ -6953,7 +6976,6 @@ class LiveConversationViewModel(
             snapshot.selectedSubscriptionId.takeIf {
                 it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0
             }
-        clearEditingFailedMessageAndRestoreDraft()
         retryFailedMessageInternal(
             providerUriString = editingTarget.providerUri,
             subIdOverride = subIdOverride,
@@ -8292,6 +8314,7 @@ class LiveConversationViewModel(
             return
         }
 
+        val isEditedRetry = bodyOverride != null
         launchTrackedSingleRetry(
             retryKey = retryKey,
             onBeforeLaunch = {
@@ -8300,9 +8323,29 @@ class LiveConversationViewModel(
                     status = OutboundMessageStatus.SENDING,
                     failureDetails = null,
                     statusMessage = null,
+                    isSendingReplyOverride = if (isEditedRetry) true else null,
                 )
             },
         ) {
+            executeTrackedSmsRetry(
+                uri = uri,
+                retryKey = retryKey,
+                subIdOverride = subIdOverride,
+                bodyOverride = bodyOverride,
+                recipient = recipient,
+            )
+        }
+    }
+
+    private suspend fun executeTrackedSmsRetry(
+        uri: Uri,
+        retryKey: String,
+        subIdOverride: Int?,
+        bodyOverride: String?,
+        recipient: String,
+    ) {
+        val isEditedRetry = bodyOverride != null
+        try {
             val result =
                 runCatching {
                     withContext(ioDispatcher) {
@@ -8319,6 +8362,15 @@ class LiveConversationViewModel(
                         reason = error.message.orEmpty(),
                     )
                 }
+            if (isEditedRetry) {
+                _uiState.update { it.copy(isSendingReply = false) }
+                val bodyPersisted =
+                    result is OutboundSmsResult.Sent ||
+                        (result is OutboundSmsResult.Failed && result.persistedBodyOverride)
+                if (bodyPersisted && isEditingProviderUri(retryKey)) {
+                    clearEditingFailedMessageAndRestoreDraft()
+                }
+            }
             if (result is OutboundSmsResult.Failed) {
                 val failureMessage =
                     resolveSmsFailureDetailsMessage(result.failureDetails)
@@ -8334,7 +8386,16 @@ class LiveConversationViewModel(
                 refreshThreadFromTelephony(recipient, boundThreadId)
             }
             backgroundInboxSorter?.refreshInboxIfAuthorized()
+        } finally {
+            if (isEditedRetry && _uiState.value.isSendingReply) {
+                _uiState.update { it.copy(isSendingReply = false) }
+            }
         }
+    }
+
+    private fun isEditingProviderUri(retryKey: String): Boolean {
+        val activeUri = _uiState.value.editingFailedMessage?.providerUri ?: return false
+        return activeUri == retryKey || runCatching { activeUri.toUri().toString() }.getOrNull() == retryKey
     }
 
     private fun updateSmsOutboundRetryStatus(
@@ -8342,6 +8403,7 @@ class LiveConversationViewModel(
         status: OutboundMessageStatus,
         failureDetails: SmsSendFailureDetails?,
         statusMessage: String?,
+        isSendingReplyOverride: Boolean? = null,
     ) {
         _uiState.update { current ->
             val updatedOutbound = current.outboundMetaByMessageId.toMutableMap()
@@ -8364,6 +8426,7 @@ class LiveConversationViewModel(
             current.copy(
                 outboundMetaByMessageId = if (changed) updatedOutbound else current.outboundMetaByMessageId,
                 mmsStatusMessage = statusMessage,
+                isSendingReply = isSendingReplyOverride ?: current.isSendingReply,
             )
         }
     }

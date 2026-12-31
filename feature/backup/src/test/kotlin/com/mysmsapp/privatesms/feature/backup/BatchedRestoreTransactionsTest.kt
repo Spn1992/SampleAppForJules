@@ -1,6 +1,16 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentProviderOperation
+import android.content.ContentProviderResult
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.OperationApplicationException
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -18,6 +28,7 @@ import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
@@ -46,6 +57,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
@@ -54,6 +66,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -298,6 +311,162 @@ class BatchedRestoreTransactionsTest {
             )
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun overwriteConfirmed_250Conflicts_batchesUpdatesInChunksOf100AndPersistsMetadata() =
+        runBlocking {
+            val provider = Robolectric.setupContentProvider(BatchOverwriteTestSmsProvider::class.java, "sms")
+            val baseTs = 1_769_000_000_000L
+            for (i in 1..250) {
+                provider.seedRow(
+                    address = "+1555777${i.toString().padStart(4, '0')}",
+                    body = "Old body #$i",
+                    date = baseTs + i * 1_000L,
+                )
+            }
+            provider.resetCounters()
+            val store = buildOverwriteTestStore(application, database)
+            val incoming =
+                (1..250).map { i ->
+                    SmsMessageRecord(
+                        address = "+1555777${i.toString().padStart(4, '0')}",
+                        body = "Updated body #$i",
+                        timestampEpochMs = baseTs + i * 1_000L,
+                        isIncoming = true,
+                        category = SmsCategory.TRANSACTIONS.name,
+                    ) to "Receipts"
+                }
+
+            val stats =
+                store.openSmsRestoreSession().use { session ->
+                    session.mergeSmsBatchWithCustomFolders(incoming, ConflictResolutionPolicy.OVERWRITE_CONFIRMED)
+                }
+
+            assertEquals(250, stats.conflictsOverwritten)
+            assertEquals(0, stats.inserted)
+            assertEquals(0, stats.duplicatesSkipped)
+            assertEquals(listOf(100, 100, 50), provider.applyBatchSizes)
+            assertEquals("Batched overwrites must not issue direct per-row updates", 0, provider.directUpdateCalls)
+            assertEquals(0, provider.directDeleteCalls)
+            assertEquals(0, provider.directInsertCalls)
+            assertEquals(250, provider.allRows().count { it.body.startsWith("Updated body #") })
+
+            val persistedAudits =
+                database.classificationAuditDao().getByMessageIds(provider.allRows().map { "sms:${it.id}" })
+            assertEquals(250, persistedAudits.count { it.customFolderName == "Receipts" })
+        }
+
+    @Test
+    fun overwriteConfirmed_intraBatchDuplicateSlot_flushesBeforeSecondOverwrite() =
+        runBlocking {
+            val provider = Robolectric.setupContentProvider(BatchOverwriteTestSmsProvider::class.java, "sms")
+            val ts = 1_769_100_000_000L
+            val address = "+15558880001"
+            provider.seedRow(address = address, body = "Initial body", date = ts)
+            provider.resetCounters()
+            val store = buildOverwriteTestStore(application, database)
+
+            val firstOverwrite = SmsMessageRecord(address = address, body = "First overwrite", timestampEpochMs = ts, isIncoming = true)
+            val secondOverwrite = SmsMessageRecord(address = address, body = "Second overwrite", timestampEpochMs = ts, isIncoming = true)
+            val stats =
+                store.openSmsRestoreSession().use { session ->
+                    session.mergeSmsBatch(listOf(firstOverwrite, secondOverwrite), ConflictResolutionPolicy.OVERWRITE_CONFIRMED)
+                }
+
+            assertEquals(2, stats.conflictsOverwritten)
+            assertEquals(listOf(1, 1), provider.applyBatchSizes)
+            assertEquals("Second overwrite", provider.allRows().single().body)
+        }
+
+    @Test
+    fun overwriteConfirmed_zeroRowUpdateAndProviderExceptions_fallbackToOverwriteConflictingRow() =
+        runBlocking {
+            val provider = Robolectric.setupContentProvider(BatchOverwriteTestSmsProvider::class.java, "sms")
+            val ts = 1_769_200_000_000L
+            val zeroRowId = provider.seedRow(address = "+15558880010", body = "Old zero-row", date = ts)
+            provider.seedRow(address = "+15558880011", body = "Old normal", date = ts + 1_000L)
+            provider.zeroRowUpdateIds.add(zeroRowId)
+            provider.resetCounters()
+
+            val store = buildOverwriteTestStore(application, database)
+            val zeroRowBatch =
+                listOf(
+                    SmsMessageRecord(
+                        address = "+15558880010",
+                        body = "Recreated after zero-row",
+                        timestampEpochMs = ts,
+                        isIncoming = true,
+                        category = SmsCategory.TRANSACTIONS.name,
+                    ),
+                    SmsMessageRecord(
+                        address = "+15558880011",
+                        body = "Updated via batch",
+                        timestampEpochMs = ts + 1_000L,
+                        isIncoming = true,
+                    ),
+                )
+            val zeroRowStats =
+                store.openSmsRestoreSession().use { session ->
+                    session.mergeSmsBatch(zeroRowBatch, ConflictResolutionPolicy.OVERWRITE_CONFIRMED)
+                }
+            assertEquals(2, zeroRowStats.conflictsOverwritten)
+            assertEquals(1, provider.directInsertCalls)
+            assertTrue(provider.allRows().any { it.body == "Recreated after zero-row" })
+            assertTrue(provider.allRows().any { it.body == "Updated via batch" })
+
+            // Verify fallback on UnsupportedOperationException and OperationApplicationException.
+            for ((idx, exception) in listOf(
+                UnsupportedOperationException("No applyBatch"),
+                OperationApplicationException("Batch rejected"),
+            ).withIndex()) {
+                provider.zeroRowUpdateIds.clear()
+                provider.failApplyBatchWith = exception
+                provider.resetCounters()
+                val fallbackStats =
+                    store.openSmsRestoreSession().use { session ->
+                        session.mergeSmsBatch(
+                            listOf(
+                                SmsMessageRecord(
+                                    address = "+15558880011",
+                                    body = "Fallback body #$idx",
+                                    timestampEpochMs = ts + 1_000L,
+                                    isIncoming = true,
+                                ),
+                            ),
+                            ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                        )
+                    }
+                assertEquals(1, fallbackStats.conflictsOverwritten)
+                assertEquals(1, provider.directUpdateCalls)
+                assertTrue(provider.allRows().any { it.body == "Fallback body #$idx" })
+            }
+        }
+
+    @Test
+    fun keepExisting_preservesConflictsWithoutIssuingApplyBatch() =
+        runBlocking {
+            val provider = Robolectric.setupContentProvider(BatchOverwriteTestSmsProvider::class.java, "sms")
+            val ts = 1_769_300_000_000L
+            provider.seedRow(address = "+15558880099", body = "Original kept", date = ts)
+            provider.resetCounters()
+            val store = buildOverwriteTestStore(application, database)
+
+            val stats =
+                store.openSmsRestoreSession().use { session ->
+                    session.mergeSmsBatch(
+                        listOf(
+                            SmsMessageRecord(address = "+15558880099", body = "Incoming ignored", timestampEpochMs = ts, isIncoming = true),
+                        ),
+                        ConflictResolutionPolicy.KEEP_EXISTING,
+                    )
+                }
+
+            assertEquals(1, stats.conflictsPreserved)
+            assertEquals(0, stats.conflictsOverwritten)
+            assertTrue(provider.applyBatchSizes.isEmpty())
+            assertEquals("Original kept", provider.allRows().single().body)
+        }
+
     @Suppress("LongMethod")
     private fun buildBatchedVaultAndTombstoneArchive(
         passphrase: CharArray,
@@ -431,4 +600,154 @@ class BatchedRestoreTransactionsTest {
                     ),
                 ),
         )
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun buildOverwriteTestStore(
+    application: Application,
+    database: PrivateSmsDatabase,
+): PersistentSmsRestoreStore =
+    PersistentSmsRestoreStore(
+        context = application,
+        databaseProvider = Provider { database },
+        smsRoleController = AlwaysDefaultSmsRoleController,
+        logger = PrivacySafeLogger(),
+        dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+    )
+
+class BatchOverwriteTestSmsProvider : ContentProvider() {
+    data class Row(
+        val id: Long,
+        val address: String,
+        val body: String,
+        val date: Long,
+        val type: Int,
+        val read: Int,
+        val seen: Int,
+        val subId: Int,
+        val locked: Int,
+    )
+
+    private val nextId = AtomicLong(1L)
+    private val rows = mutableListOf<Row>()
+    private var inApplyBatch = false
+    val applyBatchSizes = mutableListOf<Int>()
+    val zeroRowUpdateIds = HashSet<Long>()
+    var failApplyBatchWith: Exception? = null
+    var directUpdateCalls = 0
+    var directDeleteCalls = 0
+    var directInsertCalls = 0
+
+    fun seedRow(
+        address: String,
+        body: String,
+        date: Long,
+        type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
+    ): Long {
+        val id = nextId.getAndIncrement()
+        rows += Row(id, address, body, date, type, read = 1, seen = 1, subId = 1, locked = 0)
+        return id
+    }
+
+    fun resetCounters() {
+        applyBatchSizes.clear()
+        directUpdateCalls = 0
+        directDeleteCalls = 0
+        directInsertCalls = 0
+    }
+
+    fun allRows(): List<Row> = rows.toList()
+
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val cols =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.READ,
+                Telephony.Sms.SEEN,
+                Telephony.Sms.SUBSCRIPTION_ID,
+                Telephony.Sms.LOCKED,
+            )
+        val cursor = MatrixCursor(cols)
+        for (row in rows) {
+            cursor.addRow(
+                arrayOf<Any>(row.id, row.address, row.body, row.date, row.date, row.type, row.read, row.seen, row.subId, row.locked),
+            )
+        }
+        return cursor
+    }
+
+    override fun getType(uri: Uri): String = "vnd.android.cursor.dir/sms"
+
+    override fun applyBatch(operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> {
+        applyBatchSizes += operations.size
+        failApplyBatchWith?.let { throw it }
+        inApplyBatch = true
+        return try {
+            super.applyBatch(operations)
+        } finally {
+            inApplyBatch = false
+        }
+    }
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri {
+        if (!inApplyBatch) directInsertCalls++
+        val v = values ?: ContentValues()
+        val id =
+            seedRow(
+                address = v.getAsString(Telephony.Sms.ADDRESS).orEmpty(),
+                body = v.getAsString(Telephony.Sms.BODY).orEmpty(),
+                date = v.getAsLong(Telephony.Sms.DATE) ?: 0L,
+                type = v.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        return ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id)
+    }
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int {
+        if (!inApplyBatch) directDeleteCalls++
+        val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
+        return if (rows.removeAll { it.id == id }) 1 else 0
+    }
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int {
+        if (!inApplyBatch) directUpdateCalls++
+        val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
+        if (id in zeroRowUpdateIds) return 0
+        val idx = rows.indexOfFirst { it.id == id }
+        if (idx < 0) return 0
+        val existing = rows[idx]
+        val v = values ?: ContentValues()
+        rows[idx] =
+            existing.copy(
+                address = v.getAsString(Telephony.Sms.ADDRESS) ?: existing.address,
+                body = v.getAsString(Telephony.Sms.BODY) ?: existing.body,
+                date = v.getAsLong(Telephony.Sms.DATE) ?: existing.date,
+                type = v.getAsInteger(Telephony.Sms.TYPE) ?: existing.type,
+            )
+        return 1
+    }
 }

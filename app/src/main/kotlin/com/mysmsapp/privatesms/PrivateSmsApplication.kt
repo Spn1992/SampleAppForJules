@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.app.Application
+import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -9,13 +10,11 @@ import android.os.UserManager
 import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
+import com.mysmsapp.privatesms.core.database.ActiveBillReminderSummary
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
-import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import com.mysmsapp.privatesms.core.model.ReminderStatus
-import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.PassbookRecurringRenewalNotificationHelper
@@ -143,13 +142,14 @@ class PrivateSmsApplication :
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val appLockObserverStarted = AtomicBoolean(false)
-    private val financeLockObserverStarted = AtomicBoolean(false)
-    private val inboxThreadsObserverStarted = AtomicBoolean(false)
-    private val blockingRulesObserverStarted = AtomicBoolean(false)
-    private val previewPrivacyObserverStarted = AtomicBoolean(false)
-    private val upcomingBillsRemindersObserverStarted = AtomicBoolean(false)
-    private val passbookHideBalancesObserverStarted = AtomicBoolean(false)
-    private val passbookManualCashObserverStarted = AtomicBoolean(false)
+
+    internal val widgetObserverCoordinator: WidgetObserverCoordinator by lazy {
+        WidgetObserverCoordinator(
+            context = this,
+            scope = applicationScope,
+            collectors = createWidgetObserverCollectors(),
+        )
+    }
 
     private val userUnlockedReceiver =
         object : BroadcastReceiver() {
@@ -159,11 +159,7 @@ class PrivateSmsApplication :
             ) {
                 if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
                     startAppLockWidgetObserverIfNeeded()
-                    startFinanceLockWidgetObserverIfNeeded()
-                    startInboxThreadsWidgetObserverIfNeeded()
-                    startBlockingRulesWidgetObserverIfNeeded()
-                    startPreviewPrivacyWidgetObserverIfNeeded()
-                    startUpcomingBillsWidgetObserversIfNeeded()
+                    widgetObserverCoordinator.syncObserversForActiveWidgets()
                     applicationScope.launch(Dispatchers.IO) {
                         if (::onboardingStateStoreProvider.isInitialized) {
                             runCatching { onboardingStateStoreProvider.get() }
@@ -232,11 +228,7 @@ class PrivateSmsApplication :
                 }
             }
             startAppLockWidgetObserverIfNeeded()
-            startFinanceLockWidgetObserverIfNeeded()
-            startInboxThreadsWidgetObserverIfNeeded()
-            startBlockingRulesWidgetObserverIfNeeded()
-            startPreviewPrivacyWidgetObserverIfNeeded()
-            startUpcomingBillsWidgetObserversIfNeeded()
+            widgetObserverCoordinator.syncObserversForActiveWidgets()
         }
         registerUserUnlockedHydrationReceiver()
         registerDataErasureCleanupListener()
@@ -312,11 +304,24 @@ class PrivateSmsApplication :
         }
     }
 
-    private fun startInboxThreadsWidgetObserverIfNeeded() {
-        if (!::backgroundInboxSorter.isInitialized) return
-        if (!inboxThreadsObserverStarted.compareAndSet(false, true)) return
-        applicationScope.launch {
-            runCatching {
+    internal fun onWidgetProviderEnabled(providerClass: Class<out AppWidgetProvider>) {
+        if (!isUserUnlockedSafely()) return
+        widgetObserverCoordinator.onWidgetEnabled(providerClass)
+    }
+
+    internal fun onWidgetProviderDisabled(providerClass: Class<out AppWidgetProvider>) {
+        widgetObserverCoordinator.onWidgetDisabled(providerClass)
+    }
+
+    private fun isUserUnlockedSafely(): Boolean =
+        runCatching {
+            getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
+        }.getOrDefault(true)
+
+    private fun createWidgetObserverCollectors(): WidgetObserverCollectors =
+        object : WidgetObserverCollectors {
+            override suspend fun collectInboxThreads() {
+                if (!::backgroundInboxSorter.isInitialized) return
                 collectInboxUnreadWidgetRefreshes(
                     threadsFlow = backgroundInboxSorter.get().threads,
                     debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
@@ -324,18 +329,10 @@ class PrivateSmsApplication :
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     },
                 )
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-                inboxThreadsObserverStarted.set(false)
             }
-        }
-    }
 
-    private fun startBlockingRulesWidgetObserverIfNeeded() {
-        if (!::blockingRepository.isInitialized) return
-        if (!blockingRulesObserverStarted.compareAndSet(false, true)) return
-        applicationScope.launch {
-            runCatching {
+            override suspend fun collectBlockingRules() {
+                if (!::blockingRepository.isInitialized) return
                 val repo = blockingRepository.get()
                 collectBlockingRulesWidgetRefreshes(
                     rulesFlow = repo.observeRules(),
@@ -345,36 +342,32 @@ class PrivateSmsApplication :
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     },
                 )
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-                blockingRulesObserverStarted.set(false)
             }
-        }
-    }
 
-    private fun startPreviewPrivacyWidgetObserverIfNeeded() {
-        if (!::notificationPreviewPreferencesStore.isInitialized) return
-        if (!previewPrivacyObserverStarted.compareAndSet(false, true)) return
-        applicationScope.launch {
-            runCatching {
+            override suspend fun collectPreviewPrivacy() {
+                if (!::notificationPreviewPreferencesStore.isInitialized) return
                 collectPreviewPrivacyWidgetRefreshes(
                     previewPrivacyModeFlow = notificationPreviewPreferencesStore.get().observeMode(),
                     onRefreshWidget = {
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     },
                 )
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-                previewPrivacyObserverStarted.set(false)
             }
-        }
-    }
 
-    private fun startFinanceLockWidgetObserverIfNeeded() {
-        if (!::financeAuthSessionManager.isInitialized) return
-        if (!financeLockObserverStarted.compareAndSet(false, true)) return
-        applicationScope.launch {
-            runCatching {
+            override suspend fun collectUpcomingBills() {
+                if (!::reminderScheduleDao.isInitialized) return
+                collectUpcomingBillsWidgetRefreshes(
+                    remindersFlow = reminderScheduleDao.get().observeActiveBillSummaries(),
+                    debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                    onRefresh = {
+                        UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    },
+                )
+            }
+
+            override suspend fun collectFinanceLock() {
+                if (!::financeAuthSessionManager.isInitialized) return
                 collectFinanceLockWidgetRefreshes(
                     isFinanceLockEnabledFlow = financeAuthSessionManager.get().isFinanceLockEnabled,
                     onRefreshWidget = {
@@ -382,69 +375,30 @@ class PrivateSmsApplication :
                         PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     },
                 )
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-                financeLockObserverStarted.set(false)
             }
-        }
-    }
 
-    private fun startUpcomingBillsWidgetObserversIfNeeded() {
-        if (::reminderScheduleDao.isInitialized && upcomingBillsRemindersObserverStarted.compareAndSet(false, true)) {
-            applicationScope.launch {
-                runCatching {
-                    collectUpcomingBillsWidgetRefreshes(
-                        remindersFlow = reminderScheduleDao.get().observeNonDismissedRemindersWithSchedules(),
-                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
-                        onRefresh = {
-                            UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
-                        },
-                    )
-                }.onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    upcomingBillsRemindersObserverStarted.set(false)
-                }
+            override suspend fun collectHideBalances() {
+                if (!::passbookPrivacyPreferencesStore.isInitialized) return
+                collectHideBalancesWidgetRefreshes(
+                    hideBalancesFlow = passbookPrivacyPreferencesStore.get().observeHideBalancesDefault(),
+                    onRefreshWidget = {
+                        UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    },
+                )
+            }
+
+            override suspend fun collectPassbookManualCash() {
+                if (!::passbookLocalMetadataStore.isInitialized) return
+                collectPassbookQuickAddWidgetRefreshes(
+                    manualCashExpensesFlow = passbookLocalMetadataStore.get().manualCashExpenses,
+                    debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                    onRefresh = {
+                        PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    },
+                )
             }
         }
-        if (
-            ::passbookPrivacyPreferencesStore.isInitialized &&
-            passbookHideBalancesObserverStarted.compareAndSet(false, true)
-        ) {
-            applicationScope.launch {
-                runCatching {
-                    collectHideBalancesWidgetRefreshes(
-                        hideBalancesFlow = passbookPrivacyPreferencesStore.get().observeHideBalancesDefault(),
-                        onRefreshWidget = {
-                            UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
-                            PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
-                        },
-                    )
-                }.onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    passbookHideBalancesObserverStarted.set(false)
-                }
-            }
-        }
-        if (
-            ::passbookLocalMetadataStore.isInitialized &&
-            passbookManualCashObserverStarted.compareAndSet(false, true)
-        ) {
-            applicationScope.launch {
-                runCatching {
-                    collectPassbookQuickAddWidgetRefreshes(
-                        manualCashExpensesFlow = passbookLocalMetadataStore.get().manualCashExpenses,
-                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
-                        onRefresh = {
-                            PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
-                        },
-                    )
-                }.onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    passbookManualCashObserverStarted.set(false)
-                }
-            }
-        }
-    }
 
     private fun registerUserUnlockedHydrationReceiver() {
         runCatching {
@@ -673,22 +627,17 @@ internal data class WidgetUpcomingBillSignature(
     val remainingAmountPaise: Long?,
 )
 
-internal fun projectWidgetUpcomingBillsSignature(reminders: List<ReminderWithSchedules>): List<WidgetUpcomingBillSignature> =
-    reminders
-        .asSequence()
-        .filter { bundle ->
-            bundle.reminder.status.equals(ReminderStatus.ACTIVE.name, ignoreCase = true) &&
-                bundle.reminder.reminderType.equals(ReminderType.BILL.name, ignoreCase = true)
-        }.map { bundle ->
-            WidgetUpcomingBillSignature(
-                reminderId = bundle.reminder.reminderId,
-                title = bundle.reminder.title,
-                providerName = bundle.reminder.providerName,
-                eventEpochMillis = bundle.reminder.eventEpochMillis,
-                amountPaise = bundle.reminder.amountPaise,
-                remainingAmountPaise = bundle.remainingAmountPaise,
-            )
-        }.toList()
+internal fun projectWidgetUpcomingBillsSignature(reminders: List<ActiveBillReminderSummary>): List<WidgetUpcomingBillSignature> =
+    reminders.map { bill ->
+        WidgetUpcomingBillSignature(
+            reminderId = bill.reminderId,
+            title = bill.title,
+            providerName = bill.providerName,
+            eventEpochMillis = bill.eventEpochMillis,
+            amountPaise = bill.amountPaise,
+            remainingAmountPaise = bill.remainingAmountPaise,
+        )
+    }
 
 internal suspend fun collectFinanceLockWidgetRefreshes(
     isFinanceLockEnabledFlow: Flow<Boolean>,
@@ -716,7 +665,7 @@ internal suspend fun collectHideBalancesWidgetRefreshes(
 
 @OptIn(FlowPreview::class)
 internal suspend fun collectUpcomingBillsWidgetRefreshes(
-    remindersFlow: Flow<List<ReminderWithSchedules>>,
+    remindersFlow: Flow<List<ActiveBillReminderSummary>>,
     debounceMs: Long = WIDGET_THREADS_DEBOUNCE_MS,
     onRefresh: () -> Unit,
 ) {

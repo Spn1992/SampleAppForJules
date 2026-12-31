@@ -54,7 +54,6 @@ import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
-import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultedThreadLookupDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -366,7 +365,6 @@ object RecentForwardChatsResolver {
         }.getOrDefault(emptyList())
     }
 
-    @Suppress("TooGenericExceptionCaught")
     private suspend fun loadVaultMembershipSnapshotOrNull(
         vaultMembershipResolver: VaultMembershipResolver?,
         vaultedThreadLookupDao: VaultedThreadLookupDao?,
@@ -376,27 +374,11 @@ object RecentForwardChatsResolver {
         if (!isPrivateVaultLocked) {
             return VaultMembershipSnapshot.EMPTY
         }
-        return try {
-            when {
-                vaultMembershipResolver != null -> vaultMembershipResolver.loadSnapshot()
-                vaultedThreadLookupDao != null -> {
-                    val vaultedThreads = vaultedThreadLookupDao.getAllVaultedThreads()
-                    val preRegistered =
-                        appMetadataDao
-                            ?.let { VaultPreRegisteredContactsStore(it).getNormalizedAddressesStrict() }
-                            .orEmpty()
-                    VaultMembershipResolver.buildSnapshot(
-                        vaultedThreads = vaultedThreads,
-                        preRegisteredAddresses = preRegistered,
-                    )
-                }
-                else -> null
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            null
-        }
+        return loadForwardVaultSnapshotFailClosed(
+            vaultMembershipResolver = vaultMembershipResolver,
+            vaultedThreadLookupDao = vaultedThreadLookupDao,
+            appMetadataDao = appMetadataDao,
+        )
     }
 
     private fun loadSelfNumbers(activeSimProvider: ActiveSimProvider): List<String> =

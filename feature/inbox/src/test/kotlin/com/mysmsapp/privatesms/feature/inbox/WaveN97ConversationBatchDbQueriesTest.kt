@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -138,6 +139,10 @@ class WaveN97ConversationBatchDbQueriesTest {
             }
 
             assertEquals("appMetadataDao.getByKey must not be called on conversation open", 0, metadataDao.getByKeyCalls.get())
+            assertTrue(
+                "Expected KEY_KEEP_ARCHIVED_CHATS_ARCHIVED to be queried via batched getByKeys",
+                metadataDao.getByKeysBatches.any { it.contains(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED) },
+            )
             val coreBatchCalls =
                 metadataDao.getByKeysBatches.count { batch ->
                     batch.contains(SmsSignatureResolver.KEY_SIGNATURE_ENABLED) ||

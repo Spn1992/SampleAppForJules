@@ -4248,7 +4248,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
 
-    abstract fun blockRuleDao(): BlockRuleDao
+    internal abstract fun roomBlockRuleDao(): RoomBlockRuleDao
+
+    open fun blockRuleDao(): BlockRuleDao = roomBlockRuleDao()
 
     abstract fun customFolderDao(): CustomFolderDao
 

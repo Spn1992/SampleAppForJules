@@ -340,6 +340,8 @@ interface TelephonyInboxThreadLoader {
 
     fun invalidateCache() {}
 
+    fun enqueueSmsRowRefresh(smsId: Long) {}
+
     fun currentTotalMessageCount(): Int? = null
 
     fun markThreadReadInPlace(
@@ -583,6 +585,14 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
     @Volatile
     private var cachedTrustedSenders: Set<String> = emptySet()
+
+    private val pendingSmsRefreshIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+    override fun enqueueSmsRowRefresh(smsId: Long) {
+        if (smsId > 0L) {
+            pendingSmsRefreshIds += smsId
+        }
+    }
 
     override fun currentTotalMessageCount(): Int? =
         synchronized(threadCacheLock) {
@@ -858,6 +868,16 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 )
             ingestedOrModifiedCount += mmsRefreshOutcome.ingestedCount
             if (mmsRefreshOutcome.passbookEligibleOrUnknown) {
+                passbookFinalizeRequired = true
+            }
+            val smsRefreshOutcome =
+                refreshPendingEditedSmsRows(
+                    nowMs = nowMs,
+                    dirtyThreadKeys = dirtyThreadKeys,
+                    passResolvedContacts = passResolvedContacts,
+                )
+            ingestedOrModifiedCount += smsRefreshOutcome.ingestedCount
+            if (smsRefreshOutcome.passbookEligibleOrUnknown) {
                 passbookFinalizeRequired = true
             }
             if (!accessGuard.canReadHistoricalTelephony()) {
@@ -1954,6 +1974,79 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             dirtyThreadKeys = dirtyThreadKeys,
             passResolvedContacts = passResolvedContacts,
         )
+    }
+
+    private suspend fun refreshPendingEditedSmsRows(
+        nowMs: Long,
+        dirtyThreadKeys: MutableSet<String>,
+        passResolvedContacts: MutableMap<String, ContactSummary?>,
+    ): PageProcessOutcome {
+        if (!accessGuard.canReadHistoricalTelephony() || pendingSmsRefreshIds.isEmpty()) {
+            return PageProcessOutcome()
+        }
+        val smsIds = ArrayList<Long>(pendingSmsRefreshIds.size)
+        val iterator = pendingSmsRefreshIds.iterator()
+        while (iterator.hasNext()) {
+            val id = iterator.next()
+            iterator.remove()
+            if (id > 0L) {
+                smsIds += id
+            }
+        }
+        if (smsIds.isEmpty()) {
+            return PageProcessOutcome()
+        }
+        val refreshedMessages = querySmsByIdsSafely(smsIds)
+        if (refreshedMessages.isEmpty()) {
+            return PageProcessOutcome()
+        }
+        synchronized(threadCacheLock) {
+            for (msg in refreshedMessages) {
+                removeClassificationCacheEntriesLocked(msg.stableSmsId)
+            }
+        }
+        return processPage(
+            page = refreshedMessages,
+            ingestIntoStore = true,
+            evaluateWithPersistedRules = false,
+            nowMs = nowMs,
+            dirtyThreadKeys = dirtyThreadKeys,
+            passResolvedContacts = passResolvedContacts,
+        )
+    }
+
+    @Suppress("NestedBlockDepth")
+    private fun querySmsByIdsSafely(smsIds: List<Long>): List<RawProviderMessage> {
+        if (smsIds.isEmpty()) return emptyList()
+        val results = ArrayList<RawProviderMessage>(smsIds.size)
+        for (chunk in smsIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
+            val chunkSet = chunk.toHashSet()
+            val placeholders = chunk.joinToString(",") { "?" }
+            val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+            try {
+                val cursor =
+                    context.contentResolver.query(
+                        Telephony.Sms.CONTENT_URI,
+                        SMS_PROJECTION,
+                        "${Telephony.Sms._ID} IN ($placeholders)",
+                        selectionArgs,
+                        "${Telephony.Sms._ID} ASC",
+                    ) ?: continue
+                cursor.use { c ->
+                    while (c.moveToNext()) {
+                        val rowId = c.getLongOrDefault(Telephony.Sms._ID, 0L)
+                        if (rowId !in chunkSet) continue
+                        val threadId = c.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
+                        results += parseSmsCursorRow(cursor = c, rowId = rowId, threadId = threadId)
+                    }
+                }
+            } catch (_: SecurityException) {
+                // Role revoked concurrently.
+            } catch (_: IllegalArgumentException) {
+                // Provider column mismatch on custom test stub.
+            }
+        }
+        return results
     }
 
     @Suppress("NestedBlockDepth")
@@ -4303,6 +4396,10 @@ interface BackgroundInboxSorter {
         refreshInboxIfAuthorized()
     }
 
+    fun refreshSmsRowInPlaceIfAuthorized(smsId: Long) {
+        refreshInboxIfAuthorized()
+    }
+
     fun markThreadReadInPlace(
         threadId: Long,
         fallbackAddress: String? = null,
@@ -4543,6 +4640,16 @@ class DefaultBackgroundInboxSorter(
     override fun refreshInboxIfAuthorized() {
         if (!accessGuard.canReadHistoricalTelephony()) {
             return
+        }
+        refreshInboxAlreadyAuthorized()
+    }
+
+    override fun refreshSmsRowInPlaceIfAuthorized(smsId: Long) {
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return
+        }
+        if (smsId > 0L) {
+            threadLoader.enqueueSmsRowRefresh(smsId)
         }
         refreshInboxAlreadyAuthorized()
     }

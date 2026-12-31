@@ -446,6 +446,7 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
                     repository = repository,
                     report1909Dispatcher = { _, _ -> Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
+                    computeDispatcher = testDispatcher,
                 )
             advanceUntilIdle()
 
@@ -534,6 +535,7 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
                     repository = repository,
                     report1909Dispatcher = { _, _ -> Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
+                    computeDispatcher = testDispatcher,
                 )
             advanceUntilIdle()
 
@@ -676,6 +678,7 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
             repository = repository,
             report1909Dispatcher = { _, _ -> Report1909DispatchResult.Queued },
             ioDispatcher = dispatcher,
+            computeDispatcher = dispatcher,
         )
     }
 

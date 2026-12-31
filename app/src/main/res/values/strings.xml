@@ -450,12 +450,21 @@
     <string name="widget_bills_default_title">Bill reminder</string>
     <string name="widget_bills_locked_title">Upcoming bills locked</string>
     <string name="widget_bills_locked_subtitle">Tap to unlock and view upcoming bills</string>
+    <string name="widget_bills_previews_hidden_title">Bill previews hidden</string>
+    <string name="widget_bills_previews_hidden_subtitle">Tap to open reminders</string>
     <string name="widget_bills_empty_title">No upcoming bills</string>
     <string name="widget_bills_empty_subtitle">Active bill reminders will appear here</string>
     <string name="widget_bills_load_error_title">Unable to load upcoming bills</string>
     <string name="widget_bills_load_error_subtitle">Tap to open reminders</string>
     <string name="widget_bills_overdue_badge">%1$s overdue</string>
     <string name="widget_bills_due_date">Due %1$s</string>
+    <string name="widget_bills_due_today">Due today</string>
+    <string name="widget_bills_due_tomorrow">Due tomorrow</string>
+    <string name="widget_bills_overdue_today">Overdue · Today</string>
+    <plurals name="widget_bills_overdue_days">
+        <item quantity="one">Overdue by %1$d day · %2$s</item>
+        <item quantity="other">Overdue by %1$d days · %2$s</item>
+    </plurals>
     <string name="widget_bills_overdue_with_date">Overdue · %1$s</string>
     <string name="widget_bills_overdue_label">Overdue</string>
     <string name="widget_bills_hidden_amount_cd">Amount hidden</string>

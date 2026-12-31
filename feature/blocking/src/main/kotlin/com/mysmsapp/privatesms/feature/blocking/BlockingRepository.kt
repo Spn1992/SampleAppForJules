@@ -641,7 +641,7 @@ class BlockingRepository internal constructor(
             entries.partition { entry ->
                 isSystemEntryTrusted(entry, compiledTrustedSenders, trustedDedupKeys)
             }
-        val existingSenders = blockRuleDao.getRulesByType(BlockingRuleKind.SENDER.storageType)
+        val existingSenders = blockRuleDao.getRulesByTypeUnordered(BlockingRuleKind.SENDER.storageType)
         val existingDedupKeys = buildSenderDedupKeys(existingSenders)
         val (newCandidates, duplicateCount, skippedInvalidCount) =
             SystemBlocklistSyncHelper.filterNewImportCandidates(
@@ -1157,7 +1157,7 @@ class BlockingRepository internal constructor(
             runInTransactionIfAvailable {
                 val existing =
                     blockRuleDao
-                        .getRulesByType(kind.storageType)
+                        .getRulesByTypeUnordered(kind.storageType)
                         .firstOrNull { it.normalizedPattern == normalized }
                 val upserted =
                     BlockRuleEntity(
@@ -1269,7 +1269,7 @@ class BlockingRepository internal constructor(
     ): UpsertEnabledSenderRulesOutcome {
         val existingByNormalized =
             blockRuleDao
-                .getRulesByType(BlockingRuleKind.SENDER.storageType)
+                .getRulesByTypeUnordered(BlockingRuleKind.SENDER.storageType)
                 .associateBy { it.normalizedPattern }
         val entitiesToUpsert = mutableListOf<BlockRuleEntity>()
         val createdRuleIds = mutableListOf<String>()
@@ -1328,25 +1328,12 @@ class BlockingRepository internal constructor(
         senderAddresses: Collection<String>,
         nowEpochMillis: Long,
     ): List<String> {
-        val currentTrustedSenders = trustedSenderStore.getTrustedSenders()
-        if (currentTrustedSenders.isEmpty()) return emptyList()
         val candidateKeys = buildTrustedMatchKeys(senderAddresses)
         if (candidateKeys.isEmpty()) return emptyList()
-        val removed = mutableListOf<String>()
-        for (trustedEntry in currentTrustedSenders) {
-            val trustedKey = TrustedSenderMatcher.normalizeComparisonKey(trustedEntry)
-            if (trustedKey.isEmpty() || trustedKey !in candidateKeys) continue
-            when (val result = trustedSenderStore.removeTrustedSender(trustedEntry, nowEpochMillis)) {
-                TrustedSenderMutationResult.Success -> removed.add(trustedEntry)
-                is TrustedSenderMutationResult.StorageError ->
-                    throw result.cause ?: IllegalStateException("Failed to remove trusted sender during bulk block")
-                TrustedSenderMutationResult.NotFound,
-                TrustedSenderMutationResult.Duplicate,
-                TrustedSenderMutationResult.Invalid,
-                -> Unit
-            }
-        }
-        return removed
+        return trustedSenderStore.removeTrustedSendersMatchingKeys(
+            candidateKeys = candidateKeys,
+            nowEpochMillis = nowEpochMillis,
+        )
     }
 
     private fun buildTrustedMatchKeys(senderAddresses: Collection<String>): Set<String> {
@@ -1549,7 +1536,7 @@ class BlockingRepository internal constructor(
                         ?: throw IllegalArgumentException("Block rule not found: $ruleId")
                 val duplicate =
                     blockRuleDao
-                        .getRulesByType(kind.storageType)
+                        .getRulesByTypeUnordered(kind.storageType)
                         .firstOrNull { it.normalizedPattern == normalized && it.ruleId != ruleId }
                 if (duplicate != null) {
                     throw DuplicateBlockRuleException()
@@ -1640,7 +1627,7 @@ class BlockingRepository internal constructor(
         if (snapshot.isEmpty) return
 
         if (offerDao != null) {
-            runQuietly { pruneBlockedOffers(offerDao, snapshot) }
+            runQuietly { pruneBlockedOffers(offerDao, snapshot, nowEpochMillis) }
         }
         if (reminderDao != null && messageDao != null && messagePurger != null) {
             runQuietly {
@@ -1668,8 +1655,9 @@ class BlockingRepository internal constructor(
     private suspend fun pruneBlockedOffers(
         offerDao: ExtractedOfferDao,
         snapshot: CompiledBlockRuleSnapshot,
+        nowEpochMillis: Long,
     ) {
-        val candidates = offerDao.getOfferMatchCandidates()
+        val candidates = offerDao.getOfferMatchCandidates(nowEpochMillis)
         if (candidates.isEmpty()) return
         val smsBodyById =
             passbookDao
@@ -1803,6 +1791,9 @@ class BlockingRepository internal constructor(
             }
         if (updatedRows > 0) {
             latestPreviewSnapshot = null
+            if (enabled) {
+                purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
+            }
             val numericPatterns =
                 existingRules
                     .asSequence()
@@ -1869,6 +1860,9 @@ class BlockingRepository internal constructor(
             }
         }
         latestPreviewSnapshot = null
+        if (uniqueRules.any { it.isEnabled }) {
+            purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
+        }
         val numericPatternsToBlock =
             uniqueRules
                 .asSequence()
@@ -1882,11 +1876,11 @@ class BlockingRepository internal constructor(
     }
 
     private suspend fun loadExistingSenderDedupKeys(): Set<String> =
-        buildSenderDedupKeys(blockRuleDao.getRulesByType(BlockingRuleKind.SENDER.storageType))
+        buildSenderDedupKeys(blockRuleDao.getRulesByTypeUnordered(BlockingRuleKind.SENDER.storageType))
 
     private suspend fun loadEnabledNumericSenderRules(): List<BlockRuleEntity> =
         blockRuleDao
-            .getRulesByType(BlockingRuleKind.SENDER.storageType)
+            .getRulesByTypeUnordered(BlockingRuleKind.SENDER.storageType)
             .filter { it.isEnabled && it.isNumericSenderRule() }
 
     private fun buildSenderDedupKeys(rules: List<BlockRuleEntity>): Set<String> = SystemBlocklistSyncCoordinator.buildSenderDedupKeys(rules)

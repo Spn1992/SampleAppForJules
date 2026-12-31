@@ -355,6 +355,56 @@ class TrustedSenderAllowlistStore private constructor(
         return TrustedSenderMutationResult.Success
     }
 
+    internal suspend fun removeTrustedSendersMatchingKeys(
+        candidateKeys: Set<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): List<String> {
+        if (candidateKeys.isEmpty()) return emptyList()
+        val dao = trustedSenderDao
+        if (dao != null) {
+            return removeTrustedSendersMatchingKeysWithDao(dao, candidateKeys)
+        }
+        return removeTrustedSendersMatchingKeysLegacy(candidateKeys, nowEpochMillis)
+    }
+
+    private suspend fun removeTrustedSendersMatchingKeysWithDao(
+        dao: TrustedSenderDao,
+        candidateKeys: Set<String>,
+    ): List<String> {
+        migrateLegacyMetadataIfNeeded(dao)
+        val existing = dao.getAll()
+        if (existing.isEmpty()) return emptyList()
+        val matches =
+            existing.filter { entity ->
+                val trustedKey = TrustedSenderMatcher.normalizeComparisonKey(entity.displayAddress)
+                trustedKey.isNotEmpty() && trustedKey in candidateKeys
+            }
+        if (matches.isEmpty()) return emptyList()
+        dao.deleteByIds(matches.map { it.trustedId })
+        return matches.map { it.displayAddress }.sortedBy { it.lowercase(Locale.ROOT) }
+    }
+
+    private suspend fun removeTrustedSendersMatchingKeysLegacy(
+        candidateKeys: Set<String>,
+        nowEpochMillis: Long,
+    ): List<String> {
+        val current = getTrustedSenders()
+        if (current.isEmpty()) return emptyList()
+        val removed = mutableListOf<String>()
+        val remaining = ArrayList<String>(current.size)
+        for (entry in current) {
+            val trustedKey = TrustedSenderMatcher.normalizeComparisonKey(entry)
+            if (trustedKey.isNotEmpty() && trustedKey in candidateKeys) {
+                removed.add(entry)
+            } else {
+                remaining.add(entry)
+            }
+        }
+        if (removed.isEmpty()) return emptyList()
+        persistLegacy(remaining, nowEpochMillis)
+        return removed
+    }
+
     internal suspend fun mergeTrustedSenders(
         senders: List<String>,
         nowEpochMillis: Long = System.currentTimeMillis(),

@@ -75,6 +75,77 @@ sealed interface ClipboardCopyResult {
     data object Failed : ClipboardCopyResult
 }
 
+private class TrackedSensitiveEntry(
+    val token: Long,
+    val text: String,
+    var cancelScheduledClear: (() -> Unit)? = null,
+)
+
+private class TrackedSensitiveClipboardStore {
+    private val stateLock = Any()
+    private var nextTrackingToken: Long = 0L
+    private var trackedEntry: TrackedSensitiveEntry? = null
+
+    fun register(text: String): TrackedSensitiveEntry {
+        val (previousCancel, newEntry) =
+            synchronized(stateLock) {
+                val previous = trackedEntry
+                val entry = TrackedSensitiveEntry(token = ++nextTrackingToken, text = text)
+                trackedEntry = entry
+                previous?.cancelScheduledClear to entry
+            }
+        runCatching { previousCancel?.invoke() }
+        return newEntry
+    }
+
+    fun attachCancelHook(
+        entryToken: Long,
+        cancelHook: () -> Unit,
+    ): Boolean =
+        synchronized(stateLock) {
+            val current = trackedEntry
+            if (current != null && current.token == entryToken) {
+                current.cancelScheduledClear = cancelHook
+                true
+            } else {
+                false
+            }
+        }
+
+    fun consumeIfMatching(entryToken: Long): String? =
+        synchronized(stateLock) {
+            val current = trackedEntry
+            if (current != null && current.token == entryToken) {
+                trackedEntry = null
+                current.text
+            } else {
+                null
+            }
+        }
+
+    fun consumeCurrent(): TrackedSensitiveEntry? =
+        synchronized(stateLock) {
+            val current = trackedEntry
+            trackedEntry = null
+            current
+        }
+
+    fun clearAll() {
+        val previousCancel =
+            synchronized(stateLock) {
+                val previous = trackedEntry
+                trackedEntry = null
+                previous?.cancelScheduledClear
+            }
+        runCatching { previousCancel?.invoke() }
+    }
+
+    fun hasActiveEntry(): Boolean =
+        synchronized(stateLock) {
+            trackedEntry != null
+        }
+}
+
 /**
  * Centralized clipboard writer that marks sensitive content (such as OTP codes, OTP messages, and
  * recovery keys) with [ClipDescription.EXTRA_IS_SENSITIVE] on Android 13+ (API 33+) so clipboard
@@ -87,10 +158,56 @@ object SensitiveClipboardCopier {
     const val OTP_CLIP_LABEL: String = "Verification code"
     private const val MILLIS_PER_SECOND: Long = 1_000L
 
+    private val trackedStore = TrackedSensitiveClipboardStore()
+
     private val defaultScheduler =
         ClipboardClearScheduler { delayMillis, action ->
             Handler(Looper.getMainLooper()).postDelayed(action, delayMillis)
         }
+
+    /**
+     * Immediately clears the system clipboard if its current text still matches the active tracked
+     * sensitive entry, cancels any pending delayed clear callback, and drops the in-memory
+     * reference to the tracked sensitive text.
+     *
+     * Intended to be called synchronously from foreground manual Lock Now callbacks. Never logs
+     * or persists clipboard plaintext and catches [SecurityException] / [RuntimeException] safely.
+     */
+    fun clearTrackedSensitiveClipboard(context: Context): Boolean =
+        clearTrackedSensitiveClipboardInternal(
+            context = context,
+            platform = AndroidClipboardPlatform,
+        )
+
+    @Suppress("TooGenericExceptionCaught")
+    internal fun clearTrackedSensitiveClipboardInternal(
+        context: Context,
+        platform: ClipboardPlatform = AndroidClipboardPlatform,
+    ): Boolean {
+        val entry = trackedStore.consumeCurrent() ?: return false
+        runCatching { entry.cancelScheduledClear?.invoke() }
+
+        val clipboardManager =
+            try {
+                context.getSystemService(ClipboardManager::class.java)
+            } catch (_: SecurityException) {
+                return false
+            } catch (_: RuntimeException) {
+                return false
+            } ?: return false
+
+        return clearIfMatchingText(
+            clipboardManager = clipboardManager,
+            expectedText = entry.text,
+            platform = platform,
+        )
+    }
+
+    internal fun hasTrackedSensitiveEntryForTest(): Boolean = trackedStore.hasActiveEntry()
+
+    internal fun resetTrackedSensitiveEntryForTest() {
+        trackedStore.clearAll()
+    }
 
     @JvmOverloads
     fun copyOtp(
@@ -207,66 +324,121 @@ object SensitiveClipboardCopier {
             )
         if (!result.isSuccess) return result
 
-        if (autoClearDelaySeconds > 0) {
-            val delayMillis = autoClearDelaySeconds.toLong() * MILLIS_PER_SECOND
-            clearScheduler.schedule(delayMillis) {
-                clearIfMatchingText(
+        if (isSensitive) {
+            val trackedEntry = trackedStore.register(text = text)
+            if (autoClearDelaySeconds > 0) {
+                val delayMillis = autoClearDelaySeconds.toLong() * MILLIS_PER_SECOND
+                scheduleSensitiveClear(
+                    trackedStore = trackedStore,
+                    defaultScheduler = defaultScheduler,
+                    entryToken = trackedEntry.token,
+                    delayMillis = delayMillis,
                     clipboardManager = clipboardManager,
-                    expectedText = text,
+                    clearScheduler = clearScheduler,
                     platform = platform,
                 )
+            }
+        } else {
+            trackedStore.clearAll()
+            if (autoClearDelaySeconds > 0) {
+                val delayMillis = autoClearDelaySeconds.toLong() * MILLIS_PER_SECOND
+                clearScheduler.schedule(delayMillis) {
+                    clearIfMatchingText(
+                        clipboardManager = clipboardManager,
+                        expectedText = text,
+                        platform = platform,
+                    )
+                }
             }
         }
         return ClipboardCopyResult.Copied
     }
+}
 
-    @Suppress("TooGenericExceptionCaught")
-    private fun copyTextToManager(
-        clipboardManager: ClipboardManager,
-        label: String,
-        text: String,
-        isSensitive: Boolean,
-        platform: ClipboardPlatform,
-    ): ClipboardCopyResult =
+@Suppress("LongParameterList")
+private fun scheduleSensitiveClear(
+    trackedStore: TrackedSensitiveClipboardStore,
+    defaultScheduler: ClipboardClearScheduler,
+    entryToken: Long,
+    delayMillis: Long,
+    clipboardManager: ClipboardManager,
+    clearScheduler: ClipboardClearScheduler,
+    platform: ClipboardPlatform,
+) {
+    val clearAction = {
+        trackedStore.consumeIfMatching(entryToken)?.let { expectedText ->
+            clearIfMatchingText(
+                clipboardManager = clipboardManager,
+                expectedText = expectedText,
+                platform = platform,
+            )
+        }
+        Unit
+    }
+    if (clearScheduler === defaultScheduler) {
+        val handler = Handler(Looper.getMainLooper())
+        val runnable = Runnable { clearAction() }
+        if (trackedStore.attachCancelHook(entryToken) { handler.removeCallbacks(runnable) }) {
+            handler.postDelayed(runnable, delayMillis)
+        }
+    } else {
+        clearScheduler.schedule(delayMillis, clearAction)
+    }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private fun copyTextToManager(
+    clipboardManager: ClipboardManager,
+    label: String,
+    text: String,
+    isSensitive: Boolean,
+    platform: ClipboardPlatform,
+): ClipboardCopyResult =
+    try {
+        val clip = platform.newPlainText(label, text)
+        if (isSensitive && platform.sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            platform.applySensitiveExtra(clip)
+        }
+        clipboardManager.setPrimaryClip(clip)
+        ClipboardCopyResult.Copied
+    } catch (_: SecurityException) {
+        ClipboardCopyResult.SecurityDenied
+    } catch (_: RuntimeException) {
+        ClipboardCopyResult.Failed
+    }
+
+@Suppress("TooGenericExceptionCaught")
+private fun clearIfMatchingText(
+    clipboardManager: ClipboardManager,
+    expectedText: String,
+    platform: ClipboardPlatform,
+): Boolean {
+    val currentText =
         try {
-            val clip = platform.newPlainText(label, text)
-            if (isSensitive && platform.sdkInt >= Build.VERSION_CODES.TIRAMISU) {
-                platform.applySensitiveExtra(clip)
-            }
-            clipboardManager.setPrimaryClip(clip)
-            ClipboardCopyResult.Copied
+            clipboardManager.primaryClip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.text
+                ?.toString()
         } catch (_: SecurityException) {
-            ClipboardCopyResult.SecurityDenied
+            return false
         } catch (_: RuntimeException) {
-            ClipboardCopyResult.Failed
+            return false
         }
 
-    private fun clearIfMatchingText(
-        clipboardManager: ClipboardManager,
-        expectedText: String,
-        platform: ClipboardPlatform,
-    ) {
-        val currentText =
-            try {
-                clipboardManager.primaryClip
-                    ?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)
-                    ?.text
-                    ?.toString()
-            } catch (_: SecurityException) {
-                return
-            }
+    if (currentText != expectedText) return false
 
-        if (currentText != expectedText) return
-
-        try {
-            if (platform.sdkInt >= Build.VERSION_CODES.P) {
-                platform.clearPrimaryClip(clipboardManager)
-            } else {
-                clipboardManager.setPrimaryClip(platform.newPlainText("", ""))
-            }
-        } catch (_: SecurityException) {
-            // Android 10+ background clipboard restrictions may block delayed clears; fail safely without logging.
+    return try {
+        if (platform.sdkInt >= Build.VERSION_CODES.P) {
+            platform.clearPrimaryClip(clipboardManager)
+        } else {
+            clipboardManager.setPrimaryClip(platform.newPlainText("", ""))
         }
+        true
+    } catch (_: SecurityException) {
+        // Android 10+ background clipboard restrictions may block delayed clears; fail safely without logging.
+        false
+    } catch (_: RuntimeException) {
+        false
     }
 }

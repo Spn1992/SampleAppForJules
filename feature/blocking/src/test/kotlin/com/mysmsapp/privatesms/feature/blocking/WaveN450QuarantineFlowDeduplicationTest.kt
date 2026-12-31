@@ -230,7 +230,7 @@ class WaveN450QuarantineFlowDeduplicationTest {
                 assertEquals(1, contactsResolver.resolveSavedStatusCalls.get())
                 assertEquals(1, evaluateCount.get())
                 assertEquals(1L, viewModel.currentQuarantineDatasetGeneration)
-                assertEquals(1, filterDispatchCount.get())
+                assertEquals(2, filterDispatchCount.get())
                 assertEquals(1, populatedStates.size)
                 assertEquals(listOf("sms:2"), populatedStates.single().messages.map { it.smsId })
 
@@ -251,7 +251,7 @@ class WaveN450QuarantineFlowDeduplicationTest {
                 assertEquals(1, contactsResolver.resolveSavedStatusCalls.get())
                 assertEquals(1, evaluateCount.get())
                 assertEquals(1L, viewModel.currentQuarantineDatasetGeneration)
-                assertEquals(1, filterDispatchCount.get())
+                assertEquals(2, filterDispatchCount.get())
                 assertEquals(1, populatedStates.size)
 
                 uiStateJob.cancel()

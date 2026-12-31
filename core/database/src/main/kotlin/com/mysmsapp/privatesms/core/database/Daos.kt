@@ -1535,14 +1535,19 @@ interface ExtractedOfferDao {
 
     suspend fun getSavedOffersSnapshot(): List<ExtractedOfferEntity> = getAllOffersSnapshot().filter { it.isSaved }
 
-    suspend fun getOfferMatchCandidates(): List<ExtractedOfferMatchCandidate> =
-        getAllOffersSnapshot().map { offer ->
-            ExtractedOfferMatchCandidate(
-                sourceSmsId = offer.sourceSmsId,
-                senderAddress = offer.senderAddress,
-                sourceBodyPreview = offer.sourceBodyPreview,
-            )
-        }
+    suspend fun getOfferMatchCandidates(nowMillis: Long = System.currentTimeMillis()): List<ExtractedOfferMatchCandidate> =
+        getAllOffersSnapshot()
+            .asSequence()
+            .filter { offer ->
+                offer.status == ExtractedOfferStatus.ACTIVE &&
+                    (offer.expiryEpochMillis == null || offer.expiryEpochMillis > nowMillis)
+            }.map { offer ->
+                ExtractedOfferMatchCandidate(
+                    sourceSmsId = offer.sourceSmsId,
+                    senderAddress = offer.senderAddress,
+                    sourceBodyPreview = offer.sourceBodyPreview,
+                )
+            }.toList()
 
     @Query(
         """
@@ -1720,8 +1725,18 @@ internal interface RoomScopedMoveRuleDao : ScopedMoveRuleDao {
 @Dao
 @Suppress("OptionalAbstractKeyword", "TooManyFunctions")
 internal interface RoomExtractedOfferDao : ExtractedOfferDao {
-    @Query("SELECT source_sms_id, sender_address, source_body_preview FROM extracted_offers")
-    abstract override suspend fun getOfferMatchCandidates(): List<ExtractedOfferMatchCandidate>
+    @Query(
+        """
+        SELECT source_sms_id, sender_address, source_body_preview
+        FROM extracted_offers
+        WHERE status = 'ACTIVE' AND expiry_epoch_millis IS NULL
+        UNION ALL
+        SELECT source_sms_id, sender_address, source_body_preview
+        FROM extracted_offers
+        WHERE status = 'ACTIVE' AND expiry_epoch_millis > :nowMillis
+        """,
+    )
+    abstract override suspend fun getOfferMatchCandidates(nowMillis: Long): List<ExtractedOfferMatchCandidate>
 
     @Query(
         """

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.NumberFormat
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
@@ -112,7 +113,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ): SavedSearchPreset? {
         val trimmedQuery = query.trim()
-        val normalizedFilters = filters.normalizedDestination()
+        val normalizedFilters = filters.normalizedForSavedSearch()
         if (trimmedQuery.isEmpty() && !normalizedFilters.hasActiveFilters) return null
         val resolvedName =
             name
@@ -126,7 +127,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
         val existingMatch =
             current.firstOrNull { preset ->
                 preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery &&
-                    preset.filters.normalizedDestination() == normalizedFilters
+                    preset.filters.normalizedForSavedSearch() == normalizedFilters
             }
         val preset =
             SavedSearchPreset(
@@ -238,6 +239,9 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                     ?.let { put("customFolderName", it) }
                 filters.customStartMillis?.let { put("customStartMillis", it) }
                 filters.customEndMillis?.let { put("customEndMillis", it) }
+                val (normalizedMinAmount, normalizedMaxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
+                normalizedMinAmount?.let { put("minAmount", it) }
+                normalizedMaxAmount?.let { put("maxAmount", it) }
                 put("sortOrder", filters.sortOrder.name)
                 put("resultGrouping", filters.resultGrouping.name)
             }
@@ -277,6 +281,19 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                     .optString("customFolderName", "")
                     .trim()
                     .takeIf { it.isNotEmpty() }
+            val rawMinAmount =
+                if (obj.has("minAmount") && !obj.isNull("minAmount")) {
+                    obj.optDouble("minAmount")
+                } else {
+                    null
+                }
+            val rawMaxAmount =
+                if (obj.has("maxAmount") && !obj.isNull("maxAmount")) {
+                    obj.optDouble("maxAmount")
+                } else {
+                    null
+                }
+            val (normalizedMinAmount, normalizedMaxAmount) = normalizeAmountBounds(rawMinAmount, rawMaxAmount)
             return SearchFilterCriteria(
                 category = category,
                 dateRange = obj.optEnumOrDefault("dateRange", SearchDateRange.ANY),
@@ -295,6 +312,8 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 customFolderName = customFolderName,
                 customStartMillis = if (obj.has("customStartMillis")) obj.optLong("customStartMillis") else null,
                 customEndMillis = if (obj.has("customEndMillis")) obj.optLong("customEndMillis") else null,
+                minAmount = normalizedMinAmount,
+                maxAmount = normalizedMaxAmount,
                 sortOrder = obj.optEnumOrDefault("sortOrder", SearchSortOrder.NEWEST_FIRST),
                 resultGrouping = obj.optEnumOrDefault("resultGrouping", SearchResultGrouping.MESSAGES),
             ).normalizedDestination()
@@ -308,11 +327,21 @@ internal fun findMatchingSavedSearch(
     savedSearches: List<SavedSearchPreset>,
 ): SavedSearchPreset? {
     val normalizedQuery = query.trim().lowercase(Locale.ROOT)
-    val normalizedFilters = filters.normalizedDestination()
+    val normalizedFilters = filters.normalizedForSavedSearch()
     if (normalizedQuery.isEmpty() && !normalizedFilters.hasActiveFilters) return null
     return savedSearches.firstOrNull { preset ->
         preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery &&
-            preset.filters.normalizedDestination() == normalizedFilters
+            preset.filters.normalizedForSavedSearch() == normalizedFilters
+    }
+}
+
+private fun SearchFilterCriteria.normalizedForSavedSearch(): SearchFilterCriteria {
+    val dest = normalizedDestination()
+    val (normalizedMin, normalizedMax) = normalizeAmountBounds(dest.minAmount, dest.maxAmount)
+    return if (dest.minAmount != normalizedMin || dest.maxAmount != normalizedMax) {
+        dest.copy(minAmount = normalizedMin, maxAmount = normalizedMax)
+    } else {
+        dest
     }
 }
 
@@ -381,7 +410,7 @@ private fun collectSavedSearchFilterTokens(
             tokens += resources.getString(categoryLabelRes(category))
         }
     }
-    if (filters.amountOnly) tokens += resources.getString(R.string.offline_search_filter_amounts)
+    resolveAmountFilterToken(resources, filters)?.let { tokens += it }
     when (filters.simFilter) {
         SearchSimFilter.SIM_1 -> tokens += resources.getString(R.string.offline_search_filter_sim_1)
         SearchSimFilter.SIM_2 -> tokens += resources.getString(R.string.offline_search_filter_sim_2)
@@ -398,6 +427,47 @@ private fun collectSavedSearchFilterTokens(
         tokens += resources.getString(R.string.offline_search_sort_oldest_first)
     }
     return tokens
+}
+
+private fun resolveAmountFilterToken(
+    resources: Resources,
+    filters: SearchFilterCriteria,
+): String? {
+    if (!filters.amountOnly && !filters.hasAmountRange) return null
+    val (minAmount, maxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
+    val locale = resources.configuration.locales.get(0) ?: Locale.getDefault()
+    return when {
+        minAmount != null && maxAmount != null ->
+            resources.getString(
+                R.string.offline_search_filter_amount_range_between,
+                formatAmountFilterNumber(minAmount, locale),
+                formatAmountFilterNumber(maxAmount, locale),
+            )
+        minAmount != null ->
+            resources.getString(
+                R.string.offline_search_filter_amount_range_min,
+                formatAmountFilterNumber(minAmount, locale),
+            )
+        maxAmount != null ->
+            resources.getString(
+                R.string.offline_search_filter_amount_range_max,
+                formatAmountFilterNumber(maxAmount, locale),
+            )
+        else -> resources.getString(R.string.offline_search_filter_amounts)
+    }
+}
+
+internal fun formatAmountFilterNumber(
+    value: Double,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val formatter =
+        NumberFormat.getNumberInstance(locale).apply {
+            isGroupingUsed = true
+            minimumFractionDigits = 0
+            maximumFractionDigits = 2
+        }
+    return formatter.format(if (value == 0.0) 0.0 else value)
 }
 
 private fun resolveMediaFilterToken(

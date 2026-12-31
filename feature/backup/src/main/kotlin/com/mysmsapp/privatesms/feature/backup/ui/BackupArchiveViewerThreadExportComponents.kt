@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -25,24 +23,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -287,8 +281,7 @@ internal fun ArchiveViewerThreadExportConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: (PlaintextExportFormat) -> Unit,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.HTML) }
+    var selectedFormat by rememberSaveable { mutableStateOf(PlaintextExportFormat.HTML) }
     DestructiveActionConfirmDialog(
         title = stringResource(R.string.backup_viewer_export_thread_dialog_title),
         impactSummary = stringResource(R.string.backup_viewer_export_thread_dialog_warning),
@@ -299,42 +292,12 @@ internal fun ArchiveViewerThreadExportConfirmationDialog(
         dialogTestTag = BackupArchiveViewerTestTags.EXPORT_THREAD_DIALOG,
         confirmTestTag = BackupArchiveViewerTestTags.EXPORT_THREAD_CONFIRM_BTN,
         extraContent = {
-            Column(
-                modifier = Modifier.selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                ARCHIVE_VIEWER_THREAD_EXPORT_FORMATS.forEach { format ->
-                    val selected = selectedFormat == format
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .selectable(
-                                    selected = selected,
-                                    role = Role.RadioButton,
-                                    onClick = { selectedFormat = format },
-                                ).testTag("archive_viewer_export_format_${format.name.lowercase(Locale.ROOT)}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = null,
-                            colors =
-                                RadioButtonDefaults.colors(
-                                    selectedColor = MaterialTheme.colorScheme.primary,
-                                    unselectedColor = extendedColors.controlBorder,
-                                ),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(format.displayNameRes),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
+            ExportFormatRadioGroup(
+                formats = ARCHIVE_VIEWER_THREAD_EXPORT_FORMATS,
+                selectedFormat = selectedFormat,
+                onSelectFormat = { selectedFormat = it },
+                testTagPrefix = "archive_viewer_export_format_",
+            )
         },
     )
 }
