@@ -100,6 +100,7 @@ internal fun SettingsNotificationActionSlotsSection(
     modifier: Modifier = Modifier,
     previewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
     onSelectShadeSnoozeDuration: (NotificationShadeSnoozeDuration) -> Unit = {},
+    showTitle: Boolean = true,
 ) {
     val normalized = config.normalize()
     var activePickerSlotIndex by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -112,11 +113,13 @@ internal fun SettingsNotificationActionSlotsSection(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            SectionHeader(
-                title = stringResource(R.string.settings_notification_actions_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (showTitle) {
+                SectionHeader(
+                    title = stringResource(R.string.settings_notification_actions_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = stringResource(R.string.settings_notification_actions_subtitle),
                 style = MaterialTheme.typography.bodySmall,

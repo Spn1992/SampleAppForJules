@@ -113,6 +113,7 @@ internal fun BackupContentSelectionCard(
         onUpdateSelection(selection.copy(dateRangePreset = preset))
     },
     onOpenConversationPicker: () -> Unit = {},
+    showTitle: Boolean = true,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -126,12 +127,14 @@ internal fun BackupContentSelectionCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = stringResource(R.string.backup_content_title),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (showTitle) {
+                Text(
+                    text = stringResource(R.string.backup_content_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = stringResource(R.string.backup_content_subtitle),
                 style = MaterialTheme.typography.bodySmall,
@@ -221,6 +224,7 @@ internal fun BackupImportAndPlaintextExportCard(
     onClickExportPlaintext: () -> Unit,
     onCancelPlaintextExport: () -> Unit,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Surface(
@@ -235,12 +239,14 @@ internal fun BackupImportAndPlaintextExportCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(R.string.backup_import_export_title),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (showTitle) {
+                Text(
+                    text = stringResource(R.string.backup_import_export_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = stringResource(R.string.backup_import_export_subtitle),
                 style = MaterialTheme.typography.bodySmall,

@@ -123,7 +123,10 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("unvault_btn_$id1").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("trash_vault_btn_$id2").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule.onNodeWithTag("unvault_btn_$id1").performClick()
         composeRule.waitForIdle()
@@ -179,7 +182,10 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         )
 
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("restore_inbox_btn_$id1").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("restore_vault_btn_$id2").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule.onNodeWithTag("restore_inbox_btn_$id1").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
@@ -323,7 +329,7 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule.waitForIdle()
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithTag("nav_back_button").performClick()
-        composeRule.waitForIdle()
+        waitForTextPresent("2 messages · Auto-purges in 30 days")
         composeRule.onNodeWithText("2 messages · Auto-purges in 30 days").assertIsDisplayed()
         composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
         composeRule.waitForIdle()
@@ -393,7 +399,7 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
             authSession.isUnlocked.value
         }
         composeRule.onNodeWithTag("nav_back_button").performClick()
-        composeRule.waitForIdle()
+        waitForTextPresent("1 message · Auto-purges in 30 days")
         composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
         composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
         composeRule.waitForIdle()
@@ -426,9 +432,13 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         )
 
         composeRule.onNodeWithTag("restore_or_backup_before_switching_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("offboarding_confirm_restore_and_switch_btn").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("offboarding_confirm_restore_and_switch_btn").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("vault_status_banner").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule
             .onNodeWithTag("vault_status_banner")
@@ -477,6 +487,7 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         )
 
         // Hub masks exact Vault and vault-originated trash counts while locked and avoids unbounded hidden row queries.
+        waitForTextPresent("1 message · Auto-purges in 30 days")
         composeRule.onNodeWithText("Protected · Authenticate to view items").assertIsDisplayed()
         composeRule.onNodeWithText("1 conversation · 0 MMS photos").assertDoesNotExist()
         composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
@@ -494,7 +505,7 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
-        composeRule.waitForIdle()
+        waitForTextPresent("Parcel Express")
         composeRule.onNodeWithTag("recycle_bin_locked_vault_card").assertDoesNotExist()
         composeRule.onNodeWithText("1 locked Private Vault item").assertDoesNotExist()
         composeRule.onNodeWithText("Parcel Express").assertIsDisplayed()
@@ -535,7 +546,16 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
                 }
             }
         }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("manage_vault_button").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
+    }
+
+    private fun waitForTextPresent(text: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }
 

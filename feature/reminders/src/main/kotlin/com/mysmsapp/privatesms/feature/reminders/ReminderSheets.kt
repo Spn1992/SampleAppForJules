@@ -251,7 +251,7 @@ internal fun ReminderEditorBottomSheet(
             nowProvider = nowProvider,
             zone = zone,
         )
-    var showDiscardConfirmDialog by remember { mutableStateOf(false) }
+    var showDiscardConfirmDialog by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(false) }
 
     val initialPresetName =
         if (hasExistingTimestamp) ReminderTimePreset.KEEP_CURRENT.name else ReminderTimePreset.TOMORROW_9_AM.name

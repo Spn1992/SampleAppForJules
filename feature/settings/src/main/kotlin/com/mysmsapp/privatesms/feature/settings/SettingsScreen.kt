@@ -151,6 +151,9 @@ object SettingsTestTags {
     const val SETTINGS_IMPORT_PREVIEW_COUNTS = "settings_import_preview_counts"
     const val SETTINGS_IMPORT_PREVIEW_CONFIRM_BUTTON = "settings_import_preview_confirm_button"
     const val SETTINGS_IMPORT_PREVIEW_CANCEL_BUTTON = "settings_import_preview_cancel_button"
+    const val SETTINGS_IMPORT_PREVIEW_APPLYING_STATUS = "settings_import_preview_applying_status"
+    const val SETTINGS_IMPORT_PREVIEW_APPLY_ERROR = "settings_import_preview_apply_error"
+    const val SETTINGS_TRANSFER_PROGRESS_INDICATOR = "settings_transfer_progress_indicator"
     const val SETTINGS_OPEN_APP_LOCK_BUTTON = "settings_open_app_lock_button"
     const val SETTINGS_OPEN_APP_ICON_DISGUISE_BUTTON = "settings_open_app_icon_disguise_button"
     const val SETTINGS_SWIPE_GESTURES_CARD = "settings_swipe_gestures_card"
@@ -1726,6 +1729,7 @@ fun SettingsScreen(
                         onOpenBackupClick = onOpenBackupClick,
                         onExportSettingsAndRulesClick = onExportSettingsAndRulesClick,
                         onImportSettingsAndRulesClick = onImportSettingsAndRulesClick,
+                        isSettingsRulesTransferInProgress = uiState.isSettingsRulesTransferInProgress,
                         onOpenAutoDelete = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.AUTO_DELETE_CLEANUP,
@@ -1911,6 +1915,7 @@ fun SettingsScreen(
                                     selectedMaxCount = uiState.repeatUnreadMaxCount,
                                     onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
                                     onSelectMaxCount = onSelectRepeatUnreadMaxCount,
+                                    showTitle = false,
                                 )
                             }
                         }
@@ -1931,6 +1936,7 @@ fun SettingsScreen(
                                     onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
                                     onSelectShadeSnoozeDuration = onSelectNotificationShadeSnoozeDuration,
                                     onResetToDefaults = onResetNotificationActionSlots,
+                                    showTitle = false,
                                 )
                             }
                         }
@@ -1947,6 +1953,7 @@ fun SettingsScreen(
                                 SettingsQuietHoursSection(
                                     config = uiState.quietHoursConfig,
                                     onUpdateConfig = onUpdateQuietHours,
+                                    showTitle = false,
                                 )
                             }
                         }
@@ -1965,6 +1972,7 @@ fun SettingsScreen(
                                     simChannels = uiState.simNotificationChannels,
                                     onToggleEnabled = onTogglePerSimNotificationChannels,
                                     onOpenChannelSettings = onOpenChannelSettings,
+                                    showTitle = false,
                                 )
                             }
                         }
@@ -1997,6 +2005,7 @@ fun SettingsScreen(
             isApplying = uiState.isSettingsRulesTransferInProgress,
             onConfirm = onConfirmSettingsAndRulesImport,
             onDismiss = onDismissSettingsAndRulesImport,
+            applyError = uiState.settingsRulesImportApplyError,
         )
     }
 

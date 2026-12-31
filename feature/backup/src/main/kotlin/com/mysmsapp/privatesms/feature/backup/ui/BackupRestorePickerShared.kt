@@ -38,7 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -150,10 +150,10 @@ internal fun <T> BackupRestorePickerBottomSheet(
     onDeleteArchive: ((T) -> Unit)? = null,
     onViewArchive: ((T) -> Unit)? = null,
 ) {
-    var selectedKey by remember(archives) {
+    var selectedKey by rememberSaveable {
         mutableStateOf(archives.firstOrNull()?.let(archiveKey))
     }
-    var pendingDeleteArchive by remember { mutableStateOf<T?>(null) }
+    var pendingDeleteArchiveKey by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedArchive = archives.firstOrNull { archiveKey(it) == selectedKey } ?: archives.firstOrNull()
 
     BackupRestorePickerSheetShell(
@@ -195,7 +195,7 @@ internal fun <T> BackupRestorePickerBottomSheet(
                     if (onDeleteArchive != null) {
                         {
                             IconButton(
-                                onClick = { pendingDeleteArchive = archive },
+                                onClick = { pendingDeleteArchiveKey = key },
                                 modifier =
                                     Modifier
                                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -215,7 +215,10 @@ internal fun <T> BackupRestorePickerBottomSheet(
         }
     }
 
-    val archiveToDelete = pendingDeleteArchive
+    val archiveToDelete =
+        pendingDeleteArchiveKey?.let { key ->
+            archives.firstOrNull { archiveKey(it) == key }
+        }
     if (archiveToDelete != null && onDeleteArchive != null) {
         DestructiveActionConfirmDialog(
             title = copy.deleteDialogTitle,
@@ -223,10 +226,10 @@ internal fun <T> BackupRestorePickerBottomSheet(
             confirmLabel = stringResource(R.string.backup_delete),
             cancelLabel = stringResource(R.string.backup_cancel),
             onConfirm = {
-                pendingDeleteArchive = null
+                pendingDeleteArchiveKey = null
                 onDeleteArchive(archiveToDelete)
             },
-            onDismiss = { pendingDeleteArchive = null },
+            onDismiss = { pendingDeleteArchiveKey = null },
             dialogTestTag = tags.deleteConfirmDialogTag,
             confirmTestTag = tags.deleteConfirmBtnTag,
         )

@@ -108,6 +108,8 @@ internal fun SettingsSubScreenDrillDownCard(
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val openCd = stringResource(R.string.settings_hub_open_chevron_cd, title)
     val cardCd = stringResource(R.string.settings_subscreen_drilldown_cd_format, title, summary)
@@ -117,11 +119,13 @@ internal fun SettingsSubScreenDrillDownCard(
         onClickLabel = openCd,
         onClick = onClick,
         modifier = modifier.testTag(testTag),
+        enabled = enabled,
         titleStyle = MaterialTheme.typography.titleMedium,
         shape = MaterialTheme.shapes.large,
         minHeight = 60.dp,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         contentDescription = cardCd,
+        trailingContent = trailingContent,
     )
 }
 

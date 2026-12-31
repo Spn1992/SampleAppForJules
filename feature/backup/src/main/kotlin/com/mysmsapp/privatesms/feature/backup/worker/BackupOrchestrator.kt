@@ -37,6 +37,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.VerifiedDriveArchiveBlobInde
 import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveVerificationResult
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
 import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import kotlinx.coroutines.CancellationException
@@ -195,7 +196,7 @@ data class BackupExecutionReport(
     val skippedUnchanged: Boolean = false,
 )
 
-@Suppress("LargeClass")
+@Suppress("LargeClass", "TooManyFunctions")
 class BackupOrchestrator
     @Suppress("LongParameterList")
     constructor(
@@ -1261,65 +1262,27 @@ class BackupOrchestrator
                         return@withContext report
                     }
 
-                    // Respect Wi-Fi-only preference for optional Drive mirror without blocking offline SAF backups.
-                    val networkReady =
-                        if (schedule.wifiOnlyForDriveMirror) {
-                            configRepository.isUnmeteredWifiConnected()
-                        } else {
-                            configRepository.isNetworkAvailable()
-                        }
-
-                    if (!networkReady) {
-                        logger.info("drive_mirror_deferred_offline")
-                        configRepository.updateDriveSyncStatus(
-                            driveStatus.copy(lastErrorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE),
-                        )
-                        val report =
-                            BackupExecutionReport(
-                                safResult = safResult,
-                                driveMirrored = false,
-                                driveError = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    dispatchDriveMirror(
+                        safConfig = safConfig,
+                        schedule = schedule,
+                        driveStatus = driveStatus,
+                        safResult = safResult,
+                        referencedBlobTable = referencedBlobTable,
+                        passphrase = passphrase,
+                        recoveryKey = recoveryKey,
+                        counts =
+                            BackupExecutionCounts(
                                 newBlobsEncrypted = newBlobsEncrypted,
                                 existingBlobsSkipped = existingBlobsSkipped,
                                 messageCount = messageCount,
                                 senderRuleCount = senderRuleCount,
                                 financeRecordCount = financeRecordCount,
-                            )
-                        recordCompletedBackupRun(nowEpochMs, trigger, driveSyncEnabled = true, report = report)
-                        return@withContext report
-                    }
-
-                    val report =
-                        mirrorBackupToDrive(
-                            configRepository = configRepository,
-                            safStorage = safStorage,
-                            driveSyncClient = driveSyncClient,
-                            driveOAuthClient = driveOAuthClient,
-                            logger = logger,
-                            maxConcurrentDriveBlobUploads = maxConcurrentDriveBlobUploads,
-                            safConfig = safConfig,
-                            schedule = schedule,
-                            driveStatus = driveStatus,
-                            safResult = safResult,
-                            referencedBlobTable = referencedBlobTable,
-                            blobIndex = blobIndex,
-                            passphrase = passphrase,
-                            recoveryKey = recoveryKey,
-                            nowEpochMs = nowEpochMs,
-                            counts =
-                                BackupExecutionCounts(
-                                    newBlobsEncrypted = newBlobsEncrypted,
-                                    existingBlobsSkipped = existingBlobsSkipped,
-                                    messageCount = messageCount,
-                                    senderRuleCount = senderRuleCount,
-                                    financeRecordCount = financeRecordCount,
-                                ),
-                        )
-                    if (report.driveMirrored && !watermarkToPersist.isNullOrBlank()) {
-                        configRepository.updateLastDriveBackupWatermark(watermarkToPersist)
-                    }
-                    recordCompletedBackupRun(nowEpochMs, trigger, driveSyncEnabled = true, report = report)
-                    report
+                            ),
+                        watermarkToPersist = watermarkToPersist,
+                        nowEpochMs = nowEpochMs,
+                        trigger = trigger,
+                        resolveBlobIndex = { blobIndex },
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1411,12 +1374,45 @@ class BackupOrchestrator
                     existingArchiveCount = existingArchiveCount,
                 ) ?: return null
 
+            return dispatchDriveMirror(
+                safConfig = safConfig,
+                schedule = schedule,
+                driveStatus = driveStatus,
+                safResult = verifiedLocal.safResult,
+                referencedBlobTable = verifiedLocal.referencedBlobTable,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                counts = BackupExecutionCounts(0, 0, 0, 0, 0),
+                watermarkToPersist = computedWatermark,
+                nowEpochMs = nowEpochMs,
+                trigger = trigger,
+                resolveBlobIndex = { safStorage.openBlobIndex(safConfig.treeUri) },
+            )
+        }
+
+        @Suppress("LongParameterList")
+        private suspend fun dispatchDriveMirror(
+            safConfig: SafFolderConfig,
+            schedule: BackupScheduleConfig,
+            driveStatus: DriveSyncStatus,
+            safResult: SafWriteAndVerifyResult,
+            referencedBlobTable: Map<String, SidecarBlobReference>,
+            passphrase: CharArray,
+            recoveryKey: RecoveryKey,
+            counts: BackupExecutionCounts,
+            watermarkToPersist: String?,
+            nowEpochMs: Long,
+            trigger: BackupRunTrigger,
+            resolveBlobIndex: () -> SafBlobIndex,
+        ): BackupExecutionReport {
+            // Respect Wi-Fi-only preference for optional Drive mirror without blocking offline SAF backups.
             val networkReady =
                 if (schedule.wifiOnlyForDriveMirror) {
                     configRepository.isUnmeteredWifiConnected()
                 } else {
                     configRepository.isNetworkAvailable()
                 }
+
             if (!networkReady) {
                 logger.info("drive_mirror_deferred_offline")
                 configRepository.updateDriveSyncStatus(
@@ -1424,9 +1420,14 @@ class BackupOrchestrator
                 )
                 val deferredReport =
                     BackupExecutionReport(
-                        safResult = verifiedLocal.safResult,
+                        safResult = safResult,
                         driveMirrored = false,
                         driveError = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                        newBlobsEncrypted = counts.newBlobsEncrypted,
+                        existingBlobsSkipped = counts.existingBlobsSkipped,
+                        messageCount = counts.messageCount,
+                        senderRuleCount = counts.senderRuleCount,
+                        financeRecordCount = counts.financeRecordCount,
                     )
                 recordCompletedBackupRun(nowEpochMs, trigger, driveSyncEnabled = true, report = deferredReport)
                 return deferredReport
@@ -1443,16 +1444,16 @@ class BackupOrchestrator
                     safConfig = safConfig,
                     schedule = schedule,
                     driveStatus = driveStatus,
-                    safResult = verifiedLocal.safResult,
-                    referencedBlobTable = verifiedLocal.referencedBlobTable,
-                    blobIndex = safStorage.openBlobIndex(safConfig.treeUri),
+                    safResult = safResult,
+                    referencedBlobTable = referencedBlobTable,
+                    blobIndex = resolveBlobIndex(),
                     passphrase = passphrase,
                     recoveryKey = recoveryKey,
                     nowEpochMs = nowEpochMs,
-                    counts = BackupExecutionCounts(0, 0, 0, 0, 0),
+                    counts = counts,
                 )
-            if (report.driveMirrored && !computedWatermark.isNullOrBlank()) {
-                configRepository.updateLastDriveBackupWatermark(computedWatermark)
+            if (report.driveMirrored && !watermarkToPersist.isNullOrBlank()) {
+                configRepository.updateLastDriveBackupWatermark(watermarkToPersist)
             }
             recordCompletedBackupRun(nowEpochMs, trigger, driveSyncEnabled = true, report = report)
             return report

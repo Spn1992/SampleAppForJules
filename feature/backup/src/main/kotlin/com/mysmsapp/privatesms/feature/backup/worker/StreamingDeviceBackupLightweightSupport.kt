@@ -5,7 +5,6 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Telephony
-import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.database.BackupWatermarkCategory
 import com.mysmsapp.privatesms.core.database.BackupWatermarkGenerationDao
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
@@ -24,8 +23,6 @@ internal data class TelephonyWatermarkSummary(
 
 internal object StreamingDeviceBackupLightweightSupport {
     internal const val LIGHTWEIGHT_WATERMARK_VERSION = "lightweight-watermark-v4"
-    private val MMS_ID_PROJECTION = arrayOf(Telephony.Mms._ID)
-    private val MMS_DATE_PROJECTION = arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE)
 
     internal fun enabledWatermarkCategories(contentSelection: BackupContentSelection): List<String> =
         buildList {
@@ -42,30 +39,6 @@ internal object StreamingDeviceBackupLightweightSupport {
             }
             add(BackupWatermarkCategory.VAULT_TRASH)
         }
-
-    fun countTelephonyMmsMessages(
-        contentResolver: ContentResolver,
-        dateRangeFilter: ExportDateRangeFilter?,
-    ): Int {
-        if (dateRangeFilter == null || dateRangeFilter.isUnfiltered) {
-            return queryMmsCursor(contentResolver, MMS_ID_PROJECTION)?.use { it.count } ?: 0
-        }
-        val cursor = queryMmsCursor(contentResolver, MMS_DATE_PROJECTION) ?: return 0
-        return cursor.use { c ->
-            val idCol = c.getColumnIndex(Telephony.Mms._ID)
-            val dateCol = c.getColumnIndex(Telephony.Mms.DATE)
-            var count = 0
-            while (c.moveToNext()) {
-                val pduId = if (idCol >= 0) c.getLongOrDefault(idCol, 0L) else 1L
-                if (pduId <= 0L) continue
-                val normalizedDate = EpochMillis.fromMmsProvider(c.getLongOrDefault(dateCol, 0L)).value
-                if (dateRangeFilter.matches(normalizedDate)) {
-                    count++
-                }
-            }
-            count
-        }
-    }
 
     @Suppress("LongParameterList")
     suspend fun computeLightweightWatermark(
@@ -258,11 +231,6 @@ internal object StreamingDeviceBackupLightweightSupport {
         }
     }
 }
-
-private fun queryMmsCursor(
-    contentResolver: ContentResolver,
-    projection: Array<String>,
-): Cursor? = queryProjectionOrFallback(contentResolver, Telephony.Mms.CONTENT_URI, projection)
 
 private fun queryProjectionOrFallback(
     contentResolver: ContentResolver,

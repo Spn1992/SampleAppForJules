@@ -25,11 +25,12 @@ import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersiste
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPostPersistenceRequest
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -207,11 +208,17 @@ class AwayModePreferencesCacheAndPrivacyHandoffTest {
     fun `external AppMetadataDao write such as backup restore refreshes cached settings via Room observer`() =
         runTest {
             val countingDao = CountingAppMetadataDao(database.appMetadataDao())
-            val store = AwayModePreferencesStore(appMetadataDao = countingDao, isUserUnlocked = { true })
+            val store =
+                AwayModePreferencesStore(
+                    appMetadataDao = countingDao,
+                    isUserUnlocked = { true },
+                    observerDispatcher = StandardTestDispatcher(testScheduler),
+                )
             try {
-                // Warm up cache with Away Mode disabled.
+                // Warm up cache with Away Mode disabled and let Room register its observer.
                 assertFalse(store.loadSettings().isEnabled)
                 assertEquals(1, countingDao.getByKeysCount.get())
+                advanceUntilIdle()
 
                 // Simulate backup restore writing directly to AppMetadataDao.
                 database.appMetadataDao().upsertValue(
@@ -219,17 +226,12 @@ class AwayModePreferencesCacheAndPrivacyHandoffTest {
                     value = "true",
                     nowMillis = 1_750_000_010_000L,
                 )
+                advanceUntilIdle()
 
-                // Wait for the Room observer on Dispatchers.IO to refresh the cache.
-                var refreshed = false
-                repeat(50) {
-                    if (store.loadSettings().isEnabled) {
-                        refreshed = true
-                        return@repeat
-                    }
-                    delay(20L)
-                }
-                assertTrue("Expected Room observer to refresh cached AwayModeSettings after direct DAO write", refreshed)
+                assertTrue(
+                    "Expected Room observer to refresh cached AwayModeSettings after direct DAO write",
+                    store.loadSettings().isEnabled,
+                )
                 assertEquals(1, countingDao.getByKeysCount.get())
             } finally {
                 store.clearSettingsCache()
@@ -281,10 +283,16 @@ class AwayModePreferencesCacheAndPrivacyHandoffTest {
                         }
                     },
                 )
-            val store = AwayModePreferencesStore(appMetadataDao = countingDao, isUserUnlocked = { true })
+            val store =
+                AwayModePreferencesStore(
+                    appMetadataDao = countingDao,
+                    isUserUnlocked = { true },
+                    observerDispatcher = StandardTestDispatcher(testScheduler),
+                )
             try {
                 assertFalse(store.loadSettings().isEnabled)
                 assertEquals(1, countingDao.getByKeysCount.get())
+                advanceUntilIdle()
 
                 // Write directly to DB after the failing observer clears the cache.
                 database.appMetadataDao().upsertValue(
@@ -293,16 +301,10 @@ class AwayModePreferencesCacheAndPrivacyHandoffTest {
                     nowMillis = 1_750_000_020_000L,
                 )
 
-                // Wait briefly for the IO observer failure to clear the cache, then verify fallback to getByKeys.
-                var sawFallbackReload = false
-                repeat(50) {
-                    if (store.loadSettings().isEnabled) {
-                        sawFallbackReload = true
-                        return@repeat
-                    }
-                    delay(20L)
-                }
-                assertTrue("Expected loadSettings to fall back to getByKeys after observer error", sawFallbackReload)
+                assertTrue(
+                    "Expected loadSettings to fall back to getByKeys after observer error",
+                    store.loadSettings().isEnabled,
+                )
                 assertTrue(countingDao.getByKeysCount.get() >= 2)
             } finally {
                 store.clearSettingsCache()

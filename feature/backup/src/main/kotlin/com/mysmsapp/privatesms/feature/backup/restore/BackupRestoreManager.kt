@@ -10,7 +10,9 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.MmsPartRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -1252,16 +1254,24 @@ class BackupRestoreManager(
             preparedRestore.executePass2Suspend(transactionRunner = store.asTransactionRunner()) { verifiedStream, metadata ->
                 val existingMms = if (streamingMms || !contentSelection.includeSms) emptyList() else store.currentMmsMessages()
                 val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE, targetSimSnapshot.activeSims)
+                if (!contentSelection.includeProtectedVault) {
+                    acc.blockedVaultConversationKeys.addAll(scan.blockedVaultConversationKeys)
+                    if (scan.failClosedVaultMetadata) {
+                        acc.failClosedVaultMetadata = true
+                    }
+                }
+                val vaultGate = resolveLockedVaultMetadataGate(store, acc, contentSelection)
                 BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
                     processStreamingRecord(
-                        record,
-                        acc,
-                        conflictPolicy,
-                        blobSource,
-                        session,
-                        scan.blobTable,
-                        streamingMms,
-                        contentSelection,
+                        record = record,
+                        acc = acc,
+                        conflictPolicy = conflictPolicy,
+                        blobSource = blobSource,
+                        session = session,
+                        blobTable = scan.blobTable,
+                        streamingMms = streamingMms,
+                        contentSelection = contentSelection,
+                        vaultGate = vaultGate,
                     )
                 }
                 val effectiveMmsBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
@@ -1288,6 +1298,7 @@ class BackupRestoreManager(
                     effectiveMmsBlobSource = effectiveMmsBlobSource,
                     targetSimSnapshot = targetSimSnapshot,
                     plaintextSha256Hex = metadata.plaintextSha256Hex,
+                    vaultGate = vaultGate,
                 )
             }
         if (completed.organizationCounts.customSmsParserRulesRestored > 0) runPostRestoreCustomRuleBackfill(store, logger)
@@ -1304,6 +1315,7 @@ class BackupRestoreManager(
         effectiveMmsBlobSource: SidecarBlobSource?,
         targetSimSnapshot: BackupSimSubscriptionsSnapshot,
         plaintextSha256Hex: String,
+        vaultGate: LockedVaultMetadataGate? = null,
     ): RestoreOutcome.Completed {
         val auxCounts =
             mergeAuxiliaryRecords(
@@ -1313,9 +1325,22 @@ class BackupRestoreManager(
                 incomingReminders = if (contentSelection.includeReminders) acc.incomingReminders else emptyList(),
                 incomingFinance = if (contentSelection.includeFinance) acc.incomingFinance else emptyList(),
                 resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
+                vaultGate = vaultGate,
+                isLinkedMessageBlocked = { fp, protocol, sourceId ->
+                    isLinkedMessageBlockedByVault(acc, fp, protocol, sourceId)
+                },
             )
         val orgCounts =
-            flushOrganizationRecords(store, acc, session, contentSelection, conflictPolicy, scan.blobTable, effectiveMmsBlobSource)
+            flushOrganizationRecords(
+                store = store,
+                acc = acc,
+                session = session,
+                contentSelection = contentSelection,
+                conflictPolicy = conflictPolicy,
+                blobTable = scan.blobTable,
+                blobSource = effectiveMmsBlobSource,
+                vaultGate = vaultGate,
+            )
         val simRemappingReport = evaluateAppliedSimRemapping(acc, scan, contentSelection, targetSimSnapshot)
         logStreamingRestoreCompleted(logger, acc, orgCounts, scan.schemaVersion, simRemappingReport)
         return buildStreamingRestoreOutcome(
@@ -1351,12 +1376,13 @@ class BackupRestoreManager(
         blobTable: Map<String, SidecarBlobReference>,
         streamingMms: Boolean,
         contentSelection: RestoreContentSelection = RestoreContentSelection(),
+        vaultGate: LockedVaultMetadataGate? = null,
     ) {
         when (record) {
             is NdjsonArchiveRecord.Sms ->
-                processSmsStreamingRecord(record, acc, conflictPolicy, session, contentSelection)
+                processSmsStreamingRecord(record, acc, conflictPolicy, session, contentSelection, vaultGate)
             is NdjsonArchiveRecord.Mms ->
-                processMmsRecordSelection(record, acc, blobTable, blobSource, streamingMms, contentSelection)
+                processMmsRecordSelection(record, acc, blobTable, blobSource, streamingMms, session, contentSelection, vaultGate)
             is NdjsonArchiveRecord.VaultTrashSms,
             is NdjsonArchiveRecord.VaultTrashMms,
             is NdjsonArchiveRecord.VaultedThread,
@@ -1378,14 +1404,20 @@ class BackupRestoreManager(
         }
     }
 
+    @Suppress("LongParameterList")
     private suspend fun processSmsStreamingRecord(
         record: NdjsonArchiveRecord.Sms,
         acc: StreamingApplyAccumulator,
         conflictPolicy: ConflictResolutionPolicy,
         session: SmsRestoreSession,
         contentSelection: RestoreContentSelection,
+        vaultGate: LockedVaultMetadataGate? = null,
     ) {
         if (!contentSelection.includeSms || !matchesSmsSelection(record.record, contentSelection)) return
+        if (vaultGate != null && !vaultGate.isSmsRecordAllowed(record.record, session)) {
+            acc.recordBlockedSms(record.record)
+            return
+        }
         if (contentSelection.hasMessageFilter) {
             acc.recordIncludedSms(record.record)
         }
@@ -1403,9 +1435,15 @@ class BackupRestoreManager(
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
         streamingMms: Boolean,
+        session: SmsRestoreSession,
         contentSelection: RestoreContentSelection,
+        vaultGate: LockedVaultMetadataGate? = null,
     ) {
         if (!contentSelection.includeSms || !matchesMmsSelection(record.record, contentSelection)) return
+        if (vaultGate != null && !vaultGate.isMmsRecordAllowed(record.record, session)) {
+            acc.recordBlockedMms(record.record)
+            return
+        }
         if (contentSelection.hasMessageFilter) {
             acc.recordIncludedMms(record.record)
         }
@@ -1575,72 +1613,94 @@ class BackupRestoreManager(
         requirePreview: Boolean = false,
         contentSelection: RestoreContentSelection = RestoreContentSelection(),
     ): RestoreOutcome =
-        store.openSmsRestoreSession().use { session ->
-            val conflictCheckPolicy =
-                if (requirePreview) ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION else conflictPolicy
-            val conflictingCount = countLegacyConflicts(payload.messages, conflictCheckPolicy, session)
-            val preflightOutcome =
-                buildLegacyPreflightOutcomeOrNull(
-                    payload = payload,
-                    verifiedPayloadSha256 = verifiedPayloadSha256,
-                    conflictingCount = conflictingCount,
-                    conflictPolicy = conflictPolicy,
-                    requirePreview = requirePreview,
-                    contentSelection = contentSelection,
-                    logger = logger,
-                )
-            if (preflightOutcome != null) return@use preflightOutcome
-
-            val smsStats =
-                applyFilteredLegacyMessages(
-                    messages = payload.messages,
-                    contentSelection = contentSelection,
-                    conflictPolicy = conflictPolicy,
-                    session = session,
-                    batchSize = SMS_MERGE_BATCH_SIZE,
-                )
-            val auxCounts =
-                mergeAuxiliaryRecords(
-                    store = store,
-                    incomingRules = if (contentSelection.includeRules) payload.senderRules else emptyList(),
-                    incomingReminders =
-                        if (contentSelection.includeReminders) {
-                            payload.reminders.map { RestorableReminderRecord(it) }
-                        } else {
-                            emptyList()
-                        },
-                    incomingFinance = if (contentSelection.includeFinance) payload.financeTransactions else emptyList(),
-                    resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
-                )
-            logger.info(
-                event = "restore_completed",
-                attributes =
-                    mapOf(
-                        "insertedCount" to smsStats.inserted.toString(),
-                        "duplicatesSkipped" to smsStats.duplicatesSkipped.toString(),
-                        "schemaVersion" to payload.schemaVersion.toString(),
-                    ),
-            )
-            RestoreOutcome.Completed(
-                RestoreSummary(
-                    totalInArchive = payload.messages.size,
-                    messagesInserted = smsStats.inserted,
-                    duplicatesSkipped = smsStats.duplicatesSkipped,
-                    conflictsPreserved = smsStats.conflictsPreserved,
-                    conflictsOverwritten = smsStats.conflictsOverwritten,
-                    rulesMerged = auxCounts.rulesAdded,
-                    remindersMerged = auxCounts.remindersAdded,
-                    financeRecordsMerged = auxCounts.financeAdded,
-                    verifiedPayloadSha256 = verifiedPayloadSha256,
-                ),
-            )
-        }
+        applyLegacyPayloadWithStore(
+            store = store,
+            logger = logger,
+            payload = payload,
+            verifiedPayloadSha256 = verifiedPayloadSha256,
+            conflictPolicy = conflictPolicy,
+            requirePreview = requirePreview,
+            contentSelection = contentSelection,
+            batchSize = SMS_MERGE_BATCH_SIZE,
+        )
 
     companion object {
         private const val SMS_MERGE_BATCH_SIZE = 250
         private const val ORG_RECORD_BATCH_SIZE = 200
     }
 }
+
+@Suppress("LongParameterList")
+private suspend fun applyLegacyPayloadWithStore(
+    store: SmsRestoreStore,
+    logger: PrivacySafeLogger,
+    payload: BackupPayload,
+    verifiedPayloadSha256: String,
+    conflictPolicy: ConflictResolutionPolicy,
+    requirePreview: Boolean,
+    contentSelection: RestoreContentSelection,
+    batchSize: Int,
+): RestoreOutcome =
+    store.openSmsRestoreSession().use { session ->
+        val conflictCheckPolicy =
+            if (requirePreview) ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION else conflictPolicy
+        val conflictingCount = countLegacyConflicts(payload.messages, conflictCheckPolicy, session)
+        val preflightOutcome =
+            buildLegacyPreflightOutcomeOrNull(
+                payload = payload,
+                verifiedPayloadSha256 = verifiedPayloadSha256,
+                conflictingCount = conflictingCount,
+                conflictPolicy = conflictPolicy,
+                requirePreview = requirePreview,
+                contentSelection = contentSelection,
+                logger = logger,
+            )
+        if (preflightOutcome != null) return@use preflightOutcome
+
+        val smsStats =
+            applyFilteredLegacyMessages(
+                messages = payload.messages,
+                contentSelection = contentSelection,
+                conflictPolicy = conflictPolicy,
+                session = session,
+                batchSize = batchSize,
+            )
+        val auxCounts =
+            mergeAuxiliaryRecords(
+                store = store,
+                incomingRules = if (contentSelection.includeRules) payload.senderRules else emptyList(),
+                incomingReminders =
+                    if (contentSelection.includeReminders) {
+                        payload.reminders.map { RestorableReminderRecord(it) }
+                    } else {
+                        emptyList()
+                    },
+                incomingFinance = if (contentSelection.includeFinance) payload.financeTransactions else emptyList(),
+                resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
+            )
+        logger.info(
+            event = "restore_completed",
+            attributes =
+                mapOf(
+                    "insertedCount" to smsStats.inserted.toString(),
+                    "duplicatesSkipped" to smsStats.duplicatesSkipped.toString(),
+                    "schemaVersion" to payload.schemaVersion.toString(),
+                ),
+        )
+        RestoreOutcome.Completed(
+            RestoreSummary(
+                totalInArchive = payload.messages.size,
+                messagesInserted = smsStats.inserted,
+                duplicatesSkipped = smsStats.duplicatesSkipped,
+                conflictsPreserved = smsStats.conflictsPreserved,
+                conflictsOverwritten = smsStats.conflictsOverwritten,
+                rulesMerged = auxCounts.rulesAdded,
+                remindersMerged = auxCounts.remindersAdded,
+                financeRecordsMerged = auxCounts.financeAdded,
+                verifiedPayloadSha256 = verifiedPayloadSha256,
+            ),
+        )
+    }
 
 private fun logStreamingRestoreCompleted(
     logger: PrivacySafeLogger,
@@ -1792,6 +1852,7 @@ private suspend fun processFilteredVaultStreamingRecord(
 ) {
     if (isBlockedByProtectedVaultGate(record, contentSelection)) {
         recordBlockedVaultConversationKey(record, acc)
+        recordBlockedVaultMessageReference(record, acc)
         return
     }
     if (!contentSelection.includeSms || !matchesVaultRecordSelection(record, contentSelection)) return
@@ -2054,6 +2115,66 @@ private fun recordBlockedVaultConversationKey(
         }
     if (!key.isNullOrBlank() && key != RestoreConversationKeyNormalizer.UNKNOWN_CONVERSATION_KEY) {
         acc.blockedVaultConversationKeys.add(key)
+    }
+}
+
+private fun recordBlockedVaultMessageReference(
+    record: NdjsonArchiveRecord,
+    acc: StreamingApplyAccumulator,
+) {
+    when (record) {
+        is NdjsonArchiveRecord.VaultTrashSms -> {
+            val sms = record.record
+            val timestamp = if (sms.dateMillis > 0L) sms.dateMillis else sms.timestampMillis
+            acc.blockedVaultSmsFingerprints.add(
+                MessageDeduplicator.messageFingerprint(
+                    address = sms.address,
+                    timestampEpochMs = timestamp,
+                    body = sms.body,
+                    messageType = sms.smsType,
+                ),
+            )
+            if (sms.timestampMillis > 0L && sms.timestampMillis != timestamp) {
+                acc.blockedVaultSmsFingerprints.add(
+                    MessageDeduplicator.messageFingerprint(
+                        address = sms.address,
+                        timestampEpochMs = sms.timestampMillis,
+                        body = sms.body,
+                        messageType = sms.smsType,
+                    ),
+                )
+            }
+            if (sms.originalProviderId > 0L) {
+                acc.blockedVaultSmsProviderIds.add(sms.originalProviderId)
+            }
+        }
+        is NdjsonArchiveRecord.VaultTrashMms -> {
+            val mms = record.record
+            val mmsRecord =
+                MmsMessageRecord(
+                    timestampEpochMs = mms.timestampMillis,
+                    messageBox = mms.pdu.msgBox,
+                    messageId = mms.pdu.messageIdHeader,
+                    subject = mms.pdu.subject,
+                    addresses = mms.addresses.map { MmsAddressRecord(type = it.addrType, address = it.address) },
+                    parts =
+                        mms.parts.map { part ->
+                            MmsPartRecord(
+                                seq = part.seq,
+                                contentType = part.contentType,
+                                fileName = part.fileName.orEmpty(),
+                                inlineText = part.textContent,
+                                blobSha256 = part.blobSha256,
+                                byteSize = part.plaintextByteSize ?: 0L,
+                            )
+                        },
+                )
+            acc.blockedVaultMmsFingerprints.add(MessageDeduplicator.mmsFingerprint(mmsRecord))
+            if (mms.pdu.originalPduId > 0L) {
+                acc.blockedVaultMmsProviderIds.add(mms.pdu.originalPduId)
+            }
+        }
+        else -> Unit
     }
 }
 
@@ -2490,6 +2611,8 @@ private class StreamingPass1Counter(
     private val blobTable = LinkedHashMap<String, SidecarBlobReference>()
     private var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
     private val messageTracker = RestorePreviewMessageTracker(includeProtectedVaultInPreview)
+    private val blockedVaultConversationKeys = HashSet<String>()
+    private var failClosedVaultMetadata: Boolean = false
 
     private fun recordHeader(record: NdjsonArchiveRecord.Header) {
         schemaVersion = record.schemaVersion
@@ -2503,6 +2626,34 @@ private class StreamingPass1Counter(
             )
         totalFinanceInArchive += headerCounts.financeCount
         totalSettingsInArchive += headerCounts.settingsCount
+        collectHeaderPreRegisteredVaultContacts(record.settings)
+    }
+
+    private fun collectHeaderPreRegisteredVaultContacts(settings: Map<String, String>) {
+        val rawJson = settings[BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY] ?: return
+        if (rawJson.isBlank()) return
+        try {
+            val normalizedAddresses = VaultPreRegisteredContactsStore.decodeNormalizedAddressesStrict(rawJson)
+            for (address in normalizedAddresses) {
+                val canonical = RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(address) ?: address
+                if (canonical.isNotEmpty()) {
+                    blockedVaultConversationKeys.add(canonical)
+                    messageTracker.recordVaultedThread(canonical)
+                }
+            }
+        } catch (_: JSONException) {
+            failClosedVaultMetadata = true
+            messageTracker.markVaultMetadataFailClosed()
+        } catch (_: IllegalArgumentException) {
+            failClosedVaultMetadata = true
+            messageTracker.markVaultMetadataFailClosed()
+        }
+    }
+
+    private fun addBlockedVaultKey(key: String?) {
+        if (!key.isNullOrBlank() && key != RestoreConversationKeyNormalizer.UNKNOWN_CONVERSATION_KEY) {
+            blockedVaultConversationKeys.add(key)
+        }
     }
 
     suspend fun record(
@@ -2521,8 +2672,13 @@ private class StreamingPass1Counter(
             }
             is NdjsonArchiveRecord.VaultTrashSms -> recordVaultTrashSms(record.record)
             is NdjsonArchiveRecord.VaultTrashMms -> recordVaultTrashMms(record.record)
-            is NdjsonArchiveRecord.VaultedThread ->
-                messageTracker.recordVaultedThread(RestoreConversationKeyNormalizer.vaultedThreadKey(record.record))
+            is NdjsonArchiveRecord.VaultedThread -> {
+                val key =
+                    RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(record.record.normalizedAddressKey)
+                        ?: RestoreConversationKeyNormalizer.vaultedThreadKey(record.record)
+                addBlockedVaultKey(key)
+                messageTracker.recordVaultedThread(key)
+            }
             else -> recordClassifiedCount(record)
         }
     }
@@ -2573,31 +2729,43 @@ private class StreamingPass1Counter(
     }
 
     private fun recordVaultTrashSms(record: VaultTrashSmsRecord) {
-        messageTracker.recordVaultTrash(
-            conversationKey = RestoreConversationKeyNormalizer.vaultTrashSmsKey(record),
-            displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address, record.displayTitle),
-            timestampEpochMs = record.timestampMillis,
-            rawSnippet = RestoreSnippetFormatter.vaultTrashSmsSnippet(record),
-            storageState = record.storageState,
-            originBeforeTrash = record.originBeforeTrash,
-        )
+        val conversationKey =
+            RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(record.address)
+                ?: RestoreConversationKeyNormalizer.vaultTrashSmsKey(record)
+        val isProtected =
+            messageTracker.recordVaultTrash(
+                conversationKey = RestoreConversationKeyNormalizer.vaultTrashSmsKey(record),
+                displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address, record.displayTitle),
+                timestampEpochMs = record.timestampMillis,
+                rawSnippet = RestoreSnippetFormatter.vaultTrashSmsSnippet(record),
+                storageState = record.storageState,
+                originBeforeTrash = record.originBeforeTrash,
+            )
+        if (isProtected) {
+            addBlockedVaultKey(conversationKey)
+        }
     }
 
     private fun recordVaultTrashMms(record: VaultTrashMmsRecord) {
-        messageTracker.recordVaultTrash(
-            conversationKey = RestoreConversationKeyNormalizer.vaultTrashMmsKey(record),
-            displayLabel =
-                RestoreConversationKeyNormalizer.mmsDisplayLabel(
-                    messageBox = record.pdu.msgBox,
-                    addresses = record.addresses.map { it.addrType to it.address },
-                    contactName = record.displayTitle,
-                    fallbackAddress = record.address,
-                ),
-            timestampEpochMs = record.timestampMillis,
-            rawSnippet = RestoreSnippetFormatter.vaultTrashMmsSnippet(record),
-            storageState = record.storageState,
-            originBeforeTrash = record.originBeforeTrash,
-        )
+        val conversationKey = RestoreConversationKeyNormalizer.vaultTrashMmsKey(record)
+        val isProtected =
+            messageTracker.recordVaultTrash(
+                conversationKey = conversationKey,
+                displayLabel =
+                    RestoreConversationKeyNormalizer.mmsDisplayLabel(
+                        messageBox = record.pdu.msgBox,
+                        addresses = record.addresses.map { it.addrType to it.address },
+                        contactName = record.displayTitle,
+                        fallbackAddress = record.address,
+                    ),
+                timestampEpochMs = record.timestampMillis,
+                rawSnippet = RestoreSnippetFormatter.vaultTrashMmsSnippet(record),
+                storageState = record.storageState,
+                originBeforeTrash = record.originBeforeTrash,
+            )
+        if (isProtected) {
+            addBlockedVaultKey(conversationKey)
+        }
     }
 
     fun toScanResult(): StreamingScanResult {
@@ -2623,6 +2791,8 @@ private class StreamingPass1Counter(
             latestTimestampEpochMs = snapshot.latestTimestampEpochMs,
             newMessageCount = snapshot.newMessageCount,
             duplicateMessageCount = snapshot.duplicateMessageCount,
+            blockedVaultConversationKeys = blockedVaultConversationKeys.toSet(),
+            failClosedVaultMetadata = failClosedVaultMetadata,
         )
     }
 }
@@ -2648,6 +2818,8 @@ internal data class StreamingScanResult(
     val latestTimestampEpochMs: Long? = null,
     val newMessageCount: Int = 0,
     val duplicateMessageCount: Int = 0,
+    val blockedVaultConversationKeys: Set<String> = emptySet(),
+    val failClosedVaultMetadata: Boolean = false,
 ) {
     fun toPreview(simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport()): RestoreArchivePreview =
         RestoreArchivePreview(
@@ -2727,11 +2899,25 @@ private class StreamingApplyAccumulator(
     val suppressionTombstoneBuffer = ArrayList<SuppressionTombstoneRecord>(VAULT_META_BATCH_SIZE)
     val includedVaultMetaIds = HashSet<Long>()
     val blockedVaultConversationKeys = HashSet<String>()
+    val blockedVaultSmsFingerprints = HashSet<String>()
+    val blockedVaultMmsFingerprints = HashSet<String>()
+    val blockedVaultSmsProviderIds = HashSet<Long>()
+    val blockedVaultMmsProviderIds = HashSet<Long>()
     var failClosedVaultMetadata: Boolean = false
     val includedConversationKeys = HashSet<String>()
     val includedSmsFingerprints = HashSet<String>()
     val includedMmsFingerprints = HashSet<String>()
     val pendingMmsBatch = ArrayList<MmsMessageRecord>(MMS_CONCURRENT_RESTORE_BATCH_SIZE)
+
+    fun recordBlockedSms(record: SmsMessageRecord) {
+        blockedVaultSmsFingerprints.add(MessageDeduplicator.messageFingerprint(record))
+        record.providerMessageId?.takeIf { it > 0L }?.let(blockedVaultSmsProviderIds::add)
+    }
+
+    fun recordBlockedMms(record: MmsMessageRecord) {
+        blockedVaultMmsFingerprints.add(MessageDeduplicator.mmsFingerprint(record))
+        record.providerMessageId?.takeIf { it > 0L }?.let(blockedVaultMmsProviderIds::add)
+    }
 
     fun recordIncludedSms(record: SmsMessageRecord) {
         includedConversationKeys.add(RestoreConversationKeyNormalizer.smsKey(record.address))
@@ -2904,7 +3090,9 @@ private suspend fun flushAppSettings(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
     contentSelection: RestoreContentSelection,
+    vaultGate: LockedVaultMetadataGate? = null,
 ): Int {
+    if (vaultGate?.failClosed == true) return 0
     if ((!contentSelection.includeSettings && !contentSelection.includeFinance) || acc.incomingSettings.isEmpty()) {
         return 0
     }
@@ -2935,10 +3123,11 @@ private suspend fun flushOrganizationRecords(
     conflictPolicy: ConflictResolutionPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
     blobTable: Map<String, SidecarBlobReference> = emptyMap(),
     blobSource: SidecarBlobSource? = null,
+    vaultGate: LockedVaultMetadataGate? = null,
 ): RestoredOrganizationCounts {
     flushImmediateOrganizationBuffers(store, acc)
-    flushRelinkedOrganizationBuffers(store, acc, session, contentSelection, blobTable, blobSource)
-    val settingsRestored = flushAppSettings(store, acc, contentSelection)
+    flushRelinkedOrganizationBuffers(store, acc, session, contentSelection, blobTable, blobSource, vaultGate)
+    val settingsRestored = flushAppSettings(store, acc, contentSelection, vaultGate)
     flushPassbookOverrideBuffers(
         store = store,
         acc = acc,
@@ -3014,8 +3203,9 @@ private suspend fun flushRelinkedOrganizationBuffers(
     contentSelection: RestoreContentSelection = RestoreContentSelection(),
     blobTable: Map<String, SidecarBlobReference> = emptyMap(),
     blobSource: SidecarBlobSource? = null,
+    preResolvedVaultGate: LockedVaultMetadataGate? = null,
 ) {
-    val vaultGate = resolveLockedVaultMetadataGate(store, acc, contentSelection)
+    val vaultGate = preResolvedVaultGate ?: resolveLockedVaultMetadataGate(store, acc, contentSelection)
     val threadConversationAllowed = buildThreadConversationPredicate(acc, contentSelection, vaultGate)
     val scheduledConversationAllowed = buildScheduledConversationPredicate(contentSelection, vaultGate)
     val scopedThreadResolver =
@@ -3050,6 +3240,32 @@ private class LockedVaultMetadataGate(
     fun isConversationAllowed(conversationKey: String): Boolean =
         !failClosed && !RestoreMetadataKeyNormalizer.isBlockedByVaultKeys(conversationKey, blockedConversationKeys)
 
+    fun isSmsRecordAllowed(
+        record: SmsMessageRecord,
+        session: SmsRestoreSession,
+    ): Boolean {
+        if (failClosed) return false
+        val conversationKey =
+            RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(record.address)
+                ?: RestoreConversationKeyNormalizer.smsKey(record.address)
+        if (!isConversationAllowed(conversationKey)) return false
+        if (blockedThreadIds.isEmpty()) return true
+        val targetThreadId = session.resolveThreadIdByNormalizedAddress(conversationKey)
+        return targetThreadId == null || targetThreadId !in blockedThreadIds
+    }
+
+    fun isMmsRecordAllowed(
+        record: MmsMessageRecord,
+        session: SmsRestoreSession,
+    ): Boolean {
+        if (failClosed) return false
+        val conversationKey = RestoreConversationKeyNormalizer.mmsKey(record)
+        if (!isConversationAllowed(conversationKey)) return false
+        if (blockedThreadIds.isEmpty()) return true
+        val targetThreadId = session.resolveThreadIdByNormalizedAddress(conversationKey)
+        return targetThreadId == null || targetThreadId !in blockedThreadIds
+    }
+
     fun isThreadRecordAllowed(
         threadKey: String,
         normalizedAddressKey: String?,
@@ -3080,6 +3296,18 @@ private class LockedVaultMetadataGate(
         if (failClosed) return false
         val conversationKey = RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(record.normalizedAddressKey)
         return conversationKey == null || isConversationAllowed(conversationKey)
+    }
+
+    fun isMessageMetadataAllowed(
+        fingerprint: String?,
+        protocol: String?,
+        canonicalMessageId: String?,
+        acc: StreamingApplyAccumulator,
+    ): Boolean {
+        if (failClosed) return false
+        val parsedId = canonicalMessageId?.let(CanonicalMessageIdCodec::parse)
+        val effectiveProtocol = protocol ?: parsedId?.protocol
+        return !isLinkedMessageBlockedByVault(acc, fingerprint, effectiveProtocol, parsedId?.providerId)
     }
 }
 
@@ -3159,7 +3387,52 @@ private fun retainNonVaultedOrganizationBuffers(
         vaultGate.isScheduledRecordAllowed(record, session)
     }
     acc.pinnedMessageBuffer.retainAll { record ->
-        vaultGate.isPinnedRecordAllowed(record)
+        vaultGate.isPinnedRecordAllowed(record) &&
+            vaultGate.isMessageMetadataAllowed(record.messageFingerprint, record.protocol, record.messageId, acc)
+    }
+    acc.starredMessageBuffer.retainAll { record ->
+        vaultGate.isMessageMetadataAllowed(record.messageFingerprint, record.protocol, record.messageId, acc)
+    }
+    acc.singleMessageOverrideBuffer.retainAll { record ->
+        vaultGate.isMessageMetadataAllowed(record.messageFingerprint, record.protocol, record.messageId, acc)
+    }
+    acc.savedOfferBookmarkBuffer.retainAll { record ->
+        val senderAllowed =
+            RestoreMetadataKeyNormalizer
+                .normalizeAddressOrGroupKeyOrNull(record.senderAddress)
+                ?.let(vaultGate::isConversationAllowed)
+                ?: !vaultGate.failClosed
+        senderAllowed &&
+            vaultGate.isMessageMetadataAllowed(record.sourceMessageFingerprint, record.protocol, record.sourceSmsId, acc)
+    }
+}
+
+private fun isLinkedMessageBlockedByVault(
+    acc: StreamingApplyAccumulator,
+    fingerprint: String?,
+    protocol: String?,
+    sourceProviderId: Long?,
+): Boolean {
+    val fp = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
+    val blockedByFingerprint =
+        when {
+            fp == null -> false
+            protocol.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true) ->
+                fp in acc.blockedVaultMmsFingerprints
+            protocol.equals(CanonicalMessageIdCodec.PROTOCOL_SMS, ignoreCase = true) ->
+                fp in acc.blockedVaultSmsFingerprints
+            else ->
+                fp in acc.blockedVaultSmsFingerprints || fp in acc.blockedVaultMmsFingerprints
+        }
+    if (blockedByFingerprint) return true
+    val providerId = sourceProviderId?.takeIf { it > 0L } ?: return false
+    return when {
+        protocol.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true) ->
+            providerId in acc.blockedVaultMmsProviderIds
+        protocol.equals(CanonicalMessageIdCodec.PROTOCOL_SMS, ignoreCase = true) ->
+            providerId in acc.blockedVaultSmsProviderIds
+        else ->
+            providerId in acc.blockedVaultSmsProviderIds || providerId in acc.blockedVaultMmsProviderIds
     }
 }
 
@@ -3572,7 +3845,35 @@ private suspend fun mergeAuxiliaryRecords(
     incomingFinance: List<FinanceTransactionRecord>,
     incomingScopedRules: List<ScopedSenderRuleBackupRecord> = emptyList(),
     resolveSmsProviderId: (String) -> Long? = { null },
+    vaultGate: LockedVaultMetadataGate? = null,
+    isLinkedMessageBlocked: (fingerprint: String?, protocol: String?, sourceMessageId: Long?) -> Boolean = { _, _, _ -> false },
 ): AuxMergeCounts {
+    val rulesAdded = mergeIncomingSenderRules(store, incomingScopedRules, incomingRules)
+    val filteredReminders = filterIncomingRemindersByVault(incomingReminders, vaultGate, isLinkedMessageBlocked)
+    val filteredFinance = filterIncomingFinanceByVault(incomingFinance, vaultGate, isLinkedMessageBlocked)
+    val remindersAdded = mergeFilteredReminders(store, filteredReminders, resolveSmsProviderId)
+    val financeAdded =
+        if (filteredFinance.isNotEmpty()) {
+            store.replaceFinanceTransactionsWithSourceLinks(
+                transactions = filteredFinance,
+                resolveSmsProviderId = resolveSmsProviderId,
+            )
+        } else {
+            0
+        }
+
+    return AuxMergeCounts(
+        rulesAdded = rulesAdded,
+        remindersAdded = remindersAdded,
+        financeAdded = financeAdded,
+    )
+}
+
+private suspend fun mergeIncomingSenderRules(
+    store: SmsRestoreStore,
+    incomingScopedRules: List<ScopedSenderRuleBackupRecord>,
+    incomingRules: List<SenderRuleRecord>,
+): Int {
     val existingRules = store.currentSenderRules()
     var rulesAdded = 0
     if (incomingScopedRules.isNotEmpty()) {
@@ -3589,11 +3890,40 @@ private suspend fun mergeAuxiliaryRecords(
         rulesAdded += (mergedRules.size - currentBeforeLegacy.size).coerceAtLeast(0)
         store.replaceSenderRules(mergedRules)
     }
+    return rulesAdded
+}
 
+private fun filterIncomingRemindersByVault(
+    incomingReminders: List<RestorableReminderRecord>,
+    vaultGate: LockedVaultMetadataGate?,
+    isLinkedMessageBlocked: (fingerprint: String?, protocol: String?, sourceMessageId: Long?) -> Boolean,
+): List<RestorableReminderRecord> =
+    when {
+        vaultGate == null -> incomingReminders
+        vaultGate.failClosed -> emptyList()
+        else -> incomingReminders.filterNot { isReminderBlockedByVault(it, isLinkedMessageBlocked) }
+    }
+
+private fun filterIncomingFinanceByVault(
+    incomingFinance: List<FinanceTransactionRecord>,
+    vaultGate: LockedVaultMetadataGate?,
+    isLinkedMessageBlocked: (fingerprint: String?, protocol: String?, sourceMessageId: Long?) -> Boolean,
+): List<FinanceTransactionRecord> =
+    when {
+        vaultGate == null -> incomingFinance
+        vaultGate.failClosed -> emptyList()
+        else -> incomingFinance.filterNot { isFinanceBlockedByVault(it, isLinkedMessageBlocked) }
+    }
+
+private suspend fun mergeFilteredReminders(
+    store: SmsRestoreStore,
+    filteredReminders: List<RestorableReminderRecord>,
+    resolveSmsProviderId: (String) -> Long?,
+): Int {
     val existingReminders = store.currentRestorableReminders()
     val existingById = existingReminders.associateBy { it.record.id }
     val remindersToUpsert = ArrayList<RestorableReminderRecord>()
-    for (incoming in incomingReminders) {
+    for (incoming in filteredReminders) {
         val existing = existingById[incoming.record.id]
         if (existing == null || shouldIncomingReminderWin(existing, incoming)) {
             remindersToUpsert.add(incoming)
@@ -3612,23 +3942,38 @@ private suspend fun mergeAuxiliaryRecords(
             resolveSmsProviderId = resolveSmsProviderId,
         )
     }
+    return remindersToUpsert.size
+}
 
-    val financeAdded =
-        if (incomingFinance.isNotEmpty()) {
-            store.replaceFinanceTransactionsWithSourceLinks(
-                transactions = incomingFinance,
-                resolveSmsProviderId = resolveSmsProviderId,
-            )
-        } else {
-            0
-        }
-
-    return AuxMergeCounts(
-        rulesAdded = rulesAdded,
-        remindersAdded = remindersToUpsert.size,
-        financeAdded = financeAdded,
+private fun isReminderBlockedByVault(
+    reminder: RestorableReminderRecord,
+    isLinkedMessageBlocked: (fingerprint: String?, protocol: String?, sourceMessageId: Long?) -> Boolean,
+): Boolean {
+    val primaryFingerprint = reminder.sourceMessageFingerprint ?: reminder.record.sourceMessageFingerprint
+    if (isLinkedMessageBlocked(primaryFingerprint, reminder.protocol, reminder.sourceMessageId)) return true
+    if (isLinkedMessageBlocked(
+            reminder.record.matchedTransactionMessageFingerprint,
+            reminder.record.matchedTransactionProtocol,
+            null,
+        )
+    ) {
+        return true
+    }
+    return isLinkedMessageBlocked(
+        reminder.record.lastReconciledTransactionMessageFingerprint,
+        reminder.record.lastReconciledTransactionProtocol,
+        null,
     )
 }
+
+private fun isFinanceBlockedByVault(
+    tx: FinanceTransactionRecord,
+    isLinkedMessageBlocked: (fingerprint: String?, protocol: String?, sourceMessageId: Long?) -> Boolean,
+): Boolean =
+    isLinkedMessageBlocked(tx.sourceMessageFingerprint, tx.protocol, null) ||
+        isLinkedMessageBlocked(tx.pairedSourceMessageFingerprint, tx.pairedSourceProtocol, null) ||
+        isLinkedMessageBlocked(tx.supersededByMessageFingerprint, tx.supersededByProtocol, null) ||
+        isLinkedMessageBlocked(tx.matchedMandateMessageFingerprint, tx.matchedMandateProtocol, null)
 
 private fun shouldIncomingReminderWin(
     existing: RestorableReminderRecord,

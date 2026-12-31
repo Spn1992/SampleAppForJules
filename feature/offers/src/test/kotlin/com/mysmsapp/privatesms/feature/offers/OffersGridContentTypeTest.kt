@@ -137,4 +137,43 @@ class OffersGridContentTypeTest {
             slots,
         )
     }
+
+    @Test
+    fun offersGridItems_byMerchantHidesFeaturedBannerWhenFeaturedOfferIsPresent() {
+        val slots = mutableListOf<RecordedGridSlot>()
+        val scope = createRecordingLazyGridScope(slots)
+        val featured = sampleOffer("feat-1")
+        val offer2 = sampleOffer("offer-2")
+        val groups =
+            listOf(
+                OfferMerchantGroup(
+                    merchantKey = "shop",
+                    displayName = "Shop",
+                    merchantInitial = "S",
+                    offers = listOf(featured, offer2),
+                    isExpanded = true,
+                ),
+            )
+
+        scope.offersGridItems(
+            featuredOffer = featured,
+            visibleOffers = listOf(offer2),
+            viewMode = OffersViewMode.BY_MERCHANT,
+            merchantGroups = groups,
+            featuredBannerContent = {},
+            sectionHeaderContent = {},
+            merchantHeaderContent = { _, _ -> },
+            couponCardContent = { _, _ -> },
+        )
+
+        assertEquals(
+            listOf(
+                RecordedGridSlot("section_header", OffersGridContentType.SECTION_HEADER),
+                RecordedGridSlot("merchant_header_shop", OffersGridContentType.MERCHANT_HEADER),
+                RecordedGridSlot("feat-1", OffersGridContentType.COUPON_CARD),
+                RecordedGridSlot("offer-2", OffersGridContentType.COUPON_CARD),
+            ),
+            slots,
+        )
+    }
 }

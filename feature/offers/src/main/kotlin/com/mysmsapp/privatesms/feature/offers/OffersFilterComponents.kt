@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -314,8 +315,8 @@ private fun BrandOfferCountBadge(
             },
         modifier =
             Modifier
-                .semantics { contentDescription = countCd }
-                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+                .clearAndSetSemantics { contentDescription = countCd },
     ) {
         Text(
             text = offerCount.toString(),

@@ -21,6 +21,7 @@
     <string name="applock_gate_biometric_cta">Unlock with Biometrics</string>
     <string name="applock_gate_pin_cta">Use Vault PIN</string>
     <string name="applock_gate_pin_primary_cta">Unlock with Vault PIN</string>
+    <string name="applock_gate_retry_availability_cta">Retry availability check</string>
     <string name="applock_gate_footer">Auto-locks when you leave the app · Screenshots blocked</string>
     <string name="applock_enable_requires_auth">Set up a Vault PIN or enable a device screen lock/biometrics before turning on App Lock.</string>
     <string name="applock_enabled_feedback">Whole-app lock enabled. Leaving the app will lock immediately.</string>
@@ -42,7 +43,7 @@
     <string name="applock_disable_verification_cancelled">Verification cancelled. App Lock remains enabled.</string>
     <string name="applock_disable_biometrics_failed_pin_prompt">Biometric verification failed. Enter your Vault PIN to disable App Lock.</string>
     <string name="applock_disable_verification_failed">Verification failed. App Lock remains enabled.</string>
-    <string name="applock_biometrics_unavailable_device">Biometrics unavailable on this device.</string>
+    <string name="applock_biometrics_unavailable_device">Biometrics or device screen lock are unavailable. Open Android Settings to re-enable a device screen lock or biometrics, then try again.</string>
     <string name="applock_change_pin_biometrics_unavailable">Biometrics unavailable. Enter your current Vault PIN to change it.</string>
     <string name="applock_change_pin_biometrics_cancelled">Biometric verification cancelled. Enter your current Vault PIN to change it.</string>
     <string name="applock_change_pin_biometrics_failed">Biometric verification failed. Enter your current Vault PIN to change it.</string>
@@ -98,6 +99,7 @@
     <string name="applock_biometric_unlock_disabled_subtitle">Off · Vault PIN is required every time you unlock the app</string>
     <string name="applock_biometric_unlock_enabled_feedback">Biometric unlock enabled for App Lock.</string>
     <string name="applock_biometric_unlock_disabled_feedback">Biometric unlock disabled. App Lock now requires your Vault PIN.</string>
+    <string name="applock_pin_saved_biometric_disabled_feedback">Vault PIN saved and biometric unlock disabled. App Lock now requires your Vault PIN.</string>
     <string name="applock_biometric_unlock_requires_pin_feedback">Set up a Vault PIN first before turning off biometric unlock.</string>
     <string name="applock_biometric_disable_biometric_title">Disable Biometric Unlock</string>
     <string name="applock_biometric_disable_biometric_subtitle">Verify your identity to require your Vault PIN for App Lock</string>
@@ -110,4 +112,7 @@
     <string name="applock_pin_sheet_disable_biometric_title">Disable Biometric Unlock</string>
     <string name="applock_pin_sheet_disable_biometric_subtitle">Enter your Vault PIN to require PIN-only App Lock.</string>
     <string name="applock_pin_sheet_disable_biometric_submit">Disable Biometric Unlock</string>
+    <string name="applock_pin_sheet_enable_biometric_title">Enable Biometric Unlock</string>
+    <string name="applock_pin_sheet_enable_biometric_subtitle">Enter your Vault PIN to re-enable biometric unlock for App Lock.</string>
+    <string name="applock_pin_sheet_enable_biometric_submit">Enable Biometric Unlock</string>
 </resources>

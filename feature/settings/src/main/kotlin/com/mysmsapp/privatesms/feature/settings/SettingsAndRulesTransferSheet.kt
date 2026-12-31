@@ -7,42 +7,53 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesImportPreview
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsAndRulesImportPreviewSheet(
     preview: SettingsAndRulesImportPreview,
     isApplying: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    applyError: String? = null,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    MySmsModalBottomSheet(
         onDismissRequest = { if (!isApplying) onDismiss() },
-        sheetState = sheetState,
+        allowScrimDismiss = !isApplying,
+        confirmDismiss = { !isApplying },
+        testTag = SettingsTestTags.SETTINGS_IMPORT_PREVIEW_SHEET,
+        scrollable = true,
     ) {
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
-                    .testTag(SettingsTestTags.SETTINGS_IMPORT_PREVIEW_SHEET),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
@@ -143,34 +154,81 @@ internal fun SettingsAndRulesImportPreviewSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    enabled = !isApplying,
+            if (applyError != null) {
+                AccessibleStatusBanner(
+                    message = applyError,
+                    severity = AccessibleStatusBannerSeverity.Error,
                     modifier =
                         Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsTestTags.SETTINGS_IMPORT_PREVIEW_CANCEL_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.settings_import_settings_rules_cancel_cta))
-                }
-                Button(
-                    onClick = onConfirm,
-                    enabled = !isApplying && counts.totalItemsCount > 0,
+                            .fillMaxWidth()
+                            .testTag(SettingsTestTags.SETTINGS_IMPORT_PREVIEW_APPLY_ERROR),
+                )
+            }
+
+            if (isApplying) {
+                val applyingStatus = stringResource(R.string.settings_import_settings_rules_applying_status)
+                Row(
                     modifier =
                         Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsTestTags.SETTINGS_IMPORT_PREVIEW_CONFIRM_BUTTON),
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                            .testTag(SettingsTestTags.SETTINGS_IMPORT_PREVIEW_APPLYING_STATUS),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(text = stringResource(R.string.settings_import_settings_rules_confirm_cta))
+                    AccessibleProgressIndicator(
+                        contentDescription = applyingStatus,
+                        variant = AccessibleProgressIndicatorVariant.Circular,
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = applyingStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            AdaptiveEqualButtonRow(
+                horizontalSpacing = 12.dp,
+                verticalSpacing = 8.dp,
+                reverseOrderWhenStacked = true,
+                firstButton = { buttonModifier, _ ->
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        enabled = !isApplying,
+                        modifier =
+                            buttonModifier
+                                .heightIn(min = 48.dp)
+                                .testTag(SettingsTestTags.SETTINGS_IMPORT_PREVIEW_CANCEL_BUTTON),
+                    ) {
+                        Text(text = stringResource(R.string.settings_import_settings_rules_cancel_cta))
+                    }
+                },
+                secondButton = { buttonModifier, _ ->
+                    Button(
+                        onClick = onConfirm,
+                        enabled = !isApplying && counts.totalItemsCount > 0,
+                        modifier =
+                            buttonModifier
+                                .heightIn(min = 48.dp)
+                                .testTag(SettingsTestTags.SETTINGS_IMPORT_PREVIEW_CONFIRM_BUTTON),
+                    ) {
+                        if (isApplying) {
+                            AccessibleProgressIndicator(
+                                contentDescription = stringResource(R.string.settings_import_settings_rules_applying_status),
+                                variant = AccessibleProgressIndicatorVariant.Circular,
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(text = stringResource(R.string.settings_import_settings_rules_confirm_cta))
+                    }
+                },
+            )
             Spacer(modifier = Modifier.height(12.dp))
         }
     }

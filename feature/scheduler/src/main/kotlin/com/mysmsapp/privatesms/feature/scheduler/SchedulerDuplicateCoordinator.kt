@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledMmsAttachmentStagingException
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -117,13 +118,16 @@ private fun resolveDuplicateFields(
     request: DuplicateScheduledMessageRequest,
 ): ResolvedDuplicateFields {
     val replaceEndRules = request.updateRecurrenceEndRules || request.updateRecurrenceRule
+    val rawEndEpochMillis =
+        if (replaceEndRules) request.recurrenceEndEpochMillis else sourceMessage.recurrenceEndEpochMillis
+    val resolvedEndEpochMillis =
+        rawEndEpochMillis?.takeIf { it > request.scheduledForEpochMillis }
     return ResolvedDuplicateFields(
         bodyText = request.bodyText ?: sourceMessage.bodyText,
         subId = if (request.updateSubId) request.subId else sourceMessage.subId,
         simLabel = if (request.updateSubId) request.simLabel else sourceMessage.simLabel,
         recurrenceRule = if (request.updateRecurrenceRule) request.recurrenceRule else sourceMessage.recurrenceRule,
-        recurrenceEndEpochMillis =
-            if (replaceEndRules) request.recurrenceEndEpochMillis else sourceMessage.recurrenceEndEpochMillis,
+        recurrenceEndEpochMillis = resolvedEndEpochMillis,
         recurrenceMaxOccurrences =
             if (replaceEndRules) request.recurrenceMaxOccurrences else sourceMessage.recurrenceMaxOccurrences,
     )
@@ -141,22 +145,33 @@ private suspend fun duplicateMmsMessage(
             .resolvedRecipients()
             .ifEmpty { listOf(sourceMessage.recipientAddress).filter { it.isNotBlank() } }
     if (recipients.isEmpty()) return null
-    return radioDispatcher.scheduleMmsMessage(
-        scheduleUuid = UUID.randomUUID().toString(),
-        conversationId = sourceMessage.conversationId,
-        recipientAddresses = recipients,
-        recipientDisplayName = sourceMessage.recipientDisplayName,
-        bodyText = fields.bodyText,
-        mmsSubject = sourceMessage.mmsSubject,
-        subId = fields.subId,
-        simLabel = fields.simLabel,
-        scheduledForEpochMillis = request.scheduledForEpochMillis,
-        nowEpochMillis = request.nowEpochMillis,
-        recurrenceRule = fields.recurrenceRule,
-        recurrenceEndEpochMillis = fields.recurrenceEndEpochMillis,
-        recurrenceMaxOccurrences = fields.recurrenceMaxOccurrences,
-        sourceStagedAttachments = source.orderedAttachments,
-    )
+    val hasPayload =
+        fields.bodyText.isNotBlank() ||
+            !sourceMessage.mmsSubject.isNullOrBlank() ||
+            source.orderedAttachments.isNotEmpty()
+    if (!hasPayload) return null
+    return try {
+        radioDispatcher.scheduleMmsMessage(
+            scheduleUuid = UUID.randomUUID().toString(),
+            conversationId = sourceMessage.conversationId,
+            recipientAddresses = recipients,
+            recipientDisplayName = sourceMessage.recipientDisplayName,
+            bodyText = fields.bodyText,
+            mmsSubject = sourceMessage.mmsSubject,
+            subId = fields.subId,
+            simLabel = fields.simLabel,
+            scheduledForEpochMillis = request.scheduledForEpochMillis,
+            nowEpochMillis = request.nowEpochMillis,
+            recurrenceRule = fields.recurrenceRule,
+            recurrenceEndEpochMillis = fields.recurrenceEndEpochMillis,
+            recurrenceMaxOccurrences = fields.recurrenceMaxOccurrences,
+            sourceStagedAttachments = source.orderedAttachments,
+        )
+    } catch (_: ScheduledMmsAttachmentStagingException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
 }
 
 private suspend fun duplicateSmsMessage(

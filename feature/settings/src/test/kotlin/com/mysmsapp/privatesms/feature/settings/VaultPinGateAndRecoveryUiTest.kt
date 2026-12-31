@@ -240,6 +240,10 @@ class VaultPinGateAndRecoveryUiTest {
                 }
             }
         }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("unvault_btn_1").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("unvault_btn_2").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("unlocked_setup_vault_pin_btn").assertIsDisplayed()
@@ -283,7 +287,9 @@ class VaultPinGateAndRecoveryUiTest {
         assertEquals(0, composeRule.onAllNodesWithTag("private_vault_lock_now_btn").fetchSemanticsNodes().size)
 
         composeRule.runOnIdle { isUnlocked = true }
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_select_btn").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("private_vault_lock_now_btn").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Lock Private Vault").assertIsDisplayed()
         composeRule.onNodeWithTag("private_vault_select_btn").assertIsDisplayed()
@@ -348,6 +354,9 @@ class VaultPinGateAndRecoveryUiTest {
         }
         assertTrue(VaultPhotoThumbnailCache.sizeKiB > 0)
 
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_select_btn").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("private_vault_select_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_lock_now_btn").assertIsDisplayed().performClick()
@@ -388,7 +397,9 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("+919811122233").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule.onNodeWithText("+919811122233").assertIsDisplayed().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
@@ -469,6 +480,9 @@ class VaultPinGateAndRecoveryUiTest {
                     )
                 }
             }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("manage_vault_button").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
     }

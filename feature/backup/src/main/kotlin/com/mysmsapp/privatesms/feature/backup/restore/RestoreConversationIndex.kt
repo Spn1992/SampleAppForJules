@@ -404,7 +404,7 @@ internal class RestoreConversationSummaryAccumulator(
         if (excludedKeys.isEmpty()) return buildSummaries()
         return conversationsByKey.values
             .asSequence()
-            .filter { it.conversationKey !in excludedKeys }
+            .filterNot { RestoreMetadataKeyNormalizer.isBlockedByVaultKeys(it.conversationKey, excludedKeys) }
             .map { stats ->
                 RestoreConversationSummary(
                     conversationKey = stats.conversationKey,

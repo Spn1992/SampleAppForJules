@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
@@ -260,8 +261,66 @@ internal class StreamingDeviceBackupDataSource(
         }
     }
 
+    private data class CaptureVaultSuppressionFilter(
+        val vaultSnapshot: VaultMembershipSnapshot,
+        val suppressedSmsProviderIds: Set<Long>,
+        val suppressedMmsProviderIds: Set<Long>,
+    ) {
+        fun isSmsExcluded(
+            providerMessageId: Long?,
+            threadId: Long?,
+            address: String,
+        ): Boolean =
+            (providerMessageId != null && providerMessageId > 0L && providerMessageId in suppressedSmsProviderIds) ||
+                vaultSnapshot.isVaulted(threadId, address)
+
+        fun isMmsExcluded(record: ProviderMmsRecord): Boolean {
+            if (record.pdu.originalPduId > 0L && record.pdu.originalPduId in suppressedMmsProviderIds) {
+                return true
+            }
+            val threadId = record.pdu.originalThreadId
+            if (threadId > 0L && threadId in vaultSnapshot.vaultedThreadIds) {
+                return true
+            }
+            return record.addresses.any { addr -> vaultSnapshot.isVaulted(null, addr.address) }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadCaptureVaultSuppressionFilterOrNull(): CaptureVaultSuppressionFilter? =
+        try {
+            val vaultTrashDao = database.vaultTrashDao()
+            val vaultSnapshot =
+                VaultMembershipResolver(
+                    vaultTrashDao = vaultTrashDao,
+                    appMetadataDao = database.appMetadataDao(),
+                ).loadSnapshot()
+            val tombstones = vaultTrashDao.getAllSuppressionTombstones()
+            val suppressedSmsIds = HashSet<Long>()
+            val suppressedMmsIds = HashSet<Long>()
+            for (tombstone in tombstones) {
+                val providerId = tombstone.suppressedProviderId
+                if (providerId <= 0L) continue
+                when (tombstone.protocol) {
+                    MessageProtocol.SMS -> suppressedSmsIds.add(providerId)
+                    MessageProtocol.MMS -> suppressedMmsIds.add(providerId)
+                }
+            }
+            CaptureVaultSuppressionFilter(
+                vaultSnapshot = vaultSnapshot,
+                suppressedSmsProviderIds = suppressedSmsIds,
+                suppressedMmsProviderIds = suppressedMmsIds,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Fail closed on database or JSON decode errors so vaulted/suppressed rows are never exported.
+            null
+        }
+
     override fun smsMessages(): Flow<SmsMessageRecord> =
         flow {
+            val captureFilter = loadCaptureVaultSuppressionFilterOrNull() ?: return@flow
             val stream =
                 BackupDeviceDataReader.openTelephonySmsStreamWithThreadId(context.contentResolver).also {
                     openResources.add(it)
@@ -280,6 +339,9 @@ internal class StreamingDeviceBackupDataSource(
                 if (threadId != null && threadId !in capturedAddressesByThreadId) {
                     val normalized = addressNormalizer.normalize(item.record.address)
                     if (normalized.isNotEmpty()) capturedAddressesByThreadId[threadId] = normalized
+                }
+                if (captureFilter.isSmsExcluded(item.record.providerMessageId, threadId, item.record.address)) {
+                    continue
                 }
                 batch.add(item)
                 if (batch.size >= SMS_AUDIT_BATCH_SIZE) {
@@ -320,6 +382,7 @@ internal class StreamingDeviceBackupDataSource(
     override fun mmsMessages(): Flow<MmsMessageBackupSource> {
         val gateway = providerGateway ?: return emptyFlow()
         return flow {
+            val captureFilter = loadCaptureVaultSuppressionFilterOrNull() ?: return@flow
             val capturedMmsAddressesByThreadId = HashMap<Long, String>()
             val stream = gateway.openMmsRecordStream().also { openResources.add(it) }
             var streamedCount = 0
@@ -345,6 +408,9 @@ internal class StreamingDeviceBackupDataSource(
                     if (key != null && (threadId !in capturedMmsAddressesByThreadId || key.contains(','))) {
                         capturedMmsAddressesByThreadId[threadId] = key
                     }
+                }
+                if (captureFilter.isMmsExcluded(record)) {
+                    continue
                 }
                 emit(record.toBackupSource(gateway))
             }

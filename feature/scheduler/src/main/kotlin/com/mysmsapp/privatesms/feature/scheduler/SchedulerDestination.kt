@@ -178,6 +178,9 @@ data class ScheduledQueueItemUiModel(
     val groupRecipientCount: Int = 1,
     val recurrenceProgressLabel: String? = null,
     val isPaused: Boolean = false,
+    val subId: Int? = null,
+    val scheduledForEpochMillis: Long = 0L,
+    val recurrenceRule: String? = null,
 )
 
 enum class SchedulerStatusFilter {
@@ -274,6 +277,8 @@ fun SchedulerRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val sheetHostState by viewModel.sheetHostState.collectAsStateWithLifecycle()
+    val actionSheetDraftState by viewModel.actionSheetDraftState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val exactAlarmSettingsError = stringResource(R.string.scheduler_error_exact_alarm_settings)
 
@@ -282,16 +287,16 @@ fun SchedulerRoute(
         onPauseOrDispose { }
     }
 
-    var pendingCancelUuid by remember { mutableStateOf<String?>(null) }
-    var needsAttentionSheetUuid by remember { mutableStateOf<String?>(null) }
-    var editingUuid by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialSelectedScheduleUuid) {
+        viewModel.onInitialSelectedScheduleUuid(initialSelectedScheduleUuid)
+    }
 
     fun openInlineEdit(uuid: String) {
         if (resolveActionSheetTarget(state, uuid) == null) {
             onEditScheduledSmsClick(uuid)
             return
         }
-        editingUuid = uuid
+        viewModel.openInlineEdit(uuid)
     }
 
     val screenEditCallbacks =
@@ -302,7 +307,7 @@ fun SchedulerRoute(
         remember(viewModel) {
             createScheduledSmsEditCallbacks(
                 viewModel = viewModel,
-                onAfterSave = { editingUuid = null },
+                onAfterSave = viewModel::dismissInlineEdit,
             )
         }
 
@@ -348,7 +353,7 @@ fun SchedulerRoute(
                     updateRecurrenceEndRules = updateRecurrenceEndRules,
                 )
             },
-            onCancelScheduledSmsClick = { uuid -> pendingCancelUuid = uuid },
+            onCancelScheduledSmsClick = viewModel::requestCancelConfirmation,
             onAllowExactTimingClick = {
                 launchExactAlarmSettings(
                     context = context,
@@ -357,7 +362,7 @@ fun SchedulerRoute(
                 )
             },
             onRetryFailedPartsClick = viewModel::onRetryFailedParts,
-            onEditOrCancelClick = { uuid -> needsAttentionSheetUuid = uuid },
+            onEditOrCancelClick = viewModel::openNeedsAttentionSheet,
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
             onRetryErrorClick = viewModel::onRetryLastError,
             onDismissErrorClick = viewModel::onDismissError,
@@ -370,34 +375,45 @@ fun SchedulerRoute(
             showBottomNavBar = showBottomNavBar,
             useInternalActionSheetOnCardTap = false,
             confirmCancelInActionSheet = false,
+            activeSheetUuid = sheetHostState.activeSheetUuid,
+            onActiveSheetUuidChange = { uuid ->
+                if (uuid == null) {
+                    viewModel.dismissActionSheet()
+                } else {
+                    viewModel.openActionSheet(uuid)
+                }
+            },
+            actionSheetDraftState = actionSheetDraftState,
+            onActionSheetDraftStateChange = viewModel::onUpdateActionSheetDraft,
         )
 
-        val attentionUuid = needsAttentionSheetUuid
+        val attentionUuid = sheetHostState.needsAttentionSheetUuid
         if (attentionUuid != null) {
             val attentionItem = state.needsAttentionItems.firstOrNull { it.scheduleUuid == attentionUuid }
             NeedsAttentionActionSheet(
                 recipientTitle = attentionItem?.recipientTitle ?: stringResource(R.string.scheduler_attention_default_recipient),
                 onEditScheduleClick = {
-                    needsAttentionSheetUuid = null
+                    viewModel.dismissNeedsAttentionSheet()
                     openInlineEdit(attentionUuid)
                 },
                 onCancelMessageClick = {
-                    needsAttentionSheetUuid = null
-                    pendingCancelUuid = attentionUuid
+                    viewModel.requestCancelConfirmation(attentionUuid)
                 },
-                onDismiss = { needsAttentionSheetUuid = null },
+                onDismiss = viewModel::dismissNeedsAttentionSheet,
             )
         }
 
-        val activeEditTarget = editingUuid?.let { resolveActionSheetTarget(state, it) }
+        val activeEditTarget = sheetHostState.editingUuid?.let { resolveActionSheetTarget(state, it) }
         if (activeEditTarget != null) {
             ScheduledMessageActionSheet(
                 target = activeEditTarget,
                 availableSims = state.availableSims,
                 openDirectlyInEditMode = true,
-                onDismiss = { editingUuid = null },
+                draftState = actionSheetDraftState,
+                onDraftStateChange = viewModel::onUpdateActionSheetDraft,
+                onDismiss = viewModel::dismissInlineEdit,
                 onConfirmCancel = { uuid ->
-                    editingUuid = null
+                    viewModel.dismissInlineEdit()
                     viewModel.onCancelScheduledMessage(uuid)
                 },
                 onSaveEditWithDetails = inlineEditCallbacks.onSaveScheduledSmsEditWithDetails,
@@ -406,7 +422,7 @@ fun SchedulerRoute(
             )
         }
 
-        val cancelTargetUuid = pendingCancelUuid
+        val cancelTargetUuid = sheetHostState.pendingCancelUuid
         if (cancelTargetUuid != null) {
             DestructiveActionConfirmDialog(
                 title = stringResource(R.string.scheduler_cancel_route_title),
@@ -414,10 +430,10 @@ fun SchedulerRoute(
                 confirmLabel = stringResource(R.string.scheduler_cancel_confirm_cta),
                 cancelLabel = stringResource(R.string.scheduler_cancel_route_keep),
                 onConfirm = {
-                    pendingCancelUuid = null
+                    viewModel.dismissCancelConfirmation()
                     viewModel.onCancelScheduledMessage(cancelTargetUuid)
                 },
-                onDismiss = { pendingCancelUuid = null },
+                onDismiss = viewModel::dismissCancelConfirmation,
                 dialogTestTag = "scheduler_cancel_confirm_dialog",
                 confirmTestTag = "scheduler_cancel_confirm_button",
                 dismissTestTag = "scheduler_cancel_keep_button",
@@ -721,13 +737,28 @@ fun SchedulerScreen(
         onSelectStatusFilter(SchedulerStatusFilter.ALL)
     },
     searchQuery: String = state.searchQuery,
+    activeSheetUuid: String? = null,
+    onActiveSheetUuidChange: ((String?) -> Unit)? = null,
+    actionSheetDraftState: SchedulerActionSheetDraftState? = null,
+    onActionSheetDraftStateChange: ((SchedulerActionSheetDraftState?) -> Unit)? = null,
 ) {
-    var activeSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
+    var localActiveSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
+    val resolvedActiveSheetUuid =
+        if (onActiveSheetUuidChange != null) activeSheetUuid else localActiveSheetUuid
+    val setActiveSheetUuid: (String?) -> Unit = { nextUuid ->
+        if (onActiveSheetUuidChange != null) {
+            onActiveSheetUuidChange(nextUuid)
+        } else {
+            localActiveSheetUuid = nextUuid
+        }
+    }
 
-    LaunchedEffect(initialSelectedScheduleUuid) {
-        val candidate = initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }
-        if (candidate != null) {
-            activeSheetUuid = candidate
+    LaunchedEffect(initialSelectedScheduleUuid, onActiveSheetUuidChange) {
+        if (onActiveSheetUuidChange == null) {
+            val candidate = initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }
+            if (candidate != null) {
+                localActiveSheetUuid = candidate
+            }
         }
     }
 
@@ -739,7 +770,7 @@ fun SchedulerScreen(
     )
 
     val activeSheetTarget =
-        activeSheetUuid?.let { uuid ->
+        resolvedActiveSheetUuid?.let { uuid ->
             resolveActionSheetTarget(state, uuid)
         }
 
@@ -948,7 +979,7 @@ fun SchedulerScreen(
                     onEditOrCancelClick = { uuid ->
                         onEditOrCancelClick?.invoke(uuid)
                         if (useInternalActionSheetOnCardTap) {
-                            activeSheetUuid = uuid
+                            setActiveSheetUuid(uuid)
                         }
                     },
                 )
@@ -972,7 +1003,7 @@ fun SchedulerScreen(
                             item = scheduled,
                             onClick =
                                 if (useInternalActionSheetOnCardTap || hasHubScheduleActions) {
-                                    { activeSheetUuid = scheduled.scheduleUuid }
+                                    { setActiveSheetUuid(scheduled.scheduleUuid) }
                                 } else {
                                     null
                                 },
@@ -1008,7 +1039,7 @@ fun SchedulerScreen(
                     ) { sent ->
                         ScheduledQueueCard(
                             item = sent,
-                            onClick = { activeSheetUuid = sent.scheduleUuid },
+                            onClick = { setActiveSheetUuid(sent.scheduleUuid) },
                         )
                     }
                 }
@@ -1084,7 +1115,9 @@ fun SchedulerScreen(
                 target = activeSheetTarget,
                 availableSims = state.availableSims,
                 confirmCancelInternally = confirmCancelInActionSheet,
-                onDismiss = { activeSheetUuid = null },
+                draftState = actionSheetDraftState,
+                onDraftStateChange = onActionSheetDraftStateChange,
+                onDismiss = { setActiveSheetUuid(null) },
                 onConfirmCancel = { uuid ->
                     onCancelScheduledSmsClick?.invoke(uuid)
                 },
@@ -1102,7 +1135,7 @@ fun SchedulerScreen(
     }
 }
 
-private fun resolveActionSheetTarget(
+internal fun resolveActionSheetTarget(
     state: SchedulerUiState,
     scheduleUuid: String,
 ): ScheduledMessageActionSheetTarget? {
@@ -1128,6 +1161,10 @@ private fun resolveActionSheetTarget(
             recipientTitle = item.recipientTitle,
             scheduleSubtitle = item.timingSubtitle.substringBefore(" · "),
             bodyText = item.bodyPreview,
+            scheduledForEpochMillis = item.scheduledForEpochMillis,
+            subId = item.subId,
+            simLabel = item.simBadgeLabel,
+            recurrenceRule = item.recurrenceRule,
             isMms = item.isMms,
             mmsSubject = item.mmsSubject,
             attachmentCount = item.attachmentCount,

@@ -16,7 +16,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,14 +34,29 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
 
+private val SettingsScheduleTimeTargetSaver: Saver<SettingsScheduleTimeTarget?, String> =
+    Saver(
+        save = { it?.name.orEmpty() },
+        restore = { saved ->
+            if (saved.isEmpty()) {
+                null
+            } else {
+                SettingsScheduleTimeTarget.entries.firstOrNull { it.name == saved }
+            }
+        },
+    )
+
 @Composable
 @Suppress("LongMethod")
 internal fun SettingsQuietHoursSection(
     config: QuietHoursConfig,
     onUpdateConfig: (QuietHoursConfig) -> Unit,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
-    var editingTarget by remember { mutableStateOf<SettingsScheduleTimeTarget?>(null) }
+    var editingTarget by rememberSaveable(stateSaver = SettingsScheduleTimeTargetSaver) {
+        mutableStateOf<SettingsScheduleTimeTarget?>(null)
+    }
     val startFormatted = formatMinuteOfDay(config.startMinutesOfDay)
     val endFormatted = formatMinuteOfDay(config.endMinutesOfDay)
     val modeLabel =
@@ -66,12 +82,14 @@ internal fun SettingsQuietHoursSection(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = stringResource(R.string.settings_quiet_hours_title),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (showTitle) {
+                Text(
+                    text = stringResource(R.string.settings_quiet_hours_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = stringResource(R.string.settings_quiet_hours_subtitle),
                 style = MaterialTheme.typography.bodySmall,

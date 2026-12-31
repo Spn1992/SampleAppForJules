@@ -551,7 +551,14 @@ class AppLockScreenAndGateTest {
 
         composeRule.enterPinAndSubmit("7391")
         composeRule.enterPinAndSubmit("7391")
-        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.isPinConfigured.value }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            authSession.isPinConfigured.value && !authSession.isBiometricUnlockEnabled.value
+        }
+
+        // Re-enable biometric unlock while App Lock is off (immediate), then enable App Lock
+        composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isBiometricUnlockEnabled.value)
 
         composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performClick()
         composeRule.waitForIdle()

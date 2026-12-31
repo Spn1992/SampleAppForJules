@@ -49,6 +49,7 @@ internal class RestorePreviewMessageTracker(
     private val perConversationPublicCounts = HashMap<String, PerConversationPublicCounts>()
     private val protectedConversationKeys = HashSet<String>()
     private val vaultedThreadKeys = LinkedHashSet<String>()
+    private var failClosedVaultMetadata: Boolean = false
 
     private var rawSmsCount: Int = 0
     private var rawMmsCount: Int = 0
@@ -121,81 +122,136 @@ internal class RestorePreviewMessageTracker(
         vaultedThreadKeys += conversationKey
     }
 
+    fun markVaultMetadataFailClosed() {
+        failClosedVaultMetadata = true
+    }
+
     fun buildSnapshot(): RestorePreviewMessageSnapshot {
-        var vaultedThreadSmsCount = 0
-        var vaultedThreadMmsCount = 0
-        var vaultedThreadTrashCount = 0
-        var vaultedThreadNewSmsCount = 0
-        var vaultedThreadDuplicateSmsCount = 0
-        for (key in vaultedThreadKeys) {
-            val counts = perConversationPublicCounts[key] ?: continue
-            vaultedThreadSmsCount += counts.smsCount
-            vaultedThreadMmsCount += counts.mmsCount
-            vaultedThreadTrashCount += counts.trashCount
-            vaultedThreadNewSmsCount += counts.newSmsCount
-            vaultedThreadDuplicateSmsCount += counts.duplicateSmsCount
-        }
+        val vaultedCounts = computeVaultedPublicCounts()
         val totalProtectedVaultCount =
-            rawProtectedVaultRecordCount + vaultedThreadSmsCount + vaultedThreadMmsCount + vaultedThreadTrashCount
+            rawProtectedVaultRecordCount + vaultedCounts.sms + vaultedCounts.mms + vaultedCounts.trash
 
-        return if (includeProtectedVaultInPreview) {
-            val allProtectedKeys =
-                if (vaultedThreadKeys.isEmpty()) {
-                    protectedConversationKeys
-                } else {
-                    protectedConversationKeys + vaultedThreadKeys
-                }
-            val accumulator = checkNotNull(allAccumulator)
-            RestorePreviewMessageSnapshot(
-                smsCount = rawSmsCount,
-                mmsCount = rawMmsCount,
-                vaultAndTrashCount = rawTrashCount + rawProtectedVaultRecordCount,
-                protectedVaultCount = totalProtectedVaultCount,
-                includesProtectedVault = totalProtectedVaultCount > 0,
-                rawSmsCount = rawSmsCount,
-                conversations = accumulator.buildSummaries(protectedKeys = allProtectedKeys),
-                earliestTimestampEpochMs = accumulator.earliestTimestampEpochMs,
-                latestTimestampEpochMs = accumulator.latestTimestampEpochMs,
-                newMessageCount = rawNewSmsCount,
-                duplicateMessageCount = rawDuplicateSmsCount,
-            )
-        } else {
-            val summaries = nonProtectedAccumulator.buildSummariesExcluding(vaultedThreadKeys)
-            val (earliest, latest) = resolveDateBounds(summaries)
-            RestorePreviewMessageSnapshot(
-                smsCount = (rawSmsCount - vaultedThreadSmsCount).coerceAtLeast(0),
-                mmsCount = (rawMmsCount - vaultedThreadMmsCount).coerceAtLeast(0),
-                vaultAndTrashCount = (rawTrashCount - vaultedThreadTrashCount).coerceAtLeast(0),
-                protectedVaultCount = totalProtectedVaultCount,
-                includesProtectedVault = false,
-                rawSmsCount = rawSmsCount,
-                conversations = summaries,
-                earliestTimestampEpochMs = earliest,
-                latestTimestampEpochMs = latest,
-                newMessageCount = (rawNewSmsCount - vaultedThreadNewSmsCount).coerceAtLeast(0),
-                duplicateMessageCount = (rawDuplicateSmsCount - vaultedThreadDuplicateSmsCount).coerceAtLeast(0),
-            )
+        return when {
+            includeProtectedVaultInPreview -> buildUnlockedSnapshot(totalProtectedVaultCount)
+            failClosedVaultMetadata -> buildFailClosedSnapshot()
+            else -> buildLockedSnapshot(vaultedCounts, totalProtectedVaultCount)
         }
     }
 
-    private fun resolveDateBounds(summaries: List<RestoreConversationSummary>): Pair<Long?, Long?> {
-        if (vaultedThreadKeys.isEmpty()) {
-            return nonProtectedAccumulator.earliestTimestampEpochMs to nonProtectedAccumulator.latestTimestampEpochMs
+    private fun computeVaultedPublicCounts(): VaultedPublicCounts {
+        if (vaultedThreadKeys.isEmpty()) return VaultedPublicCounts()
+        var sms = 0
+        var mms = 0
+        var trash = 0
+        var newSms = 0
+        var duplicateSms = 0
+        for ((key, counts) in perConversationPublicCounts) {
+            if (!RestoreMetadataKeyNormalizer.isBlockedByVaultKeys(key, vaultedThreadKeys)) continue
+            sms += counts.smsCount
+            mms += counts.mmsCount
+            trash += counts.trashCount
+            newSms += counts.newSmsCount
+            duplicateSms += counts.duplicateSmsCount
         }
-        var earliest: Long? = null
-        var latest: Long? = null
-        for (summary in summaries) {
-            if (summary.earliestTimestampEpochMs > 0L &&
-                (earliest == null || summary.earliestTimestampEpochMs < earliest)
-            ) {
-                earliest = summary.earliestTimestampEpochMs
-            }
-            if (summary.latestTimestampEpochMs > 0L &&
-                (latest == null || summary.latestTimestampEpochMs > latest)
-            ) {
-                latest = summary.latestTimestampEpochMs
-            }
-        }
-        return earliest to latest
+        return VaultedPublicCounts(sms, mms, trash, newSms, duplicateSms)
     }
+
+    private fun buildUnlockedSnapshot(totalProtectedVaultCount: Int): RestorePreviewMessageSnapshot {
+        val allProtectedKeys =
+            if (vaultedThreadKeys.isEmpty()) {
+                protectedConversationKeys
+            } else {
+                protectedConversationKeys + vaultedThreadKeys
+            }
+        val accumulator = checkNotNull(allAccumulator)
+        return RestorePreviewMessageSnapshot(
+            smsCount = rawSmsCount,
+            mmsCount = rawMmsCount,
+            vaultAndTrashCount = rawTrashCount + rawProtectedVaultRecordCount,
+            protectedVaultCount = totalProtectedVaultCount,
+            includesProtectedVault = totalProtectedVaultCount > 0,
+            rawSmsCount = rawSmsCount,
+            conversations = accumulator.buildSummaries(protectedKeys = allProtectedKeys),
+            earliestTimestampEpochMs = accumulator.earliestTimestampEpochMs,
+            latestTimestampEpochMs = accumulator.latestTimestampEpochMs,
+            newMessageCount = rawNewSmsCount,
+            duplicateMessageCount = rawDuplicateSmsCount,
+        )
+    }
+
+    private fun buildFailClosedSnapshot(): RestorePreviewMessageSnapshot =
+        RestorePreviewMessageSnapshot(
+            smsCount = 0,
+            mmsCount = 0,
+            vaultAndTrashCount = 0,
+            protectedVaultCount = rawProtectedVaultRecordCount + rawSmsCount + rawMmsCount + rawTrashCount,
+            includesProtectedVault = false,
+            rawSmsCount = rawSmsCount,
+            conversations = emptyList(),
+            earliestTimestampEpochMs = null,
+            latestTimestampEpochMs = null,
+            newMessageCount = 0,
+            duplicateMessageCount = 0,
+        )
+
+    private fun buildLockedSnapshot(
+        vaultedCounts: VaultedPublicCounts,
+        totalProtectedVaultCount: Int,
+    ): RestorePreviewMessageSnapshot {
+        val summaries = nonProtectedAccumulator.buildSummariesExcluding(vaultedThreadKeys)
+        val (earliest, latest) =
+            resolvePreviewDateBounds(
+                vaultedThreadKeys = vaultedThreadKeys,
+                summaries = summaries,
+                fallbackEarliest = nonProtectedAccumulator.earliestTimestampEpochMs,
+                fallbackLatest = nonProtectedAccumulator.latestTimestampEpochMs,
+            )
+        return RestorePreviewMessageSnapshot(
+            smsCount = (rawSmsCount - vaultedCounts.sms).coerceAtLeast(0),
+            mmsCount = (rawMmsCount - vaultedCounts.mms).coerceAtLeast(0),
+            vaultAndTrashCount = (rawTrashCount - vaultedCounts.trash).coerceAtLeast(0),
+            protectedVaultCount = totalProtectedVaultCount,
+            includesProtectedVault = false,
+            rawSmsCount = rawSmsCount,
+            conversations = summaries,
+            earliestTimestampEpochMs = earliest,
+            latestTimestampEpochMs = latest,
+            newMessageCount = (rawNewSmsCount - vaultedCounts.newSms).coerceAtLeast(0),
+            duplicateMessageCount = (rawDuplicateSmsCount - vaultedCounts.duplicateSms).coerceAtLeast(0),
+        )
+    }
+
+    private data class VaultedPublicCounts(
+        val sms: Int = 0,
+        val mms: Int = 0,
+        val trash: Int = 0,
+        val newSms: Int = 0,
+        val duplicateSms: Int = 0,
+    )
+}
+
+private fun resolvePreviewDateBounds(
+    vaultedThreadKeys: Set<String>,
+    summaries: List<RestoreConversationSummary>,
+    fallbackEarliest: Long?,
+    fallbackLatest: Long?,
+): Pair<Long?, Long?> {
+    if (vaultedThreadKeys.isEmpty()) {
+        return fallbackEarliest to fallbackLatest
+    }
+    var earliest: Long? = null
+    var latest: Long? = null
+    for (summary in summaries) {
+        if (summary.earliestTimestampEpochMs > 0L &&
+            (earliest == null || summary.earliestTimestampEpochMs < earliest)
+        ) {
+            earliest = summary.earliestTimestampEpochMs
+        }
+        if (summary.latestTimestampEpochMs > 0L &&
+            (latest == null || summary.latestTimestampEpochMs > latest)
+        ) {
+            latest = summary.latestTimestampEpochMs
+        }
+    }
+    return earliest to latest
 }
