@@ -84,6 +84,7 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.PassbookAccountReconciliationCheckpointWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
@@ -106,9 +107,13 @@ import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
 import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import com.mysmsapp.privatesms.core.model.decodeAccountReconciliationCheckpoints
+import com.mysmsapp.privatesms.core.model.encodeAccountReconciliationCheckpoints
+import com.mysmsapp.privatesms.core.model.normalizeReconciliationStatus
 import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -609,14 +614,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 val entities =
                     metadataEntries.map { (key, value) ->
                         val effectiveValue =
-                            if (key == BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY) {
-                                VaultPreRegisteredContactsBackupCodec.merge(
-                                    existingJson = existingByKey[key]?.metadataValue,
-                                    restoredJson = value,
-                                ) ?: value
-                            } else {
-                                value
-                            }
+                            resolveMergedAppSettingValue(
+                                key = key,
+                                existingValue = existingByKey[key]?.metadataValue,
+                                restoredValue = value,
+                            )
                         AppMetadataEntity(
                             metadataKey = key,
                             metadataValue = effectiveValue,
@@ -4568,6 +4570,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
         val billedInrOverridePaise = record.billedInrOverridePaise?.takeIf { it > 0L }
         val excludeFromSpendOverride = record.excludeFromSpendOverride
+        val reconciliationStatus =
+            PassbookLocalMetadataJsonCodec.normalizeReconciliationStatus(record.reconciliationStatus)
+        val reconciledAtEpochMillis =
+            normalizeReconciledAtEpochMillis(reconciliationStatus, record.reconciledAtEpochMillis)
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
@@ -4575,7 +4581,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 personalSharePaise != null ||
                 categorySplits.isNotEmpty() ||
                 billedInrOverridePaise != null ||
-                excludeFromSpendOverride != null
+                excludeFromSpendOverride != null ||
+                reconciliationStatus != TransactionReconciliationStatus.UNCLEARED
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txId,
@@ -4587,7 +4594,55 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             categorySplits = categorySplits,
             billedInrOverridePaise = billedInrOverridePaise,
             excludeFromSpendOverride = excludeFromSpendOverride,
+            reconciliationStatus = reconciliationStatus.name,
+            reconciledAtEpochMillis = reconciledAtEpochMillis,
         )
+    }
+
+    private fun normalizeReconciledAtEpochMillis(
+        status: TransactionReconciliationStatus,
+        reconciledAtEpochMillis: Long?,
+    ): Long? =
+        if (status == TransactionReconciliationStatus.RECONCILED) {
+            reconciledAtEpochMillis?.takeIf { it > 0L }
+        } else {
+            null
+        }
+
+    private fun resolveMergedAppSettingValue(
+        key: String,
+        existingValue: String?,
+        restoredValue: String,
+    ): String =
+        when (key) {
+            BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY ->
+                VaultPreRegisteredContactsBackupCodec.merge(
+                    existingJson = existingValue,
+                    restoredJson = restoredValue,
+                ) ?: restoredValue
+            BackupSettingsAllowlist.PASSBOOK_RECONCILIATION_CHECKPOINTS_KEY ->
+                mergeReconciliationCheckpointsJson(
+                    existingJson = existingValue,
+                    restoredJson = restoredValue,
+                )
+            else -> restoredValue
+        }
+
+    private fun mergeReconciliationCheckpointsJson(
+        existingJson: String?,
+        restoredJson: String,
+    ): String {
+        val merged = LinkedHashMap<String, PassbookAccountReconciliationCheckpointWireRecord>()
+        for (existing in PassbookLocalMetadataJsonCodec.decodeAccountReconciliationCheckpoints(existingJson)) {
+            merged[existing.accountId] = existing
+        }
+        for (incoming in PassbookLocalMetadataJsonCodec.decodeAccountReconciliationCheckpoints(restoredJson)) {
+            val current = merged[incoming.accountId]
+            if (current == null || incoming.lastReconciledAtEpochMillis > current.lastReconciledAtEpochMillis) {
+                merged[incoming.accountId] = incoming
+            }
+        }
+        return PassbookLocalMetadataJsonCodec.encodeAccountReconciliationCheckpoints(merged.values)
     }
 
     private fun sanitizeRefundLink(
