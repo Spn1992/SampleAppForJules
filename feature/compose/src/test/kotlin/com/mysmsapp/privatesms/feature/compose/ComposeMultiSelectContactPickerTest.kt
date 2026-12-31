@@ -35,17 +35,22 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
+import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -60,6 +65,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -131,28 +137,9 @@ class ComposeMultiSelectContactPickerTest {
                 ContactSummary("Chirag Patel", "+91 98201 10003", phoneTypeLabel = "Work", lookupKey = "k-chirag"),
             )
         val viewModel = createViewModel(granted = true, contacts = contacts)
-
-        composeRule.setContent {
-            val state by viewModel.uiState.collectAsState()
-            MySmsTheme {
-                ComposeScreen(
-                    uiState = state,
-                    onRecipientsChanged = viewModel::onRecipientsChanged,
-                    onBodyChanged = viewModel::onBodyChanged,
-                    onSendClick = viewModel::onSendClicked,
-                    onBackClick = {},
-                    onPickContactClick = viewModel::onOpenContactPickerSheet,
-                    onOpenSystemContactsClick = viewModel::onOpenContactPickerSheet,
-                    onDismissContactPickerSheet = viewModel::onDismissContactPickerSheet,
-                    onContactPickerSearchQueryChanged = viewModel::onContactPickerSearchQueryChanged,
-                    onConfirmMultiSelectContacts = viewModel::onApplyMultiSelectContacts,
-                )
-            }
-        }
-
+        setContactPickerScreenContent(viewModel)
         composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
         composeRule.waitForIdle()
-
         composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SHEET).assertIsDisplayed()
         composeRule
             .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SELECTED_COUNT)
@@ -167,16 +154,13 @@ class ComposeMultiSelectContactPickerTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
             .assertIsOff()
             .performClick()
-        composeRule
-            .onNodeWithTag(ComposeTestTags.contactPickerRow("k-aarav"))
-            .assertIsOn()
+        composeRule.onNodeWithTag(ComposeTestTags.contactPickerRow("k-aarav")).assertIsOn()
 
         // Filter in real time by name and select a second contact
         composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SEARCH_INPUT).performTextInput("Chirag")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ComposeTestTags.contactPickerRow("k-chirag")).performClick()
         composeRule.waitForIdle()
-
         composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SELECTED_COUNT).assertTextContains("2 selected")
         composeRule
             .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_ADD_BUTTON)
@@ -184,12 +168,12 @@ class ComposeMultiSelectContactPickerTest {
             .assertTextContains("Add (2)")
             .performClick()
         composeRule.waitForIdle()
-
         composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SHEET).assertDoesNotExist()
-        val selectedNumbers =
+        assertEquals(
+            listOf("+91 98201 10001", "+91 98201 10003"),
             viewModel.uiState.value.selectedRecipients
-                .map { it.phoneNumber }
-        assertEquals(listOf("+91 98201 10001", "+91 98201 10003"), selectedNumbers)
+                .map { it.phoneNumber },
+        )
     }
 
     @Test
@@ -215,6 +199,8 @@ class ComposeMultiSelectContactPickerTest {
                     onPickContactClick = viewModel::onOpenContactPickerSheet,
                     onDismissContactPickerSheet = viewModel::onDismissContactPickerSheet,
                     onContactPickerSearchQueryChanged = viewModel::onContactPickerSearchQueryChanged,
+                    onToggleContactPickerSelection = viewModel::onToggleContactPickerSelection,
+                    onToggleContactPickerGroupExpanded = viewModel::onToggleContactPickerGroupExpanded,
                     onConfirmMultiSelectContacts = viewModel::onApplyMultiSelectContacts,
                 )
             }
@@ -644,6 +630,28 @@ class ComposeMultiSelectContactPickerTest {
         )
     }
 
+    private fun setContactPickerScreenContent(viewModel: ComposeViewModel) {
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = state,
+                    onRecipientsChanged = viewModel::onRecipientsChanged,
+                    onBodyChanged = viewModel::onBodyChanged,
+                    onSendClick = viewModel::onSendClicked,
+                    onBackClick = {},
+                    onPickContactClick = viewModel::onOpenContactPickerSheet,
+                    onOpenSystemContactsClick = viewModel::onOpenContactPickerSheet,
+                    onDismissContactPickerSheet = viewModel::onDismissContactPickerSheet,
+                    onContactPickerSearchQueryChanged = viewModel::onContactPickerSearchQueryChanged,
+                    onToggleContactPickerSelection = viewModel::onToggleContactPickerSelection,
+                    onToggleContactPickerGroupExpanded = viewModel::onToggleContactPickerGroupExpanded,
+                    onConfirmMultiSelectContacts = viewModel::onApplyMultiSelectContacts,
+                )
+            }
+        }
+    }
+
     private fun buildLargeContactsFixture(count: Int): List<ContactSummary> =
         List(count) { index ->
             val groupIndex = index / 2
@@ -723,107 +731,425 @@ class ComposeMultiSelectContactPickerTest {
         contactsChangeFlow: Flow<Long> = MutableStateFlow(0L).asStateFlow(),
         onListAllContacts: () -> Unit = {},
         contactPickerSearchDebounceMs: Long = 0L,
-    ): ComposeViewModel {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val custody =
-            OutboundSmsCustodyHandler(
-                context = context,
-                smsTransportGateway =
-                    object : SmsTransportGateway {
-                        override fun sendTextSms(
-                            subId: Int,
-                            destinationAddress: String,
-                            body: String,
-                            sentIntent: PendingIntent?,
-                        ) = Unit
-
-                        override fun downloadMultimediaMessage(
-                            subId: Int,
-                            contentLocation: String,
-                            destinationContentUri: Uri,
-                            downloadedIntent: PendingIntent?,
-                        ) = Unit
-                    },
-                notificationDispatcher =
-                    object : SmsNotificationDispatcher {
-                        override fun ensureChannelsRegistered() = Unit
-
-                        override fun notifyIncomingSms(
-                            messageUri: Uri?,
-                            sender: String,
-                            body: String,
-                            subId: Int,
-                            threadId: Long?,
-                        ) = Unit
-
-                        override fun notifyIncomingMms(
-                            mmsUri: Uri?,
-                            sender: String?,
-                            subject: String?,
-                            retryableDownloadPending: Boolean,
-                            subId: Int,
-                            threadId: Long?,
-                        ) = Unit
-
-                        override fun notifyFailedMessage(
-                            messageUri: Uri?,
-                            recipient: String,
-                        ) = Unit
-                    },
-                backgroundInboxSorter =
-                    object : BackgroundInboxSorter {
-                        override val sortingState: StateFlow<InboxSortingState> =
-                            MutableStateFlow(InboxSortingState.UpToDate(0))
-
-                        override fun syncAuthorizationState() = Unit
-
-                        override fun startInitialSortIfAuthorized() = Unit
-
-                        override fun refreshInboxIfAuthorized() = Unit
-                    },
-            )
-        val resolver =
-            object : ContactsResolver {
-                override val contactsChangeFlow: Flow<Long> = contactsChangeFlow
-
-                override fun hasReadContactsPermission(): Boolean = hasReadContactsPermissionProvider()
-
-                override fun lookupByPhoneNumber(address: String): ContactSummary? = null
-
-                override fun searchContacts(
-                    query: String,
-                    limit: Int,
-                ): List<ContactSummary> = if (hasReadContactsPermission()) contactsProvider().take(limit) else emptyList()
-
-                override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = pickedUriResolver(contactUri)
-
-                override fun listAllContacts(limit: Int): List<ContactSummary> {
-                    onListAllContacts()
-                    return if (hasReadContactsPermission()) contactsProvider().take(limit) else emptyList()
-                }
-            }
-        return ComposeViewModel(
-            savedStateHandle = SavedStateHandle(),
-            smsRoleController =
-                object : SmsRoleController {
-                    override val packageName: String = context.packageName
-                    override val sdkInt: Int = 34
-
-                    override fun isSmsRoleAvailable(): Boolean = true
-
-                    override fun isSmsRoleHeld(): Boolean = true
-
-                    override fun isNotificationsPermissionGranted(): Boolean = true
-
-                    override fun createRequestSmsRoleIntent(): Intent = Intent()
-
-                    override fun createAppInfoSettingsIntent(): Intent = Intent()
-                },
-            outboundSmsCustodyHandler = custody,
-            contactsResolver = resolver,
-            ioDispatcher = Dispatchers.Unconfined,
+    ): ComposeViewModel =
+        createContactPickerTestViewModel(
+            granted = granted,
+            contacts = contacts,
+            hasReadContactsPermissionProvider = hasReadContactsPermissionProvider,
+            pickedUriResolver = pickedUriResolver,
+            contactsProvider = contactsProvider,
+            contactsChangeFlow = contactsChangeFlow,
+            onListAllContacts = onListAllContacts,
             contactPickerSearchDebounceMs = contactPickerSearchDebounceMs,
         )
+}
+
+@Suppress("LongParameterList")
+private fun createContactPickerTestViewModel(
+    granted: Boolean,
+    contacts: List<ContactSummary>,
+    hasReadContactsPermissionProvider: () -> Boolean = { granted },
+    pickedUriResolver: (Uri) -> List<ContactSummary> = { emptyList() },
+    contactsProvider: () -> List<ContactSummary> = { contacts },
+    contactsChangeFlow: Flow<Long> = MutableStateFlow(0L).asStateFlow(),
+    onListAllContacts: () -> Unit = {},
+    contactPickerSearchDebounceMs: Long = 0L,
+    savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    scheduledMessageLedgerDao: com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao? = null,
+): ComposeViewModel {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val custody =
+        OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway =
+                object : SmsTransportGateway {
+                    override fun sendTextSms(
+                        subId: Int,
+                        destinationAddress: String,
+                        body: String,
+                        sentIntent: PendingIntent?,
+                    ) = Unit
+
+                    override fun downloadMultimediaMessage(
+                        subId: Int,
+                        contentLocation: String,
+                        destinationContentUri: Uri,
+                        downloadedIntent: PendingIntent?,
+                    ) = Unit
+                },
+            notificationDispatcher =
+                object : SmsNotificationDispatcher {
+                    override fun ensureChannelsRegistered() = Unit
+
+                    override fun notifyIncomingSms(
+                        messageUri: Uri?,
+                        sender: String,
+                        body: String,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyIncomingMms(
+                        mmsUri: Uri?,
+                        sender: String?,
+                        subject: String?,
+                        retryableDownloadPending: Boolean,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyFailedMessage(
+                        messageUri: Uri?,
+                        recipient: String,
+                    ) = Unit
+                },
+            backgroundInboxSorter =
+                object : BackgroundInboxSorter {
+                    override val sortingState: StateFlow<InboxSortingState> =
+                        MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                    override fun syncAuthorizationState() = Unit
+
+                    override fun startInitialSortIfAuthorized() = Unit
+
+                    override fun refreshInboxIfAuthorized() = Unit
+                },
+        )
+    val resolver =
+        object : ContactsResolver {
+            override val contactsChangeFlow: Flow<Long> = contactsChangeFlow
+
+            override fun hasReadContactsPermission(): Boolean = hasReadContactsPermissionProvider()
+
+            override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+            override fun searchContacts(
+                query: String,
+                limit: Int,
+            ): List<ContactSummary> = if (hasReadContactsPermission()) contactsProvider().take(limit) else emptyList()
+
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = pickedUriResolver(contactUri)
+
+            override fun listAllContacts(limit: Int): List<ContactSummary> {
+                onListAllContacts()
+                return if (hasReadContactsPermission()) contactsProvider().take(limit) else emptyList()
+            }
+        }
+    return ComposeViewModel(
+        savedStateHandle = savedStateHandle,
+        smsRoleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            },
+        outboundSmsCustodyHandler = custody,
+        contactsResolver = resolver,
+        scheduledMessageLedgerDao = scheduledMessageLedgerDao,
+        ioDispatcher = Dispatchers.Unconfined,
+        contactPickerSearchDebounceMs = contactPickerSearchDebounceMs,
+    )
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
+class ComposeContactPickerPersistenceAndClearAllTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun viewModelContactPickerDraftState_initializesTogglesAppliesAndResetsOnDismiss() {
+        val aarav = ContactSummary("Aarav Sharma", "+91 98201 10001", phoneTypeLabel = "Mobile", lookupKey = "k-aarav")
+        val meeraMobile = ContactSummary("Meera Nair", "+91 98112 77320", phoneTypeLabel = "Mobile", lookupKey = "k-meera")
+        val meeraWork = ContactSummary("Meera Nair", "+91 98112 99000", phoneTypeLabel = "Work", lookupKey = "k-meera")
+        val viewModel = createContactPickerTestViewModel(granted = true, contacts = listOf(aarav, meeraMobile, meeraWork))
+        viewModel.onSelectContactSuggestion(meeraMobile)
+
+        viewModel.onOpenContactPickerSheet()
+        composeRule.waitForIdle()
+        val meeraMobileKey = ComposeRecipientChipHelpers.normalizeKey(meeraMobile.phoneNumber)
+        val aaravKey = ComposeRecipientChipHelpers.normalizeKey(aarav.phoneNumber)
+        assertEquals(setOf(meeraMobileKey), viewModel.uiState.value.contactPickerDraftSelection.keys)
+        assertEquals(setOf("k-meera"), viewModel.uiState.value.contactPickerExpandedGroupIds)
+
+        viewModel.onToggleContactPickerSelection(aarav)
+        viewModel.onToggleContactPickerGroupExpanded("k-meera")
+        viewModel.onToggleContactPickerGroupExpanded("k-other")
+        assertEquals(setOf(meeraMobileKey, aaravKey), viewModel.uiState.value.contactPickerDraftSelection.keys)
+        assertEquals(setOf("k-other"), viewModel.uiState.value.contactPickerExpandedGroupIds)
+
+        viewModel.onDismissContactPickerSheet()
+        assertDraftStateCleared(viewModel.uiState.value)
+        assertEquals(
+            listOf("+91 98112 77320"),
+            viewModel.uiState.value.selectedRecipients
+                .map { it.phoneNumber },
+        )
+
+        viewModel.onOpenContactPickerSheet()
+        composeRule.waitForIdle()
+        assertEquals(setOf(meeraMobileKey), viewModel.uiState.value.contactPickerDraftSelection.keys)
+        assertEquals(setOf("k-meera"), viewModel.uiState.value.contactPickerExpandedGroupIds)
+
+        viewModel.onToggleContactPickerSelection(aarav)
+        viewModel.onApplyMultiSelectContacts(
+            viewModel.uiState.value.contactPickerDraftSelection.values
+                .toList(),
+        )
+        assertEquals(
+            listOf("+91 98112 77320", "+91 98201 10001"),
+            viewModel.uiState.value.selectedRecipients
+                .map { it.phoneNumber },
+        )
+        assertDraftStateCleared(viewModel.uiState.value)
+    }
+
+    private fun assertDraftStateCleared(state: ComposeUiState) {
+        assertTrue(state.contactPickerDraftSelection.isEmpty())
+        assertTrue(state.contactPickerExpandedGroupIds.isEmpty())
+        assertTrue(state.preExpandedContactGroupIds.isEmpty())
+    }
+
+    @Test
+    fun contactPickerSheet_uncheckingAllExistingRecipients_showsClearAllCtaAndClearsRecipients() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clearAllLabel = context.getString(R.string.compose_contact_picker_clear_all_cta)
+        val aarav = ContactSummary("Aarav Sharma", "+91 98201 10001", phoneTypeLabel = "Mobile", lookupKey = "k-aarav")
+        val bhavna = ContactSummary("Bhavna Rao", "+91 98201 10002", phoneTypeLabel = "Mobile", lookupKey = "k-bhavna")
+        val viewModel = createContactPickerTestViewModel(granted = true, contacts = listOf(aarav, bhavna))
+        viewModel.onSelectContactSuggestion(aarav)
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeRoute(viewModel = viewModel, onBackClick = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_ADD_BUTTON)
+            .assertIsEnabled()
+            .assertTextContains("Add (1)")
+
+        composeRule.onNodeWithTag(ComposeTestTags.contactPickerRow("k-aarav")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SELECTED_COUNT).assertTextContains("0 selected")
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_ADD_BUTTON)
+            .assertIsEnabled()
+            .assertTextContains(clearAllLabel)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SHEET).assertDoesNotExist()
+        assertTrue(
+            viewModel.uiState.value.selectedRecipients
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    fun contactPickerSheet_survivesConfigurationChangeWithCheckedRecipientsExpandedGroupsAndSearchQuery() {
+        val contacts =
+            listOf(
+                ContactSummary("Aarav Sharma", "+91 98201 10001", phoneTypeLabel = "Mobile", lookupKey = "k-aarav"),
+                ContactSummary("Meera Nair", "+91 98112 77320", phoneTypeLabel = "Mobile", lookupKey = "k-meera"),
+                ContactSummary("Meera Nair", "+91 98112 99000", phoneTypeLabel = "Work", lookupKey = "k-meera"),
+            )
+        val viewModel = createContactPickerTestViewModel(granted = true, contacts = contacts)
+        val restorationTester = StateRestorationTester(composeRule)
+
+        restorationTester.setContent {
+            MySmsTheme {
+                ComposeRoute(viewModel = viewModel, onBackClick = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.contactPickerRow("k-aarav")).performClick()
+        composeRule.onNodeWithTag(ComposeTestTags.contactPickerRow("k-meera")).performClick()
+        composeRule.waitForIdle()
+        val meeraWorkTag =
+            ComposeTestTags.contactPickerNumberRow(ComposeRecipientChipHelpers.normalizeKey("+91 98112 99000"))
+        composeRule.onNodeWithTag(meeraWorkTag).performClick()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SEARCH_INPUT).performTextInput("Meera")
+        composeRule.waitForIdle()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SHEET).assertIsDisplayed()
+        assertEquals("Meera", viewModel.uiState.value.contactPickerSearchQuery)
+        composeRule.onNodeWithTag(meeraWorkTag).assertIsDisplayed().assertIsOn()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SELECTED_COUNT).assertTextContains("2 selected")
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_ADD_BUTTON)
+            .assertIsEnabled()
+            .assertTextContains("Add (2)")
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf("+91 98201 10001", "+91 98112 99000"),
+            viewModel.uiState.value.selectedRecipients
+                .map { it.phoneNumber },
+        )
+    }
+
+    @Test
+    fun composeRoute_pendingContactPickAction_survivesConfigurationChangeAcrossPermissionPrompt() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val allowLabel = context.getString(R.string.compose_contacts_rationale_allow)
+        var permissionGranted = false
+        val contacts =
+            listOf(
+                ContactSummary("Aarav Sharma", "+91 98201 10001", phoneTypeLabel = "Mobile", lookupKey = "k-aarav"),
+            )
+        val viewModel =
+            createContactPickerTestViewModel(
+                granted = false,
+                contacts = contacts,
+                hasReadContactsPermissionProvider = { permissionGranted },
+            )
+        var pendingPermissionRequestCode: Int? = null
+        val registry =
+            object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    pendingPermissionRequestCode = requestCode
+                }
+            }
+        val registryOwner =
+            object : ActivityResultRegistryOwner {
+                override val activityResultRegistry: ActivityResultRegistry = registry
+            }
+        val restorationTester = StateRestorationTester(composeRule)
+
+        restorationTester.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                MySmsTheme {
+                    ComposeRoute(viewModel = viewModel, onBackClick = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText(allowLabel).performClick()
+        composeRule.waitForIdle()
+        val requestCode = requireNotNull(pendingPermissionRequestCode)
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        permissionGranted = true
+        registry.dispatchResult(requestCode, true)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SHEET).assertIsDisplayed()
+    }
+
+    @Test
+    fun composeRoute_quickReplyStripAndManagerSheet_surviveConfigurationChange() {
+        val viewModel = createContactPickerTestViewModel(granted = true, contacts = emptyList())
+        val restorationTester = StateRestorationTester(composeRule)
+
+        restorationTester.setContent {
+            MySmsTheme {
+                ComposeRoute(viewModel = viewModel, onBackClick = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_TOGGLE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_STRIP).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.QUICK_REPLY_MANAGE_CHIP)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.SHEET).assertIsDisplayed()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_STRIP).assertIsDisplayed()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.SHEET).assertIsDisplayed()
+    }
+
+    @Test
+    fun composeRoute_discardScheduledEditsDialog_survivesConfigurationChange() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val scheduleUuid = "sched-rotate-1"
+            val scheduledFor = System.currentTimeMillis() + 3_600_000L
+            runBlocking {
+                db.scheduledMessageLedgerDao().upsertMessage(
+                    ScheduledMessageEntity(
+                        scheduleUuid = scheduleUuid,
+                        conversationId = 42L,
+                        recipientAddress = "+15551234567",
+                        recipientDisplayName = "Aarav",
+                        bodyText = "Initial scheduled body",
+                        subId = 1,
+                        simLabel = "SIM 1",
+                        scheduledForEpochMillis = scheduledFor,
+                        exactAlarmGranted = true,
+                        state = "SCHEDULED",
+                        attemptCount = 0,
+                        createdAtEpochMillis = scheduledFor - 60_000L,
+                        updatedAtEpochMillis = scheduledFor - 60_000L,
+                    ),
+                )
+            }
+            val viewModel =
+                createContactPickerTestViewModel(
+                    granted = true,
+                    contacts = emptyList(),
+                    savedStateHandle = SavedStateHandle(mapOf(ComposeDestination::scheduleUuid.name to scheduleUuid)),
+                    scheduledMessageLedgerDao = db.scheduledMessageLedgerDao(),
+                )
+            val restorationTester = StateRestorationTester(composeRule)
+
+            restorationTester.setContent {
+                MySmsTheme {
+                    ComposeRoute(viewModel = viewModel, onBackClick = {})
+                }
+            }
+            composeRule.waitForIdle()
+
+            viewModel.onBodyChanged("Edited scheduled body")
+            composeRule.waitForIdle()
+            assertTrue(viewModel.uiState.value.hasUnsavedScheduledEdits)
+            composeRule.onNodeWithTag(ComposeTestTags.BACK_BUTTON).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(ComposeTestTags.SCHEDULED_EDIT_DISCARD_DIALOG).assertIsDisplayed()
+
+            restorationTester.emulateSavedInstanceStateRestore()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(ComposeTestTags.SCHEDULED_EDIT_DISCARD_DIALOG).assertIsDisplayed()
+        } finally {
+            db.close()
+        }
     }
 }
 
