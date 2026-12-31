@@ -184,9 +184,12 @@ class BackupSettingsViewModel
         @Volatile
         private var activeArchiveViewerSession: ActiveArchiveViewerSession? = null
         private val archiveViewerCleanupScope = CoroutineScope(SupervisorJob())
+        private val archiveViewerVaultAccessGeneration = AtomicLong(0L)
         private var archiveViewerSessionJob: Job? = null
+        private var archiveViewerQueryScopeJob: Job? = null
         private var archiveViewerJob: Job? = null
         private var archiveViewerSearchJob: Job? = null
+        private var archiveViewerVaultRefreshJob: Job? = null
         private var archiveViewerHandoffJob: Job? = null
         private var defaultSmsRoleResumeRefreshJob: Job? = null
         private var xmlImportRoleCheckJob: Job? = null
@@ -3216,11 +3219,108 @@ class BackupSettingsViewModel
             }
         }
 
+        private fun effectiveArchiveViewerVaultUnlocked(): Boolean {
+            if (canAccessRealVault()) {
+                return archiveViewerVaultUnlocked
+            }
+            val wasVaultUnlocked = archiveViewerVaultUnlocked
+            archiveViewerVaultUnlocked = false
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed }
+            val viewer = _uiState.value.archiveViewer
+            if (wasVaultUnlocked || viewer?.isVaultUnlocked == true) {
+                handleArchiveViewerVaultLockTransition(session, viewer)
+            }
+            return false
+        }
+
+        private fun handleArchiveViewerVaultLockTransition(
+            session: ActiveArchiveViewerSession?,
+            viewerSnapshot: BackupArchiveViewerUiState?,
+        ) {
+            session?.previewCache?.clear()
+            resetArchiveViewerQueryScope()
+            val showBanner = archiveViewerShowVaultUnlockBanner
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(archiveViewer = scrubArchiveViewerStateForVaultLock(current, showBanner))
+            }
+            if (session != null && viewerSnapshot != null && !viewerSnapshot.isIndexing) {
+                launchArchiveViewerVaultRefresh(
+                    session = session,
+                    currentViewer = viewerSnapshot,
+                    isVaultUnlocked = false,
+                    showUnlockBanner = showBanner,
+                )
+            }
+        }
+
+        private fun scrubArchiveViewerStateForVaultLock(
+            viewer: BackupArchiveViewerUiState,
+            showUnlockBanner: Boolean,
+        ): BackupArchiveViewerUiState =
+            viewer.copy(
+                errorMessage = null,
+                isVaultUnlocked = false,
+                showVaultUnlockBanner = showUnlockBanner,
+                hiddenProtectedMessageCount = 0,
+                totalConversations = 0,
+                totalMessages = 0,
+                conversations = emptyList(),
+                hasMoreConversations = false,
+                isLoadingMoreConversations = false,
+                searchHits = emptyList(),
+                searchTotalCount = 0,
+                hasMoreSearchHits = false,
+                isSearching = false,
+                selectedConversationKey = null,
+                selectedConversationLabel = "",
+                threadHighlightQuery = "",
+                threadMessages = emptyList(),
+                threadTotalMessageCount = 0,
+                hasMoreThreadMessages = false,
+                isLoadingMoreMessages = false,
+            )
+
+        private fun resetArchiveViewerQueryScope(): Long {
+            val generation = archiveViewerVaultAccessGeneration.incrementAndGet()
+            archiveViewerQueryScopeJob?.cancel()
+            archiveViewerSearchJob?.cancel()
+            archiveViewerSearchJob = null
+            archiveViewerVaultRefreshJob?.cancel()
+            archiveViewerVaultRefreshJob = null
+            archiveViewerQueryScopeJob = archiveViewerSessionJob?.let { SupervisorJob(it) }
+            return generation
+        }
+
+        private fun canCommitArchiveViewerResult(
+            session: ActiveArchiveViewerSession,
+            generation: Long,
+            includeProtected: Boolean,
+        ): Boolean =
+            isArchiveViewerSessionActive(session) &&
+                generation == archiveViewerVaultAccessGeneration.get() &&
+                (!includeProtected || canAccessRealVault())
+
+        private fun ensureArchiveViewerResultOrSyncLock(
+            session: ActiveArchiveViewerSession,
+            generation: Long,
+            includeProtected: Boolean,
+        ): Boolean {
+            if (canCommitArchiveViewerResult(session, generation, includeProtected)) {
+                return true
+            }
+            if (includeProtected && !canAccessRealVault()) {
+                effectiveArchiveViewerVaultUnlocked()
+            }
+            return false
+        }
+
         private fun beginArchiveViewerIndexing(
             displayName: String,
             clearPendingPreview: Boolean,
         ) {
             closeActiveArchiveViewerSession(preserveHandoff = false)
+            val isVaultUnlocked = effectiveArchiveViewerVaultUnlocked()
             _uiState.update {
                 it.copy(
                     isRestoring = false,
@@ -3230,7 +3330,7 @@ class BackupSettingsViewModel
                         BackupArchiveViewerUiState(
                             archiveDisplayName = displayName,
                             isIndexing = true,
-                            isVaultUnlocked = archiveViewerVaultUnlocked,
+                            isVaultUnlocked = isVaultUnlocked,
                             showVaultUnlockBanner = archiveViewerShowVaultUnlockBanner,
                         ),
                 )
@@ -3241,21 +3341,33 @@ class BackupSettingsViewModel
             var activated = false
             try {
                 currentCoroutineContext().ensureActive()
-                val overview =
-                    withContext(effectiveIoDispatcher) {
-                        buildArchiveViewerOverviewState(
-                            session = session,
-                            isVaultUnlocked = archiveViewerVaultUnlocked,
-                            showVaultUnlockBanner = archiveViewerShowVaultUnlockBanner,
-                        )
-                    }
+                val overview = buildValidatedArchiveViewerOverview(session)
                 currentCoroutineContext().ensureActive()
+                val commitGeneration = archiveViewerVaultAccessGeneration.get()
                 archiveViewerSessionJob?.cancel()
-                archiveViewerSessionJob = SupervisorJob(viewModelScope.coroutineContext[Job])
+                val sessionJob = SupervisorJob(viewModelScope.coroutineContext[Job])
+                archiveViewerSessionJob = sessionJob
+                archiveViewerQueryScopeJob?.cancel()
+                archiveViewerQueryScopeJob = SupervisorJob(sessionJob)
                 activeArchiveViewerSession = session
                 lastFailedArchiveViewerAction = null
                 activated = true
-                _uiState.update { it.copy(archiveViewer = overview) }
+                val overviewUnlocked = overview.isVaultUnlocked
+                _uiState.update { state ->
+                    if (commitGeneration != archiveViewerVaultAccessGeneration.get() ||
+                        (overviewUnlocked && !canAccessRealVault())
+                    ) {
+                        state.copy(
+                            archiveViewer =
+                                scrubArchiveViewerStateForVaultLock(overview, archiveViewerShowVaultUnlockBanner),
+                        )
+                    } else {
+                        state.copy(archiveViewer = overview)
+                    }
+                }
+                if (overviewUnlocked && !canAccessRealVault()) {
+                    effectiveArchiveViewerVaultUnlocked()
+                }
             } finally {
                 if (!activated) {
                     session.invalidate(preserveHandoff = false)
@@ -3266,22 +3378,59 @@ class BackupSettingsViewModel
             }
         }
 
+        private suspend fun buildValidatedArchiveViewerOverview(session: ActiveArchiveViewerSession): BackupArchiveViewerUiState {
+            val initialGeneration = archiveViewerVaultAccessGeneration.get()
+            val initialUnlocked = effectiveArchiveViewerVaultUnlocked()
+            val initialBanner = archiveViewerShowVaultUnlockBanner
+            var overview =
+                withContext(effectiveIoDispatcher) {
+                    buildArchiveViewerOverviewState(
+                        session = session,
+                        isVaultUnlocked = initialUnlocked,
+                        showVaultUnlockBanner = initialBanner,
+                    )
+                }
+            currentCoroutineContext().ensureActive()
+            val currentUnlocked = effectiveArchiveViewerVaultUnlocked()
+            val currentBanner = archiveViewerShowVaultUnlockBanner
+            val accessChanged =
+                archiveViewerVaultAccessGeneration.get() != initialGeneration ||
+                    (initialUnlocked && !currentUnlocked) ||
+                    initialBanner != currentBanner
+            if (accessChanged) {
+                overview =
+                    withContext(effectiveIoDispatcher) {
+                        buildArchiveViewerOverviewState(
+                            session = session,
+                            isVaultUnlocked = currentUnlocked,
+                            showVaultUnlockBanner = currentBanner,
+                        )
+                    }
+            }
+            return overview
+        }
+
         private fun launchArchiveViewerQuery(
             session: ActiveArchiveViewerSession,
             failedAction: ArchiveViewerRetryAction,
+            generation: Long = archiveViewerVaultAccessGeneration.get(),
             block: suspend () -> Unit,
         ): Job? {
-            val sessionJob = archiveViewerSessionJob ?: return null
+            val queryScopeJob = archiveViewerQueryScopeJob ?: archiveViewerSessionJob ?: return null
             if (!isArchiveViewerSessionActive(session)) return null
             lastFailedArchiveViewerAction = null
-            return viewModelScope.launch(sessionJob) {
-                if (!isArchiveViewerSessionActive(session)) return@launch
+            return viewModelScope.launch(queryScopeJob) {
+                if (!isArchiveViewerSessionActive(session) || generation != archiveViewerVaultAccessGeneration.get()) {
+                    return@launch
+                }
                 try {
                     block()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (!isArchiveViewerSessionActive(session)) return@launch
+                    if (!isArchiveViewerSessionActive(session) || generation != archiveViewerVaultAccessGeneration.get()) {
+                        return@launch
+                    }
                     handleArchiveViewerQueryFailure(session, failedAction, e)
                 }
             }
@@ -3292,18 +3441,33 @@ class BackupSettingsViewModel
             failedAction: ArchiveViewerRetryAction,
             query: suspend (includeProtected: Boolean) -> T,
             reduce: (BackupArchiveViewerUiState, T) -> BackupArchiveViewerUiState?,
-        ): Job? =
-            launchArchiveViewerQuery(session, failedAction) {
-                val includeProtected = archiveViewerVaultUnlocked
+        ): Job? {
+            val wasVaultUnlocked = archiveViewerVaultUnlocked
+            val includeProtected = effectiveArchiveViewerVaultUnlocked()
+            if (wasVaultUnlocked && !includeProtected) {
+                return null
+            }
+            val generation = archiveViewerVaultAccessGeneration.get()
+            return launchArchiveViewerQuery(session, failedAction, generation) {
                 val page = withContext(effectiveIoDispatcher) { query(includeProtected) }
-                if (!isArchiveViewerSessionActive(session)) return@launchArchiveViewerQuery
+                if (!ensureArchiveViewerResultOrSyncLock(session, generation, includeProtected)) {
+                    return@launchArchiveViewerQuery
+                }
+                var committed = false
                 _uiState.update { state ->
-                    if (!isArchiveViewerSessionActive(session)) return@update state
+                    if (!canCommitArchiveViewerResult(session, generation, includeProtected)) {
+                        return@update state
+                    }
                     val viewer = state.archiveViewer ?: return@update state
                     val updated = reduce(viewer, page) ?: return@update state
+                    committed = true
                     state.copy(archiveViewer = updated)
                 }
+                if (!committed) {
+                    ensureArchiveViewerResultOrSyncLock(session, generation, includeProtected)
+                }
             }
+        }
 
         private fun handleArchiveViewerQueryFailure(
             session: ActiveArchiveViewerSession,
@@ -3354,7 +3518,10 @@ class BackupSettingsViewModel
                 )
             }
             archiveViewerSearchJob?.cancel()
-            if (query.isBlank()) return
+            if (query.isBlank()) {
+                effectiveArchiveViewerVaultUnlocked()
+                return
+            }
             archiveViewerSearchJob =
                 launchPagedArchiveViewerQuery(
                     session = session,
@@ -3611,23 +3778,44 @@ class BackupSettingsViewModel
             showUnlockBanner: Boolean,
         ) {
             val wasVaultUnlocked = archiveViewerVaultUnlocked
+            val effectiveUnlocked = isVaultUnlocked && canAccessRealVault()
             val changed =
-                archiveViewerVaultUnlocked != isVaultUnlocked ||
+                archiveViewerVaultUnlocked != effectiveUnlocked ||
                     archiveViewerShowVaultUnlockBanner != showUnlockBanner
-            archiveViewerVaultUnlocked = isVaultUnlocked
+            archiveViewerVaultUnlocked = effectiveUnlocked
             archiveViewerShowVaultUnlockBanner = showUnlockBanner
             val session = activeArchiveViewerSession?.takeUnless { it.isClosed }
-            if (wasVaultUnlocked && !isVaultUnlocked) {
+            if (wasVaultUnlocked && !effectiveUnlocked) {
                 session?.previewCache?.clear()
             }
-            if (!changed) return
+            if (!changed) {
+                if (!effectiveUnlocked && _uiState.value.archiveViewer?.isVaultUnlocked == true) {
+                    handleArchiveViewerVaultLockTransition(session, _uiState.value.archiveViewer)
+                }
+                return
+            }
+            resetArchiveViewerQueryScope()
             if (session == null) return
             val currentViewer = _uiState.value.archiveViewer ?: return
-            if (currentViewer.isIndexing) return
+            if (currentViewer.isIndexing) {
+                if (!effectiveUnlocked) {
+                    _uiState.update { state ->
+                        val viewer = state.archiveViewer ?: return@update state
+                        state.copy(
+                            archiveViewer =
+                                viewer.copy(
+                                    isVaultUnlocked = false,
+                                    showVaultUnlockBanner = showUnlockBanner,
+                                ),
+                        )
+                    }
+                }
+                return
+            }
             launchArchiveViewerVaultRefresh(
                 session = session,
                 currentViewer = currentViewer,
-                isVaultUnlocked = isVaultUnlocked,
+                isVaultUnlocked = effectiveUnlocked,
                 showUnlockBanner = showUnlockBanner,
             )
         }
@@ -3638,32 +3826,40 @@ class BackupSettingsViewModel
             isVaultUnlocked: Boolean,
             showUnlockBanner: Boolean,
         ) {
+            val effectiveUnlocked = isVaultUnlocked && canAccessRealVault()
+            if (isVaultUnlocked && !effectiveUnlocked) {
+                archiveViewerVaultUnlocked = false
+                session.previewCache.clear()
+                resetArchiveViewerQueryScope()
+            }
+            val generation = archiveViewerVaultAccessGeneration.get()
             _uiState.update { state ->
                 val viewer = state.archiveViewer ?: return@update state
                 val cleared = viewer.clearingError()
                 state.copy(
                     archiveViewer =
-                        if (!isVaultUnlocked) {
-                            cleared.copy(
-                                isVaultUnlocked = false,
-                                showVaultUnlockBanner = showUnlockBanner,
-                            )
+                        if (!effectiveUnlocked) {
+                            scrubArchiveViewerStateForVaultLock(cleared, showUnlockBanner)
                         } else {
                             cleared
                         },
                 )
             }
-            launchArchiveViewerQuery(
-                session = session,
-                failedAction = ArchiveViewerRetryAction.VaultRefresh(isVaultUnlocked, showUnlockBanner),
-            ) {
-                refreshArchiveViewerAfterVaultAccessChange(
+            archiveViewerVaultRefreshJob?.cancel()
+            archiveViewerVaultRefreshJob =
+                launchArchiveViewerQuery(
                     session = session,
-                    currentViewer = currentViewer.clearingError(),
-                    isVaultUnlocked = isVaultUnlocked,
-                    showUnlockBanner = showUnlockBanner,
-                )
-            }
+                    failedAction = ArchiveViewerRetryAction.VaultRefresh(effectiveUnlocked, showUnlockBanner),
+                    generation = generation,
+                ) {
+                    refreshArchiveViewerAfterVaultAccessChange(
+                        session = session,
+                        currentViewer = currentViewer.clearingError(),
+                        isVaultUnlocked = effectiveUnlocked,
+                        showUnlockBanner = showUnlockBanner,
+                        generation = generation,
+                    )
+                }
         }
 
         fun onRetryArchiveViewer() {
@@ -3699,13 +3895,23 @@ class BackupSettingsViewModel
                     onArchiveViewerOpenConversation(failedAction.conversationKey, failedAction.highlightQuery)
                 is ArchiveViewerRetryAction.LoadMoreMessages ->
                     loadMoreArchiveViewerMessages(session, failedAction.conversationKey, failedAction.offset)
-                is ArchiveViewerRetryAction.VaultRefresh ->
-                    launchArchiveViewerVaultRefresh(
-                        session = session,
-                        currentViewer = currentViewer,
-                        isVaultUnlocked = failedAction.isVaultUnlocked,
-                        showUnlockBanner = failedAction.showUnlockBanner,
-                    )
+                is ArchiveViewerRetryAction.VaultRefresh -> {
+                    val wasVaultUnlocked = archiveViewerVaultUnlocked
+                    val effectiveUnlocked = effectiveArchiveViewerVaultUnlocked()
+                    if (!(wasVaultUnlocked && !effectiveUnlocked)) {
+                        launchArchiveViewerVaultRefresh(
+                            session = session,
+                            currentViewer = currentViewer,
+                            isVaultUnlocked = effectiveUnlocked,
+                            showUnlockBanner =
+                                if (effectiveUnlocked) {
+                                    failedAction.showUnlockBanner
+                                } else {
+                                    archiveViewerShowVaultUnlockBanner
+                                },
+                        )
+                    }
+                }
                 null -> replayArchiveViewerFallback(session, currentViewer)
             }
         }
@@ -3721,13 +3927,18 @@ class BackupSettingsViewModel
                 currentViewer.searchQuery.isNotBlank() ->
                     onArchiveViewerSearchQueryChange(currentViewer.searchQuery)
                 currentViewer.hasMoreConversations -> onArchiveViewerLoadMoreConversations()
-                else ->
-                    launchArchiveViewerVaultRefresh(
-                        session = session,
-                        currentViewer = currentViewer,
-                        isVaultUnlocked = archiveViewerVaultUnlocked,
-                        showUnlockBanner = archiveViewerShowVaultUnlockBanner,
-                    )
+                else -> {
+                    val wasVaultUnlocked = archiveViewerVaultUnlocked
+                    val effectiveUnlocked = effectiveArchiveViewerVaultUnlocked()
+                    if (!(wasVaultUnlocked && !effectiveUnlocked)) {
+                        launchArchiveViewerVaultRefresh(
+                            session = session,
+                            currentViewer = currentViewer,
+                            isVaultUnlocked = effectiveUnlocked,
+                            showUnlockBanner = archiveViewerShowVaultUnlockBanner,
+                        )
+                    }
+                }
             }
         }
 
@@ -3736,7 +3947,9 @@ class BackupSettingsViewModel
             currentViewer: BackupArchiveViewerUiState,
             isVaultUnlocked: Boolean,
             showUnlockBanner: Boolean,
+            generation: Long,
         ) {
+            if (!ensureArchiveViewerResultOrSyncLock(session, generation, isVaultUnlocked)) return
             val overview =
                 withContext(effectiveIoDispatcher) {
                     buildArchiveViewerOverviewState(
@@ -3746,18 +3959,26 @@ class BackupSettingsViewModel
                         existingSearchQuery = currentViewer.searchQuery,
                     )
                 }
-            if (!isArchiveViewerSessionActive(session)) return
+            if (!ensureArchiveViewerResultOrSyncLock(session, generation, isVaultUnlocked)) return
             val refreshedViewer =
                 refreshSelectedThreadForVaultAccess(
                     session = session,
                     currentViewer = currentViewer,
                     overview = overview,
                     isVaultUnlocked = isVaultUnlocked,
+                    generation = generation,
                 ) ?: return
-            if (!isArchiveViewerSessionActive(session)) return
+            if (!ensureArchiveViewerResultOrSyncLock(session, generation, isVaultUnlocked)) return
+            var committed = false
             _uiState.update { state ->
-                if (!isArchiveViewerSessionActive(session) || state.archiveViewer == null) return@update state
+                if (!canCommitArchiveViewerResult(session, generation, isVaultUnlocked) || state.archiveViewer == null) {
+                    return@update state
+                }
+                committed = true
                 state.copy(archiveViewer = refreshedViewer)
+            }
+            if (!committed) {
+                ensureArchiveViewerResultOrSyncLock(session, generation, isVaultUnlocked)
             }
         }
 
@@ -3766,6 +3987,7 @@ class BackupSettingsViewModel
             currentViewer: BackupArchiveViewerUiState,
             overview: BackupArchiveViewerUiState,
             isVaultUnlocked: Boolean,
+            generation: Long,
         ): BackupArchiveViewerUiState? {
             val selectedKey = currentViewer.selectedConversationKey ?: return overview
             val threadPage =
@@ -3777,7 +3999,7 @@ class BackupSettingsViewModel
                         limit = ARCHIVE_VIEWER_MESSAGE_PAGE_SIZE,
                     )
                 }
-            if (!isArchiveViewerSessionActive(session)) return null
+            if (!ensureArchiveViewerResultOrSyncLock(session, generation, isVaultUnlocked)) return null
             if (threadPage.totalCount <= 0) return overview
             return overview.copy(
                 selectedConversationKey = selectedKey,
@@ -3884,7 +4106,7 @@ class BackupSettingsViewModel
 
         suspend fun loadArchiveViewerPreviewBitmap(mediaKey: String): Bitmap? {
             val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return null
-            val includeProtected = archiveViewerVaultUnlocked && canAccessRealVault()
+            val includeProtected = effectiveArchiveViewerVaultUnlocked()
             return session.previewCache.loadPreviewBitmap(
                 mediaKey = mediaKey,
                 includeProtected = includeProtected,
@@ -3897,12 +4119,17 @@ class BackupSettingsViewModel
         }
 
         private fun closeActiveArchiveViewerSession(preserveHandoff: Boolean) {
+            archiveViewerVaultAccessGeneration.incrementAndGet()
             archiveViewerJob?.cancel()
             archiveViewerJob = null
+            archiveViewerQueryScopeJob?.cancel()
+            archiveViewerQueryScopeJob = null
             archiveViewerSessionJob?.cancel()
             archiveViewerSessionJob = null
             archiveViewerSearchJob?.cancel()
             archiveViewerSearchJob = null
+            archiveViewerVaultRefreshJob?.cancel()
+            archiveViewerVaultRefreshJob = null
             archiveViewerHandoffJob?.cancel()
             archiveViewerHandoffJob = null
             lastFailedArchiveViewerAction = null
