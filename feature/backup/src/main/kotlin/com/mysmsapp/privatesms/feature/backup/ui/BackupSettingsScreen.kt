@@ -119,7 +119,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -664,6 +666,12 @@ fun BackupSettingsRoute(
             }
         }
 
+    val reportDocumentPickerUnavailable: (ActivityLaunchResult) -> Unit = {
+        viewModel.onDocumentPickerLaunchFailed(
+            resources.getString(R.string.backup_document_picker_unavailable_error),
+        )
+    }
+
     LaunchedEffect(viewModel) {
         DriveOAuthRedirectBridge.redirectUris.collect { redirectUri ->
             viewModel.onDriveOAuthRedirectUri(redirectUri)
@@ -674,7 +682,12 @@ fun BackupSettingsRoute(
     LaunchedEffect(pendingXmlImportPickerLaunch) {
         if (pendingXmlImportPickerLaunch) {
             viewModel.onXmlImportPickerLaunched()
-            openXmlImportLauncher.launch(arrayOf("application/json", "text/xml", "application/xml", "*/*"))
+            launchSafPickerWithFallback(
+                launch = {
+                    openXmlImportLauncher.launch(arrayOf("application/json", "text/xml", "application/xml", "*/*"))
+                },
+                onFailure = reportDocumentPickerUnavailable,
+            )
         }
     }
 
@@ -707,7 +720,10 @@ fun BackupSettingsRoute(
             onVerifyLatestBackup = viewModel::onVerifyLatestBackup,
             onChangeSafFolder = {
                 val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
-                openDocumentTreeLauncher.launch(initialUri)
+                launchSafPickerWithFallback(
+                    launch = { openDocumentTreeLauncher.launch(initialUri) },
+                    onFailure = reportDocumentPickerUnavailable,
+                )
             },
             onToggleDriveSync = viewModel::onToggleDriveSync,
             onSelectDriveScope = viewModel::onRequestDriveScopeMode,
@@ -802,7 +818,17 @@ fun BackupSettingsRoute(
                                 includedThreadIds = includedThreadIds,
                             )
                         isLaunchingPlaintextExportPicker = true
-                        createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
+                        launchSafPickerWithFallback(
+                            launch = {
+                                createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
+                            },
+                            onFailure = { failure ->
+                                isLaunchingPlaintextExportPicker = false
+                                pendingPlaintextExport = null
+                                viewModel.onCancelPlaintextExportAuth()
+                                reportDocumentPickerUnavailable(failure)
+                            },
+                        )
                     },
                 )
             },
@@ -833,7 +859,10 @@ fun BackupSettingsRoute(
                 offerPinSetupInBanner = false
             },
             onClickRestoreFile = {
-                openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                launchSafPickerWithFallback(
+                    launch = { openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
+                    onFailure = reportDocumentPickerUnavailable,
+                )
             },
             onClickRestoreFolder = {
                 val configuredSaf = state.safFolder
@@ -841,7 +870,10 @@ fun BackupSettingsRoute(
                     viewModel.onOpenSafRestorePicker(configuredSaf.treeUri)
                 } else {
                     val initialUri = configuredSaf?.treeUri?.let(Uri::parse)
-                    openRestoreFolderLauncher.launch(initialUri)
+                    launchSafPickerWithFallback(
+                        launch = { openRestoreFolderLauncher.launch(initialUri) },
+                        onFailure = reportDocumentPickerUnavailable,
+                    )
                 }
             },
             onDismissSafRestorePicker = viewModel::onDismissSafRestorePicker,
@@ -850,7 +882,10 @@ fun BackupSettingsRoute(
             onChooseAnotherRestoreFolder = {
                 viewModel.onDismissSafRestorePicker()
                 val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
-                openRestoreFolderLauncher.launch(initialUri)
+                launchSafPickerWithFallback(
+                    launch = { openRestoreFolderLauncher.launch(initialUri) },
+                    onFailure = reportDocumentPickerUnavailable,
+                )
             },
             onClickRestoreDrive = viewModel::onOpenDriveRestorePicker,
             onDismissDriveRestorePicker = viewModel::onDismissDriveRestorePicker,
@@ -907,7 +942,15 @@ fun BackupSettingsRoute(
                     onReadyToLaunchPicker = { request ->
                         pendingArchiveViewerExport = request
                         isLaunchingArchiveViewerExportPicker = true
-                        createArchiveViewerExportLauncher.launch(request.suggestedFileName)
+                        launchSafPickerWithFallback(
+                            launch = { createArchiveViewerExportLauncher.launch(request.suggestedFileName) },
+                            onFailure = { failure ->
+                                isLaunchingArchiveViewerExportPicker = false
+                                pendingArchiveViewerExport = null
+                                viewModel.onCancelArchiveViewerThreadExportPicker()
+                                reportDocumentPickerUnavailable(failure)
+                            },
+                        )
                     },
                 )
             },
@@ -926,7 +969,10 @@ fun BackupSettingsRoute(
                     BackupRetryOperation.DriveRestore,
                     -> viewModel.onOpenDriveRestorePicker()
                     BackupRetryOperation.Restore ->
-                        openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                        launchSafPickerWithFallback(
+                            launch = { openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
+                            onFailure = reportDocumentPickerUnavailable,
+                        )
                     is BackupRetryOperation.SafRestore -> {
                         val targetTreeUri =
                             op.treeUri
@@ -936,7 +982,10 @@ fun BackupSettingsRoute(
                             viewModel.onOpenSafRestorePicker(targetTreeUri)
                         } else {
                             val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
-                            openRestoreFolderLauncher.launch(initialUri)
+                            launchSafPickerWithFallback(
+                                launch = { openRestoreFolderLauncher.launch(initialUri) },
+                                onFailure = reportDocumentPickerUnavailable,
+                            )
                         }
                     }
                     BackupRetryOperation.PlaintextExport ->
@@ -1921,7 +1970,7 @@ fun BackupSettingsScreen(
     }
 }
 
-private data class PendingPlaintextExportRequest(
+internal data class PendingPlaintextExportRequest(
     val format: PlaintextExportFormat,
     val includeVaultAndTrash: Boolean,
     val dateRange: ExportDateRangeFilter,
@@ -4185,3 +4234,14 @@ private fun backupRunOutcomeColor(outcome: BackupRunOutcome): Color =
         BackupRunOutcome.FAILED -> MaterialTheme.colorScheme.error
         BackupRunOutcome.SKIPPED_UNCHANGED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+
+internal inline fun launchSafPickerWithFallback(
+    launch: () -> Unit,
+    onFailure: (ActivityLaunchResult) -> Unit,
+): ActivityLaunchResult {
+    val result = SafeActivityLauncher.launchActivityResult(launch)
+    if (!result.isSuccess) {
+        onFailure(result)
+    }
+    return result
+}

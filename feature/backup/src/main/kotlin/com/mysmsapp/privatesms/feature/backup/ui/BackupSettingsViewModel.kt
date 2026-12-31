@@ -575,6 +575,16 @@ class BackupSettingsViewModel
             }
         }
 
+        fun onDocumentPickerLaunchFailed(message: String) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = message,
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = null,
+                )
+            }
+        }
+
         fun onBackupSettingsResumed() {
             refreshDefaultSmsRoleStatusOnResume()
             if (!_uiState.value.isDriveSupportedInFlavor || isExchangingOAuthCode || _uiState.value.pendingDriveOAuthUrl != null) return
