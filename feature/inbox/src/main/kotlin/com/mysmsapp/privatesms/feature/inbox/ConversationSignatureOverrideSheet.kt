@@ -20,6 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,10 +50,41 @@ internal class ConversationSignatureOverrideController(
     val isSignatureHiddenForSession: Boolean,
     val effectiveActiveSignature: String?,
     val resolvedDefaultSignature: String?,
+    val isVaultOwnedThread: Boolean,
     val openSheet: () -> Unit,
     val dismissSheet: () -> Unit,
     val selectOverride: (ConversationSignatureOverride) -> Unit,
 )
+
+private fun conversationSignatureOverrideSaver(isVaultOwnedThread: Boolean): Saver<ConversationSignatureOverride?, Any> =
+    listSaver(
+        save = { override ->
+            when (override) {
+                null -> emptyList()
+                ConversationSignatureOverride.Inherit -> listOf("INHERIT")
+                ConversationSignatureOverride.Disabled -> listOf("DISABLED")
+                is ConversationSignatureOverride.Custom ->
+                    if (isVaultOwnedThread) {
+                        emptyList()
+                    } else {
+                        listOf("CUSTOM", override.text)
+                    }
+            }
+        },
+        restore = { saved ->
+            when (saved.firstOrNull()) {
+                "INHERIT" -> ConversationSignatureOverride.Inherit
+                "DISABLED" -> ConversationSignatureOverride.Disabled
+                "CUSTOM" ->
+                    if (isVaultOwnedThread) {
+                        null
+                    } else {
+                        saved.getOrNull(1)?.let { ConversationSignatureOverride.Custom(it) }
+                    }
+                else -> null
+            }
+        },
+    )
 
 @Composable
 internal fun rememberConversationSignatureOverrideController(
@@ -59,9 +93,15 @@ internal fun rememberConversationSignatureOverrideController(
 ): ConversationSignatureOverrideController {
     val resources = LocalResources.current
     val threadKey = state.threadHeader.rawSender
-    var showSheet by remember(threadKey) { mutableStateOf(false) }
-    var localOverride by remember(threadKey) { mutableStateOf<ConversationSignatureOverride?>(null) }
-    var localHiddenForSession by remember(threadKey, state.isSignatureHiddenForSession) {
+    var showSheet by rememberSaveable(threadKey) { mutableStateOf(false) }
+    var localOverride by rememberSaveable(
+        threadKey,
+        state.isVaultOwnedThread,
+        stateSaver = conversationSignatureOverrideSaver(state.isVaultOwnedThread),
+    ) {
+        mutableStateOf<ConversationSignatureOverride?>(null)
+    }
+    var localHiddenForSession by rememberSaveable(threadKey, state.isSignatureHiddenForSession) {
         mutableStateOf<Boolean?>(null)
     }
     val bridgeHandler = state.actionBridge?.onSelectConversationSignatureOverride
@@ -101,6 +141,7 @@ internal fun rememberConversationSignatureOverrideController(
         isSignatureHiddenForSession = isSignatureHiddenForSession,
         effectiveActiveSignature = effectiveActiveSignature,
         resolvedDefaultSignature = resolvedDefaultSignature,
+        isVaultOwnedThread = state.isVaultOwnedThread,
         openSheet = { showSheet = true },
         dismissSheet = { showSheet = false },
         selectOverride = { override ->
@@ -134,6 +175,7 @@ internal fun ConversationSignatureOverrideSheetHost(controller: ConversationSign
             resolvedDefaultSignature = controller.resolvedDefaultSignature,
             onSelectOverride = controller.selectOverride,
             onDismiss = controller.dismissSheet,
+            isVaultOwnedThread = controller.isVaultOwnedThread,
         )
     }
 }
@@ -164,6 +206,7 @@ internal fun ConversationSignatureOverrideSheet(
     resolvedDefaultSignature: String? = null,
     onSelectOverride: (ConversationSignatureOverride) -> Unit,
     onDismiss: () -> Unit,
+    isVaultOwnedThread: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
@@ -171,18 +214,36 @@ internal fun ConversationSignatureOverrideSheet(
         remember(selectedOverride) {
             (selectedOverride as? ConversationSignatureOverride.Custom)?.text.orEmpty()
         }
-    var selectedChoice by remember(selectedOverride) {
-        mutableStateOf(
+    val initialChoice =
+        remember(selectedOverride) {
             when (selectedOverride) {
                 ConversationSignatureOverride.Inherit -> SignatureOverrideChoice.INHERIT
                 ConversationSignatureOverride.Disabled -> SignatureOverrideChoice.DISABLED
                 is ConversationSignatureOverride.Custom -> SignatureOverrideChoice.CUSTOM
-            },
-        )
+            }
+        }
+    var selectedChoice by rememberSaveable(
+        selectedOverride,
+        stateSaver = enumNameSaver(SignatureOverrideChoice.entries, initialChoice),
+    ) {
+        mutableStateOf(initialChoice)
     }
-    var customText by remember(selectedOverride) { mutableStateOf(initialCustomText) }
-    var showBlankError by remember(selectedOverride) { mutableStateOf(false) }
-    var pendingDiscardAction by remember(selectedOverride) {
+    var customText by rememberSaveable(
+        selectedOverride,
+        isVaultOwnedThread,
+        stateSaver =
+            vaultRedactedStringSaver(
+                isVaultOwnedThread = isVaultOwnedThread,
+                fallback = initialCustomText,
+            ),
+    ) {
+        mutableStateOf(initialCustomText)
+    }
+    var showBlankError by rememberSaveable(selectedOverride) { mutableStateOf(false) }
+    var pendingDiscardAction by rememberSaveable(
+        selectedOverride,
+        stateSaver = nullableEnumNameSaver(PendingSignatureDiscardAction.entries),
+    ) {
         mutableStateOf<PendingSignatureDiscardAction?>(null)
     }
     val hasUnsavedCustomText =

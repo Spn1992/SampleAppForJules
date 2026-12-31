@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -614,6 +615,7 @@ internal fun ConversationThreadGalleryDialog(
     onBatchExportParts: (suspend (List<ThreadMmsPart>) -> MmsMediaBatchSaveResult)? = null,
     bulkActionScope: CoroutineScope? = null,
     isEnrichingSizes: Boolean = false,
+    isVaultOwnedThread: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -621,19 +623,55 @@ internal fun ConversationThreadGalleryDialog(
     val locale = LocalLocale.current.platformLocale
     val dialogCoroutineScope = rememberCoroutineScope()
     val effectiveBulkScope = bulkActionScope ?: dialogCoroutineScope
-    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
-    var sortOrder by remember { mutableStateOf(ThreadGallerySortOrder.NEWEST_FIRST) }
-    var isSearchExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var mediaFilter by remember { mutableStateOf(ThreadGalleryMediaFilter.ALL) }
-    var fileFilter by remember { mutableStateOf(ThreadGalleryFileFilter.ALL) }
-    var linkFilter by remember { mutableStateOf(ThreadGalleryLinkFilter.ALL) }
-    var starredFilter by remember { mutableStateOf(ThreadGalleryStarredFilter.ALL) }
-    var isSelectionMode by remember { mutableStateOf(false) }
-    val selectedPartUrisState = remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedTab by rememberSaveable(
+        initialTab,
+        stateSaver = enumNameSaver(ThreadGalleryTab.entries, initialTab),
+    ) {
+        mutableStateOf(initialTab)
+    }
+    var sortOrder by rememberSaveable(
+        stateSaver = enumNameSaver(ThreadGallerySortOrder.entries, ThreadGallerySortOrder.NEWEST_FIRST),
+    ) {
+        mutableStateOf(ThreadGallerySortOrder.NEWEST_FIRST)
+    }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(
+        isVaultOwnedThread,
+        stateSaver = vaultRedactedStringSaver(isVaultOwnedThread = isVaultOwnedThread, fallback = ""),
+    ) {
+        mutableStateOf("")
+    }
+    var mediaFilter by rememberSaveable(
+        stateSaver = enumNameSaver(ThreadGalleryMediaFilter.entries, ThreadGalleryMediaFilter.ALL),
+    ) {
+        mutableStateOf(ThreadGalleryMediaFilter.ALL)
+    }
+    var fileFilter by rememberSaveable(
+        stateSaver = enumNameSaver(ThreadGalleryFileFilter.entries, ThreadGalleryFileFilter.ALL),
+    ) {
+        mutableStateOf(ThreadGalleryFileFilter.ALL)
+    }
+    var linkFilter by rememberSaveable(
+        stateSaver = enumNameSaver(ThreadGalleryLinkFilter.entries, ThreadGalleryLinkFilter.ALL),
+    ) {
+        mutableStateOf(ThreadGalleryLinkFilter.ALL)
+    }
+    var starredFilter by rememberSaveable(
+        stateSaver = enumNameSaver(ThreadGalleryStarredFilter.entries, ThreadGalleryStarredFilter.ALL),
+    ) {
+        mutableStateOf(ThreadGalleryStarredFilter.ALL)
+    }
+    var isSelectionMode by rememberSaveable { mutableStateOf(false) }
+    val selectedPartUrisState =
+        rememberSaveable(
+            isVaultOwnedThread,
+            stateSaver = vaultRedactedStringSetSaver(isVaultOwnedThread = isVaultOwnedThread),
+        ) {
+            mutableStateOf<Set<String>>(emptySet())
+        }
     var isBulkOperationRunning by remember { mutableStateOf(false) }
     var bulkStatusMessage by remember { mutableStateOf<String?>(null) }
-    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirmDialog by rememberSaveable { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(isSearchExpanded) {
