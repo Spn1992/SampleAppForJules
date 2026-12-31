@@ -6,6 +6,7 @@ import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupHealthProvider
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferGateway
@@ -133,17 +134,24 @@ object BackupModule {
 
     @Provides
     @Singleton
+    @Suppress("LongParameterList")
     fun provideSettingsAndRulesTransferGateway(
         databaseProvider: Provider<PrivateSmsDatabase>,
         dispatcherProvider: DispatcherProvider,
         externalPreferencesContributors: Set<@JvmSuppressWildcards BackupExternalPreferencesContributor>,
         logger: PrivacySafeLogger,
+        vaultAuthSessionManager: VaultAuthSessionManager,
+        vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
+        scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
     ): SettingsAndRulesTransferGateway =
         DeviceSettingsAndRulesTransferGateway(
             databaseProvider = databaseProvider,
             dispatcherProvider = dispatcherProvider,
             externalPreferencesContributors = externalPreferencesContributors,
             logger = logger,
+            vaultAuthSessionManager = vaultAuthSessionManager,
+            vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+            scheduleCoordinatorProvider = scheduleCoordinatorProvider,
         )
 
     @Provides

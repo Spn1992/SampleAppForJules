@@ -77,6 +77,12 @@ internal object SettingsAndRulesTransferCodec {
     private const val KEY_BLOCK_RULES = "blockRules"
     private const val KEY_TRUSTED_SENDERS = "trustedSenders"
 
+    private val STANDALONE_EXCLUDED_SETTING_KEYS: Set<String> =
+        setOf(
+            BackupSettingsAllowlist.COMPOSE_SAVED_RECIPIENT_LISTS_KEY,
+            "search_saved_presets_v1",
+        )
+
     private val prettyJson =
         Json {
             prettyPrint = true
@@ -94,6 +100,7 @@ internal object SettingsAndRulesTransferCodec {
         val canonical = BackupSettingsAllowlist.canonicalizeKey(key)
         if (canonical in BackupSettingsAllowlist.VAULT_METADATA_KEYS) return false
         if (canonical in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS) return false
+        if (canonical in STANDALONE_EXCLUDED_SETTING_KEYS) return false
         return BackupSettingsAllowlist.isAllowedKey(canonical)
     }
 
@@ -234,8 +241,11 @@ internal object SettingsAndRulesTransferCodec {
             parseBoundedList<KeywordSortingRuleBackupRecord>(root[KEY_KEYWORD_SORTING_RULES], maxItemsPerSection, v::isValidKeywordRule)
                 ?: return StandaloneSettingsParseOutcome.Failure(SettingsAndRulesTransferError.TOO_MANY_ITEMS)
         val blockRules =
-            parseBoundedList<BlockRuleBackupRecord>(root[KEY_BLOCK_RULES], maxItemsPerSection, v::isValidBlockRule)
-                ?: return StandaloneSettingsParseOutcome.Failure(SettingsAndRulesTransferError.TOO_MANY_ITEMS)
+            parseBoundedMappedList<BlockRuleBackupRecord>(
+                root[KEY_BLOCK_RULES],
+                maxItemsPerSection,
+                v::validateAndNormalizeBlockRule,
+            ) ?: return StandaloneSettingsParseOutcome.Failure(SettingsAndRulesTransferError.TOO_MANY_ITEMS)
         val trustedSenders =
             parseBoundedList<TrustedSenderBackupRecord>(root[KEY_TRUSTED_SENDERS], maxItemsPerSection, v::isValidTrustedSender)
                 ?: return StandaloneSettingsParseOutcome.Failure(SettingsAndRulesTransferError.TOO_MANY_ITEMS)
@@ -282,6 +292,15 @@ internal object SettingsAndRulesTransferCodec {
         element: JsonElement?,
         maxItems: Int,
         validator: (T) -> Boolean,
+    ): Pair<List<T>, Int>? =
+        parseBoundedMappedList(element = element, maxItems = maxItems) { decoded ->
+            decoded.takeIf(validator)
+        }
+
+    private inline fun <reified T> parseBoundedMappedList(
+        element: JsonElement?,
+        maxItems: Int,
+        transform: (T) -> T?,
     ): Pair<List<T>, Int>? {
         if (element == null) return emptyList<T>() to 0
         val array = element as? JsonArray ?: return emptyList<T>() to 1
@@ -296,8 +315,9 @@ internal object SettingsAndRulesTransferCodec {
                     skipped++
                     continue
                 }
-            if (validator(decoded)) {
-                results.add(decoded)
+            val normalized = transform(decoded)
+            if (normalized != null) {
+                results.add(normalized)
             } else {
                 skipped++
             }
