@@ -59,6 +59,7 @@ class DatabaseTypeConverters {
         Index(value = ["storage_state", "thread_id"]),
         Index(value = ["storage_state", "is_outbound", "timestamp_millis"]),
         Index(value = ["storage_state", "thread_id", "timestamp_millis"]),
+        Index(value = ["thread_id", "normalized_address"]),
     ],
 )
 data class MessageMetaEntity(
