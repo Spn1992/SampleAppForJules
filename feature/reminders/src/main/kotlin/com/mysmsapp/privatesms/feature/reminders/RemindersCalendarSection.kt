@@ -32,14 +32,15 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.CalendarGridMath
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeOption
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeToggle
@@ -329,7 +330,7 @@ private fun RemindersCalendarDayIndicator(
 ) {
     val style = resolveDayIndicatorStyle(day = day, isSelected = isSelected)
     Surface(
-        shape = CircleShape,
+        shape = MaterialTheme.shapes.small,
         color = style.containerColor,
         modifier = Modifier.decorativeSemantics(),
     ) {
@@ -340,8 +341,7 @@ private fun RemindersCalendarDayIndicator(
                     .withTabularNumbers()
                     .copy(fontWeight = FontWeight.Bold),
             color = style.contentColor,
-            maxLines = 1,
-            softWrap = false,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
         )
     }
@@ -483,13 +483,13 @@ internal fun RemindersCalendarAgendaHeader(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
+        AccessibleInlineStatusText(
             text = headerText,
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
             modifier =
                 Modifier
-                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .semantics { heading() }
                     .testTag(RemindersCalendarTestTags.CALENDAR_AGENDA_HEADER),
         )
         if (selectedDate != null) {

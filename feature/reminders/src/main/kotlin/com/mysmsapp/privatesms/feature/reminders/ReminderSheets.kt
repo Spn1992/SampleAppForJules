@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerModalTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerModals
@@ -473,10 +475,9 @@ internal fun ReminderEditorBottomSheet(
                     else ->
                         stringResource(R.string.reminder_sheet_rings_at_format, nextUpcomingAlertFormatted)
                 }
-            Text(
+            AccessibleInlineStatusText(
                 text = previewText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                tone = AccessibleInlineStatusTone.Neutral,
                 modifier = Modifier.testTag("new_reminder_trigger_preview"),
             )
 

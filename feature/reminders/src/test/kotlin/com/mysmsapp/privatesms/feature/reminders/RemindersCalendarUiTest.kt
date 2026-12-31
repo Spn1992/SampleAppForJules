@@ -174,6 +174,7 @@ class RemindersCalendarUiTest {
         scrollToNode(hasTestTag(RemindersCalendarTestTags.CALENDAR_AGENDA_HEADER))
         composeRule
             .onNodeWithTag(RemindersCalendarTestTags.CALENDAR_AGENDA_HEADER)
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         composeRule.onNodeWithTag(RemindersCalendarTestTags.CALENDAR_CLEAR_DAY_BUTTON).assertIsDisplayed()
 

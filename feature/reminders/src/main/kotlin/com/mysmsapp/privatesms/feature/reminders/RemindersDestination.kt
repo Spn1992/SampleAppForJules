@@ -1291,10 +1291,11 @@ fun RemindersScreen(
                         },
                         activeReminderCard = { reminder -> renderActiveReminderCard(reminder) },
                         completedHeader = {
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = completedHeader,
@@ -1302,7 +1303,6 @@ fun RemindersScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier =
                                         Modifier
-                                            .weight(1f)
                                             .semantics { heading() }
                                             .testTag(RemindersTestTags.COMPLETED_SECTION_HEADER),
                                 )
@@ -2093,13 +2093,13 @@ private fun AutoPayNoticeCard(
                     onClick = onOpenSourceSms,
                 ).testTag("autopay_notice_${item.reminderId}"),
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.Top,
         ) {
             Column(
-                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
