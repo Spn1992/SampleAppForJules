@@ -1385,7 +1385,7 @@ class BackupSettingsViewModel
                     }
                 try {
                     val result =
-                        storage.deleteArchiveWithSafeBlobPruning(
+                        storage.deleteArchiveWithSafeBlobPruningSuspend(
                             treeUri = treeUri,
                             archive = archive,
                             passphrase = passphrase,

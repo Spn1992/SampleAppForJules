@@ -8,8 +8,6 @@ import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
-import com.mysmsapp.privatesms.core.model.MmsMessageRecord
-import com.mysmsapp.privatesms.core.model.MmsPartRecord
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
@@ -44,6 +42,7 @@ import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -208,9 +207,11 @@ class BackupOrchestrator
         private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
         private val driveOAuthClient: DriveOAuthClient = NoOpDriveOAuthClient,
         private val maxConcurrentDriveBlobUploads: Int = DEFAULT_MAX_CONCURRENT_DRIVE_UPLOADS,
+        private val maxConcurrentLocalSidecarBlobs: Int = DEFAULT_MAX_CONCURRENT_LOCAL_SIDECAR_BLOBS,
     ) {
         init {
             require(maxConcurrentDriveBlobUploads >= 1) { "maxConcurrentDriveBlobUploads must be >= 1" }
+            require(maxConcurrentLocalSidecarBlobs >= 1) { "maxConcurrentLocalSidecarBlobs must be >= 1" }
         }
 
         fun hasConfiguredSafFolder(): Boolean = configRepository.getSafFolderConfig() != null
@@ -310,7 +311,7 @@ class BackupOrchestrator
                     }
                     val blobIndex = safStorage.openBlobIndex(safConfig.treeUri)
                     val preScannedArchiveBlobs =
-                        safStorage.scanRetainedArchiveBlobs(
+                        safStorage.scanRetainedArchiveBlobsSuspend(
                             treeUri = safConfig.treeUri,
                             passphrase = passphrase,
                             recoveryKey = recoveryKey,
@@ -319,6 +320,14 @@ class BackupOrchestrator
                             nowEpochMs = nowEpochMs,
                         )
                     val existingBlobRefs = preScannedArchiveBlobs.existingBlobRefs
+                    val sidecarCoordinator =
+                        SidecarBlobEncryptCoordinator(
+                            blobIndex = blobIndex,
+                            existingBlobRefs = existingBlobRefs,
+                            referencedBlobTable = referencedBlobTable,
+                            backupId = backupId,
+                            maxConcurrency = maxConcurrentLocalSidecarBlobs,
+                        )
                     var exportPassWatermark: String? = null
                     val safResult =
                         configRepository.openStreamingBackupSource(nowEpochMs).use { dataSource ->
@@ -598,77 +607,37 @@ class BackupOrchestrator
                                         smsCount++
                                     }
 
-                                    dataSource.mmsMessages().collect { mmsSource ->
-                                        if (!scopeFilter.matchesMessage(mmsSource.timestampEpochMs, mmsSource.threadId)) return@collect
-                                        mmsSource.threadId?.takeIf { it > 0L }?.let { exportedThreadIds.add(it) }
-                                        val resolvedParts = ArrayList<MmsPartRecord>(mmsSource.parts.size)
-                                        for (part in mmsSource.parts) {
-                                            val streamOpener = part.openBinaryStream
-                                            if (streamOpener != null && contentSelection.includeMmsAttachments) {
-                                                val resolvedBlob =
-                                                    hashAndEnsureSidecarBlobEncrypted(
-                                                        contentType = part.contentType,
-                                                        openPlaintextStream = streamOpener,
-                                                        blobIndex = blobIndex,
-                                                        existingBlobRefs = existingBlobRefs,
-                                                        referencedBlobTable = referencedBlobTable,
-                                                        backupId = backupId,
-                                                    )
-                                                newBlobsEncrypted += resolvedBlob.delta.newlyEncrypted
-                                                existingBlobsSkipped += resolvedBlob.delta.existingSkipped
-                                                resolvedParts.add(
-                                                    MmsPartRecord(
-                                                        seq = part.seq,
-                                                        contentType = part.contentType,
-                                                        fileName = part.fileName,
-                                                        inlineText = part.inlineText,
-                                                        blobSha256 = resolvedBlob.sha256Hex,
-                                                        byteSize = resolvedBlob.plaintextByteSize,
-                                                    ),
-                                                )
-                                            } else if (streamOpener == null) {
-                                                val textBytes =
-                                                    part.inlineText
-                                                        ?.toByteArray(Charsets.UTF_8)
-                                                        ?.size
-                                                        ?.toLong() ?: 0L
-                                                resolvedParts.add(
-                                                    MmsPartRecord(
-                                                        seq = part.seq,
-                                                        contentType = part.contentType,
-                                                        fileName = part.fileName,
-                                                        inlineText = part.inlineText,
-                                                        blobSha256 = null,
-                                                        byteSize = textBytes,
-                                                    ),
-                                                )
-                                            }
+                                    val filteredMmsFlow =
+                                        dataSource.mmsMessages().filter { mmsSource ->
+                                            scopeFilter.matchesMessage(mmsSource.timestampEpochMs, mmsSource.threadId)
                                         }
-
-                                        val mmsRecord =
-                                            MmsMessageRecord(
-                                                timestampEpochMs = mmsSource.timestampEpochMs,
-                                                messageBox = mmsSource.messageBox,
-                                                messageId = mmsSource.messageId,
-                                                subject = mmsSource.subject,
-                                                addresses = mmsSource.addresses,
-                                                parts = resolvedParts,
-                                                simSlot = mmsSource.simSlot,
-                                                isStarred = mmsSource.isStarred,
-                                                category = mmsSource.category,
-                                                labels = mmsSource.labels,
-                                                providerMessageId = mmsSource.providerMessageId,
+                                    processOrderedWithBoundedConcurrency(
+                                        source = filteredMmsFlow,
+                                        maxConcurrency = sidecarCoordinator.maxConcurrency,
+                                        transform = { mmsSource ->
+                                            resolveStandardMmsRecordSuspend(
+                                                mmsSource = mmsSource,
+                                                sidecarCoordinator = sidecarCoordinator,
+                                                includeMmsAttachments = contentSelection.includeMmsAttachments,
                                             )
-                                        val mmsProviderId = mmsRecord.providerMessageId
-                                        if (mmsProviderId != null) {
-                                            exportedMmsProviderIds.add(mmsProviderId)
-                                        }
-                                        if (mmsProviderId != null && mmsProviderId in referencedMmsProviderIds) {
-                                            mmsFingerprintsByProviderId[mmsProviderId] = MessageDeduplicator.mmsFingerprint(mmsRecord)
-                                        }
-                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.Mms(mmsRecord))
-                                        mmsCount++
-                                    }
+                                        },
+                                        onResultInOrder = { prepared ->
+                                            prepared.threadId?.takeIf { it > 0L }?.let { exportedThreadIds.add(it) }
+                                            newBlobsEncrypted += prepared.newlyEncrypted
+                                            existingBlobsSkipped += prepared.existingSkipped
+                                            val mmsRecord = prepared.record
+                                            val mmsProviderId = mmsRecord.providerMessageId
+                                            if (mmsProviderId != null) {
+                                                exportedMmsProviderIds.add(mmsProviderId)
+                                            }
+                                            if (mmsProviderId != null && mmsProviderId in referencedMmsProviderIds) {
+                                                mmsFingerprintsByProviderId[mmsProviderId] =
+                                                    MessageDeduplicator.mmsFingerprint(mmsRecord)
+                                            }
+                                            ndjsonWriter.writeRecord(NdjsonArchiveRecord.Mms(mmsRecord))
+                                            mmsCount++
+                                        },
+                                    )
 
                                     if (contentSelection.includeRules) {
                                         var emittedScopedRules = false
@@ -1240,6 +1209,7 @@ class BackupOrchestrator
                                             backupId = backupId,
                                             includeMmsAttachments = contentSelection.includeMmsAttachments,
                                             scopeFilter = scopeFilter,
+                                            sidecarCoordinator = sidecarCoordinator,
                                         )
                                     newBlobsEncrypted += vaultBlobDelta.newlyEncrypted
                                     existingBlobsSkipped += vaultBlobDelta.existingSkipped
@@ -1381,7 +1351,7 @@ class BackupOrchestrator
                 val passphrase = configRepository.getPassphraseChars()
                 val recoveryKey = RecoveryKey.parse(configRepository.getPrintableRecoveryKey())
                 try {
-                    val result = safStorage.verifyLatestBackup(safConfig.treeUri, passphrase, recoveryKey)
+                    val result = safStorage.verifyLatestBackupSuspend(safConfig.treeUri, passphrase, recoveryKey)
                     val resolvedVerifiedEpochMs =
                         when {
                             result.archiveCreatedAtEpochMs > 0L -> result.archiveCreatedAtEpochMs
@@ -1630,6 +1600,7 @@ class BackupOrchestrator
 
         companion object {
             const val DEFAULT_MAX_CONCURRENT_DRIVE_UPLOADS = 4
+            const val DEFAULT_MAX_CONCURRENT_LOCAL_SIDECAR_BLOBS = 4
             const val FAILURE_CATEGORY_FOLDER_PERMISSION = "Folder access expired"
             const val FAILURE_CATEGORY_FOLDER_NOT_CONFIGURED = "Backup folder not configured"
             const val FAILURE_CATEGORY_ARCHIVE_VERIFICATION = "Archive verification failed"
@@ -1648,7 +1619,7 @@ private object DriveCatchUpMirrorHelper {
     )
 
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
-    fun verifyLatestArchiveForDriveCatchUp(
+    suspend fun verifyLatestArchiveForDriveCatchUp(
         safStorage: SafBackupStorage,
         logger: PrivacySafeLogger,
         treeUri: String,
@@ -1657,7 +1628,7 @@ private object DriveCatchUpMirrorHelper {
         existingArchiveCount: Int,
     ): VerifiedLocalArchive? =
         try {
-            val verification = safStorage.verifyLatestBackup(treeUri, passphrase, recoveryKey)
+            val verification = safStorage.verifyLatestBackupSuspend(treeUri, passphrase, recoveryKey)
             val referencedBlobTable =
                 if (verification.verifiedBlobCount == 0) {
                     emptyMap()
