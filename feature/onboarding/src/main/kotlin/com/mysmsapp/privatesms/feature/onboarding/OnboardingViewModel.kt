@@ -623,7 +623,6 @@ class OnboardingViewModel private constructor(
                 systemBlocklistImport =
                     current.systemBlocklistImport.copy(
                         isImporting = true,
-                        isUnavailable = false,
                     ),
             )
         }
@@ -641,7 +640,6 @@ class OnboardingViewModel private constructor(
                                     importableCount = 0,
                                     isImporting = false,
                                     importedCount = result.importedCount,
-                                    isUnavailable = false,
                                 ),
                             statusAnnouncement =
                                 OnboardingUiText.PluralResource(
@@ -661,7 +659,6 @@ class OnboardingViewModel private constructor(
                                 current.systemBlocklistImport.copy(
                                     importableCount = 0,
                                     isImporting = false,
-                                    isUnavailable = true,
                                 ),
                             statusAnnouncement =
                                 OnboardingUiText.Resource(
@@ -704,7 +701,6 @@ class OnboardingViewModel private constructor(
                         systemBlocklistImport =
                             current.systemBlocklistImport.copy(
                                 importableCount = if (status.available) status.importableCount else 0,
-                                isUnavailable = !status.available,
                             ),
                     )
                 }

@@ -1174,7 +1174,6 @@ fun RemindersScreen(
                         suggestedItems = filteredSuggested,
                         showLockedAutoPayNotice = showLockedAutoPayNotice,
                         visibleAutoPay = visibleAutoPay,
-                        autoPayHeader = autoPayHeader,
                         showUnpaidBillsSummary = showUnpaidBillsSummary,
                         overdueActiveBills = overdueActiveBills,
                         upcomingFilteredActive = upcomingFilteredActive,

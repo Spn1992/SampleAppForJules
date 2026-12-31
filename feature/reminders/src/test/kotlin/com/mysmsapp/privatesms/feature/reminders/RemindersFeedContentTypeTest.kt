@@ -89,7 +89,6 @@ class RemindersFeedContentTypeTest {
                         state = ReminderLifecycleState.ACTIVE,
                     ),
                 ),
-            autoPayHeader = "AutoPay",
             showUnpaidBillsSummary = true,
             overdueActiveBills = listOf(sampleReminder("over-1")),
             upcomingFilteredActive = listOf(sampleReminder("up-1")),

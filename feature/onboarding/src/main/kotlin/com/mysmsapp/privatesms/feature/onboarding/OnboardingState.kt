@@ -64,7 +64,6 @@ data class OnboardingSystemBlocklistImportState(
     val isImporting: Boolean = false,
     val importedCount: Int? = null,
     val isDismissed: Boolean = false,
-    val isUnavailable: Boolean = false,
 ) {
     val shouldShowCard: Boolean
         get() = !isDismissed && (importableCount > 0 || (importedCount != null && importedCount > 0))

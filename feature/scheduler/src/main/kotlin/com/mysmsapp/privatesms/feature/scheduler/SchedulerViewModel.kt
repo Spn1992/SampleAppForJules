@@ -343,10 +343,6 @@ class SchedulerViewModel(
         selectedStatusFilterState.value = filter
     }
 
-    fun onClearStatusFilter() {
-        selectedStatusFilterState.value = SchedulerStatusFilter.ALL
-    }
-
     fun onResetSearchAndFilters() {
         searchQueryState.value = ""
         selectedStatusFilterState.value = SchedulerStatusFilter.ALL

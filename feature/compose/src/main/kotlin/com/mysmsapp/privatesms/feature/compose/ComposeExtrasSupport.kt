@@ -21,7 +21,6 @@ internal sealed interface RecipientValidationResult {
     data object Valid : RecipientValidationResult
 
     data class Invalid(
-        val invalidRecipients: List<String>,
         val errorText: ComposeUiText,
     ) : RecipientValidationResult
 }
@@ -42,7 +41,6 @@ internal object ComposeRecipientValidator {
     fun validate(recipients: List<String>): RecipientValidationResult {
         if (recipients.isEmpty()) {
             return RecipientValidationResult.Invalid(
-                invalidRecipients = emptyList(),
                 errorText = ComposeUiText.Resource(R.string.compose_recipient_empty_error),
             )
         }
@@ -50,7 +48,6 @@ internal object ComposeRecipientValidator {
         if (invalid.isEmpty()) return RecipientValidationResult.Valid
         val preview = invalid.joinToString(", ")
         return RecipientValidationResult.Invalid(
-            invalidRecipients = invalid,
             errorText = ComposeUiText.Resource(R.string.compose_recipient_invalid_error, listOf(preview)),
         )
     }

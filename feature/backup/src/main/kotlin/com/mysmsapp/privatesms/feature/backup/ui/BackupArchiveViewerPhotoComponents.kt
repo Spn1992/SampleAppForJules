@@ -475,10 +475,6 @@ internal fun rememberVisiblePreviewPhotosByKey(messages: List<ArchiveViewerMessa
     }
 
 @Composable
-internal fun rememberVisiblePreviewMediaKeys(messages: List<ArchiveViewerMessage>): Set<String> =
-    rememberVisiblePreviewPhotosByKey(messages).keys
-
-@Composable
 internal fun ArchiveViewerLightboxGuardEffect(
     isVaultUnlocked: Boolean,
     visiblePreviewMediaKeys: Set<String>,
