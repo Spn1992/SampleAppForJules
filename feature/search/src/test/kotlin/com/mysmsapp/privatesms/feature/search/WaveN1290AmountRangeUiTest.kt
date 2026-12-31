@@ -3,22 +3,30 @@ package com.mysmsapp.privatesms.feature.search
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +34,7 @@ import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Locale
@@ -52,6 +61,13 @@ class WaveN1290AmountRangeUiTest {
 
     @Before
     fun setUp() {
+        Locale.setDefault(Locale.US)
+        RuntimeEnvironment.setFontScale(1.0f)
+    }
+
+    @After
+    fun tearDown() {
+        RuntimeEnvironment.setFontScale(1.0f)
         Locale.setDefault(Locale.US)
     }
 
@@ -97,7 +113,7 @@ class WaveN1290AmountRangeUiTest {
     }
 
     @Test
-    fun enteringCustomMinMax_updatesActiveRangeChipAndClearsBothAmountOnlyAndBounds() {
+    fun enteringCustomMinMax_requiresExplicitApplyAndClearsBothAmountOnlyAndBounds() {
         var filters by mutableStateOf(SearchFilterCriteria(amountOnly = true))
         renderSearchTabWithAmountState(
             filtersProvider = { filters },
@@ -108,6 +124,16 @@ class WaveN1290AmountRangeUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("1200")
         composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performTextInput("1500")
+        composeRule.waitForIdle()
+
+        assertNull(filters.minAmount)
+        assertNull(filters.maxAmount)
+
+        composeRule
+            .onNodeWithTag("search_filter_amount_apply")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
         composeRule.onNodeWithTag("search_sheet_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
@@ -126,6 +152,48 @@ class WaveN1290AmountRangeUiTest {
     }
 
     @Test
+    fun invertedMinMaxBounds_showsInlineErrorDisablesApplyAndDispatchesOnceWhenValid() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        var dispatchCount = 0
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+            onAmountRangeDispatched = { dispatchCount++ },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("1000")
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performTextInput("5")
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("search_filter_amount_range_error")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Min amount must be less than or equal to max amount.", substring = true)
+        composeRule.onNodeWithTag("search_filter_amount_apply").performScrollTo().assertIsNotEnabled()
+        assertEquals(0, dispatchCount)
+        assertNull(filters.minAmount)
+        assertNull(filters.maxAmount)
+
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performTextInput("000")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("search_filter_amount_range_error").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("search_filter_amount_apply")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, dispatchCount)
+        assertEquals(1000.0, filters.minAmount)
+        assertEquals(5000.0, filters.maxAmount)
+    }
+
+    @Test
     fun invalidNegativeAmountInput_displaysValidationErrorWithoutSettingNegativeBound() {
         var filters by mutableStateOf(SearchFilterCriteria())
         renderSearchTabWithAmountState(
@@ -139,42 +207,206 @@ class WaveN1290AmountRangeUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Enter a valid non-negative number.").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_amount_apply").performScrollTo().assertIsNotEnabled()
         assertNull(filters.minAmount)
         assertNull(filters.maxAmount)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "de-rDE-w390dp-h844dp-xxhdpi")
+    fun commaDecimalLocale_acceptsCommaDecimalAndRejectsMalformedInput() {
+        Locale.setDefault(Locale.GERMANY)
+        var filters by mutableStateOf(SearchFilterCriteria())
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("12,50")
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performTextInput("45,00")
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("search_filter_amount_apply")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(12.5, filters.minAmount)
+        assertEquals(45.0, filters.maxAmount)
+
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput(",0")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Enter a valid non-negative number.").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_amount_apply").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun selectingCurrencyChip_updatesActiveFilterChipAndClearsCleanly() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_amount_currency_usd").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("0")
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performTextInput("50")
+        composeRule
+            .onNodeWithTag("search_filter_amount_apply")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.onNodeWithTag("search_sheet_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("USD", filters.currencyCode)
+        assertEquals(0.0, filters.minAmount)
+        assertEquals(50.0, filters.maxAmount)
+        composeRule
+            .onNodeWithTag("search_active_filter_amounts")
+            .assertIsDisplayed()
+            .assertTextContains("Amounts (USD): 0 – 50", substring = true)
+
+        composeRule.onNodeWithTag("search_active_filter_amounts").performClick()
+        composeRule.waitForIdle()
+        assertNull(filters.currencyCode)
+        assertNull(filters.minAmount)
+        assertNull(filters.maxAmount)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h844dp-xxhdpi")
+    fun narrowViewport_stacksMinAndMaxInputsVerticallyAtFullWidth() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        val minNode = composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().assertIsDisplayed()
+        val maxNode = composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().assertIsDisplayed()
+
+        val minBounds = minNode.getUnclippedBoundsInRoot()
+        val maxBounds = maxNode.getUnclippedBoundsInRoot()
+        assertTrue("Expected Min input above Max input on 320dp viewport", minBounds.bottom <= maxBounds.top)
+        assertEquals(minBounds.left, maxBounds.left)
+        assertEquals(minBounds.right, maxBounds.right)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w480dp-h844dp-xxhdpi")
+    fun largeFontScale_2x_stacksMinAndMaxInputsVerticallyWithoutClipping() {
+        RuntimeEnvironment.setFontScale(2.0f)
+        var filters by mutableStateOf(SearchFilterCriteria())
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+            fontScaleOverride = 2.0f,
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        val minNode = composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().assertIsDisplayed()
+        val maxNode = composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().assertIsDisplayed()
+
+        val minBounds = minNode.getUnclippedBoundsInRoot()
+        val maxBounds = maxNode.getUnclippedBoundsInRoot()
+        assertTrue("Expected Min input above Max input at 2.0f font scale", minBounds.bottom <= maxBounds.top)
+        assertEquals(minBounds.left, maxBounds.left)
+        assertEquals(minBounds.right, maxBounds.right)
+
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("-50")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Enter a valid non-negative number.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w480dp-h844dp-xxhdpi")
+    fun wideViewport_normalFontScale_placesMinAndMaxInputsSideBySide() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        val minNode = composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().assertIsDisplayed()
+        val maxNode = composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().assertIsDisplayed()
+
+        val minBounds = minNode.getUnclippedBoundsInRoot()
+        val maxBounds = maxNode.getUnclippedBoundsInRoot()
+        assertTrue("Expected Min input to the left of Max input on wide viewport", minBounds.right <= maxBounds.left)
+        assertEquals(minBounds.top, maxBounds.top)
     }
 
     private fun renderSearchTabWithAmountState(
         filtersProvider: () -> SearchFilterCriteria,
         onUpdateFilters: (SearchFilterCriteria) -> Unit,
+        onAmountRangeDispatched: (() -> Unit)? = null,
+        fontScaleOverride: Float? = null,
     ) {
         composeRule.setContent {
-            MySmsTheme {
-                val current = filtersProvider()
-                OfflineSearchTab(
-                    results = emptyList(),
-                    query = "",
-                    onQueryChange = {},
-                    onOpenConversation = {},
-                    filters = current,
-                    onToggleAmountOnly = {
-                        val active = current.amountOnly || current.hasAmountRange
-                        onUpdateFilters(
-                            if (active) {
-                                current.copy(amountOnly = false, minAmount = null, maxAmount = null)
-                            } else {
-                                current.copy(amountOnly = true)
-                            },
-                        )
-                    },
-                    onSetAmountRange = { minAmount, maxAmount ->
-                        val (normMin, normMax) = normalizeAmountBounds(minAmount, maxAmount)
-                        onUpdateFilters(current.copy(minAmount = normMin, maxAmount = normMax))
-                    },
-                    onClearAmountFilter = {
-                        onUpdateFilters(current.copy(amountOnly = false, minAmount = null, maxAmount = null))
-                    },
-                    onClearFilters = { onUpdateFilters(SearchFilterCriteria()) },
-                )
+            val baseDensity = LocalDensity.current
+            val effectiveDensity =
+                if (fontScaleOverride != null) {
+                    Density(density = baseDensity.density, fontScale = fontScaleOverride)
+                } else {
+                    baseDensity
+                }
+            CompositionLocalProvider(LocalDensity provides effectiveDensity) {
+                MySmsTheme {
+                    val current = filtersProvider()
+                    OfflineSearchTab(
+                        results = emptyList(),
+                        query = "",
+                        onQueryChange = {},
+                        onOpenConversation = {},
+                        filters = current,
+                        onToggleAmountOnly = {
+                            val active = current.hasAmountFilter
+                            onUpdateFilters(
+                                if (active) {
+                                    current.copy(
+                                        amountOnly = false,
+                                        minAmount = null,
+                                        maxAmount = null,
+                                        currencyCode = null,
+                                    )
+                                } else {
+                                    current.copy(amountOnly = true)
+                                },
+                            )
+                        },
+                        onSetAmountRange = { minAmount, maxAmount ->
+                            onAmountRangeDispatched?.invoke()
+                            val (normMin, normMax) = normalizeAmountBounds(minAmount, maxAmount)
+                            onUpdateFilters(current.copy(minAmount = normMin, maxAmount = normMax))
+                        },
+                        onSetAmountCurrency = { currencyCode ->
+                            onUpdateFilters(current.copy(currencyCode = normalizeAmountCurrencyCode(currencyCode)))
+                        },
+                        onClearAmountFilter = {
+                            onUpdateFilters(
+                                current.copy(
+                                    amountOnly = false,
+                                    minAmount = null,
+                                    maxAmount = null,
+                                    currencyCode = null,
+                                ),
+                            )
+                        },
+                        onClearFilters = { onUpdateFilters(SearchFilterCriteria()) },
+                    )
+                }
             }
         }
     }

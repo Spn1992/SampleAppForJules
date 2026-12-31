@@ -229,7 +229,153 @@ class WaveN1290AmountRangeSearchTest {
             assertTrue(legacyPresets.first().filters.amountOnly)
             assertNull(legacyPresets.first().filters.minAmount)
             assertNull(legacyPresets.first().filters.maxAmount)
+            assertNull(legacyPresets.first().filters.currencyCode)
         }
+
+    @Test
+    fun extractCurrencyAmountEntries_parsesPrefixesAndSuffixesAcrossSupportedCurrencies() {
+        assertEquals(
+            listOf(
+                CurrencyAmountMatch(25.0, "USD"),
+                CurrencyAmountMatch(25.5, "USD"),
+                CurrencyAmountMatch(19.99, "EUR"),
+                CurrencyAmountMatch(40.0, "GBP"),
+                CurrencyAmountMatch(25.0, "INR"),
+            ),
+            extractCurrencyAmountEntries("Paid $25, refunded 25.50 USD, fee 19.99 EUR, bill 40 GBP, cashback 25 INR"),
+        )
+        assertEquals(
+            listOf(
+                CurrencyAmountMatch(120.0, "USD"),
+                CurrencyAmountMatch(80.25, "EUR"),
+                CurrencyAmountMatch(60.0, "GBP"),
+                CurrencyAmountMatch(125000.5, "INR"),
+            ),
+            extractCurrencyAmountEntries("USD 120, EUR 80.25, GBP 60, Rs. 1,25,000.50"),
+        )
+        assertTrue(extractCurrencyAmountEntries("Delivered in 2 hours 5 minutes").isEmpty())
+    }
+
+    @Test
+    fun search_filtersByCurrencyAndMatchesAnyCurrencyWhenUnset() =
+        runTest {
+            val baseTime = 1_767_200_000_000L
+            seedMultiCurrencyFixture(db, baseTime)
+
+            val usdUnder50 =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(minAmount = 0.0, maxAmount = 50.0, currencyCode = "USD"),
+                    nowMillis = baseTime,
+                    pageSize = 20,
+                )
+            assertEquals(setOf(201L, 202L), usdUnder50.records.map { it.providerMessageId }.toSet())
+
+            val anyUnder50 =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(minAmount = 0.0, maxAmount = 50.0, currencyCode = null),
+                    nowMillis = baseTime,
+                    pageSize = 20,
+                )
+            assertEquals(setOf(201L, 202L, 203L, 204L, 205L, 206L), anyUnder50.records.map { it.providerMessageId }.toSet())
+
+            val eurOnly =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(currencyCode = "EUR"),
+                    nowMillis = baseTime,
+                    pageSize = 20,
+                )
+            assertEquals(setOf(205L), eurOnly.records.map { it.providerMessageId }.toSet())
+            assertEquals(1, SearchFilterCriteria(currencyCode = "EUR").activeFilterCount)
+        }
+
+    @Test
+    fun savedSearchStore_roundTripsCurrencyCodeAndFormatsToken() =
+        runTest {
+            val store = SearchPreferencesAndSavedSearchStore(db.appMetadataDao(), context.resources)
+            val saved =
+                requireNotNull(
+                    store.saveSearch(
+                        name = "USD small charges",
+                        query = "",
+                        filters = SearchFilterCriteria(minAmount = 0.0, maxAmount = 50.0, currencyCode = "usd"),
+                    ),
+                )
+            val restored = store.observeSavedSearches().first()
+            assertEquals(1, restored.size)
+            assertEquals("USD", restored.first().filters.currencyCode)
+            assertEquals(0.0, restored.first().filters.minAmount)
+            assertEquals(50.0, restored.first().filters.maxAmount)
+            val subtitle = formatSavedSearchSubtitle(context.resources, saved)
+            assertTrue(subtitle.contains("USD"))
+            assertTrue(subtitle.contains("50"))
+        }
+
+    @Test
+    fun parseAmountBoundInput_andFormatEditableAmountBound_handleCommaAndDotLocales() {
+        assertEquals(AmountBoundInputResult.Valid(12.5), parseAmountBoundInput("12,50", Locale.GERMANY))
+        assertEquals(AmountBoundInputResult.Valid(1200.5), parseAmountBoundInput("1.200,50", Locale.GERMANY))
+        assertEquals(AmountBoundInputResult.Invalid, parseAmountBoundInput("12,5,0", Locale.GERMANY))
+        assertEquals(AmountBoundInputResult.Invalid, parseAmountBoundInput("12.50", Locale.GERMANY))
+        assertEquals(AmountBoundInputResult.Invalid, parseAmountBoundInput("12,5.0", Locale.GERMANY))
+        assertEquals("12,5", formatEditableAmountBound(12.5, Locale.GERMANY))
+
+        assertEquals(AmountBoundInputResult.Valid(12.5), parseAmountBoundInput("12.50", Locale.US))
+        assertEquals(AmountBoundInputResult.Valid(125000.5), parseAmountBoundInput("1,25,000.50", Locale.US))
+        assertEquals(AmountBoundInputResult.Invalid, parseAmountBoundInput("12,50", Locale.US))
+        assertEquals(AmountBoundInputResult.Invalid, parseAmountBoundInput("12.5.0", Locale.US))
+        assertEquals(AmountBoundInputResult.Invalid, parseAmountBoundInput("-50", Locale.US))
+        assertEquals("12.5", formatEditableAmountBound(12.5, Locale.US))
+
+        assertEquals(AmountBoundInputResult.Valid(1200.5), parseAmountBoundInput("1 200,50", Locale.FRANCE))
+    }
+}
+
+private suspend fun seedMultiCurrencyFixture(
+    db: PrivateSmsDatabase,
+    baseTime: Long,
+) {
+    val rows =
+        listOf(
+            SeedRow(201L, 301L, "Card charged $25 at Diner", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(202L, 302L, "International charge 25 USD approved", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(203L, 303L, "UPI payment ₹25 to Tea Shop", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(204L, 304L, "Wallet debit 25 INR completed", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(205L, 305L, "Subscription 30 EUR billed", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(206L, 306L, "Transit 40 GBP charged", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(207L, 307L, "Hotel deposit $75.00 held", MessageStorageState.PROVIDER_BACKED),
+        )
+    rows.forEachIndexed { index, row ->
+        val ts = baseTime - index * 1_000L
+        val address = "FX-BANK-${row.providerId}"
+        val title = "FX Bank ${row.providerId}"
+        val metaId =
+            db.vaultTrashDao().insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = row.threadId,
+                    address = address,
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = row.providerId,
+                    storageState = row.state,
+                    timestampMillis = ts,
+                    isRead = true,
+                    displayTitle = title,
+                    previewSummary = row.body,
+                    createdAtMillis = ts,
+                    updatedAtMillis = ts,
+                ),
+            )
+        db.vaultTrashDao().upsertFtsEntry(
+            MessageSearchFtsEntity(
+                rowId = metaId,
+                senderAddress = address,
+                displayTitle = title,
+                searchableBody = row.body,
+            ),
+        )
+    }
 }
 
 private suspend fun seedAmountFixture(

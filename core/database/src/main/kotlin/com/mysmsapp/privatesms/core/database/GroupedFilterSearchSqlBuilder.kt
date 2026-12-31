@@ -57,7 +57,7 @@ data class GroupedCandidateScanCursor(
  */
 object GroupedFilterSearchSqlBuilder {
     private val AMOUNT_LIKE_PATTERNS =
-        listOf("%₹%", "%rs%", "%inr%", "%$%", "%€%", "%£%", "%rupees%")
+        listOf("%₹%", "%rs%", "%inr%", "%$%", "%€%", "%£%", "%rupees%", "%usd%", "%eur%", "%gbp%")
 
     private val LINK_LIKE_PATTERNS =
         listOf("%://%", "%www.%", "%.com%", "%.in%", "%.org%", "%.net%", "%.io%", "%.app%", "%.me%", "%.ly%")

@@ -242,6 +242,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 val (normalizedMinAmount, normalizedMaxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
                 normalizedMinAmount?.let { put("minAmount", it) }
                 normalizedMaxAmount?.let { put("maxAmount", it) }
+                filters.normalizedCurrencyCode?.let { put("currencyCode", it) }
                 put("sortOrder", filters.sortOrder.name)
                 put("resultGrouping", filters.resultGrouping.name)
             }
@@ -294,6 +295,11 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                     null
                 }
             val (normalizedMinAmount, normalizedMaxAmount) = normalizeAmountBounds(rawMinAmount, rawMaxAmount)
+            val currencyCode =
+                obj
+                    .optString("currencyCode", "")
+                    .takeIf { it.isNotBlank() }
+                    ?.let(::normalizeAmountCurrencyCode)
             return SearchFilterCriteria(
                 category = category,
                 dateRange = obj.optEnumOrDefault("dateRange", SearchDateRange.ANY),
@@ -314,6 +320,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 customEndMillis = if (obj.has("customEndMillis")) obj.optLong("customEndMillis") else null,
                 minAmount = normalizedMinAmount,
                 maxAmount = normalizedMaxAmount,
+                currencyCode = currencyCode,
                 sortOrder = obj.optEnumOrDefault("sortOrder", SearchSortOrder.NEWEST_FIRST),
                 resultGrouping = obj.optEnumOrDefault("resultGrouping", SearchResultGrouping.MESSAGES),
             ).normalizedDestination()
@@ -338,8 +345,9 @@ internal fun findMatchingSavedSearch(
 private fun SearchFilterCriteria.normalizedForSavedSearch(): SearchFilterCriteria {
     val dest = normalizedDestination()
     val (normalizedMin, normalizedMax) = normalizeAmountBounds(dest.minAmount, dest.maxAmount)
-    return if (dest.minAmount != normalizedMin || dest.maxAmount != normalizedMax) {
-        dest.copy(minAmount = normalizedMin, maxAmount = normalizedMax)
+    val normalizedCurrency = dest.normalizedCurrencyCode
+    return if (dest.minAmount != normalizedMin || dest.maxAmount != normalizedMax || dest.currencyCode != normalizedCurrency) {
+        dest.copy(minAmount = normalizedMin, maxAmount = normalizedMax, currencyCode = normalizedCurrency)
     } else {
         dest
     }
@@ -433,10 +441,24 @@ private fun resolveAmountFilterToken(
     resources: Resources,
     filters: SearchFilterCriteria,
 ): String? {
-    if (!filters.amountOnly && !filters.hasAmountRange) return null
+    if (!filters.hasAmountFilter) return null
     val (minAmount, maxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
+    val currencyCode = filters.normalizedCurrencyCode
     val locale = resources.configuration.locales.get(0) ?: Locale.getDefault()
-    return when {
+    return if (currencyCode != null) {
+        resolveCurrencyAmountFilterToken(resources, currencyCode, minAmount, maxAmount, locale)
+    } else {
+        resolveNeutralAmountFilterToken(resources, minAmount, maxAmount, locale)
+    }
+}
+
+private fun resolveNeutralAmountFilterToken(
+    resources: Resources,
+    minAmount: Double?,
+    maxAmount: Double?,
+    locale: Locale,
+): String =
+    when {
         minAmount != null && maxAmount != null ->
             resources.getString(
                 R.string.offline_search_filter_amount_range_between,
@@ -455,7 +477,36 @@ private fun resolveAmountFilterToken(
             )
         else -> resources.getString(R.string.offline_search_filter_amounts)
     }
-}
+
+private fun resolveCurrencyAmountFilterToken(
+    resources: Resources,
+    currencyCode: String,
+    minAmount: Double?,
+    maxAmount: Double?,
+    locale: Locale,
+): String =
+    when {
+        minAmount != null && maxAmount != null ->
+            resources.getString(
+                R.string.offline_search_filter_amount_currency_range_between,
+                currencyCode,
+                formatAmountFilterNumber(minAmount, locale),
+                formatAmountFilterNumber(maxAmount, locale),
+            )
+        minAmount != null ->
+            resources.getString(
+                R.string.offline_search_filter_amount_currency_range_min,
+                currencyCode,
+                formatAmountFilterNumber(minAmount, locale),
+            )
+        maxAmount != null ->
+            resources.getString(
+                R.string.offline_search_filter_amount_currency_range_max,
+                currencyCode,
+                formatAmountFilterNumber(maxAmount, locale),
+            )
+        else -> resources.getString(R.string.offline_search_filter_amount_currency_only, currencyCode)
+    }
 
 internal fun formatAmountFilterNumber(
     value: Double,
