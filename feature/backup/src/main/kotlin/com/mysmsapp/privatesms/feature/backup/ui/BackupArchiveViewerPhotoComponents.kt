@@ -5,7 +5,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,14 +26,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -39,9 +48,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PhotoLightboxLabels
 import com.mysmsapp.privatesms.core.designsystem.component.PhotoLightboxLoadedImage
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPhotoLightbox
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
@@ -72,11 +85,14 @@ internal fun ArchiveAttachmentImageThumbnailCard(
     onLoadPreview: suspend (String) -> Bitmap?,
     onClick: () -> Unit,
 ) {
+    var retryAttempt by remember(mediaKey) { mutableIntStateOf(0) }
     val loadState by produceState<ArchiveThumbnailLoadState>(
         initialValue = ArchiveThumbnailLoadState.Loading,
         key1 = mediaKey,
         key2 = onLoadPreview,
+        key3 = retryAttempt,
     ) {
+        value = ArchiveThumbnailLoadState.Loading
         val loaded = onLoadPreview(mediaKey)
         value =
             if (loaded != null && !loaded.isRecycled) {
@@ -88,12 +104,14 @@ internal fun ArchiveAttachmentImageThumbnailCard(
 
     when (val current = loadState) {
         ArchiveThumbnailLoadState.Failed -> {
-            ArchiveAttachmentMetadataChip(
+            ArchiveAttachmentThumbnailRetryCard(
                 attachment = attachment,
+                mediaKey = mediaKey,
                 locale = locale,
                 containerColor = containerColor,
                 contentColor = contentColor,
                 borderColor = borderColor,
+                onRetry = { retryAttempt += 1 },
             )
         }
 
@@ -107,18 +125,19 @@ internal fun ArchiveAttachmentImageThumbnailCard(
                     Modifier
                         .widthIn(min = 140.dp, max = 220.dp)
                         .height(140.dp)
-                        .semantics { contentDescription = loadingCd }
+                        .semantics(mergeDescendants = true) {}
                         .testTag("archive_viewer_attachment_thumb_loading_$mediaKey"),
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
-                        contentDescription = null,
-                        tint = contentColor.copy(alpha = 0.6f),
+                    AccessibleProgressIndicator(
+                        contentDescription = loadingCd,
+                        variant = AccessibleProgressIndicatorVariant.Circular,
                         modifier = Modifier.size(28.dp),
+                        strokeWidth = 3.dp,
+                        color = LocalPrivateSmsExtendedColors.current.accentForeground,
                     )
                 }
             }
@@ -179,6 +198,86 @@ internal fun ArchiveAttachmentImageThumbnailCard(
     }
 }
 
+@Suppress("LongParameterList")
+@Composable
+private fun ArchiveAttachmentThumbnailRetryCard(
+    attachment: ArchiveAttachmentMetadata,
+    mediaKey: String,
+    locale: Locale,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color?,
+    onRetry: () -> Unit,
+) {
+    val primary = attachment.fileName.ifBlank { attachment.contentType }
+    val sizeText =
+        if (attachment.byteSize > 0L) formatBackupArchiveSize(attachment.byteSize, locale) else attachment.contentType
+    val summary =
+        if (attachment.fileName.isNotBlank() && attachment.byteSize > 0L) {
+            stringResource(R.string.backup_viewer_attachment_metadata, primary, sizeText)
+        } else if (attachment.byteSize > 0L) {
+            stringResource(R.string.backup_viewer_attachment_metadata, attachment.contentType, sizeText)
+        } else {
+            primary
+        }
+    val retryCd =
+        if (attachment.fileName.isNotBlank()) {
+            stringResource(R.string.backup_viewer_photo_thumbnail_retry_cd, attachment.fileName)
+        } else {
+            stringResource(R.string.backup_viewer_photo_thumbnail_retry_default_cd)
+        }
+    val retryActionLabel = stringResource(R.string.backup_viewer_photo_thumbnail_retry_action)
+    val retryLabel = stringResource(R.string.backup_viewer_photo_thumbnail_retry_label)
+    val relaxLineCaps = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
+    val accentColor = LocalPrivateSmsExtendedColors.current.accentForeground
+
+    Surface(
+        color = containerColor,
+        border = borderColor?.let { BorderStroke(1.dp, it) },
+        shape = RoundedCornerShape(12.dp),
+        modifier =
+            Modifier
+                .widthIn(min = 140.dp)
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(
+                    onClickLabel = retryActionLabel,
+                    role = Role.Button,
+                    onClick = onRetry,
+                ).semantics { contentDescription = retryCd }
+                .testTag("archive_viewer_attachment_thumb_retry_$mediaKey"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor,
+                    maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = retryLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accentColor,
+                    maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 /**
  * Read-only fullscreen `FLAG_SECURE` photo lightbox for archived MMS image previews.
  *
@@ -192,6 +291,7 @@ internal fun ArchiveViewerPhotoLightboxDialog(
     initialIndex: Int,
     onLoadAttachmentPreview: suspend (String) -> Bitmap?,
     onDismiss: () -> Unit,
+    onActivePageChanged: (Int) -> Unit = {},
 ) {
     if (photos.isEmpty()) return
     FlagSecureScreenEffect(enabled = true)
@@ -246,8 +346,65 @@ internal fun ArchiveViewerPhotoLightboxDialog(
                 retryActionLabel = stringResource(R.string.backup_viewer_error_retry_btn),
             ),
         topBarActions = null,
+        onActivePageChanged = { activeIndex, _ -> onActivePageChanged(activeIndex) },
     )
 }
+
+/**
+ * Compact, Bundle-safe saved state for an open Archive Viewer photo lightbox.
+ *
+ * Stores strictly non-sensitive `previewMediaKey` identifiers, active page index, and the
+ * Vault-unlocked flag — never decoded bitmaps, filenames, or message text.
+ */
+internal data class SavedArchivePhotoLightboxSelection(
+    val photoMediaKeys: List<String>,
+    val activeIndex: Int,
+    val openedWhileVaultUnlocked: Boolean,
+) {
+    fun resolveToLightboxState(visiblePreviewPhotosByKey: Map<String, ArchiveAttachmentMetadata>): ArchivePhotoLightboxState? {
+        if (photoMediaKeys.isEmpty()) return null
+        val resolvedPhotos = photoMediaKeys.mapNotNull { key -> visiblePreviewPhotosByKey[key] }
+        if (resolvedPhotos.size != photoMediaKeys.size) return null
+        return ArchivePhotoLightboxState(
+            photos = resolvedPhotos,
+            initialIndex = activeIndex.coerceIn(0, resolvedPhotos.lastIndex),
+            openedWhileVaultUnlocked = openedWhileVaultUnlocked,
+        )
+    }
+}
+
+internal val SavedArchivePhotoLightboxSelectionSaver: Saver<SavedArchivePhotoLightboxSelection?, Any> =
+    listSaver(
+        save = { selection ->
+            if (selection == null) {
+                emptyList()
+            } else {
+                listOf(
+                    selection.openedWhileVaultUnlocked,
+                    selection.activeIndex,
+                    ArrayList(selection.photoMediaKeys),
+                )
+            }
+        },
+        restore = { saved ->
+            if (saved.size < 3) {
+                null
+            } else {
+                val openedWhileVaultUnlocked = saved[0] as? Boolean
+                val activeIndex = saved[1] as? Int
+                val keys = (saved[2] as? List<*>)?.mapNotNull { (it as? String)?.takeIf(String::isNotBlank) }.orEmpty()
+                if (openedWhileVaultUnlocked == null || activeIndex == null || keys.isEmpty()) {
+                    null
+                } else {
+                    SavedArchivePhotoLightboxSelection(
+                        photoMediaKeys = keys,
+                        activeIndex = activeIndex.coerceIn(0, keys.lastIndex),
+                        openedWhileVaultUnlocked = openedWhileVaultUnlocked,
+                    )
+                }
+            }
+        },
+    )
 
 internal data class ArchivePhotoLightboxState(
     val photos: List<ArchiveAttachmentMetadata>,
@@ -268,16 +425,21 @@ internal data class ArchivePhotoLightboxState(
 }
 
 @Composable
-internal fun rememberVisiblePreviewMediaKeys(messages: List<ArchiveViewerMessage>): Set<String> =
+internal fun rememberVisiblePreviewPhotosByKey(messages: List<ArchiveViewerMessage>): Map<String, ArchiveAttachmentMetadata> =
     remember(messages) {
-        buildSet {
+        buildMap {
             for (message in messages) {
                 for (attachment in message.attachments) {
-                    attachment.previewMediaKey?.takeIf { it.isNotBlank() }?.let(::add)
+                    val key = attachment.previewMediaKey?.takeIf { it.isNotBlank() } ?: continue
+                    putIfAbsent(key, attachment)
                 }
             }
         }
     }
+
+@Composable
+internal fun rememberVisiblePreviewMediaKeys(messages: List<ArchiveViewerMessage>): Set<String> =
+    rememberVisiblePreviewPhotosByKey(messages).keys
 
 @Composable
 internal fun ArchiveViewerLightboxGuardEffect(
@@ -285,15 +447,23 @@ internal fun ArchiveViewerLightboxGuardEffect(
     visiblePreviewMediaKeys: Set<String>,
     lightboxState: ArchivePhotoLightboxState?,
     onDismiss: () -> Unit,
+    hasSavedSelection: Boolean = lightboxState != null,
+    isLoadingMessages: Boolean = false,
 ) {
+    var previousVaultUnlocked by remember { mutableStateOf(isVaultUnlocked) }
     LaunchedEffect(isVaultUnlocked) {
-        if (!isVaultUnlocked) {
+        if (previousVaultUnlocked && !isVaultUnlocked) {
             onDismiss()
         }
+        previousVaultUnlocked = isVaultUnlocked
     }
-    LaunchedEffect(isVaultUnlocked, visiblePreviewMediaKeys, lightboxState) {
-        val current = lightboxState ?: return@LaunchedEffect
-        if (!current.isValidFor(isVaultUnlocked, visiblePreviewMediaKeys)) {
+    LaunchedEffect(isVaultUnlocked, visiblePreviewMediaKeys, lightboxState, hasSavedSelection, isLoadingMessages) {
+        val current = lightboxState
+        if (current != null) {
+            if (!current.isValidFor(isVaultUnlocked, visiblePreviewMediaKeys)) {
+                onDismiss()
+            }
+        } else if (hasSavedSelection && !isLoadingMessages) {
             onDismiss()
         }
     }

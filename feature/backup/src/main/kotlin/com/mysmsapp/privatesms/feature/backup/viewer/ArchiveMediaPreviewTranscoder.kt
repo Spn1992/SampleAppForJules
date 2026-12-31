@@ -493,6 +493,16 @@ private class SidecarPreviewCachingContext(
     val uncachedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 }
 
+private sealed interface SidecarPreviewFetchOutcome {
+    data class Success(
+        val preview: TranscodedArchivePreview,
+    ) : SidecarPreviewFetchOutcome
+
+    data object RetriableFailure : SidecarPreviewFetchOutcome
+
+    data object PermanentFailure : SidecarPreviewFetchOutcome
+}
+
 private suspend fun processSingleSidecarPreview(
     sha256Hex: String,
     context: SidecarPreviewCachingContext,
@@ -501,14 +511,28 @@ private suspend fun processSingleSidecarPreview(
         context.options.onKeysReady(listOf(sha256Hex))
         return
     }
-    val transcoded =
+    val outcome =
         downloadAndTranscodeSidecarBlobPreview(
             sha256Hex = sha256Hex,
             blobRef = context.request.blobTable[sha256Hex],
             blobSource = context.request.blobSource,
             budget = context.budget,
         )
-    if (transcoded == null || !context.budget.tryReserve(sha256Hex, transcoded.bytes.size.toLong())) {
+    val transcoded =
+        when (outcome) {
+            is SidecarPreviewFetchOutcome.Success -> outcome.preview
+            SidecarPreviewFetchOutcome.RetriableFailure -> {
+                // Preserve previewMediaKey so the user can retry this transient failure on demand.
+                context.options.onKeyFailed(sha256Hex)
+                return
+            }
+            SidecarPreviewFetchOutcome.PermanentFailure -> {
+                context.uncachedKeys += sha256Hex
+                context.options.onKeyFailed(sha256Hex)
+                return
+            }
+        }
+    if (!context.budget.tryReserve(sha256Hex, transcoded.bytes.size.toLong())) {
         context.uncachedKeys += sha256Hex
         context.options.onKeyFailed(sha256Hex)
         return
@@ -526,6 +550,50 @@ private suspend fun processSingleSidecarPreview(
     if (batchToFlush.isNotEmpty()) {
         flushBufferedPreviewBatch(context.store, batchToFlush, context.options.onKeysReady)
     }
+}
+
+internal suspend fun retrySingleSidecarImagePreviewForViewer(
+    store: EphemeralArchiveViewerStore,
+    sha256Hex: String,
+    request: SidecarPreviewWorkRequest,
+    budget: ArchiveMediaPreviewSessionBudget,
+): Boolean {
+    if (sha256Hex.isBlank() || store.isClosed) return false
+    if (budget.isCached(sha256Hex)) return true
+    val outcome =
+        downloadAndTranscodeSidecarBlobPreview(
+            sha256Hex = sha256Hex,
+            blobRef = request.blobTable[sha256Hex],
+            blobSource = request.blobSource,
+            budget = budget,
+        )
+    currentCoroutineContext().ensureActive()
+    if (store.isClosed) return false
+    val transcoded =
+        when (outcome) {
+            is SidecarPreviewFetchOutcome.Success -> outcome.preview
+            SidecarPreviewFetchOutcome.RetriableFailure -> return false
+            SidecarPreviewFetchOutcome.PermanentFailure -> {
+                stripUncachedPreviewKeysBestEffort(store, setOf(sha256Hex))
+                return false
+            }
+        }
+    if (!budget.tryReserve(sha256Hex, transcoded.bytes.size.toLong())) {
+        stripUncachedPreviewKeysBestEffort(store, setOf(sha256Hex))
+        return false
+    }
+    return flushBufferedPreviewBatch(
+        store = store,
+        batch =
+            listOf(
+                ArchiveMediaBlob(
+                    mediaKey = sha256Hex,
+                    contentType = transcoded.contentType,
+                    previewBytes = transcoded.bytes,
+                ),
+            ),
+        onKeysReady = {},
+    )
 }
 
 internal fun flushBufferedPreviewBatch(
@@ -549,20 +617,20 @@ private suspend fun downloadAndTranscodeSidecarBlobPreview(
     blobRef: SidecarBlobReference?,
     blobSource: SidecarBlobSource,
     budget: ArchiveMediaPreviewSessionBudget,
-): TranscodedArchivePreview? {
+): SidecarPreviewFetchOutcome {
     if (blobRef == null || budget.remainingBytes <= 0L) {
         budget.markFailed(sha256Hex)
-        return null
+        return SidecarPreviewFetchOutcome.PermanentFailure
     }
     if (blobRef.plaintextSizeBytes > 0L && blobRef.plaintextSizeBytes > budget.config.maxSourceBytesPerImage) {
         budget.markFailed(sha256Hex)
-        return null
+        return SidecarPreviewFetchOutcome.PermanentFailure
     }
     return try {
         val resolvedBlobId = blobSource.resolveBlobIdSuspend(blobRef)
         if (resolvedBlobId == null) {
             budget.markFailed(sha256Hex)
-            return null
+            return SidecarPreviewFetchOutcome.RetriableFailure
         }
         val originUuid = UUID.fromString(blobRef.originBackupId)
         val boundedOut = BoundedByteArrayOutputStream(budget.config.maxSourceBytesPerImage)
@@ -582,15 +650,23 @@ private suspend fun downloadAndTranscodeSidecarBlobPreview(
             )
         if (transcoded == null) {
             budget.markFailed(sha256Hex)
+            SidecarPreviewFetchOutcome.PermanentFailure
+        } else {
+            SidecarPreviewFetchOutcome.Success(transcoded)
         }
-        transcoded
     } catch (e: CancellationException) {
         throw e
+    } catch (_: BoundedByteLimitExceededException) {
+        budget.markFailed(sha256Hex)
+        SidecarPreviewFetchOutcome.PermanentFailure
+    } catch (_: IllegalArgumentException) {
+        budget.markFailed(sha256Hex)
+        SidecarPreviewFetchOutcome.PermanentFailure
     } catch (_: OutOfMemoryError) {
         budget.markFailed(sha256Hex)
-        null
+        SidecarPreviewFetchOutcome.RetriableFailure
     } catch (_: Exception) {
         budget.markFailed(sha256Hex)
-        null
+        SidecarPreviewFetchOutcome.RetriableFailure
     }
 }

@@ -34,14 +34,17 @@ import com.mysmsapp.privatesms.feature.backup.viewer.SidecarPreviewWriteBuffer
 import com.mysmsapp.privatesms.feature.backup.viewer.SqlCipherArchiveViewerFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.viewer.cachePendingSidecarImagePreviewsForViewer
 import com.mysmsapp.privatesms.feature.backup.viewer.flushBufferedPreviewBatch
+import com.mysmsapp.privatesms.feature.backup.viewer.retrySingleSidecarImagePreviewForViewer
 import com.mysmsapp.privatesms.feature.backup.viewer.streamConversationMessages
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -96,7 +99,8 @@ internal class ActiveArchiveViewerSession(
         ArchiveMediaPreviewCache(
             store = indexed.store,
             ioDispatcher = ioDispatcher,
-            awaitPendingMediaKey = previewCoordinator?.let { coordinator -> coordinator::awaitMediaKey },
+            awaitPendingMediaKey = previewCoordinator?.let { coordinator -> { key -> coordinator.awaitOrRetryMediaKey(key) } },
+            onCacheCleared = previewCoordinator?.let { coordinator -> coordinator::cancelInFlightRetries },
         )
 
     val isClosed: Boolean
@@ -137,14 +141,23 @@ internal class ActiveArchiveViewerSession(
     }
 }
 
-private class DeferredSidecarPreviewCoordinator(
-    private val store: com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore,
-    work: DeferredSidecarPreviewWork,
-    ioDispatcher: CoroutineDispatcher,
+internal class DeferredSidecarPreviewCoordinator(
+    private val store: EphemeralArchiveViewerStore,
+    private val work: DeferredSidecarPreviewWork,
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val budget = ArchiveMediaPreviewSessionBudget(work.previewBudget)
+    private val request =
+        SidecarPreviewWorkRequest(
+            pendingBlobImages = work.pendingBlobImages,
+            blobTable = work.blobTable,
+            blobSource = work.blobSource,
+        )
     private val pendingDeferreds = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val waitingKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val retryLock = Any()
+    private val inFlightRetries = HashMap<String, Deferred<Boolean>>()
     private val writeBuffer = SidecarPreviewWriteBuffer()
     private val cachingJob: Job
 
@@ -157,13 +170,8 @@ private class DeferredSidecarPreviewCoordinator(
                 try {
                     cachePendingSidecarImagePreviewsForViewer(
                         store = store,
-                        request =
-                            SidecarPreviewWorkRequest(
-                                pendingBlobImages = work.pendingBlobImages,
-                                blobTable = work.blobTable,
-                                blobSource = work.blobSource,
-                            ),
-                        budget = ArchiveMediaPreviewSessionBudget(work.previewBudget),
+                        request = request,
+                        budget = budget,
                         options =
                             SidecarPreviewCachingOptions(
                                 ioDispatcher = ioDispatcher,
@@ -194,14 +202,82 @@ private class DeferredSidecarPreviewCoordinator(
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    suspend fun awaitOrRetryMediaKey(mediaKey: String): Boolean {
+        if (store.isClosed) return false
+        val deferred = pendingDeferreds[mediaKey] ?: return false
+        if (!deferred.isCompleted) {
+            awaitMediaKey(mediaKey)
+            return !store.isClosed && deferred.isCompleted && !deferred.isCancelled && deferred.getCompleted()
+        }
+        if (!deferred.isCancelled && deferred.getCompleted()) {
+            return true
+        }
+        return retryMediaKey(mediaKey)
+    }
+
+    suspend fun retryMediaKey(mediaKey: String): Boolean {
+        if (store.isClosed || !work.pendingBlobImages.containsKey(mediaKey)) return false
+        if (budget.isCached(mediaKey)) return true
+        val retryDeferred = getOrStartRetryDeferred(mediaKey)
+        return try {
+            val succeeded = retryDeferred.await()
+            if (succeeded) {
+                pendingDeferreds[mediaKey] = CompletableDeferred(true)
+            }
+            succeeded && !store.isClosed
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            false
+        }
+    }
+
+    fun cancelInFlightRetries() {
+        val activeRetries =
+            synchronized(retryLock) {
+                val snapshot = inFlightRetries.values.toList()
+                inFlightRetries.clear()
+                snapshot
+            }
+        for (deferred in activeRetries) {
+            deferred.cancel()
+        }
+    }
+
     suspend fun awaitCompletion() {
         cachingJob.join()
     }
 
     fun cancel() {
+        cancelInFlightRetries()
         scope.cancel()
         completeAllPendingWaiters()
     }
+
+    private fun getOrStartRetryDeferred(mediaKey: String): Deferred<Boolean> =
+        synchronized(retryLock) {
+            inFlightRetries[mediaKey]?.takeIf { it.isActive } ?: run {
+                val created =
+                    scope.async(ioDispatcher) {
+                        if (store.isClosed) return@async false
+                        retrySingleSidecarImagePreviewForViewer(
+                            store = store,
+                            sha256Hex = mediaKey,
+                            request = request,
+                            budget = budget,
+                        )
+                    }
+                inFlightRetries[mediaKey] = created
+                created.invokeOnCompletion {
+                    synchronized(retryLock) {
+                        if (inFlightRetries[mediaKey] === created) {
+                            inFlightRetries.remove(mediaKey)
+                        }
+                    }
+                }
+                created
+            }
+        }
 
     private fun markKeysReady(keys: Collection<String>) {
         for (key in keys) {

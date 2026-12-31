@@ -198,32 +198,23 @@ class EphemeralArchiveViewerStore private constructor(
     fun getMediaPreviewBlob(
         mediaKey: String,
         includeProtected: Boolean = false,
-    ): ArchiveMediaBlob? {
-        if (mediaKey.isBlank()) return null
-        return withOpenReadLock {
-            val db = helper.readableDatabase
-            db.query(SELECT_MEDIA_BLOB_SQL, arrayOf(mediaKey)).use { cursor ->
-                if (!cursor.moveToFirst()) {
-                    null
-                } else {
-                    val contentType = cursor.getString(0)
-                    val bytes = cursor.getBlob(1)
-                    val isProtectedOnly = cursor.getInt(2) == 1
-                    val isBlockedByLock = !includeProtected && isProtectedOnly
-                    if (isBlockedByLock || bytes == null || bytes.isEmpty()) {
-                        null
-                    } else {
-                        ArchiveMediaBlob(
-                            mediaKey = mediaKey,
-                            contentType = contentType,
-                            previewBytes = bytes,
-                            isProtectedOnly = isProtectedOnly,
-                        )
-                    }
-                }
+    ): ArchiveMediaBlob? =
+        if (mediaKey.isBlank()) {
+            null
+        } else {
+            withOpenReadLock { ArchiveMediaBlobQueries.queryMediaPreviewBlob(helper.readableDatabase, mediaKey, includeProtected) }
+        }
+
+    internal fun isMediaKeyProtectedOnly(mediaKey: String): Boolean =
+        if (mediaKey.isBlank()) {
+            false
+        } else {
+            try {
+                withOpenReadLock { ArchiveMediaBlobQueries.queryIsMediaKeyProtectedOnly(helper.readableDatabase, mediaKey) }
+            } catch (_: IllegalStateException) {
+                false
             }
         }
-    }
 
     internal fun stripUncachedPreviewMediaKeys(uncachedKeys: Set<String>) {
         if (uncachedKeys.isEmpty()) return
@@ -1238,6 +1229,61 @@ private const val SELECT_MEDIA_BLOB_SQL =
     FROM archive_media_blobs b
     WHERE b.media_key = ?
     """
+
+private const val SELECT_MEDIA_KEY_PROTECTED_ONLY_SQL =
+    """
+    SELECT
+        CASE
+            WHEN EXISTS (
+                SELECT 1
+                FROM viewer_media_refs r
+                INNER JOIN viewer_messages m ON m.id = r.message_id
+                WHERE r.media_key = ?
+                  AND m.storage_scope = 'INBOX'
+            ) OR NOT EXISTS (
+                SELECT 1
+                FROM viewer_media_refs r
+                WHERE r.media_key = ?
+            ) THEN 0
+            ELSE 1
+        END AS is_protected_only
+    """
+
+private object ArchiveMediaBlobQueries {
+    fun queryMediaPreviewBlob(
+        db: SupportSQLiteDatabase,
+        mediaKey: String,
+        includeProtected: Boolean,
+    ): ArchiveMediaBlob? =
+        db.query(SELECT_MEDIA_BLOB_SQL, arrayOf(mediaKey)).use { cursor ->
+            if (!cursor.moveToFirst()) {
+                null
+            } else {
+                val contentType = cursor.getString(0)
+                val bytes = cursor.getBlob(1)
+                val isProtectedOnly = cursor.getInt(2) == 1
+                val isBlockedByLock = !includeProtected && isProtectedOnly
+                if (isBlockedByLock || bytes == null || bytes.isEmpty()) {
+                    null
+                } else {
+                    ArchiveMediaBlob(
+                        mediaKey = mediaKey,
+                        contentType = contentType,
+                        previewBytes = bytes,
+                        isProtectedOnly = isProtectedOnly,
+                    )
+                }
+            }
+        }
+
+    fun queryIsMediaKeyProtectedOnly(
+        db: SupportSQLiteDatabase,
+        mediaKey: String,
+    ): Boolean =
+        db.query(SELECT_MEDIA_KEY_PROTECTED_ONLY_SQL, arrayOf(mediaKey, mediaKey)).use { cursor ->
+            cursor.moveToFirst() && cursor.getInt(0) == 1
+        }
+}
 
 private const val POPULATE_LOCKED_CONVERSATION_SUMMARIES_SQL =
     """
