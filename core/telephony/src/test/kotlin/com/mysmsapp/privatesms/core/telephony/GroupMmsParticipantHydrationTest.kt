@@ -10,6 +10,7 @@ import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -217,6 +218,35 @@ class GroupMmsParticipantHydrationTest {
         }
 
     @Test
+    fun `loadThreadParticipants rethrows CancellationException when canonical address query cancels`() =
+        runBlocking {
+            mmsSmsProvider.addConversation(threadId = 130L, recipientIds = "10 20")
+            mmsSmsProvider.throwCancellationOnCanonicalAddresses = true
+            mmsProvider.addGroupMms(
+                GroupMmsFakeProvider.FakeMms(
+                    id = 603L,
+                    threadId = 130L,
+                    dateSeconds = 1_730_000_600L,
+                    msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                    addresses =
+                        listOf(
+                            MMS_ADDR_TYPE_FROM to "+14155550501",
+                            MMS_ADDR_TYPE_TO to "+14155550502",
+                        ),
+                    textBody = "Should not fall back on cancel",
+                ),
+            )
+
+            var caught: CancellationException? = null
+            try {
+                repository.loadThreadParticipants(threadId = 130L)
+            } catch (e: CancellationException) {
+                caught = e
+            }
+            assertEquals("Canonical address query cancelled", caught?.message)
+        }
+
+    @Test
     fun `filterOutSelfNumbers removes normalized self SIM numbers and deduplicates formatted recipients`() {
         val filtered =
             ActiveSimProvider.filterOutSelfNumbers(
@@ -412,11 +442,13 @@ class GroupMmsParticipantHydrationTest {
         private val conversations = linkedMapOf<Long, String>()
         private val canonicalAddresses = linkedMapOf<Long, String>()
         var throwSecurityException: Boolean = false
+        var throwCancellationOnCanonicalAddresses: Boolean = false
 
         fun reset() {
             conversations.clear()
             canonicalAddresses.clear()
             throwSecurityException = false
+            throwCancellationOnCanonicalAddresses = false
         }
 
         fun addConversation(
@@ -457,6 +489,9 @@ class GroupMmsParticipantHydrationTest {
                 return cursor
             }
             if (segments.firstOrNull() == "canonical-addresses") {
+                if (throwCancellationOnCanonicalAddresses) {
+                    throw CancellationException("Canonical address query cancelled")
+                }
                 val cursor = MatrixCursor(arrayOf(BaseColumns._ID, Telephony.CanonicalAddressesColumns.ADDRESS))
                 val targetIds = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet()
                 canonicalAddresses.forEach { (id, addr) ->

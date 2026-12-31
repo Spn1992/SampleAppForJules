@@ -2925,35 +2925,7 @@ class AndroidTelephonyThreadRepository(
         if (recipientIds.isEmpty()) return emptyList()
         val addressesById = HashMap<Long, String>(recipientIds.size)
         for (chunk in recipientIds.chunked(MMS_MAX_IN_CLAUSE_CHUNK_SIZE)) {
-            val idSet = chunk.toHashSet()
-            val placeholders = chunk.joinToString(",") { "?" }
-            val selection = "${BaseColumns._ID} IN ($placeholders)"
-            val selectionArgs = chunk.map { it.toString() }.toTypedArray()
-            val succeeded =
-                runCatching {
-                    context.contentResolver
-                        .query(
-                            MmsUris.canonicalAddressesUri(),
-                            arrayOf(BaseColumns._ID, Telephony.CanonicalAddressesColumns.ADDRESS),
-                            selection,
-                            selectionArgs,
-                            null,
-                        )?.use { cursor ->
-                            while (cursor.moveToNext()) {
-                                val id = cursor.getLongOrDefault(BaseColumns._ID, -1L)
-                                if (id !in idSet) continue
-                                val addr =
-                                    cursor
-                                        .getStringOrEmpty(Telephony.CanonicalAddressesColumns.ADDRESS)
-                                        .trim()
-                                if (addr.isNotEmpty()) {
-                                    addressesById[id] = addr
-                                }
-                            }
-                            true
-                        } ?: false
-                }.getOrDefault(false)
-            if (!succeeded) return emptyList()
+            if (!queryCanonicalAddressesChunk(chunk, addressesById)) return emptyList()
         }
         val ordered = recipientIds.mapNotNull { addressesById[it] }
         return deduplicateAddresses(ordered, ::normalizeAddressForMatch)
