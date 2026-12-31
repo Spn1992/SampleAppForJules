@@ -21,6 +21,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -203,8 +204,12 @@ class PassbookDuplicateMergeComposeTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.DETAIL_MERGE_SHEET).assertIsDisplayed()
+        val candidateTag = PassbookBulkSelectionTestTags.detailMergeCandidateTag(smsTxn.id)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag(candidateTag).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule
-            .onNodeWithTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(smsTxn.id))
+            .onNodeWithTag(candidateTag)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.waitForIdle()
@@ -217,6 +222,93 @@ class PassbookDuplicateMergeComposeTest {
             viewModel.uiState.value.duplicateCandidatePairs
                 .isEmpty(),
         )
+    }
+
+    @Test
+    fun detailMergeCandidateSheet_nullInitialStateDoesNotFlashEmptyMessageAndAsyncScanPopulatesCandidates() {
+        val (viewModel, manualExpense, _) = createViewModelWithManualAndSmsDuplicate()
+        val allTransactions = viewModel.uiState.value.summary.allTransactions
+        val manualTxn = allTransactions.first { it.id == manualExpense.id }
+        val smsTxn = allTransactions.first { !it.id.startsWith(MANUAL_CASH_ID_PREFIX) }
+        val emptyStateText =
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .getString(R.string.passbook_detail_merge_no_candidates)
+        val candidatesState = mutableStateOf<List<PassbookDetailMergeCandidate>?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookDetailMergeCandidateSheet(
+                    candidates = candidatesState.value,
+                    hideBalances = false,
+                    onSelectCandidate = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // While scanning (candidates == null), empty-state copy must not flash
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.DETAIL_MERGE_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithText(emptyStateText).assertDoesNotExist()
+
+        // Once candidates arrive, candidate row renders and empty-state stays absent
+        candidatesState.value =
+            PassbookDuplicateMatcher.findMergeCandidatesForTransaction(
+                target = manualTxn,
+                allTransactions = allTransactions,
+            )
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(smsTxn.id))
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(emptyStateText).assertDoesNotExist()
+
+        // When scan completes with zero matches, empty-state copy renders
+        candidatesState.value = emptyList()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(emptyStateText).assertIsDisplayed()
+    }
+
+    @Test
+    fun duplicateModalsHost_runsDetailMergeCandidateScanOffMainThreadAndDisplaysCandidates() {
+        val (viewModel, manualExpense, _) = createViewModelWithManualAndSmsDuplicate()
+        val allTransactions = viewModel.uiState.value.summary.allTransactions
+        val manualTxn = allTransactions.first { it.id == manualExpense.id }
+        val smsTxn = allTransactions.first { !it.id.startsWith(MANUAL_CASH_ID_PREFIX) }
+        val emptyStateText =
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .getString(R.string.passbook_detail_merge_no_candidates)
+        val candidateTag = PassbookBulkSelectionTestTags.detailMergeCandidateTag(smsTxn.id)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookDuplicateModalsHost(
+                    isFinanceLocked = false,
+                    showDuplicateReviewSheet = false,
+                    onDismissDuplicateReviewSheet = {},
+                    duplicateCandidatePairs = emptyList(),
+                    bulkMergePreviewPair = null,
+                    onDismissBulkMergePreview = {},
+                    detailMergeTargetTransaction = manualTxn,
+                    onDismissDetailMergeTarget = {},
+                    allTransactions = allTransactions,
+                    annotations = emptyMap(),
+                    hideBalances = false,
+                    onMergeDuplicateTransactions = { _, _ -> },
+                    onDismissDuplicatePair = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.DETAIL_MERGE_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithText(emptyStateText).assertDoesNotExist()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag(candidateTag).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag(candidateTag).assertIsDisplayed()
+        composeRule.onNodeWithText(emptyStateText).assertDoesNotExist()
     }
 
     @Test
