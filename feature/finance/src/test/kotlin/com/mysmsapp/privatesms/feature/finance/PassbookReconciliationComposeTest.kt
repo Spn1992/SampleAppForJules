@@ -559,16 +559,16 @@ class PassbookReconciliationComposeTest {
 
     @Test
     fun foreignCandidateRow_rendersNativeCurrencySymbolInsteadOfInr() {
-        val summary =
+        val nativeSummary =
             sampleReconciliationSummary(
                 transactionCount = 1,
                 currencyCode = "USD",
-                offlineFxRates = mapOf("USD" to OfflineFxRate("USD", 83_500_000L)),
+                offlineFxRates = emptyMap(),
             )
         composeRule.setContent {
             MySmsTheme {
                 PassbookAccountReconciliationSheet(
-                    summary = summary,
+                    summary = nativeSummary,
                     accountDisplayName = "HDFC Bank ••1234",
                     hideBalances = false,
                     onToggleTransactionCleared = {},
@@ -587,7 +587,7 @@ class PassbookReconciliationComposeTest {
                 .fetchSemanticsNode()
         val cd = row.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.joinToString(" ")
         assertTrue("Expected native USD symbol in row: $cd", cd.contains("$2,000.00"))
-        assertFalse("Foreign candidate row must not render INR symbol: $cd", cd.contains("₹"))
+        assertFalse("Native foreign candidate row must not render INR symbol: $cd", cd.contains("₹"))
         composeRule.onNodeWithText("-$2,000.00", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -635,7 +635,13 @@ class PassbookReconciliationComposeTest {
                 mapOf(
                     "t1" to TransactionAnnotation("t1", reconciliationStatus = TransactionReconciliationStatus.CLEARED),
                 ),
-            checkpoint = AccountReconciliationCheckpoint("hdfc_1234", 1000L, 10_000_00L),
+            checkpoint =
+                AccountReconciliationCheckpoint(
+                    accountId = "hdfc_1234",
+                    lastReconciledAtEpochMillis = 1000L,
+                    lastReconciledBalancePaise = 10_000_00L,
+                    currencyCode = currencyCode,
+                ),
             cashWalletOpeningBalance = null,
             offlineFxRates = offlineFxRates,
         )

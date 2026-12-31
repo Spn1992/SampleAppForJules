@@ -81,6 +81,7 @@ data class BlocklistImportApplyResult(
     val appliedTrustedSendersCount: Int,
     val duplicateCount: Int,
     val skippedInvalidCount: Int,
+    val insertedRuleIds: List<String> = emptyList(),
 )
 
 enum class BlocklistTransferErrorReason {

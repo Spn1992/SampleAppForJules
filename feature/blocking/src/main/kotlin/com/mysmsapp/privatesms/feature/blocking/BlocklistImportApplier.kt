@@ -29,6 +29,7 @@ internal class BlocklistImportApplier(
         var appliedRules = 0
         var existingDuplicateRules = 0
         var appliedTrusted = 0
+        var insertedRuleIds: List<String> = emptyList()
         val executeMerge: suspend () -> Unit = {
             val existingRules = blockRuleDao.getAllRules()
             val (newRuleEntities, duplicateCount) =
@@ -38,6 +39,7 @@ internal class BlocklistImportApplier(
                 blockRuleDao.upsertRules(newRuleEntities)
             }
             appliedRules = newRuleEntities.size
+            insertedRuleIds = newRuleEntities.map { it.ruleId }
             appliedTrusted =
                 trustedSenderStore.mergeTrustedSenders(
                     senders = parsed.trustedSenders.map { it.displayAddress },
@@ -57,6 +59,7 @@ internal class BlocklistImportApplier(
             appliedTrustedSendersCount = appliedTrusted,
             duplicateCount = parsed.inFileDuplicateCount + existingDuplicateRules + existingDuplicateTrusted,
             skippedInvalidCount = parsed.skippedInvalidCount,
+            insertedRuleIds = insertedRuleIds,
         )
     }
 
@@ -126,6 +129,7 @@ internal class BlocklistImportApplier(
             appliedTrustedSendersCount = appliedTrusted,
             duplicateCount = parsed.inFileDuplicateCount,
             skippedInvalidCount = parsed.skippedInvalidCount,
+            insertedRuleIds = newRuleEntities.map { it.ruleId },
         )
     }
 
