@@ -2183,10 +2183,11 @@ private fun accumulateHeaderSettings(
         BackupSettingsAllowlist
             .filterAllowed(settings)
             .filterKeys { key ->
-                if (key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS) {
-                    contentSelection.includeFinance
-                } else {
-                    contentSelection.includeSettings
+                when (key) {
+                    in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS -> contentSelection.includeFinance
+                    in BackupSettingsAllowlist.VAULT_METADATA_KEYS ->
+                        contentSelection.includeSettings && contentSelection.includeProtectedVault
+                    else -> contentSelection.includeSettings
                 }
             }
     acc.incomingSettings.putAll(filtered)
@@ -2349,7 +2350,7 @@ private fun NdjsonArchiveRecord.isExtendedPassbookRecord(): Boolean =
         this is NdjsonArchiveRecord.PassbookSmartReminder
 
 private class StreamingPass1Counter(
-    includeProtectedVaultInPreview: Boolean = false,
+    private val includeProtectedVaultInPreview: Boolean = false,
 ) {
     private var schemaVersion: Int = BackupPayload.CURRENT_SCHEMA_VERSION
     private var conflictingCount: Int = 0
@@ -2366,7 +2367,11 @@ private class StreamingPass1Counter(
         if (record.simSubscriptions.isNotEmpty()) {
             simSubscriptions = record.simSubscriptions
         }
-        val headerCounts = NdjsonArchiveRecordClassifier.countHeaderSettings(record.settings)
+        val headerCounts =
+            NdjsonArchiveRecordClassifier.countHeaderSettings(
+                settings = record.settings,
+                includeProtectedVault = includeProtectedVaultInPreview,
+            )
         totalFinanceInArchive += headerCounts.financeCount
         totalSettingsInArchive += headerCounts.settingsCount
     }
@@ -2745,6 +2750,32 @@ private fun accumulateRuleRecord(
     }
 }
 
+private suspend fun flushAppSettings(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    contentSelection: RestoreContentSelection,
+): Int {
+    if ((!contentSelection.includeSettings && !contentSelection.includeFinance) || acc.incomingSettings.isEmpty()) {
+        return 0
+    }
+    val remappedSettings =
+        BackupSettingsAllowlist
+            .filterAllowed(
+                acc.simRemapper.remapSettings(acc.incomingSettings),
+            ).let { allowed ->
+                if (contentSelection.includeProtectedVault) {
+                    allowed
+                } else {
+                    allowed.filterKeys { it !in BackupSettingsAllowlist.VAULT_METADATA_KEYS }
+                }
+            }
+    return if (remappedSettings.isNotEmpty()) {
+        store.restoreAppSettings(remappedSettings)
+    } else {
+        0
+    }
+}
+
 @Suppress("LongParameterList")
 private suspend fun flushOrganizationRecords(
     store: SmsRestoreStore,
@@ -2757,16 +2788,7 @@ private suspend fun flushOrganizationRecords(
 ): RestoredOrganizationCounts {
     flushImmediateOrganizationBuffers(store, acc)
     flushRelinkedOrganizationBuffers(store, acc, session, contentSelection, blobTable, blobSource)
-    val settingsRestored =
-        if ((contentSelection.includeSettings || contentSelection.includeFinance) && acc.incomingSettings.isNotEmpty()) {
-            val remappedSettings =
-                BackupSettingsAllowlist.filterAllowed(
-                    acc.simRemapper.remapSettings(acc.incomingSettings),
-                )
-            store.restoreAppSettings(remappedSettings)
-        } else {
-            0
-        }
+    val settingsRestored = flushAppSettings(store, acc, contentSelection)
     flushPassbookOverrideBuffers(
         store = store,
         acc = acc,

@@ -383,7 +383,11 @@ class BackupArchiveViewerIndexer(
         when (record) {
             is NdjsonArchiveRecord.Header -> {
                 state.schemaVersion = record.schemaVersion
-                val headerCounts = NdjsonArchiveRecordClassifier.countHeaderSettings(record.settings)
+                val headerCounts =
+                    NdjsonArchiveRecordClassifier.countHeaderSettings(
+                        settings = record.settings,
+                        includeProtectedVault = state.includeProtectedVaultInPreview,
+                    )
                 state.financeCount += headerCounts.financeCount
                 state.settingsCount += headerCounts.settingsCount
                 state.simSubscriptions = record.simSubscriptions
