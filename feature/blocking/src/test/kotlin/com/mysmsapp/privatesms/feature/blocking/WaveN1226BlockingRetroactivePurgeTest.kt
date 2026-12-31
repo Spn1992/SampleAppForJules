@@ -90,6 +90,129 @@ class WaveN1226BlockingRetroactivePurgeTest {
             assertEquals(listOf(106L), database.reminderScheduleDao().getDistinctReminderSourceMessageIds())
         }
 
+    @Test
+    fun setRulesEnabled_bulkResumePurgesOffersAndReminders_whileBulkPauseAndMissingIdsSkipPurge() =
+        runBlocking {
+            val purgedReminderSourceIds = mutableListOf<Long>()
+            val repository =
+                createRepository(
+                    purgeRemindersForSourceMessageIds = { ids, _ ->
+                        purgedReminderSourceIds += ids
+                        database.reminderScheduleDao().deleteRemindersBySourceMessageIds(ids.toList())
+                    },
+                )
+            val ruleA = repository.addRule(BlockingRuleKind.SENDER, "AD-BULKA-P", nowEpochMillis = now)
+            val ruleB = repository.addRule(BlockingRuleKind.SENDER, "AD-BULKB-P", nowEpochMillis = now + 10L)
+            repository.addTrustedSender("AD-TRUSTED-P", nowEpochMillis = now + 20L)
+
+            // Bulk pause must not invoke retroactive purge.
+            seedSmsOfferAndReminder(201L, "AD-BULKA-P", "Deal A")
+            seedSmsOfferAndReminder(202L, "AD-BULKB-P", "Deal B")
+            seedSmsOfferAndReminder(203L, "AD-TRUSTED-P", "Trusted deal")
+            purgedReminderSourceIds.clear()
+
+            val pauseResult =
+                repository.setRulesEnabled(
+                    ruleIds = listOf(ruleA.ruleId, ruleB.ruleId),
+                    enabled = false,
+                    nowEpochMillis = now + 100L,
+                )
+            assertEquals(2, pauseResult.updatedCount)
+            assertTrue(purgedReminderSourceIds.isEmpty())
+            assertEquals(
+                setOf("sms:201", "sms:202", "sms:203"),
+                database
+                    .extractedOfferDao()
+                    .getAllOffersSnapshot()
+                    .map { it.sourceSmsId }
+                    .toSet(),
+            )
+
+            // Empty or missing rule IDs must skip purge.
+            val emptyResult = repository.setRulesEnabled(emptyList(), enabled = true, nowEpochMillis = now + 150L)
+            assertEquals(0, emptyResult.updatedCount)
+            val missingResult =
+                repository.setRulesEnabled(listOf("missing-rule-id"), enabled = true, nowEpochMillis = now + 160L)
+            assertEquals(0, missingResult.updatedCount)
+            assertTrue(purgedReminderSourceIds.isEmpty())
+            assertEquals(
+                setOf("sms:201", "sms:202", "sms:203"),
+                database
+                    .extractedOfferDao()
+                    .getAllOffersSnapshot()
+                    .map { it.sourceSmsId }
+                    .toSet(),
+            )
+
+            // Bulk resume must purge matching offers and reminders while keeping trusted sender artifacts.
+            val resumeResult =
+                repository.setRulesEnabled(
+                    ruleIds = listOf(ruleA.ruleId, ruleB.ruleId),
+                    enabled = true,
+                    nowEpochMillis = now + 200L,
+                )
+            assertEquals(2, resumeResult.updatedCount)
+            assertEquals(setOf(201L, 202L), purgedReminderSourceIds.toSet())
+            assertEquals(listOf("sms:203"), database.extractedOfferDao().getAllOffersSnapshot().map { it.sourceSmsId })
+            assertEquals(listOf(203L), database.reminderScheduleDao().getDistinctReminderSourceMessageIds())
+        }
+
+    @Test
+    fun restoreDeletedRules_enabledRulesPurgeOffersAndReminders_whilePausedOnlyRestoreSkipsPurge() =
+        runBlocking {
+            val purgedReminderSourceIds = mutableListOf<Long>()
+            val repository =
+                createRepository(
+                    purgeRemindersForSourceMessageIds = { ids, _ ->
+                        purgedReminderSourceIds += ids
+                        database.reminderScheduleDao().deleteRemindersBySourceMessageIds(ids.toList())
+                    },
+                )
+            val enabledRule = repository.addRule(BlockingRuleKind.SENDER, "AD-RESTORE-ON", nowEpochMillis = now)
+            val pausedRule = repository.addRule(BlockingRuleKind.SENDER, "AD-RESTORE-OFF", nowEpochMillis = now + 10L)
+            repository.setRuleEnabled(pausedRule.ruleId, enabled = false, nowEpochMillis = now + 20L)
+
+            val deletedPaused = repository.removeRules(listOf(pausedRule.ruleId)).deletedRules
+            val deletedEnabled = repository.removeRules(listOf(enabledRule.ruleId)).deletedRules
+            assertEquals(1, deletedPaused.size)
+            assertEquals(1, deletedEnabled.size)
+
+            seedSmsOfferAndReminder(301L, "AD-RESTORE-ON", "Restored enabled deal")
+            seedSmsOfferAndReminder(302L, "AD-RESTORE-OFF", "Restored paused deal")
+            seedSmsOfferAndReminder(303L, "AD-SAFE-SENDER", "Safe deal")
+            purgedReminderSourceIds.clear()
+
+            // Restoring only paused rules must not trigger purge.
+            val pausedRestore = repository.restoreDeletedRules(deletedPaused, nowEpochMillis = now + 100L)
+            assertEquals(1, pausedRestore.restoredCount)
+            assertTrue(purgedReminderSourceIds.isEmpty())
+            assertEquals(
+                setOf("sms:301", "sms:302", "sms:303"),
+                database
+                    .extractedOfferDao()
+                    .getAllOffersSnapshot()
+                    .map { it.sourceSmsId }
+                    .toSet(),
+            )
+
+            // Restoring enabled rules must purge matching offers and reminders.
+            val enabledRestore = repository.restoreDeletedRules(deletedEnabled, nowEpochMillis = now + 200L)
+            assertEquals(1, enabledRestore.restoredCount)
+            assertEquals(listOf(301L), purgedReminderSourceIds)
+            assertEquals(
+                setOf("sms:302", "sms:303"),
+                database
+                    .extractedOfferDao()
+                    .getAllOffersSnapshot()
+                    .map { it.sourceSmsId }
+                    .toSet(),
+            )
+            assertEquals(
+                setOf(302L, 303L),
+                database.reminderScheduleDao().getDistinctReminderSourceMessageIds().toSet(),
+            )
+        }
+
     private suspend fun seedAllFixtures() {
         seedSmsOfferAndReminder(101L, "AD-PROMOA-P", "Flash deal SAVE10 on PromoA")
         seedSmsOfferAndReminder(102L, "AD-PROMOB-P", "Bulk deal SAVE20 on PromoB")
