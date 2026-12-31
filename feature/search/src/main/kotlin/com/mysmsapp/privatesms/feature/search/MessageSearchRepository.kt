@@ -2436,56 +2436,150 @@ class MessageSearchRepository private constructor(
         ftsQuery: String,
         params: BoundedSqlFilterParams,
         cursor: BoundedPageCursor,
-    ): List<MessageMetaEntity> =
-        if (isAsc) {
-            boundedDao.searchProviderBackedFtsPageAsc(
-                ftsQuery = ftsQuery,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        } else {
-            boundedDao.searchProviderBackedFtsPage(
-                ftsQuery = ftsQuery,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        }
+    ): List<MessageMetaEntity> {
+        val query =
+            if (isAsc) {
+                boundedDao::searchProviderBackedFtsPageAsc
+            } else {
+                boundedDao::searchProviderBackedFtsPage
+            }
+        return query(
+            ftsQuery,
+            params.minTimestampMillis,
+            params.maxTimestampMillis,
+            params.simSlot,
+            params.hasFallbackSubIds,
+            params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
+            params.attachmentsOnly,
+            params.imagesOnly,
+            params.unreadOnly,
+            params.contactFilterPattern,
+            params.isOutbound,
+            params.category,
+            params.customFolderName,
+            params.starredOnly,
+            params.archiveFilterMode,
+            params.archivedThreadIds,
+            cursor.timestamp,
+            cursor.id,
+            cursor.limit,
+        )
+    }
+
+    private fun interface FtsWithBodyPageQuery<R> {
+        @Suppress("LongParameterList")
+        suspend operator fun invoke(
+            ftsQuery: String,
+            minTimestampMillis: Long?,
+            maxTimestampMillis: Long?,
+            simSlot: Int?,
+            hasFallbackSubIds: Boolean,
+            fallbackSubIds: List<Int>,
+            hasExcludedVaultAddresses: Boolean,
+            excludedVaultAddresses: List<String>,
+            attachmentsOnly: Boolean,
+            imagesOnly: Boolean,
+            unreadOnly: Boolean,
+            contactFilterPattern: String?,
+            isOutbound: Boolean?,
+            amountOnly: Boolean,
+            linksOnly: Boolean,
+            category: String?,
+            customFolderName: String?,
+            starredOnly: Boolean,
+            archiveFilterMode: Int,
+            archivedThreadIds: List<Long>,
+            cursorTimestampMillis: Long?,
+            cursorId: Long,
+            limit: Int,
+        ): List<R>
+    }
+
+    private fun interface OutboundWithBodyPageQuery {
+        @Suppress("LongParameterList")
+        suspend operator fun invoke(
+            isOutbound: Boolean,
+            minTimestampMillis: Long?,
+            maxTimestampMillis: Long?,
+            simSlot: Int?,
+            hasFallbackSubIds: Boolean,
+            fallbackSubIds: List<Int>,
+            hasExcludedVaultAddresses: Boolean,
+            excludedVaultAddresses: List<String>,
+            attachmentsOnly: Boolean,
+            imagesOnly: Boolean,
+            unreadOnly: Boolean,
+            contactFilterPattern: String?,
+            amountOnly: Boolean,
+            linksOnly: Boolean,
+            category: String?,
+            customFolderName: String?,
+            starredOnly: Boolean,
+            archiveFilterMode: Int,
+            archivedThreadIds: List<Long>,
+            cursorTimestampMillis: Long?,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<ProviderBackedSearchRow>
+    }
+
+    private fun interface FilteredWithBodyPageQuery {
+        @Suppress("LongParameterList")
+        suspend operator fun invoke(
+            minTimestampMillis: Long?,
+            maxTimestampMillis: Long?,
+            simSlot: Int?,
+            hasFallbackSubIds: Boolean,
+            fallbackSubIds: List<Int>,
+            hasExcludedVaultAddresses: Boolean,
+            excludedVaultAddresses: List<String>,
+            attachmentsOnly: Boolean,
+            imagesOnly: Boolean,
+            unreadOnly: Boolean,
+            contactFilterPattern: String?,
+            isOutbound: Boolean?,
+            amountOnly: Boolean,
+            linksOnly: Boolean,
+            category: String?,
+            customFolderName: String?,
+            starredOnly: Boolean,
+            archiveFilterMode: Int,
+            archivedThreadIds: List<Long>,
+            cursorTimestampMillis: Long?,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<ProviderBackedSearchRow>
+    }
+
+    private fun interface ThreadFtsWithBodyPageQuery {
+        @Suppress("LongParameterList")
+        suspend operator fun invoke(
+            threadId: Long,
+            ftsQuery: String,
+            minTimestampMillis: Long?,
+            maxTimestampMillis: Long?,
+            simSlot: Int?,
+            hasFallbackSubIds: Boolean,
+            fallbackSubIds: List<Int>,
+            hasExcludedVaultAddresses: Boolean,
+            excludedVaultAddresses: List<String>,
+            attachmentsOnly: Boolean,
+            imagesOnly: Boolean,
+            unreadOnly: Boolean,
+            contactFilterPattern: String?,
+            isOutbound: Boolean?,
+            amountOnly: Boolean,
+            linksOnly: Boolean,
+            category: String?,
+            customFolderName: String?,
+            starredOnly: Boolean,
+            cursorTimestampMillis: Long?,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<ProviderBackedSearchRow>
+    }
 
     private suspend fun invokeFtsWithBodyQuery(
         boundedDao: BoundedMessageQueryDao,
@@ -2493,60 +2587,39 @@ class MessageSearchRepository private constructor(
         ftsQuery: String,
         params: BoundedSqlFilterParams,
         cursor: BoundedPageCursor,
-    ): List<ProviderBackedSearchRow> =
-        if (isAsc) {
-            boundedDao.searchProviderBackedFtsWithBodyPageAsc(
-                ftsQuery = ftsQuery,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        } else {
-            boundedDao.searchProviderBackedFtsWithBodyPage(
-                ftsQuery = ftsQuery,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        }
+    ): List<ProviderBackedSearchRow> {
+        val query =
+            if (isAsc) {
+                FtsWithBodyPageQuery(boundedDao::searchProviderBackedFtsWithBodyPageAsc)
+            } else {
+                FtsWithBodyPageQuery(boundedDao::searchProviderBackedFtsWithBodyPage)
+            }
+        return query(
+            ftsQuery,
+            params.minTimestampMillis,
+            params.maxTimestampMillis,
+            params.simSlot,
+            params.hasFallbackSubIds,
+            params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
+            params.attachmentsOnly,
+            params.imagesOnly,
+            params.unreadOnly,
+            params.contactFilterPattern,
+            params.isOutbound,
+            params.amountOnly,
+            params.linksOnly,
+            params.category,
+            params.customFolderName,
+            params.starredOnly,
+            params.archiveFilterMode,
+            params.archivedThreadIds,
+            cursor.timestamp,
+            cursor.id,
+            cursor.limit,
+        )
+    }
 
     private suspend fun invokeFtsGroupedQuery(
         boundedDao: BoundedMessageQueryDao,
@@ -2554,60 +2627,39 @@ class MessageSearchRepository private constructor(
         ftsQuery: String,
         params: BoundedSqlFilterParams,
         cursor: BoundedPageCursor,
-    ): List<ProviderBackedConversationSearchRow> =
-        if (isAsc) {
-            boundedDao.searchProviderBackedFtsGroupedPageAsc(
-                ftsQuery = ftsQuery,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorThreadId = cursor.id,
-                limit = cursor.limit,
-            )
-        } else {
-            boundedDao.searchProviderBackedFtsGroupedPageDesc(
-                ftsQuery = ftsQuery,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorThreadId = cursor.id,
-                limit = cursor.limit,
-            )
-        }
+    ): List<ProviderBackedConversationSearchRow> {
+        val query =
+            if (isAsc) {
+                FtsWithBodyPageQuery(boundedDao::searchProviderBackedFtsGroupedPageAsc)
+            } else {
+                FtsWithBodyPageQuery(boundedDao::searchProviderBackedFtsGroupedPageDesc)
+            }
+        return query(
+            ftsQuery,
+            params.minTimestampMillis,
+            params.maxTimestampMillis,
+            params.simSlot,
+            params.hasFallbackSubIds,
+            params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
+            params.attachmentsOnly,
+            params.imagesOnly,
+            params.unreadOnly,
+            params.contactFilterPattern,
+            params.isOutbound,
+            params.amountOnly,
+            params.linksOnly,
+            params.category,
+            params.customFolderName,
+            params.starredOnly,
+            params.archiveFilterMode,
+            params.archivedThreadIds,
+            cursor.timestamp,
+            cursor.id,
+            cursor.limit,
+        )
+    }
 
     private suspend fun invokeOutboundMetadataQuery(
         boundedDao: BoundedMessageQueryDao,
@@ -2615,108 +2667,72 @@ class MessageSearchRepository private constructor(
         isOutbound: Boolean,
         params: BoundedSqlFilterParams,
         cursor: BoundedPageCursor,
-    ): List<MessageMetaEntity> =
-        if (isAsc) {
-            boundedDao.queryProviderBackedOutboundFilteredPageAsc(
-                isOutbound = isOutbound,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        } else {
-            boundedDao.queryProviderBackedOutboundFilteredPage(
-                isOutbound = isOutbound,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        }
+    ): List<MessageMetaEntity> {
+        val query =
+            if (isAsc) {
+                boundedDao::queryProviderBackedOutboundFilteredPageAsc
+            } else {
+                boundedDao::queryProviderBackedOutboundFilteredPage
+            }
+        return query(
+            isOutbound,
+            params.minTimestampMillis,
+            params.maxTimestampMillis,
+            params.simSlot,
+            params.hasFallbackSubIds,
+            params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
+            params.attachmentsOnly,
+            params.imagesOnly,
+            params.unreadOnly,
+            params.contactFilterPattern,
+            params.category,
+            params.customFolderName,
+            params.starredOnly,
+            params.archiveFilterMode,
+            params.archivedThreadIds,
+            cursor.timestamp,
+            cursor.id,
+            cursor.limit,
+        )
+    }
 
     private suspend fun invokeFilteredMetadataQuery(
         boundedDao: BoundedMessageQueryDao,
         isAsc: Boolean,
         params: BoundedSqlFilterParams,
         cursor: BoundedPageCursor,
-    ): List<MessageMetaEntity> =
-        if (isAsc) {
-            boundedDao.queryProviderBackedFilteredPageAsc(
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = null,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        } else {
-            boundedDao.queryProviderBackedFilteredPage(
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = null,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        }
+    ): List<MessageMetaEntity> {
+        val query =
+            if (isAsc) {
+                boundedDao::queryProviderBackedFilteredPageAsc
+            } else {
+                boundedDao::queryProviderBackedFilteredPage
+            }
+        return query(
+            params.minTimestampMillis,
+            params.maxTimestampMillis,
+            params.simSlot,
+            params.hasFallbackSubIds,
+            params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
+            params.attachmentsOnly,
+            params.imagesOnly,
+            params.unreadOnly,
+            params.contactFilterPattern,
+            null,
+            params.category,
+            params.customFolderName,
+            params.starredOnly,
+            params.archiveFilterMode,
+            params.archivedThreadIds,
+            cursor.timestamp,
+            cursor.id,
+            cursor.limit,
+        )
+    }
 
     private suspend fun invokeOutboundWithBodyQuery(
         boundedDao: BoundedMessageQueryDao,
@@ -2724,116 +2740,76 @@ class MessageSearchRepository private constructor(
         isOutbound: Boolean,
         params: BoundedSqlFilterParams,
         cursor: BoundedPageCursor,
-    ): List<ProviderBackedSearchRow> =
-        if (isAsc) {
-            boundedDao.queryProviderBackedOutboundFilteredWithBodyPageAsc(
-                isOutbound = isOutbound,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        } else {
-            boundedDao.queryProviderBackedOutboundFilteredWithBodyPage(
-                isOutbound = isOutbound,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        }
+    ): List<ProviderBackedSearchRow> {
+        val query =
+            if (isAsc) {
+                OutboundWithBodyPageQuery(boundedDao::queryProviderBackedOutboundFilteredWithBodyPageAsc)
+            } else {
+                OutboundWithBodyPageQuery(boundedDao::queryProviderBackedOutboundFilteredWithBodyPage)
+            }
+        return query(
+            isOutbound,
+            params.minTimestampMillis,
+            params.maxTimestampMillis,
+            params.simSlot,
+            params.hasFallbackSubIds,
+            params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
+            params.attachmentsOnly,
+            params.imagesOnly,
+            params.unreadOnly,
+            params.contactFilterPattern,
+            params.amountOnly,
+            params.linksOnly,
+            params.category,
+            params.customFolderName,
+            params.starredOnly,
+            params.archiveFilterMode,
+            params.archivedThreadIds,
+            cursor.timestamp,
+            cursor.id,
+            cursor.limit,
+        )
+    }
 
     private suspend fun invokeFilteredWithBodyQuery(
         boundedDao: BoundedMessageQueryDao,
         isAsc: Boolean,
         params: BoundedSqlFilterParams,
         cursor: BoundedPageCursor,
-    ): List<ProviderBackedSearchRow> =
-        if (isAsc) {
-            boundedDao.queryProviderBackedFilteredWithBodyPageAsc(
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = null,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        } else {
-            boundedDao.queryProviderBackedFilteredWithBodyPage(
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = null,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                archiveFilterMode = params.archiveFilterMode,
-                archivedThreadIds = params.archivedThreadIds,
-                cursorTimestampMillis = cursor.timestamp,
-                cursorMessageMetaId = cursor.id,
-                limit = cursor.limit,
-            )
-        }
+    ): List<ProviderBackedSearchRow> {
+        val query =
+            if (isAsc) {
+                FilteredWithBodyPageQuery(boundedDao::queryProviderBackedFilteredWithBodyPageAsc)
+            } else {
+                FilteredWithBodyPageQuery(boundedDao::queryProviderBackedFilteredWithBodyPage)
+            }
+        return query(
+            params.minTimestampMillis,
+            params.maxTimestampMillis,
+            params.simSlot,
+            params.hasFallbackSubIds,
+            params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
+            params.attachmentsOnly,
+            params.imagesOnly,
+            params.unreadOnly,
+            params.contactFilterPattern,
+            null,
+            params.amountOnly,
+            params.linksOnly,
+            params.category,
+            params.customFolderName,
+            params.starredOnly,
+            params.archiveFilterMode,
+            params.archivedThreadIds,
+            cursor.timestamp,
+            cursor.id,
+            cursor.limit,
+        )
+    }
 
     private suspend fun invokeArchivedThreadsMetadataQuery(
         query: ArchivedThreadsMetadataPageQuery,
@@ -2904,58 +2880,38 @@ class MessageSearchRepository private constructor(
         cursorTimestamp: Long?,
         cursorMetaId: Long,
         limit: Int,
-    ): List<ProviderBackedSearchRow> =
-        if (isAsc) {
-            boundedDao.searchProviderBackedThreadFtsWithBodyPageAsc(
-                threadId = threadId,
-                ftsQuery = ftsQuery,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                cursorTimestampMillis = cursorTimestamp,
-                cursorMessageMetaId = cursorMetaId,
-                limit = limit,
-            )
-        } else {
-            boundedDao.searchProviderBackedThreadFtsWithBodyPageDesc(
-                threadId = threadId,
-                ftsQuery = ftsQuery,
-                minTimestampMillis = params.minTimestampMillis,
-                maxTimestampMillis = params.maxTimestampMillis,
-                simSlot = params.simSlot,
-                hasFallbackSubIds = params.hasFallbackSubIds,
-                fallbackSubIds = params.fallbackSubIds,
-                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
-                excludedVaultAddresses = params.excludedVaultAddresses,
-                attachmentsOnly = params.attachmentsOnly,
-                imagesOnly = params.imagesOnly,
-                unreadOnly = params.unreadOnly,
-                contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
-                amountOnly = params.amountOnly,
-                linksOnly = params.linksOnly,
-                category = params.category,
-                customFolderName = params.customFolderName,
-                starredOnly = params.starredOnly,
-                cursorTimestampMillis = cursorTimestamp,
-                cursorMessageMetaId = cursorMetaId,
-                limit = limit,
-            )
-        }
+    ): List<ProviderBackedSearchRow> {
+        val query =
+            if (isAsc) {
+                ThreadFtsWithBodyPageQuery(boundedDao::searchProviderBackedThreadFtsWithBodyPageAsc)
+            } else {
+                ThreadFtsWithBodyPageQuery(boundedDao::searchProviderBackedThreadFtsWithBodyPageDesc)
+            }
+        return query(
+            threadId,
+            ftsQuery,
+            params.minTimestampMillis,
+            params.maxTimestampMillis,
+            params.simSlot,
+            params.hasFallbackSubIds,
+            params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
+            params.attachmentsOnly,
+            params.imagesOnly,
+            params.unreadOnly,
+            params.contactFilterPattern,
+            params.isOutbound,
+            params.amountOnly,
+            params.linksOnly,
+            params.category,
+            params.customFolderName,
+            params.starredOnly,
+            cursorTimestamp,
+            cursorMetaId,
+            limit,
+        )
+    }
 
     private suspend fun invokeThreadFilteredWithBodyQuery(
         query: ThreadFilteredWithBodyPageQuery,
@@ -3063,6 +3019,7 @@ class MessageSearchRepository private constructor(
         scannedPages: Int,
         maxScannedPages: Int,
         state: BoundedScanCursorState,
+        exhausted: Boolean = rawPage.size < pageSize,
         timestampOf: (T) -> Long,
         tieBreakerIdOf: (T) -> Long,
     ): Boolean {
@@ -3073,7 +3030,7 @@ class MessageSearchRepository private constructor(
             state.nextCursorMetaId = tieBreakerIdOf(stoppedAt)
             return false
         }
-        if (rawPage.size < pageSize) return false
+        if (exhausted) return false
         val last = rawPage.last()
         val lastTimestamp = timestampOf(last)
         val lastTieBreakerId = tieBreakerIdOf(last)
@@ -3082,41 +3039,6 @@ class MessageSearchRepository private constructor(
         }
         state.cursorTimestamp = lastTimestamp
         state.cursorMetaId = lastTieBreakerId
-        if (collectedSize >= pageSize || scannedPages >= maxScannedPages) {
-            state.hasMore = true
-            state.nextCursorTimestamp = state.cursorTimestamp
-            state.nextCursorMetaId = state.cursorMetaId
-            return false
-        }
-        return true
-    }
-
-    private fun advanceGroupedCursor(
-        rawPage: List<ProviderBackedConversationSearchRow>,
-        lastProcessedIndex: Int,
-        exhausted: Boolean,
-        pageSize: Int,
-        collectedSize: Int,
-        scannedPages: Int,
-        maxScannedPages: Int,
-        state: BoundedScanCursorState,
-    ): Boolean {
-        if (lastProcessedIndex in 0 until rawPage.lastIndex) {
-            val stoppedAt = rawPage[lastProcessedIndex]
-            state.hasMore = true
-            state.nextCursorTimestamp = stoppedAt.groupTimestampMillis
-            state.nextCursorMetaId = stoppedAt.representative.threadId
-            return false
-        }
-        if (exhausted) return false
-        val last = rawPage.last()
-        val lastTimestamp = last.groupTimestampMillis
-        val lastThreadId = last.representative.threadId
-        if (state.cursorTimestamp == lastTimestamp && state.cursorMetaId == lastThreadId) {
-            return false
-        }
-        state.cursorTimestamp = lastTimestamp
-        state.cursorMetaId = lastThreadId
         if (collectedSize >= pageSize || scannedPages >= maxScannedPages) {
             state.hasMore = true
             state.nextCursorTimestamp = state.cursorTimestamp
@@ -3286,7 +3208,7 @@ class MessageSearchRepository private constructor(
                     pageSize = pageSize,
                     collected = collected,
                 )
-            if (!advanceGroupedCursor(
+            if (!advanceBoundedCursor(
                     rawPage = rawPage,
                     lastProcessedIndex = lastProcessedIndex,
                     exhausted = fetchResult.exhausted,
@@ -3295,6 +3217,8 @@ class MessageSearchRepository private constructor(
                     scannedPages = scannedPages,
                     maxScannedPages = maxScannedPages,
                     state = scanState,
+                    timestampOf = { it.groupTimestampMillis },
+                    tieBreakerIdOf = { it.representative.threadId },
                 )
             ) {
                 break
