@@ -103,4 +103,10 @@
     <!-- Notification shade conversation snooze reminder titles -->
     <string name="telephony_snooze_follow_up_with_contact">Follow up with %1$s</string>
     <string name="telephony_snooze_follow_up_generic">Follow up on conversation</string>
+
+    <!-- Hydrated reminder notification subtitles -->
+    <string name="telephony_reminder_subtitle_reference">Ref %1$s</string>
+    <string name="telephony_reminder_subtitle_delivered_after_unlock">Delivered after device unlock</string>
+    <string name="telephony_reminder_subtitle_tap_open_conversation">Tap to open conversation</string>
+    <string name="telephony_reminder_subtitle_tap_open_reminder">Tap to open reminder card</string>
 </resources>

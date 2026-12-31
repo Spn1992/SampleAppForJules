@@ -14,6 +14,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
@@ -43,6 +44,8 @@ import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeSnoozeDuration
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
@@ -279,6 +282,7 @@ class DirectBootScheduleCoordinator(
     private val conversationNotificationPreferenceDaoProvider: Provider<ConversationNotificationPreferenceDao>? = null,
     private val inboxThreadSummaryDaoProvider: Provider<InboxThreadSummaryDao>? = null,
     private val passbookDaoProvider: Provider<PassbookDao>? = null,
+    private val appMetadataDaoProvider: Provider<AppMetadataDao>? = null,
 ) {
     @Inject
     constructor(
@@ -299,6 +303,7 @@ class DirectBootScheduleCoordinator(
         conversationNotificationPreferenceDaoProvider: Provider<ConversationNotificationPreferenceDao>,
         inboxThreadSummaryDaoProvider: Provider<InboxThreadSummaryDao>,
         passbookDaoProvider: Provider<PassbookDao>,
+        appMetadataDaoProvider: Provider<AppMetadataDao>,
     ) : this(
         context = context,
         directBootIndexStore = directBootIndexStore,
@@ -319,6 +324,7 @@ class DirectBootScheduleCoordinator(
         conversationNotificationPreferenceDaoProvider = conversationNotificationPreferenceDaoProvider,
         inboxThreadSummaryDaoProvider = inboxThreadSummaryDaoProvider,
         passbookDaoProvider = passbookDaoProvider,
+        appMetadataDaoProvider = appMetadataDaoProvider,
     )
 
     constructor(
@@ -3683,30 +3689,64 @@ class DirectBootScheduleCoordinator(
             updatedAtEpochMillis = nowEpochMillis,
         )
 
+        val snoozeDurationMillis = resolveConfiguredReminderSnoozeDurationMillis()
         notificationHelper.postHydratedReminderAlert(
             scheduleId = schedule.scheduleId,
             reminderType = reminderType,
             title = reminder.title,
             subtitle = formatReminderSubtitle(reminder = reminder, firedInDirectBoot = firedInDirectBoot),
             reminderId = reminder.reminderId,
+            snoozeDurationMillis = snoozeDurationMillis,
             conversationThreadId = reminder.sourceThreadId,
             conversationSender = reminder.conversationSender,
         )
         return ReminderTriggerOutcome.Fired
     }
 
+    private suspend fun resolveConfiguredReminderSnoozeDurationMillis(): Long {
+        val persistedRaw =
+            appMetadataDaoProvider?.let { provider ->
+                runCatching {
+                    provider
+                        .get()
+                        .getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_SNOOZE_DURATION)
+                        ?.metadataValue
+                }.onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            }
+        return if (persistedRaw.isNullOrBlank()) {
+            NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS
+        } else {
+            NotificationShadeSnoozeDuration.fromStorageValue(persistedRaw).durationMillis
+        }
+    }
+
     private fun formatReminderSubtitle(
         reminder: ReminderEntity,
         firedInDirectBoot: Boolean,
     ): String {
+        val trimmedProvider = reminder.providerName?.trim()?.takeIf { it.isNotEmpty() }
         val subtitleParts =
             buildList {
-                reminder.providerName?.takeIf { it.isNotBlank() }?.let { add(it) }
-                reminder.referenceCode?.takeIf { it.isNotBlank() }?.let { add("Ref $it") }
-                if (firedInDirectBoot) add("Delivered after device unlock")
+                if (trimmedProvider != null && !reminder.title.contains(trimmedProvider, ignoreCase = true)) {
+                    add(trimmedProvider)
+                }
+                reminder.referenceCode?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    add(context.getString(R.string.telephony_reminder_subtitle_reference, it))
+                }
+                if (firedInDirectBoot) {
+                    add(context.getString(R.string.telephony_reminder_subtitle_delivered_after_unlock))
+                }
             }
+        val hasConversationTarget =
+            (reminder.sourceThreadId?.takeIf { it > 0L } != null) ||
+                !reminder.conversationSender.isNullOrBlank()
         return if (subtitleParts.isEmpty()) {
-            "Tap to open reminder card"
+            if (hasConversationTarget) {
+                context.getString(R.string.telephony_reminder_subtitle_tap_open_conversation)
+            } else {
+                context.getString(R.string.telephony_reminder_subtitle_tap_open_reminder)
+            }
         } else {
             subtitleParts.joinToString(" · ")
         }

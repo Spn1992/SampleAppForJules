@@ -3733,10 +3733,9 @@ internal fun BillPaymentPassbookLinkSection(
                 )
             }
             if (visibleCandidates.isEmpty()) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.reminder_bill_payment_link_search_empty),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag(RemindersTestTags.PAYMENT_LINK_SEARCH_EMPTY_STATE),
                 )
             } else {
@@ -4344,9 +4343,16 @@ private fun BillPaymentDeleteConfirmDialog(
         } else {
             stringResource(R.string.reminder_bill_payment_delete_manual_confirm_body, amountDisplay.visualText)
         }
+    val spokenImpactSummary =
+        if (payment.isAutoReconciled) {
+            stringResource(R.string.reminder_bill_payment_delete_auto_confirm_body, amountDisplay.spokenText)
+        } else {
+            stringResource(R.string.reminder_bill_payment_delete_manual_confirm_body, amountDisplay.spokenText)
+        }
     DestructiveActionConfirmDialog(
         title = stringResource(R.string.reminder_bill_payment_delete_confirm_title),
         impactSummary = impactSummary,
+        impactSummaryContentDescription = if (hideBalances) spokenImpactSummary else null,
         confirmLabel = stringResource(R.string.reminders_delete_confirm_cta),
         cancelLabel = stringResource(R.string.reminders_delete_cancel_cta),
         dialogTestTag = RemindersTestTags.PAYMENT_DELETE_CONFIRM_DIALOG,

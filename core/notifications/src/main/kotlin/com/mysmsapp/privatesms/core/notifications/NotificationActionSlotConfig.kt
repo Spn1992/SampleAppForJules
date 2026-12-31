@@ -70,6 +70,9 @@ enum class NotificationShadeMuteDuration(
                 it.hours.toLong() == numeric || it.durationMillis == numeric
             } ?: DEFAULT
         }
+
+        fun fromDurationMillisOrNull(durationMillis: Long): NotificationShadeMuteDuration? =
+            entries.firstOrNull { it.durationMillis == durationMillis }
     }
 }
 

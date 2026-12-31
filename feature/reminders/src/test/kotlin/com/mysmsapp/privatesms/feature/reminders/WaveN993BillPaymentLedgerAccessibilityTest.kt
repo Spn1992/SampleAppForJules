@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ReminderType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -231,6 +232,117 @@ class WaveN993BillPaymentLedgerAccessibilityTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         assertTrue(expectedPartialCd.contains("40%"))
         assertTrue(expectedClampedCd.contains("100%"))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun billPaymentDeleteConfirmDialog_exposesSpokenContentDescriptionWhenBalancesHiddenAndOmitsWhenVisible() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val hiddenLabel = app.getString(R.string.reminder_bill_payment_amount_hidden_cd)
+        val expectedManualSpoken =
+            app.getString(R.string.reminder_bill_payment_delete_manual_confirm_body, hiddenLabel)
+        val expectedAutoSpoken =
+            app.getString(R.string.reminder_bill_payment_delete_auto_confirm_body, hiddenLabel)
+        var hideBalances by mutableStateOf(true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    BillPaymentLedgerDialog(
+                        item = sampleBillReminder(),
+                        hidePassbookBalances = hideBalances,
+                        onLogPayment = { _, _ -> },
+                        onDeletePayment = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Manual payment with hideBalances = true -> spoken contentDescription without bullet mask
+        composeRule
+            .onNodeWithTag(RemindersTestTags.deletePaymentButton("pay-manual"))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RemindersTestTags.PAYMENT_DELETE_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNode(hasContentDescription(expectedManualSpoken)).assertIsDisplayed()
+        assertFalse(expectedManualSpoken.contains("•"))
+        composeRule.onNodeWithTag(RemindersTestTags.PAYMENT_DELETE_DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // 2. Auto-reconciled payment with hideBalances = true -> spoken contentDescription without bullet mask
+        composeRule
+            .onNodeWithTag(RemindersTestTags.deletePaymentButton("pay-auto"))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RemindersTestTags.PAYMENT_DELETE_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNode(hasContentDescription(expectedAutoSpoken)).assertIsDisplayed()
+        assertFalse(expectedAutoSpoken.contains("•"))
+        composeRule.onNodeWithTag(RemindersTestTags.PAYMENT_DELETE_DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // 3. Manual payment with hideBalances = false -> omits ContentDescription override
+        hideBalances = false
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(RemindersTestTags.deletePaymentButton("pay-manual"))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        val visibleManualBody =
+            app.getString(
+                R.string.reminder_bill_payment_delete_manual_confirm_body,
+                InrCurrencyFormatter.formatRupeesFromPaise(150_000L),
+            )
+        val visibleBodyNode = composeRule.onNodeWithText(visibleManualBody).assertIsDisplayed().fetchSemanticsNode()
+        assertNull(
+            "Visible balance delete dialog should not attach redundant ContentDescription override",
+            visibleBodyNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+    }
+
+    @Test
+    fun billPaymentPassbookLinkSection_exposesPoliteLiveRegionOnEmptySearchState() {
+        val candidates =
+            (1..6).map { index ->
+                PassbookDebitCandidateUiModel(
+                    transactionId = "txn-$index",
+                    merchantDisplayName = "Utility Merchant $index",
+                    amountPaise = 100_000L * index,
+                    formattedOccurredAt = "Dec 2$index, 9:00 AM",
+                    accountLabel = "HDFC ••1234",
+                    occurredAtEpochMillis = 1_766_100_000_000L + index,
+                )
+            }
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    BillPaymentLedgerDialog(
+                        item = sampleBillReminder(),
+                        passbookDebitCandidates = candidates,
+                        onLogPayment = { _, _ -> },
+                        onDeletePayment = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_SEARCH_INPUT)
+            .performScrollTo()
+            .performTextInput("zzzz-no-match")
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_SEARCH_EMPTY_STATE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     private fun setDialogContent(

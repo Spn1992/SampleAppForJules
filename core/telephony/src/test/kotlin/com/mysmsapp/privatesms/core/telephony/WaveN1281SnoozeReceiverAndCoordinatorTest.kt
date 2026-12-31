@@ -2,11 +2,13 @@ package com.mysmsapp.privatesms.core.telephony
 
 import android.Manifest
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
@@ -420,6 +422,120 @@ class WaveN1281SnoozeReceiverAndCoordinatorTest {
             )
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `fired conversation snooze honors saved 30m preset, avoids duplicate contact subtitle, and prompts to open conversation`() =
+        runBlocking {
+            val now = 1_800_000_000_000L
+            db.appMetadataDao().upsertValue(
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_SNOOZE_DURATION,
+                NotificationShadeSnoozeDuration.THIRTY_MINUTES.storageValue,
+                now,
+            )
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    InboxThreadSummaryEntity(
+                        threadKey = "thread:42",
+                        threadId = 42L,
+                        latestMessageRowId = 4201L,
+                        latestMessageIsMms = false,
+                        senderAddress = "+15550000042",
+                        snippet = "Checking in",
+                        timestampEpochMs = now,
+                        latestMessageIsRead = false,
+                        subId = 1,
+                        mmsDownloadState = "NONE",
+                        unreadCount = 1,
+                        isOtp = false,
+                        hasAutoPayNotice = false,
+                        category = SmsCategory.PERSONAL.name,
+                        updatedAtEpochMs = now,
+                    ),
+                ),
+            )
+            val (coordinator, _) = createCoordinator(appMetadataDaoProvider = Provider { db.appMetadataDao() })
+            val remId = UUID.randomUUID().toString()
+            val schedId = UUID.randomUUID().toString()
+            val fireTime = now + 60_000L
+
+            coordinator.scheduleReminder(
+                reminderId = remId,
+                scheduleId = schedId,
+                reminderType = ReminderType.CUSTOM,
+                title = "Follow up with Alice",
+                providerName = "Alice",
+                eventEpochMillis = fireTime,
+                triggerEpochMillis = fireTime,
+                sourceThreadId = 42L,
+                normalizedSenderKey = SenderAddressNormalizer.DEFAULT.normalize("+15550000042"),
+                conversationSender = "+15550000042",
+                nowEpochMillis = now,
+            )
+
+            coordinator.onAlarmTriggered(
+                itemType = DirectBootItemType.CUSTOM_REMINDER,
+                scheduleUuid = schedId,
+                nowEpochMillis = fireTime + 1_000L,
+            )
+
+            val firedNotification = shadowOf(notificationManager).allNotifications.single()
+            assertEquals("Follow up with Alice", firedNotification.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals(
+                "Tap to open conversation",
+                firedNotification.extras.getString(Notification.EXTRA_TEXT),
+            )
+            val snoozeAction = firedNotification.actions.first { it.title.toString().startsWith("Snooze") }
+            assertEquals("Snooze 30m", snoozeAction.title.toString())
+            assertEquals(
+                NotificationShadeSnoozeDuration.THIRTY_MINUTES.durationMillis,
+                shadowOf(snoozeAction.actionIntent)
+                    .savedIntent
+                    .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+            )
+        }
+
+    @Test
+    fun `fired reminder falls back to 1h snooze when AppMetadataDao is absent and uses localized reminder card fallback`() =
+        runBlocking {
+            val now = 1_800_000_000_000L
+            val (coordinator, _) = createCoordinator(appMetadataDaoProvider = null)
+            val remId = UUID.randomUUID().toString()
+            val schedId = UUID.randomUUID().toString()
+            val fireTime = now + 60_000L
+
+            coordinator.scheduleReminder(
+                reminderId = remId,
+                scheduleId = schedId,
+                reminderType = ReminderType.CUSTOM,
+                title = "Pay rent",
+                providerName = null,
+                eventEpochMillis = fireTime,
+                triggerEpochMillis = fireTime,
+                nowEpochMillis = now,
+            )
+
+            coordinator.onAlarmTriggered(
+                itemType = DirectBootItemType.CUSTOM_REMINDER,
+                scheduleUuid = schedId,
+                nowEpochMillis = fireTime + 1_000L,
+            )
+
+            val firedNotification = shadowOf(notificationManager).allNotifications.single()
+            assertEquals("Pay rent", firedNotification.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals(
+                "Tap to open reminder card",
+                firedNotification.extras.getString(Notification.EXTRA_TEXT),
+            )
+            val snoozeAction = firedNotification.actions.first { it.title.toString().startsWith("Snooze") }
+            assertEquals("Snooze 1h", snoozeAction.title.toString())
+            assertEquals(
+                NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
+                shadowOf(snoozeAction.actionIntent)
+                    .savedIntent
+                    .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+            )
+        }
+
     private fun postDummyNotification(notificationId: Int) {
         val notification =
             NotificationCompat
@@ -430,7 +546,9 @@ class WaveN1281SnoozeReceiverAndCoordinatorTest {
         notificationManager.notify(notificationId, notification)
     }
 
-    private fun createCoordinator(): Pair<DirectBootScheduleCoordinator, DirectBootTriggerIndexStore> {
+    private fun createCoordinator(
+        appMetadataDaoProvider: Provider<AppMetadataDao>? = Provider { db.appMetadataDao() },
+    ): Pair<DirectBootScheduleCoordinator, DirectBootTriggerIndexStore> {
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val indexStore =
             DirectBootTriggerIndexStore(
@@ -474,6 +592,7 @@ class WaveN1281SnoozeReceiverAndCoordinatorTest {
                 threadTriageStateDaoProvider = Provider { db.threadTriageStateDao() },
                 conversationNotificationPreferenceDaoProvider = Provider { db.conversationNotificationPreferenceDao() },
                 inboxThreadSummaryDaoProvider = Provider { db.inboxThreadSummaryDao() },
+                appMetadataDaoProvider = appMetadataDaoProvider,
             )
         return coordinator to indexStore
     }
