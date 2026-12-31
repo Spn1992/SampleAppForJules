@@ -817,17 +817,20 @@ interface VaultTrashDao : VaultedThreadLookupDao {
             date_sent_millis = 0,
             status = :deliveryStatus,
             sub_id = :subId,
-            error_code = 0
+            error_code = 0,
+            body = COALESCE(:bodyOverride, body)
         WHERE message_meta_id = :messageMetaId
           AND sms_type = 5
         """,
     )
+    @Suppress("LongParameterList")
     suspend fun resetArchivedSmsForRetryRow(
         messageMetaId: Long,
         smsType: Int,
         timestampMillis: Long,
         deliveryStatus: Int,
         subId: Int,
+        bodyOverride: String? = null,
     ): Int
 
     @Query(
@@ -848,7 +851,8 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SET timestamp_millis = :timestampMillis,
             updated_at_millis = :timestampMillis,
             subscription_id = :subscriptionId,
-            sim_slot = :simSlot
+            sim_slot = :simSlot,
+            preview_summary = COALESCE(:previewSummaryOverride, preview_summary)
         WHERE message_meta_id = :messageMetaId
           AND storage_state = 'VAULT_OWNED'
         """,
@@ -858,6 +862,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         timestampMillis: Long,
         subscriptionId: Int?,
         simSlot: Int?,
+        previewSummaryOverride: String? = null,
     ): Int
 
     @Transaction
@@ -935,6 +940,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         simSlot: Int?,
         timestampMillis: Long,
         deliveryStatus: Int,
+        bodyOverride: String? = null,
     ): Boolean {
         val updatedRows =
             resetArchivedSmsForRetryRow(
@@ -943,6 +949,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
                 timestampMillis = timestampMillis,
                 deliveryStatus = deliveryStatus,
                 subId = subId,
+                bodyOverride = bodyOverride,
             )
         if (updatedRows > 0) {
             updateVaultOutboundMetaForRetry(
@@ -950,6 +957,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
                 timestampMillis = timestampMillis,
                 subscriptionId = subId.takeIf { it >= 0 },
                 simSlot = simSlot,
+                previewSummaryOverride = bodyOverride?.take(120),
             )
             return true
         }

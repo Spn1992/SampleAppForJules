@@ -1074,6 +1074,7 @@ sealed interface OutboundSmsResult {
         val reason: String,
         val failureDetails: SmsSendFailureDetails? = null,
         val mmsFailureState: MmsUiErrorState? = null,
+        val persistedBodyOverride: Boolean = false,
     ) : OutboundSmsResult
 }
 
@@ -1105,6 +1106,7 @@ class OutboundSmsCustodyHandler(
     private val vaultMembershipResolverProvider: (() -> VaultMembershipResolver?)? = null,
     private val preRegisteredVaultContactsStoreProvider: (() -> VaultPreRegisteredContactsStore?)? = null,
     private val appMetadataDaoProvider: (() -> AppMetadataDao?)? = null,
+    private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)? = null,
 ) {
     @Inject
     constructor(
@@ -1125,6 +1127,7 @@ class OutboundSmsCustodyHandler(
         vaultMembershipResolverLazy: dagger.Lazy<VaultMembershipResolver>,
         preRegisteredVaultContactsStoreLazy: dagger.Lazy<VaultPreRegisteredContactsStore>,
         appMetadataDaoLazy: dagger.Lazy<AppMetadataDao>,
+        telephonySyncReconcilerLazy: dagger.Lazy<TelephonySyncReconciler>,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -1144,6 +1147,7 @@ class OutboundSmsCustodyHandler(
         vaultMembershipResolverProvider = { vaultMembershipResolverLazy.get() },
         preRegisteredVaultContactsStoreProvider = { preRegisteredVaultContactsStoreLazy.get() },
         appMetadataDaoProvider = { appMetadataDaoLazy.get() },
+        telephonySyncReconcilerProvider = { telephonySyncReconcilerLazy.get() },
     )
 
     constructor(
@@ -1591,6 +1595,7 @@ class OutboundSmsCustodyHandler(
         messageMetaId: Long,
         subIdOverride: Int? = null,
         timestampEpochMs: Long = System.currentTimeMillis(),
+        bodyOverride: String? = null,
     ): OutboundSmsResult {
         markVaultRetryInFlight(messageMetaId)
         try {
@@ -1614,8 +1619,8 @@ class OutboundSmsCustodyHandler(
                 return OutboundSmsResult.Failed(listOf(vaultUri), "Failed vault message is no longer eligible for retry")
             }
             val recipient = envelope.address.trim()
-            val body = envelope.body
-            if (recipient.isEmpty() || body.isBlank()) {
+            val body = resolveEffectiveRetryBody(rowBody = envelope.body, bodyOverride = bodyOverride)
+            if (recipient.isEmpty() || body == null) {
                 return OutboundSmsResult.Failed(listOf(vaultUri), "Missing recipient or message text")
             }
 
@@ -1648,6 +1653,7 @@ class OutboundSmsCustodyHandler(
                 body = body,
                 effectiveSubId = effectiveSubId,
                 timestampEpochMs = timestampEpochMs,
+                bodyOverride = bodyOverride,
             )
         } finally {
             unmarkVaultRetryInFlight(messageMetaId)
@@ -2149,6 +2155,7 @@ class OutboundSmsCustodyHandler(
         body: String,
         effectiveSubId: Int,
         timestampEpochMs: Long,
+        bodyOverride: String? = null,
     ): OutboundSmsResult {
         val resolvedSimSlot = resolveSimSlotIndex(effectiveSubId)
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
@@ -2164,6 +2171,7 @@ class OutboundSmsCustodyHandler(
                     simSlot = resolvedSimSlot,
                     timestampMillis = timestampEpochMs,
                     deliveryStatus = deliveryStatus,
+                    bodyOverride = bodyOverride,
                 )
             }.getOrElse { error ->
                 return vaultStorageFailure(vaultUri, error)
@@ -2203,6 +2211,7 @@ class OutboundSmsCustodyHandler(
                 failedUris = listOf(vaultUri),
                 reason = "Retry dispatch failed",
                 failureDetails = failureDetails,
+                persistedBodyOverride = bodyOverride != null,
             )
         }
     }
@@ -2723,6 +2732,7 @@ class OutboundSmsCustodyHandler(
                 messageMetaId = vaultMessageMetaId,
                 subIdOverride = subIdOverride,
                 timestampEpochMs = timestampEpochMs,
+                bodyOverride = bodyOverride,
             )
         }
         return executeRetryFailedSms(
@@ -2776,6 +2786,9 @@ class OutboundSmsCustodyHandler(
             return OutboundSmsResult.Failed(listOf(smsUri), "Failed message is no longer eligible for retry")
         }
         clearTrackers(smsUri.toString())
+        if (bodyOverride != null) {
+            reconcileEditedSmsRowIfAvailable(smsUri)
+        }
 
         val attempt =
             runCatchingNonCancellation {
@@ -2790,7 +2803,7 @@ class OutboundSmsCustodyHandler(
             }
         return if (attempt.isSuccess) {
             logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
-            providerStore.refreshInboxIfAuthorized()
+            refreshAfterSmsRetry(smsUri, hasBodyOverride = bodyOverride != null)
             OutboundSmsResult.Sent(listOf(smsUri), resolvedSubId = effectiveSubId)
         } else {
             val failureDetails = SmsSendFailureMapper.fromDispatchException(attempt.exceptionOrNull())
@@ -2803,12 +2816,36 @@ class OutboundSmsCustodyHandler(
                 threadId = null,
                 recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
             )
-            providerStore.refreshInboxIfAuthorized()
+            refreshAfterSmsRetry(smsUri, hasBodyOverride = bodyOverride != null)
             OutboundSmsResult.Failed(
                 failedUris = listOf(smsUri),
                 reason = "Retry dispatch failed",
                 failureDetails = failureDetails,
+                persistedBodyOverride = bodyOverride != null,
             )
+        }
+    }
+
+    private suspend fun reconcileEditedSmsRowIfAvailable(smsUri: Uri) {
+        val reconciler =
+            runCatchingNonCancellation { telephonySyncReconcilerProvider?.invoke() }.getOrNull()
+                ?: return
+        runCatchingNonCancellation {
+            reconciler.reconcileWithProvider(
+                triggeredUri = smsUri.toString(),
+                includeHiddenCounts = false,
+            )
+        }
+    }
+
+    private fun refreshAfterSmsRetry(
+        smsUri: Uri,
+        hasBodyOverride: Boolean,
+    ) {
+        if (hasBodyOverride) {
+            providerStore.refreshSmsRowInPlaceIfAuthorized(smsUri)
+        } else {
+            providerStore.refreshInboxIfAuthorized()
         }
     }
 

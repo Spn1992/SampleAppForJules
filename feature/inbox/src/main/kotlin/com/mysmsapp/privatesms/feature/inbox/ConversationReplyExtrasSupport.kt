@@ -110,13 +110,13 @@ internal fun ConversationReplyExtrasSection(
             onDismiss = onCancelEditFailedMessage,
         )
     }
-    if (quotedReplyTarget != null && onDismissQuotedReply != null) {
+    if (editingFailedMessage == null && quotedReplyTarget != null && onDismissQuotedReply != null) {
         QuotedReplyPreviewBanner(
             target = quotedReplyTarget,
             onDismiss = onDismissQuotedReply,
         )
     }
-    if (activeSignature != null) {
+    if (editingFailedMessage == null && activeSignature != null) {
         SignaturePreviewRow(
             previewText = stringResource(R.string.inbox_signature_preview_format, activeSignature),
             disableActionLabel = stringResource(R.string.inbox_signature_hide_cta),
