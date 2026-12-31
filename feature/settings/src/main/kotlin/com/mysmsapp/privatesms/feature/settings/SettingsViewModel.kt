@@ -4900,14 +4900,7 @@ class SettingsViewModel private constructor(
                     )
                 }
             } finally {
-                settingsRulesTransferInFlight.set(false)
-                _uiState.update {
-                    if (it.isSettingsRulesTransferInProgress) {
-                        it.copy(isSettingsRulesTransferInProgress = false)
-                    } else {
-                        it
-                    }
-                }
+                releaseSettingsRulesTransferLock()
             }
         }
     }
