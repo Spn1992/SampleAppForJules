@@ -113,7 +113,11 @@ internal class WidgetObserverCoordinator(
     private fun reconcileJobsLocked() {
         reconcileJob(inboxThreadsJob, inboxUnreadActive, collectors::collectInboxThreads)
         reconcileJob(blockingRulesJob, inboxUnreadActive, collectors::collectBlockingRules)
-        reconcileJob(previewPrivacyJob, inboxUnreadActive || upcomingBillsActive, collectors::collectPreviewPrivacy)
+        reconcileJob(
+            previewPrivacyJob,
+            inboxUnreadActive || upcomingBillsActive || passbookQuickAddActive,
+            collectors::collectPreviewPrivacy,
+        )
         reconcileJob(upcomingBillsJob, upcomingBillsActive, collectors::collectUpcomingBills)
         reconcileJob(financeLockJob, upcomingBillsActive || passbookQuickAddActive, collectors::collectFinanceLock)
         reconcileJob(hideBalancesJob, upcomingBillsActive || passbookQuickAddActive, collectors::collectHideBalances)

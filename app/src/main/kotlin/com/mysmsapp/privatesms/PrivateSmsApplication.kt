@@ -351,6 +351,7 @@ class PrivateSmsApplication :
                     onRefreshWidget = {
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                         UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                        PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     },
                 )
             }
@@ -390,8 +391,11 @@ class PrivateSmsApplication :
 
             override suspend fun collectPassbookManualCash() {
                 if (!::passbookLocalMetadataStore.isInitialized) return
+                val metadataStore = passbookLocalMetadataStore.get()
                 collectPassbookQuickAddWidgetRefreshes(
-                    manualCashExpensesFlow = passbookLocalMetadataStore.get().manualCashExpenses,
+                    manualCashExpensesFlow = metadataStore.manualCashExpenses,
+                    annotationsFlow = metadataStore.annotations,
+                    offlineFxRatesFlow = metadataStore.offlineFxRates,
                     debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
                     onRefresh = {
                         PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)

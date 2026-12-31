@@ -138,7 +138,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:maxLines="1"
+            android:importantForAccessibility="no"
+            android:maxLines="2"
             android:text="@string/widget_passbook_month_cash_spend_label"
             android:textColor="@color/widget_secondary_text"
             android:textSize="12sp" />
@@ -149,7 +150,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:ellipsize="end"
-            android:maxLines="1"
+            android:maxLines="2"
             android:textColor="@color/widget_primary_text"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -160,7 +161,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:ellipsize="end"
-            android:maxLines="1"
+            android:maxLines="2"
             android:textColor="@color/widget_secondary_text"
             android:textSize="12sp" />
     </LinearLayout>

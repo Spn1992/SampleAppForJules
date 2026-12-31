@@ -493,6 +493,8 @@
     <string name="widget_passbook_add_cash_action_cd">Add cash expense in Passbook</string>
     <string name="widget_passbook_locked_title">Passbook locked</string>
     <string name="widget_passbook_locked_subtitle">Tap to unlock Passbook</string>
+    <string name="widget_passbook_previews_hidden_title">Passbook previews hidden</string>
+    <string name="widget_passbook_previews_hidden_subtitle">Tap to open Passbook</string>
     <string name="widget_passbook_balances_hidden_title">Balances hidden</string>
     <string name="widget_passbook_balances_hidden_subtitle">Tap Add Cash to log a cash expense</string>
     <string name="widget_passbook_load_error_title">Unable to load Passbook</string>
@@ -504,6 +506,15 @@
     <plurals name="widget_passbook_cash_entries_count">
         <item quantity="one">%1$d cash entry this month</item>
         <item quantity="other">%1$d cash entries this month</item>
+    </plurals>
+    <string name="widget_passbook_entries_with_unconverted">%1$s · %2$s</string>
+    <plurals name="widget_passbook_unconverted_entries_short">
+        <item quantity="one">%1$d unconverted</item>
+        <item quantity="other">%1$d unconverted</item>
+    </plurals>
+    <plurals name="widget_passbook_unconverted_foreign_entries_only">
+        <item quantity="one">%1$d foreign entry needs FX rate</item>
+        <item quantity="other">%1$d foreign entries need FX rates</item>
     </plurals>
 
     <!-- Disguised launcher activity-alias labels -->

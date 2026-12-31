@@ -430,6 +430,40 @@ class WidgetObserverDebounceTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun passbookQuickAddWidgetActivatesAndSharesPreviewPrivacyObserver() =
+        runTest {
+            val initCounts = mutableMapOf<String, AtomicInteger>()
+            val coordinator =
+                WidgetObserverCoordinator(
+                    context = context,
+                    scope = backgroundScope,
+                    collectors = trackingCollectors(initCounts),
+                    activeWidgetIdsProvider = { _, _ -> IntArray(0) },
+                )
+            coordinator.syncObserversForActiveWidgets()
+            runCurrent()
+            assertEquals(0, coordinator.activeObserverCountForTesting())
+
+            // Enable Passbook Quick Add -> starts previewPrivacy, financeLock, hideBalances, passbookManualCash
+            coordinator.onWidgetEnabled(PassbookQuickAddWidgetProvider::class.java)
+            runCurrent()
+            assertTrue(coordinator.isObserverActiveForTesting("previewPrivacy"))
+            assertTrue(coordinator.isObserverActiveForTesting("financeLock"))
+            assertTrue(coordinator.isObserverActiveForTesting("hideBalances"))
+            assertTrue(coordinator.isObserverActiveForTesting("passbookManualCash"))
+            assertFalse(coordinator.isObserverActiveForTesting("inboxThreads"))
+            assertFalse(coordinator.isObserverActiveForTesting("upcomingBills"))
+            assertEquals(4, coordinator.activeObserverCountForTesting())
+
+            // Disable Passbook Quick Add -> cancels all observers including previewPrivacy
+            coordinator.onWidgetDisabled(PassbookQuickAddWidgetProvider::class.java)
+            runCurrent()
+            assertFalse(coordinator.isObserverActiveForTesting("previewPrivacy"))
+            assertEquals(0, coordinator.activeObserverCountForTesting())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun previewPrivacyModeChangeRefreshesBothInboxUnreadAndUpcomingBillsWidgets() =
         runTest {
             val modeFlow = MutableStateFlow(NotificationPreviewPrivacyMode.HIDE_OTP_CODES)

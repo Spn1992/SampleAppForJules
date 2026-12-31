@@ -24,11 +24,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FinancePinKeyPolicy
 import com.mysmsapp.privatesms.core.security.FinancePinRecord
@@ -43,11 +47,22 @@ import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionEn
 import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookLocalMetadataStore
 import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
+import com.mysmsapp.privatesms.feature.finance.OfflineFxRate
 import com.mysmsapp.privatesms.feature.finance.PassbookManualCashTestTags
+import com.mysmsapp.privatesms.feature.finance.TransactionAnnotation
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -55,6 +70,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -72,6 +88,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.concurrent.atomic.AtomicInteger
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class PassbookQuickAddWidgetTest {
@@ -406,6 +423,362 @@ class PassbookQuickAddWidgetTest {
         }
 
     @Test
+    fun previewPrivacyModeEnforcesPreviewsHiddenForRedactedModes() =
+        runBlocking {
+            val metadataStore = InMemoryPassbookLocalMetadataStore()
+            metadataStore.upsertManualCashExpense(
+                ManualCashExpense(
+                    id = "cash_preview_privacy",
+                    merchantName = "Coffee",
+                    amountPaise = 25_000L,
+                    occurredAtEpochMillis = nowEpochMs,
+                ),
+            )
+            val vaultAuth = newVaultAuth(appLockEnabled = false)
+            val financeAuth = newFinanceAuth(financeLockEnabled = false)
+
+            fun deps(store: NotificationPreviewPreferencesStore) =
+                PassbookQuickAddWidgetDependencies(
+                    vaultAuthSessionManager = vaultAuth,
+                    financeAuthSessionManager = financeAuth,
+                    passbookPrivacyPreferencesStore = PassbookPrivacyPreferencesStore(db.appMetadataDao()),
+                    previewPreferencesStore = store,
+                    passbookLocalMetadataStore = metadataStore,
+                    nowEpochMs = nowEpochMs,
+                    zoneId = zoneId,
+                )
+
+            assertTrue(
+                "SHOW_FULL_PREVIEWS must show Content",
+                loadPassbookQuickAddWidgetState(true, deps(fixedPreviewStore(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)))
+                    is PassbookQuickAddWidgetState.Content,
+            )
+            assertTrue(
+                "HIDE_OTP_CODES must show Content",
+                loadPassbookQuickAddWidgetState(true, deps(fixedPreviewStore(NotificationPreviewPrivacyMode.HIDE_OTP_CODES)))
+                    is PassbookQuickAddWidgetState.Content,
+            )
+            assertEquals(
+                PassbookQuickAddWidgetState.PreviewsHidden,
+                loadPassbookQuickAddWidgetState(true, deps(fixedPreviewStore(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY))),
+            )
+            assertEquals(
+                PassbookQuickAddWidgetState.PreviewsHidden,
+                loadPassbookQuickAddWidgetState(true, deps(fixedPreviewStore(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT))),
+            )
+
+            val inflated =
+                PassbookQuickAddWidgetRenderer
+                    .buildRemoteViews(context, PassbookQuickAddWidgetState.PreviewsHidden)
+                    .apply(context, FrameLayout(context))
+            assertRedactedWidgetView(
+                inflated = inflated,
+                expectedTitle = context.getString(R.string.widget_passbook_previews_hidden_title),
+                expectedSubtitle = context.getString(R.string.widget_passbook_previews_hidden_subtitle),
+            )
+        }
+
+    @Test
+    fun previewPrivacyModeFailsClosedToLoadErrorAndRethrowsCancellation() =
+        runBlocking {
+            val metadataStore = InMemoryPassbookLocalMetadataStore()
+            val vaultAuth = newVaultAuth(appLockEnabled = false)
+            val financeAuth = newFinanceAuth(financeLockEnabled = false)
+
+            val errorState =
+                loadPassbookQuickAddWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        PassbookQuickAddWidgetDependencies(
+                            vaultAuthSessionManager = vaultAuth,
+                            financeAuthSessionManager = financeAuth,
+                            passbookPrivacyPreferencesStore = PassbookPrivacyPreferencesStore(db.appMetadataDao()),
+                            previewPreferencesStore = throwingPreviewStore(IOException("preview store read failed")),
+                            passbookLocalMetadataStore = metadataStore,
+                            nowEpochMs = nowEpochMs,
+                            zoneId = zoneId,
+                        ),
+                )
+            assertEquals(PassbookQuickAddWidgetState.LoadError, errorState)
+
+            try {
+                loadPassbookQuickAddWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        PassbookQuickAddWidgetDependencies(
+                            vaultAuthSessionManager = vaultAuth,
+                            financeAuthSessionManager = financeAuth,
+                            passbookPrivacyPreferencesStore = PassbookPrivacyPreferencesStore(db.appMetadataDao()),
+                            previewPreferencesStore = throwingPreviewStore(CancellationException("cancelled")),
+                            passbookLocalMetadataStore = metadataStore,
+                            nowEpochMs = nowEpochMs,
+                            zoneId = zoneId,
+                        ),
+                )
+                fail("Expected CancellationException to be rethrown")
+            } catch (_: CancellationException) {
+                // Expected cancellation propagation.
+            }
+        }
+
+    private fun sampleMultiCurrencyAndNonCashExpenses(): List<ManualCashExpense> =
+        listOf(
+            // Native INR Cash Wallet debit (₹200.00 = 20_000 paise)
+            ManualCashExpense(
+                id = "cash_inr",
+                merchantName = "Snacks",
+                amountPaise = 20_000L,
+                occurredAtEpochMillis = nowEpochMs - 3_600_000L,
+                accountId = "  manual_cash_wallet  ",
+            ),
+            // Non-cash bank reconciliation debit must be excluded
+            ManualCashExpense(
+                id = "bank_recon",
+                merchantName = "Bank Adjustment",
+                amountPaise = 500_000L,
+                occurredAtEpochMillis = nowEpochMs - 2_400_000L,
+                accountId = "bank_hdfc_1234",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "1234",
+            ),
+            // USD Cash Wallet debit ($10.00) converted via offline FX rate (83.50 -> ₹835.00 = 83_500 paise)
+            ManualCashExpense(
+                id = "cash_usd",
+                merchantName = "Airport Cafe",
+                amountPaise = 1_000L,
+                occurredAtEpochMillis = nowEpochMs - 1_800_000L,
+                currencyCode = "usd",
+            ),
+            // EUR Cash Wallet debit (€20.00) converted via per-transaction billed INR override (₹1,850.00 = 185_000 paise)
+            ManualCashExpense(
+                id = "cash_eur",
+                merchantName = "Museum Ticket",
+                amountPaise = 2_000L,
+                occurredAtEpochMillis = nowEpochMs - 1_200_000L,
+                currencyCode = "EUR",
+            ),
+            // GBP Cash Wallet debit (£50.00) with no FX rate or override must NOT add raw minor units
+            ManualCashExpense(
+                id = "cash_gbp_unconverted",
+                merchantName = "London Bus",
+                amountPaise = 5_000L,
+                occurredAtEpochMillis = nowEpochMs - 600_000L,
+                currencyCode = "GBP",
+            ),
+        )
+
+    @Test
+    fun loadStateExcludesNonCashAccountsAndResolvesOfflineFxAndOverridesWithoutAssumingOneToOne() =
+        runBlocking {
+            val metadataStore = InMemoryPassbookLocalMetadataStore()
+            metadataStore.upsertManualCashExpenses(sampleMultiCurrencyAndNonCashExpenses())
+            metadataStore.setOfflineFxRate(currencyCode = "USD", rateMicroInrPerUnit = 83_500_000L)
+            metadataStore.setBilledInrOverride(transactionId = "cash_eur", billedInrOverridePaise = 185_000L)
+
+            val state =
+                loadPassbookQuickAddWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        PassbookQuickAddWidgetDependencies(
+                            vaultAuthSessionManager = newVaultAuth(appLockEnabled = false),
+                            financeAuthSessionManager = newFinanceAuth(financeLockEnabled = false),
+                            passbookPrivacyPreferencesStore = PassbookPrivacyPreferencesStore(db.appMetadataDao()),
+                            passbookLocalMetadataStore = metadataStore,
+                            nowEpochMs = nowEpochMs,
+                            zoneId = zoneId,
+                        ),
+                )
+
+            // Total = 20_000 + 83_500 + 185_000 = 288_500 paise (3 converted entries, 1 unconverted)
+            assertEquals(
+                PassbookQuickAddWidgetState.Content(
+                    monthCashSpendPaise = 288_500L,
+                    monthCashEntryCount = 3,
+                    unconvertedForeignEntryCount = 1,
+                ),
+                state,
+            )
+
+            val inflated =
+                PassbookQuickAddWidgetRenderer
+                    .buildRemoteViews(context, state)
+                    .apply(context, FrameLayout(context))
+            val expectedSubtitle =
+                context.getString(
+                    R.string.widget_passbook_entries_with_unconverted,
+                    context.resources.getQuantityString(R.plurals.widget_passbook_cash_entries_count, 3, 3),
+                    context.resources.getQuantityString(R.plurals.widget_passbook_unconverted_entries_short, 1, 1),
+                )
+            assertEquals(
+                expectedSubtitle,
+                inflated.findViewById<TextView>(R.id.widget_passbook_entry_count).text.toString(),
+            )
+        }
+
+    @Test
+    fun unconvertedOnlyForeignEntriesShowZeroInrAndForeignNeedsFxRateSubtitle() {
+        val unconvertedOnlyState =
+            buildPassbookQuickAddContentState(
+                manualCashExpenses =
+                    listOf(
+                        ManualCashExpense(
+                            id = "cash_gbp_only",
+                            merchantName = "Tube",
+                            amountPaise = 7_500L,
+                            occurredAtEpochMillis = nowEpochMs,
+                            currencyCode = "GBP",
+                        ),
+                    ),
+                nowEpochMs = nowEpochMs,
+                zoneId = zoneId,
+            )
+        assertEquals(
+            PassbookQuickAddWidgetState.Content(
+                monthCashSpendPaise = 0L,
+                monthCashEntryCount = 0,
+                unconvertedForeignEntryCount = 1,
+            ),
+            unconvertedOnlyState,
+        )
+        val unconvertedInflated =
+            PassbookQuickAddWidgetRenderer
+                .buildRemoteViews(context, unconvertedOnlyState)
+                .apply(context, FrameLayout(context))
+        assertEquals(
+            context.resources.getQuantityString(R.plurals.widget_passbook_unconverted_foreign_entries_only, 1, 1),
+            unconvertedInflated.findViewById<TextView>(R.id.widget_passbook_entry_count).text.toString(),
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshCollectorTracksAccountCurrencyBilledOverrideAndOfflineFxRateChanges() =
+        runTest {
+            val initialExpense =
+                ManualCashExpense(
+                    id = "cash_fx_1",
+                    merchantName = "Hotel",
+                    amountPaise = 1_000L,
+                    occurredAtEpochMillis = nowEpochMs,
+                    currencyCode = "USD",
+                )
+            val expensesFlow = MutableStateFlow(listOf(initialExpense))
+            val annotationsFlow = MutableStateFlow<Map<String, TransactionAnnotation>>(emptyMap())
+            val fxRatesFlow = MutableStateFlow<Map<String, OfflineFxRate>>(emptyMap())
+            val refreshCount = AtomicInteger(0)
+
+            val job =
+                launch {
+                    collectPassbookQuickAddWidgetRefreshes(
+                        manualCashExpensesFlow = expensesFlow,
+                        annotationsFlow = annotationsFlow,
+                        offlineFxRatesFlow = fxRatesFlow,
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+            assertEquals(0, refreshCount.get())
+
+            // Unrelated annotation (note only) must NOT trigger refresh
+            annotationsFlow.value = mapOf("cash_fx_1" to TransactionAnnotation(transactionId = "cash_fx_1", note = "Trip"))
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("Note-only annotation change must not trigger widget refresh", 0, refreshCount.get())
+
+            // Editing currencyCode must trigger debounced refresh
+            expensesFlow.value = listOf(initialExpense.copy(currencyCode = "EUR"))
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("currencyCode change must trigger widget refresh", 1, refreshCount.get())
+
+            // Editing accountId must trigger debounced refresh
+            expensesFlow.value = listOf(initialExpense.copy(currencyCode = "EUR", accountId = "bank_sbi_9999"))
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("accountId change must trigger widget refresh", 2, refreshCount.get())
+
+            // Setting billedInrOverridePaise on the manual entry must trigger debounced refresh
+            annotationsFlow.value =
+                mapOf(
+                    "cash_fx_1" to
+                        TransactionAnnotation(
+                            transactionId = "cash_fx_1",
+                            billedInrOverridePaise = 92_000L,
+                        ),
+                )
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("billedInrOverridePaise change must trigger widget refresh", 3, refreshCount.get())
+
+            // Adding/updating offline FX rate must trigger debounced refresh
+            fxRatesFlow.value = mapOf("EUR" to OfflineFxRate(currencyCode = "EUR", rateMicroInrPerUnit = 90_000_000L))
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("offlineFxRate change must trigger widget refresh", 4, refreshCount.get())
+
+            job.cancel()
+        }
+
+    @Test
+    fun summaryViewsWrapUpToTwoLinesHideDuplicateTalkBackLabelAndBindRootClickTarget() {
+        val contentState =
+            PassbookQuickAddWidgetState.Content(
+                monthCashSpendPaise = 123_450L,
+                monthCashEntryCount = 4,
+            )
+        val inflated =
+            PassbookQuickAddWidgetRenderer
+                .buildRemoteViews(context, contentState)
+                .apply(context, FrameLayout(context))
+
+        assertTrue(
+            "widget_passbook_root must bind open-Passbook click listener on outer padding",
+            inflated.findViewById<View>(R.id.widget_passbook_root).hasOnClickListeners(),
+        )
+        assertTrue(
+            "widget_passbook_add_cash_button must keep its independent click listener",
+            inflated.findViewById<View>(R.id.widget_passbook_add_cash_button).hasOnClickListeners(),
+        )
+
+        val spendLabel = inflated.findViewById<TextView>(R.id.widget_passbook_spend_label)
+        val spendAmount = inflated.findViewById<TextView>(R.id.widget_passbook_spend_amount)
+        val entryCount = inflated.findViewById<TextView>(R.id.widget_passbook_entry_count)
+
+        assertEquals(2, spendLabel.maxLines)
+        assertEquals(2, spendAmount.maxLines)
+        assertEquals(2, entryCount.maxLines)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, spendLabel.importantForAccessibility)
+
+        val expectedFormatted = InrCurrencyFormatter.formatRupeesFromPaise(123_450L)
+        assertEquals(
+            context.getString(R.string.widget_passbook_month_cash_spend_cd, expectedFormatted),
+            spendAmount.contentDescription?.toString(),
+        )
+
+        for (redactedState in listOf(
+            PassbookQuickAddWidgetState.Locked,
+            PassbookQuickAddWidgetState.PreviewsHidden,
+            PassbookQuickAddWidgetState.BalancesHidden,
+            PassbookQuickAddWidgetState.LoadError,
+        )) {
+            val redactedInflated =
+                PassbookQuickAddWidgetRenderer
+                    .buildRemoteViews(context, redactedState)
+                    .apply(context, FrameLayout(context))
+            assertNull(
+                "Spend amount contentDescription must be cleared in $redactedState",
+                redactedInflated.findViewById<TextView>(R.id.widget_passbook_spend_amount).contentDescription,
+            )
+            assertTrue(
+                "widget_passbook_root must have click listener in $redactedState",
+                redactedInflated.findViewById<View>(R.id.widget_passbook_root).hasOnClickListeners(),
+            )
+        }
+    }
+
+    @Test
     fun widgetIntentsRouteHeaderToPassbookAndAddCashButtonToPassbookAddCash() {
         val headerIntent = PassbookQuickAddWidgetRenderer.buildOpenPassbookIntent(context)
         assertEquals(MainActivity::class.java.name, headerIntent.component?.className)
@@ -636,6 +1009,20 @@ class PassbookQuickAddWidgetTest {
         }
         composeRule.waitForIdle()
     }
+
+    private fun fixedPreviewStore(mode: NotificationPreviewPrivacyMode): NotificationPreviewPreferencesStore =
+        object : NotificationPreviewPreferencesStore {
+            override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = flowOf(mode)
+
+            override suspend fun getMode(): NotificationPreviewPrivacyMode = mode
+        }
+
+    private fun throwingPreviewStore(error: Throwable): NotificationPreviewPreferencesStore =
+        object : NotificationPreviewPreferencesStore {
+            override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = throw error
+
+            override suspend fun getMode(): NotificationPreviewPrivacyMode = throw error
+        }
 
     private fun newVaultAuth(appLockEnabled: Boolean): VaultAuthSessionManager =
         VaultAuthSessionManager(
