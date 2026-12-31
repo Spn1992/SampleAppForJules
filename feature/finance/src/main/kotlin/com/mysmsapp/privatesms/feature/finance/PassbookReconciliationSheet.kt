@@ -1,10 +1,8 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -15,9 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,17 +28,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PoliteStatusAnnouncement
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -154,7 +150,7 @@ internal fun PassbookAccountReconciliationSheet(
             }
             if (summary.unlockedTransactions.isEmpty()) {
                 item(key = "reconciliation_unlocked_empty", contentType = "empty_state") {
-                    Text(
+                    AccessibleInlineStatusText(
                         text = stringResource(R.string.passbook_reconcile_unlocked_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -287,7 +283,7 @@ private fun ReconciliationSheetHeader(
 }
 
 @Composable
-private fun ReconciliationBalanceCard(
+internal fun ReconciliationBalanceCard(
     clearedBalancePaise: Long,
     differencePaise: Long?,
     hideBalances: Boolean,
@@ -322,6 +318,14 @@ private fun ReconciliationBalanceCard(
         }
     val clearedLabel = stringResource(R.string.passbook_reconcile_cleared_balance_label)
     val diffLabel = stringResource(R.string.passbook_reconcile_difference_label)
+    val balanceStatusAnnouncement =
+        stringResource(
+            R.string.passbook_reconcile_balance_status_announcement,
+            clearedLabel,
+            clearedDisplay.spokenText,
+            diffLabel,
+            differenceSpoken,
+        )
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -332,58 +336,64 @@ private fun ReconciliationBalanceCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            PoliteStatusAnnouncement(
+                announcement = balanceStatusAnnouncement,
+                modifier = Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_BALANCE_LIVE_STATUS),
+            )
+            AdaptiveKeyValueRow(
                 modifier =
                     Modifier
-                        .fillMaxWidth()
                         .testTag(PassbookReconciliationTestTags.RECONCILE_CLEARED_BALANCE)
                         .passbookMaskedContainerSemantics(
                             contentDescription = "$clearedLabel, ${clearedDisplay.spokenText}",
                         ),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = clearedLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = clearedDisplay.visualText,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
+                labelContent = { labelModifier ->
+                    Text(
+                        text = clearedLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = labelModifier,
+                    )
+                },
+                valueContent = {
+                    Text(
+                        text = clearedDisplay.visualText,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
+            AdaptiveKeyValueRow(
                 modifier =
                     Modifier
-                        .fillMaxWidth()
                         .testTag(PassbookReconciliationTestTags.RECONCILE_DIFFERENCE)
                         .passbookMaskedContainerSemantics(
                             contentDescription = "$diffLabel, $differenceSpoken",
                         ),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = diffLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = differenceVisual,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color =
-                        when {
-                            differencePaise == 0L -> MaterialTheme.colorScheme.primary
-                            differencePaise != null -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                )
-            }
+                labelContent = { labelModifier ->
+                    Text(
+                        text = diffLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = labelModifier,
+                    )
+                },
+                valueContent = {
+                    Text(
+                        text = differenceVisual,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color =
+                            when {
+                                differencePaise == 0L -> MaterialTheme.colorScheme.primary
+                                differencePaise != null -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                    )
+                },
+            )
         }
     }
 }
@@ -412,7 +422,7 @@ private fun ReconciliationSheetActions(
             ) {
                 Text(stringResource(R.string.passbook_reconcile_adjustment_cta))
             }
-            Text(
+            AccessibleInlineStatusText(
                 text = stringResource(R.string.passbook_reconcile_adjustment_helper),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -453,13 +463,14 @@ private fun ReconciliationSheetActions(
 }
 
 @Composable
-private fun ReconciliationCandidateRow(
+internal fun ReconciliationCandidateRow(
     candidate: AccountReconciliationCandidate,
     hideBalances: Boolean,
     onToggle: () -> Unit,
 ) {
     LocalReconciliationCandidateRowCompositionObserver.current?.invoke(candidate.transaction.id)
     val isCleared = candidate.status == TransactionReconciliationStatus.CLEARED
+    val statusVisual = reconciliationStatusVisual(candidate.status)
     val merchant =
         candidate.transaction.merchantDisplayName.ifBlank {
             stringResource(R.string.passbook_unknown_merchant)
@@ -479,7 +490,14 @@ private fun ReconciliationCandidateRow(
                 R.string.passbook_reconciliation_status_uncleared
             },
         )
-    val rowCd = stringResource(R.string.passbook_reconcile_row_toggle_cd, merchant, statusLabel)
+    val rowCd =
+        stringResource(
+            R.string.passbook_reconcile_row_toggle_cd,
+            merchant,
+            dateLabel,
+            amountDisplay.spokenText,
+            statusLabel,
+        )
 
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -489,50 +507,48 @@ private fun ReconciliationCandidateRow(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .testTag(PassbookReconciliationTestTags.reconcileRowToggleTag(candidate.transaction.id))
-                .clickable(role = Role.Checkbox, onClick = onToggle)
-                .passbookMaskedContainerSemantics(
-                    contentDescription = rowCd,
-                    role = Role.Checkbox,
+                .reconciliationToggleable(
+                    status = candidate.status,
+                    onToggle = onToggle,
                 ),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector =
-                    if (isCleared) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                contentDescription = null,
-                tint =
-                    if (isCleared) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                modifier = Modifier.size(20.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
+        AdaptiveKeyValueRow(
+            modifier =
+                Modifier
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .passbookMaskedContainerSemantics(contentDescription = rowCd),
+            horizontalSpacing = 10.dp,
+            leadingContent = {
+                Icon(
+                    imageVector = statusVisual.icon,
+                    contentDescription = null,
+                    tint = statusVisual.tint,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+            labelContent = { labelModifier ->
+                Column(modifier = labelModifier) {
+                    Text(
+                        text = merchant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = dateLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            valueContent = {
                 Text(
-                    text = merchant,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    text = amountDisplay.visualText,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = dateLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = amountDisplay.visualText,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+            },
+        )
     }
 }
 

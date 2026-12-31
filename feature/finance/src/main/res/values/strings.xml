@@ -1689,9 +1689,9 @@
     <string name="passbook_reconciliation_filter_chip_cd">Reconciliation status filter</string>
     <string name="passbook_reconciliation_status_uncleared">Uncleared</string>
     <string name="passbook_reconciliation_status_cleared">Cleared</string>
-    <string name="passbook_reconciliation_toggle_to_cleared_cd">Uncleared. Tap to mark cleared</string>
-    <string name="passbook_reconciliation_toggle_to_uncleared_cd">Cleared. Tap to mark uncleared</string>
-    <string name="passbook_reconciliation_locked_cd">Reconciled and locked</string>
+    <string name="passbook_reconciliation_toggle_to_cleared_cd">%1$s, uncleared. Mark cleared</string>
+    <string name="passbook_reconciliation_toggle_to_uncleared_cd">%1$s, cleared. Mark uncleared</string>
+    <string name="passbook_reconciliation_locked_cd">%1$s, reconciled and locked</string>
     <string name="passbook_reconciled_edit_guard_title">Edit reconciled transaction?</string>
     <string name="passbook_reconciled_edit_guard_body">This transaction was locked during account reconciliation. Changing it may cause your reconciled balance to drift from your bank statement.</string>
     <string name="passbook_reconciled_edit_guard_confirm">Edit anyway</string>
@@ -1719,7 +1719,8 @@
     <string name="passbook_reconcile_adjustment_note">Created during offline account reconciliation</string>
     <string name="passbook_reconcile_snackbar_locked">Account reconciled and cleared transactions locked</string>
     <string name="passbook_reconcile_snackbar_adjustment_created">Local reconciliation adjustment entry created</string>
-    <string name="passbook_reconcile_row_toggle_cd">%1$s, %2$s. Tap to toggle cleared status.</string>
+    <string name="passbook_reconcile_row_toggle_cd">%1$s, %2$s, %3$s, %4$s</string>
+    <string name="passbook_reconcile_balance_status_announcement">%1$s, %2$s. %3$s, %4$s</string>
 
     <!-- Inline Amount Calculator -->
     <string name="passbook_amount_calc_add_cd">Add</string>

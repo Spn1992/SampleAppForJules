@@ -5536,6 +5536,7 @@ internal fun ActivityTransactionRow(
                 sourceSmsId = txn.sourceSmsId,
                 status = annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
                 onToggleCleared = onToggleCleared,
+                merchantDisplayName = txn.merchantDisplayName,
             )
         }
     }
