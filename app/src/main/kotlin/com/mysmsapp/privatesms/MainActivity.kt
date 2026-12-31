@@ -556,6 +556,20 @@ internal const val LAUNCHER_SHORTCUT_SYNC_DEBOUNCE_MS = 300L
 private const val RESUME_RECONCILE_MIN_INTERVAL_MS = 60_000L
 private const val STARRED_TIMESTAMP_REFRESH_INTERVAL_MS = 60_000L
 private const val STATE_PENDING_NOTIFICATION_DESTINATION = "pending_notification_destination"
+private const val STATE_PENDING_NOTIFICATION_REMINDER_ID = "pending_notification_reminder_id"
+
+internal fun extractNotificationReminderIdFromIntent(source: Intent?): String? {
+    if (source == null) return null
+    return source
+        .getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+}
+
+internal fun clearNotificationDestinationIntentExtras(target: Intent?) {
+    target?.removeExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION)
+    target?.removeExtra(NotificationActionContract.EXTRA_REMINDER_ID)
+}
 
 internal fun shouldObserveStarredMessageItems(
     activeSection: PrimarySectionTab,
@@ -991,6 +1005,7 @@ class MainActivity : FragmentActivity() {
     internal val pendingComposeDraftState: StateFlow<PendingComposeLaunchDraft?> = pendingComposeDraft.asStateFlow()
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
     private val pendingNotificationDestination = MutableStateFlow<String?>(null)
+    private val pendingNotificationReminderId = MutableStateFlow<String?>(null)
     private val pendingBlockingHandoff = MutableStateFlow<PendingBlockingHandoff?>(null)
     private val pendingVaultLockPinSetupHandoff = MutableStateFlow<PendingVaultLockPinSetupHandoff?>(null)
     private var pendingComposeIntentJob: Job? = null
@@ -1010,6 +1025,7 @@ class MainActivity : FragmentActivity() {
             extractNotificationDestinationFromActivityIntent(incoming)?.let { destination ->
                 setIntent(incoming)
                 pendingNotificationDestination.value = destination
+                pendingNotificationReminderId.value = extractNotificationReminderIdFromIntent(incoming)
             }
             BubbleMainActivityHandoff.extractBlockingHandoff(incoming)?.let { handoff ->
                 BubbleMainActivityHandoff.clearBlockingHandoffExtras(incoming)
@@ -1041,6 +1057,7 @@ class MainActivity : FragmentActivity() {
         }
         extractNotificationDestinationFromActivityIntent(intent)?.let { destination ->
             pendingNotificationDestination.value = destination
+            pendingNotificationReminderId.value = extractNotificationReminderIdFromIntent(intent)
         }
         BubbleMainActivityHandoff.extractBlockingHandoff(intent)?.let { handoff ->
             BubbleMainActivityHandoff.clearBlockingHandoffExtras(intent)
@@ -1056,6 +1073,14 @@ class MainActivity : FragmentActivity() {
                 ?.takeIf { it.isNotBlank() }
                 ?.let { restoredDestination ->
                     pendingNotificationDestination.value = restoredDestination
+                }
+        }
+        if (pendingNotificationReminderId.value == null) {
+            savedInstanceState
+                ?.getString(STATE_PENDING_NOTIFICATION_REMINDER_ID)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { restoredReminderId ->
+                    pendingNotificationReminderId.value = restoredReminderId
                 }
         }
         addOnNewIntentListener(newIntentListener)
@@ -1100,6 +1125,7 @@ class MainActivity : FragmentActivity() {
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
                 val notificationDestination by pendingNotificationDestination.collectAsStateWithLifecycle()
+                val notificationReminderId by pendingNotificationReminderId.collectAsStateWithLifecycle()
                 val blockingHandoff by pendingBlockingHandoff.collectAsStateWithLifecycle()
                 val vaultLockPinSetupHandoff by pendingVaultLockPinSetupHandoff.collectAsStateWithLifecycle()
                 val authSessionManager = remember { vaultAuthSessionManager.get() }
@@ -1394,12 +1420,14 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        LaunchedEffect(notificationDestination, onboardingState, isAppLocked) {
+                        LaunchedEffect(notificationDestination, notificationReminderId, onboardingState, isAppLocked) {
                             if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
                                 return@LaunchedEffect
                             }
                             val destination = notificationDestination ?: return@LaunchedEffect
+                            val targetReminderId = notificationReminderId
                             pendingNotificationDestination.value = null
+                            pendingNotificationReminderId.value = null
                             clearNotificationDestinationExtras(intent)
                             if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
                                 navController.navigate(AppRoutes.Inbox) {
@@ -1408,6 +1436,9 @@ class MainActivity : FragmentActivity() {
                             }
                             when (destination) {
                                 NotificationActionContract.DESTINATION_REMINDERS -> {
+                                    if (targetReminderId != null) {
+                                        focusedBillReminderId = targetReminderId
+                                    }
                                     navigateToHub(PrimarySectionTab.REMINDERS)
                                 }
                                 NotificationActionContract.DESTINATION_SCHEDULER -> {
@@ -3965,6 +3996,9 @@ class MainActivity : FragmentActivity() {
         pendingNotificationDestination.value?.let { destination ->
             outState.putString(STATE_PENDING_NOTIFICATION_DESTINATION, destination)
         }
+        pendingNotificationReminderId.value?.let { reminderId ->
+            outState.putString(STATE_PENDING_NOTIFICATION_REMINDER_ID, reminderId)
+        }
     }
 
     override fun onDestroy() {
@@ -4251,7 +4285,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun clearNotificationDestinationExtras(target: Intent?) {
-        target?.removeExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION)
+        clearNotificationDestinationIntentExtras(target)
     }
 
     private suspend fun syncLauncherShortcutsAndWidget(

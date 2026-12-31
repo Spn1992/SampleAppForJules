@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
+import android.os.UserManager
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
@@ -92,6 +93,7 @@ class InboxUnreadWidgetTest {
     @After
     fun tearDown() {
         InboxUnreadWidgetProvider.testStateLoader = null
+        UpcomingBillsWidgetProvider.testStateLoader = null
         db.close()
     }
 
@@ -805,6 +807,58 @@ class InboxUnreadWidgetTest {
     fun badgesSetSingularPluralAndOverflowContentDescriptionsAndClearStaleLabels() {
         assertBadgeContentDescriptionsAndClearing(context)
     }
+
+    @Test
+    fun directBootLockedRedactsSynchronouslyAndProviderHooksStayIsolatedFromBillsWidget() =
+        runBlocking {
+            val userManager = context.getSystemService(UserManager::class.java)
+            val shadowUserManager = Shadows.shadowOf(userManager)
+            shadowUserManager.setUserUnlocked(false)
+            try {
+                val appWidgetManager = AppWidgetManager.getInstance(context)
+                val shadowWidgetManager = Shadows.shadowOf(appWidgetManager)
+                val widgetId =
+                    shadowWidgetManager.createWidget(
+                        InboxUnreadWidgetProvider::class.java,
+                        R.layout.widget_inbox_unread,
+                    )
+                val view = shadowWidgetManager.getViewFor(widgetId)
+                assertEquals(View.VISIBLE, view.findViewById<View>(R.id.widget_locked_container).visibility)
+                assertNull("Direct Boot locked update must not launch async job", InboxUnreadWidgetProvider.activeUpdateJobForTesting)
+            } finally {
+                shadowUserManager.setUserUnlocked(true)
+            }
+
+            val inboxGate = CompletableDeferred<Unit>()
+            InboxUnreadWidgetProvider.testStateLoader = {
+                inboxGate.await()
+                InboxUnreadWidgetState.Empty
+            }
+            assertNull("Setting InboxUnread testStateLoader must not leak to UpcomingBills", UpcomingBillsWidgetProvider.testStateLoader)
+
+            val appWidgetManager = AppWidgetManager.getInstance(context)
+            val shadowWidgetManager = Shadows.shadowOf(appWidgetManager)
+            val inboxId =
+                shadowWidgetManager.createWidget(
+                    InboxUnreadWidgetProvider::class.java,
+                    R.layout.widget_inbox_unread,
+                )
+            val inboxJob = InboxUnreadWidgetProvider.activeUpdateJobForTesting
+            assertNotNull("InboxUnread job should be active while suspended", inboxJob)
+            assertNull(
+                "UpcomingBills job must remain null when only InboxUnread updates",
+                UpcomingBillsWidgetProvider.activeUpdateJobForTesting,
+            )
+
+            UpcomingBillsWidgetProvider.clearWidgetsForErasure(context)
+            assertTrue("UpcomingBills erasure must not cancel InboxUnread job", inboxJob!!.isActive)
+
+            inboxGate.complete(Unit)
+            withTimeout(5_000L) {
+                inboxJob.join()
+            }
+            assertNotNull(shadowWidgetManager.getViewFor(inboxId))
+        }
 }
 
 private fun assertInteractiveWidgetTouchTargetsAndComposeRole(context: Context) {
