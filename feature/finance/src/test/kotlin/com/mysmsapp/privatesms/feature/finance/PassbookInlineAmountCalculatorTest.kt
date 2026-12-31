@@ -8,18 +8,33 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
@@ -345,5 +360,153 @@ class PassbookInlineAmountCalculatorTest {
         composeRule.waitForIdle()
 
         assertEquals(36_000L, submittedPaise)
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountField keeps operator bar mounted on keyboard focus and collapses on exit`() {
+        val state = PassbookPrivacyAmountState(savedPaise = null, hideBalances = false, currencyCode = "INR")
+        lateinit var focusManager: FocusManager
+        lateinit var inputModeManager: InputModeManager
+
+        composeRule.setContent {
+            MySmsTheme {
+                focusManager = LocalFocusManager.current
+                inputModeManager = LocalInputModeManager.current
+                Column {
+                    PassbookPrivacyAmountField(
+                        state = state,
+                        label = "Amount",
+                        placeholder = "0",
+                        privacyHint = "Hidden",
+                        revealContentDescription = "Reveal",
+                        hideContentDescription = "Hide",
+                        inputTestTag = "focus_amount_input",
+                    )
+                    Button(
+                        onClick = {},
+                        modifier = Modifier.testTag("outside_next_button"),
+                    ) {
+                        Text("Next")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("focus_amount_input").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focus_amount_input").assertIsFocused()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertIsDisplayed()
+
+        // Tabbing forward from the text field before entering an operator lands on the operator bar
+        // without unmounting it.
+        composeRule.runOnIdle {
+            inputModeManager.requestInputMode(InputMode.Keyboard)
+            assertTrue(focusManager.moveFocus(FocusDirection.Next))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_ADD).assertIsFocused()
+
+        // Continuing through the remaining enabled operator buttons keeps the bar mounted.
+        val remainingOperatorTags =
+            listOf(
+                PassbookAmountCalculatorTestTags.OPERATOR_SUBTRACT,
+                PassbookAmountCalculatorTestTags.OPERATOR_MULTIPLY,
+                PassbookAmountCalculatorTestTags.OPERATOR_DIVIDE,
+            )
+        remainingOperatorTags.forEach { tag ->
+            composeRule.runOnIdle { assertTrue(focusManager.moveFocus(FocusDirection.Next)) }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertIsDisplayed()
+            composeRule.onNodeWithTag(tag).assertIsFocused()
+        }
+
+        // Moving focus past the operator bar to an external control collapses the bar when no
+        // arithmetic expression is active.
+        composeRule.runOnIdle { assertTrue(focusManager.moveFocus(FocusDirection.Next)) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outside_next_button").assertIsFocused()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertDoesNotExist()
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountField attaches polite live region only when calculation preview is active`() {
+        val state = PassbookPrivacyAmountState(savedPaise = 50_000L, hideBalances = true, currencyCode = "INR")
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookPrivacyAmountField(
+                    state = state,
+                    label = "Amount",
+                    placeholder = "Hidden",
+                    privacyHint = "Saved amount hidden",
+                    revealContentDescription = "Reveal",
+                    hideContentDescription = "Hide",
+                    inputTestTag = "live_region_amount_input",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // When only the privacy hint is shown (no preview), no live region is attached.
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.PREVIEW, useUnmergedTree = true).assertDoesNotExist()
+        val privacyHintNode = composeRule.onNodeWithText("Saved amount hidden", useUnmergedTree = true).fetchSemanticsNode()
+        assertNull(privacyHintNode.config.getOrNull(SemanticsProperties.LiveRegion))
+
+        // Entering an arithmetic expression exposes LiveRegionMode.Polite on the preview supporting text.
+        composeRule.onNodeWithTag("live_region_amount_input").performTextReplacement("10+5")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAmountCalculatorTestTags.PREVIEW, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Calculated total ₹15")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        // Clearing back to a plain number removes the preview and its live region.
+        composeRule.onNodeWithTag("live_region_amount_input").performTextReplacement("15")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.PREVIEW, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `PassbookAmountCalculatorButton exposes only clean contentDescription and Role Button without redundant symbol text`() {
+        val state = PassbookPrivacyAmountState(savedPaise = null, hideBalances = false, currencyCode = "INR")
+        state.onValueChange("10+5")
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookPrivacyAmountField(
+                    state = state,
+                    label = "Amount",
+                    placeholder = "0",
+                    privacyHint = "Hidden",
+                    revealContentDescription = "Reveal",
+                    hideContentDescription = "Hide",
+                    inputTestTag = "clean_cd_amount_input",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val expectedButtons =
+            listOf(
+                PassbookAmountCalculatorTestTags.OPERATOR_ADD to "Add",
+                PassbookAmountCalculatorTestTags.OPERATOR_SUBTRACT to "Subtract",
+                PassbookAmountCalculatorTestTags.OPERATOR_MULTIPLY to "Multiply",
+                PassbookAmountCalculatorTestTags.OPERATOR_DIVIDE to "Divide",
+                PassbookAmountCalculatorTestTags.OPERATOR_EVALUATE to "Calculate amount",
+            )
+        expectedButtons.forEach { (tag, expectedCd) ->
+            val node = composeRule.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(listOf(expectedCd), node.config.getOrNull(SemanticsProperties.ContentDescription))
+            assertEquals(Role.Button, node.config.getOrNull(SemanticsProperties.Role))
+            assertNull(
+                "Expected decorative symbol text to be excluded from merged button semantics for $tag",
+                node.config.getOrNull(SemanticsProperties.Text),
+            )
+        }
     }
 }

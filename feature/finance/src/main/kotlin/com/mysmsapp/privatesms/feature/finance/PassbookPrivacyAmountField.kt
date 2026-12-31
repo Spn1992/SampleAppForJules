@@ -27,7 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -333,7 +336,7 @@ internal fun PassbookPrivacyAmountField(
         errorSpokenMessage != null && errorMessage != null && errorSpokenMessage != errorMessage
     val normalizedError = errorMessage?.takeIf { it.isNotBlank() }
     val resolvedSpokenError = errorSpokenMessage?.takeIf { it.isNotBlank() } ?: normalizedError
-    var isFocused by remember { mutableStateOf(false) }
+    var hasGroupFocus by remember { mutableStateOf(false) }
     val evaluatedPaise = if (normalizedError == null) state.evaluatedExpressionPaise else null
     val formattedPreviewAmount =
         evaluatedPaise?.let { paise ->
@@ -360,13 +363,21 @@ internal fun PassbookPrivacyAmountField(
         if (previewSpokenText != null) {
             Modifier
                 .testTag(PassbookAmountCalculatorTestTags.PREVIEW)
-                .semantics { contentDescription = previewSpokenText }
+                .semantics {
+                    contentDescription = previewSpokenText
+                    liveRegion = LiveRegionMode.Polite
+                }
         } else {
             Modifier
         }
-    val showCalculatorBar = enabled && (isFocused || state.hasArithmeticExpression)
+    val showCalculatorBar = enabled && (hasGroupFocus || state.hasArithmeticExpression)
 
-    Column(modifier = containerModifier) {
+    Column(
+        modifier =
+            containerModifier.onFocusChanged { focusState ->
+                hasGroupFocus = focusState.hasFocus
+            },
+    ) {
         PrivateSmsLabeledTextField(
             value = state.text,
             onValueChange = { next ->
@@ -420,7 +431,6 @@ internal fun PassbookPrivacyAmountField(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { focusState -> isFocused = focusState.isFocused }
                     .let { base ->
                         if (inputTestTag != null) base.testTag(inputTestTag) else base
                     },
@@ -545,6 +555,7 @@ private fun PassbookAmountCalculatorButton(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
     }
