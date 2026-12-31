@@ -344,7 +344,7 @@ class NotificationMuteAndArchiveReceiverTest {
         }
 
     @Test
-    fun `ACTION_SNOOZE_CONVERSATION skips scheduling when target missing or coordinator unavailable but cancels notification`() =
+    fun `ACTION_SNOOZE_CONVERSATION skips scheduling when target missing or coordinator unavailable and preserves notification`() =
         runTest {
             val testDispatcher = UnconfinedTestDispatcher(testScheduler)
             val coordinator = createScheduleCoordinator(testDispatcher)
@@ -368,9 +368,10 @@ class NotificationMuteAndArchiveReceiverTest {
                 },
             )
             receiverWithCoordinator.lastAsyncJob?.join()
-            assertNull(shadowOf(notificationManager).getNotification(missingTargetNotifId))
+            assertNotNull(shadowOf(notificationManager).getNotification(missingTargetNotifId))
             assertEquals(0, db.reminderScheduleDao().countAll())
 
+            notificationManager.cancelAll()
             dispatchPersonalPing(dispatcher, messageId = 712, threadId = 712L, sender = "+15550000712", body = "Ping 2")
             val noCoordinatorNotifId = activeChildNotificationId()
             val receiverWithoutCoordinator =
@@ -388,7 +389,7 @@ class NotificationMuteAndArchiveReceiverTest {
                 },
             )
             receiverWithoutCoordinator.lastAsyncJob?.join()
-            assertNull(shadowOf(notificationManager).getNotification(noCoordinatorNotifId))
+            assertNotNull(shadowOf(notificationManager).getNotification(noCoordinatorNotifId))
             assertEquals(0, db.reminderScheduleDao().countAll())
         }
 
