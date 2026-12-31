@@ -124,6 +124,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
@@ -136,6 +138,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
@@ -1285,8 +1289,8 @@ fun BackupSettingsScreen(
                     title = topBarTitle,
                     subtitle = topBarSubtitle,
                     showEncryptedSubtitle = currentSubScreen == BackupSubScreen.HUB && viewer == null,
-                    titleMaxLines = if (isThreadReader) 1 else Int.MAX_VALUE,
-                    titleOverflow = if (isThreadReader) TextOverflow.Ellipsis else TextOverflow.Clip,
+                    titleMaxLines = if (isThreadReader) adaptiveMaxLines(standardMaxLines = 1) else Int.MAX_VALUE,
+                    titleOverflow = if (isThreadReader) adaptiveTextOverflow() else TextOverflow.Clip,
                     backContentDescription =
                         if (isThreadReader) {
                             stringResource(R.string.backup_viewer_back_to_conversations_cd)
@@ -2334,7 +2338,7 @@ internal fun BackupScheduleDialog(
 }
 
 @Composable
-private fun BackupTopBar(
+internal fun BackupTopBar(
     title: String,
     showEncryptedSubtitle: Boolean,
     onNavigateBack: () -> Unit,
@@ -2355,8 +2359,8 @@ private fun BackupTopBar(
             titleMaxLines = titleMaxLines,
             titleOverflow = titleOverflow,
             titleTestTag = BackupHubTestTags.TOP_BAR_TITLE,
-            subtitleMaxLines = 1,
-            subtitleOverflow = TextOverflow.Ellipsis,
+            subtitleMaxLines = adaptiveMaxLines(standardMaxLines = 1),
+            subtitleOverflow = adaptiveTextOverflow(),
             onNavigateBack = onNavigateBack,
             backContentDescription = backContentDescription,
             backButtonTestTag = BackupHubTestTags.TOP_BAR_BACK_BUTTON,
@@ -2416,36 +2420,36 @@ private fun PrimarySafBackupCard(
             modifier = Modifier.padding(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SectionHeader(
-                    title = stringResource(R.string.backup_primary_folder_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = onChangeSafFolder,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("change_saf_folder_btn"),
-                ) {
-                    Text(
-                        text =
-                            if (saf == null) {
-                                stringResource(R.string.backup_choose_folder)
-                            } else {
-                                stringResource(R.string.backup_change_folder)
-                            },
-                        style = MaterialTheme.typography.labelLarge,
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
+                    SectionHeader(
+                        title = stringResource(R.string.backup_primary_folder_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = titleModifier,
                     )
-                }
-            }
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = onChangeSafFolder,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("change_saf_folder_btn"),
+                    ) {
+                        Text(
+                            text =
+                                if (saf == null) {
+                                    stringResource(R.string.backup_choose_folder)
+                                } else {
+                                    stringResource(R.string.backup_change_folder)
+                                },
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                },
+            )
 
             // Status Pill Badge
             SafFolderStatusBadge(saf = saf, isSafActive = isSafActive)
@@ -4115,25 +4119,25 @@ private fun BackupRunHistoryRow(
                 .testTag("backup_history_row_$index"),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "$triggerLabel · $destinationLabel",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = outcomeLabel,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = outcomeColor,
-            )
-        }
+        AdaptiveKeyValueRow(
+            labelContent = { labelModifier ->
+                Text(
+                    text = "$triggerLabel · $destinationLabel",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = labelModifier,
+                )
+            },
+            valueContent = {
+                Text(
+                    text = outcomeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = outcomeColor,
+                )
+            },
+        )
         Text(
             text = detailParts.joinToString(" · "),
             style = MaterialTheme.typography.bodySmall,

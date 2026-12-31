@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.backup.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -15,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
@@ -28,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
@@ -62,31 +61,31 @@ internal fun RestorePreviewMessageFiltersSection(
                 .testTag("restore_preview_filters_section"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.backup_restore_preview_filters_heading),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            if (selection.hasMessageFilter) {
-                TextButton(
-                    onClick = onClearFilters,
-                    enabled = enabled,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("restore_preview_clear_filters_btn"),
-                ) {
-                    Text(stringResource(R.string.backup_restore_preview_clear_filters_btn))
+        AdaptiveHeaderRow(
+            titleContent = { titleModifier ->
+                Text(
+                    text = stringResource(R.string.backup_restore_preview_filters_heading),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = titleModifier.semantics { heading() },
+                )
+            },
+            trailingContent = {
+                if (selection.hasMessageFilter) {
+                    TextButton(
+                        onClick = onClearFilters,
+                        enabled = enabled,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("restore_preview_clear_filters_btn"),
+                    ) {
+                        Text(stringResource(R.string.backup_restore_preview_clear_filters_btn))
+                    }
                 }
-            }
-        }
+            },
+        )
 
         if (effectivePreview.conversations.isNotEmpty()) {
             val totalConversations = effectivePreview.conversations.size
