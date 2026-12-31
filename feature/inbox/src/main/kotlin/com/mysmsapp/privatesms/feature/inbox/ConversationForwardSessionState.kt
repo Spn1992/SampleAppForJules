@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -112,6 +113,36 @@ internal fun forwardSelectionKey(chat: ForwardRecentChatItem): String =
             .joinToString("|")
     }
 
+internal fun isVaultSensitiveForwardSession(state: ConversationForwardSessionState): Boolean =
+    state.isSourceVaultOwnedThread ||
+        state.vaultBoundaryConfirmed ||
+        state.phase == ForwardSheetPhase.VAULT_BOUNDARY_CONFIRM ||
+        state.payload.attachmentUris.any(::isVaultAttachmentUri) ||
+        state.selectedChats.any { it.isVaultOwned } ||
+        state.failedTargets.any { item ->
+            item.target.isVaultOwned ||
+                item.reason == ForwardFanOutFailureReason.VAULT_LOCKED_OR_BLOCKED ||
+                item.reason == ForwardFanOutFailureReason.VAULT_MMS_FAILED
+        }
+
+private fun isVaultAttachmentUri(uri: String): Boolean {
+    val normalized = uri.trim().lowercase()
+    return normalized.contains("vault_attachments") ||
+        normalized.contains("vault_media") ||
+        normalized.endsWith(".tink")
+}
+
+internal suspend fun resolveVaultTagSnapshot(
+    isPrivateVaultLocked: Boolean,
+    vaultSnapshot: VaultMembershipSnapshot,
+    loadLockedSnapshot: suspend () -> VaultMembershipSnapshot?,
+): VaultMembershipSnapshot =
+    if (isPrivateVaultLocked) {
+        vaultSnapshot
+    } else {
+        loadLockedSnapshot() ?: VaultMembershipSnapshot.EMPTY
+    }
+
 internal object ForwardSessionSavedStateCodec {
     private const val SAVED_STATE_KEY = "conversation_forward_session_json"
 
@@ -120,7 +151,7 @@ internal object ForwardSessionSavedStateCodec {
         state: ConversationForwardSessionState?,
     ) {
         if (savedStateHandle == null) return
-        if (state == null) {
+        if (state == null || isVaultSensitiveForwardSession(state)) {
             savedStateHandle.remove<String>(SAVED_STATE_KEY)
             return
         }
@@ -133,7 +164,11 @@ internal object ForwardSessionSavedStateCodec {
         context: Context?,
     ): ConversationForwardSessionState? {
         val raw = savedStateHandle?.get<String>(SAVED_STATE_KEY) ?: return null
-        return runCatching { decode(raw, context) }.getOrNull()
+        val decoded = runCatching { decode(raw, context) }.getOrNull()
+        if (decoded == null) {
+            savedStateHandle.remove<String>(SAVED_STATE_KEY)
+        }
+        return decoded
     }
 
     internal fun encode(state: ConversationForwardSessionState): String {
@@ -160,8 +195,11 @@ internal object ForwardSessionSavedStateCodec {
     internal fun decode(
         raw: String,
         context: Context?,
-    ): ConversationForwardSessionState {
+    ): ConversationForwardSessionState? {
         val root = JSONObject(raw)
+        val isSourceVaultOwned = root.optBoolean("isSourceVaultOwnedThread", false)
+        val vaultBoundaryConfirmed = root.optBoolean("vaultBoundaryConfirmed", false)
+        if (isSourceVaultOwned || vaultBoundaryConfirmed) return null
         val body = root.optString("body", "")
         val attachmentsArray = root.optJSONArray("attachmentUris") ?: JSONArray()
         val attachmentUris =
@@ -175,6 +213,7 @@ internal object ForwardSessionSavedStateCodec {
         val rawPhase =
             runCatching { ForwardSheetPhase.valueOf(root.optString("phase", ForwardSheetPhase.PICKING.name)) }
                 .getOrDefault(ForwardSheetPhase.PICKING)
+        if (rawPhase == ForwardSheetPhase.VAULT_BOUNDARY_CONFIRM) return null
         val restoredPhase =
             when (rawPhase) {
                 ForwardSheetPhase.DISPATCHING,
@@ -189,20 +228,22 @@ internal object ForwardSessionSavedStateCodec {
                 ?.let { runCatching { ForwardFanOutFailureReason.valueOf(it) }.getOrNull() }
         val selectedSubId =
             if (root.has("selectedSubscriptionId")) root.optInt("selectedSubscriptionId") else null
-        return ConversationForwardSessionState(
-            payload = PendingForwardPayload(body = body, attachmentUris = attachmentUris),
-            searchQuery = root.optString("searchQuery", ""),
-            selectedChats = selectedChats,
-            phase = restoredPhase,
-            isSourceVaultOwnedThread = root.optBoolean("isSourceVaultOwnedThread", false),
-            vaultBoundaryConfirmed = root.optBoolean("vaultBoundaryConfirmed", false),
-            selectedSubscriptionId = selectedSubId,
-            sentCount = root.optInt("sentCount", 0),
-            totalTargetCount = root.optInt("totalTargetCount", 0),
-            abortedFailureReason = abortedReason,
-            abortedErrorMessage = abortedReason?.let { resolveForwardFailureReasonMessage(context, it) },
-            failedTargets = failedTargets,
-        )
+        val decoded =
+            ConversationForwardSessionState(
+                payload = PendingForwardPayload(body = body, attachmentUris = attachmentUris),
+                searchQuery = root.optString("searchQuery", ""),
+                selectedChats = selectedChats,
+                phase = restoredPhase,
+                isSourceVaultOwnedThread = false,
+                vaultBoundaryConfirmed = false,
+                selectedSubscriptionId = selectedSubId,
+                sentCount = root.optInt("sentCount", 0),
+                totalTargetCount = root.optInt("totalTargetCount", 0),
+                abortedFailureReason = abortedReason,
+                abortedErrorMessage = abortedReason?.let { resolveForwardFailureReasonMessage(context, it) },
+                failedTargets = failedTargets,
+            )
+        return decoded.takeUnless(::isVaultSensitiveForwardSession)
     }
 
     private fun encodeChats(chats: List<ForwardRecentChatItem>): JSONArray {
@@ -250,6 +291,7 @@ internal object ForwardSessionSavedStateCodec {
             subtitle = if (obj.has("subtitle")) obj.optString("subtitle") else null,
             isGroup = obj.optBoolean("isGroup", false),
             timestampEpochMs = obj.optLong("timestampEpochMs", 0L),
+            isVaultOwned = obj.optBoolean("isVaultOwned", false),
         )
     }
 

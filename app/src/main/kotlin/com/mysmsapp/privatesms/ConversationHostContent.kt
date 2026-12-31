@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -159,6 +160,7 @@ internal fun ConversationHostContent(
     snackbarHostState: SnackbarHostState? = null,
     chatFontScale: Float? = null,
     onChatFontScaleChanged: ((Float) -> Unit)? = null,
+    isPrivateVaultLocked: Boolean = callbacks.isPrivateVaultLocked(),
     conversationViewModel: LiveConversationViewModel = hiltViewModel(),
 ) {
     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
@@ -196,6 +198,12 @@ internal fun ConversationHostContent(
         onMarkBoundThreadAsRead = conversationViewModel::markBoundThreadAsRead,
         highlightedMessageId = highlightedMessageId,
     )
+
+    LaunchedEffect(isPrivateVaultLocked, conversationViewModel) {
+        if (isPrivateVaultLocked) {
+            conversationViewModel.cancelForwardCountdownOnVaultLock()
+        }
+    }
 
     val latestConversationState by rememberUpdatedState(conversationState)
     val latestSelectedItem by rememberUpdatedState(conversationState.selectedItem)
@@ -720,7 +728,7 @@ private fun rememberConversationForwardCallbacks(
             onForwardToRecipients = onForwardToRecipients,
             onForwardToChats = { _, _, _ ->
                 conversationViewModel.requestStartForward(
-                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                    isPrivateVaultLockedProvider = callbacks.isPrivateVaultLocked,
                     onCompleted = { callbacks.onRefreshInbox() },
                 )
             },
@@ -729,14 +737,14 @@ private fun rememberConversationForwardCallbacks(
             onRemoveSelectedChat = conversationViewModel::removeForwardSelectedChat,
             onConfirmVaultBoundary = {
                 conversationViewModel.confirmForwardVaultBoundary(
-                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                    isPrivateVaultLockedProvider = callbacks.isPrivateVaultLocked,
                     onCompleted = { callbacks.onRefreshInbox() },
                 )
             },
             onSelectSim = { subId ->
                 conversationViewModel.selectForwardSim(
                     subscriptionId = subId,
-                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                    isPrivateVaultLockedProvider = callbacks.isPrivateVaultLocked,
                     onCompleted = { callbacks.onRefreshInbox() },
                 )
             },
@@ -744,7 +752,7 @@ private fun rememberConversationForwardCallbacks(
             onSendNow = conversationViewModel::sendForwardNow,
             onRetryFailed = {
                 conversationViewModel.retryFailedForwardTargets(
-                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                    isPrivateVaultLockedProvider = callbacks.isPrivateVaultLocked,
                     onCompleted = { callbacks.onRefreshInbox() },
                 )
             },

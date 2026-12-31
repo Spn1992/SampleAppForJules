@@ -256,41 +256,55 @@ internal fun ForwardSimSelectionStep(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        availableSims.forEach { sim ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+        if (availableSims.isEmpty()) {
+            Text(
+                text = stringResource(R.string.inbox_forward_sim_select_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable(role = Role.Button) { onSelectSim(sim.subscriptionId) }
-                        .testTag(ConversationForwardSheetTestTags.simOption(sim.subscriptionId)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(vertical = 12.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(ConversationForwardSheetTestTags.SIM_SELECTION_EMPTY_STATE),
+            )
+        } else {
+            availableSims.forEach { sim ->
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable(role = Role.Button) { onSelectSim(sim.subscriptionId) }
+                            .testTag(ConversationForwardSheetTestTags.simOption(sim.subscriptionId)),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.SimCard,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = sim.chipLabel,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SimCard,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
                         )
-                        val number = sim.phoneNumber?.trim().orEmpty()
-                        if (number.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = number,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = sim.chipLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
                             )
+                            val number = sim.phoneNumber?.trim().orEmpty()
+                            if (number.isNotEmpty()) {
+                                Text(
+                                    text = number,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

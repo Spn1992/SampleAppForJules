@@ -608,6 +608,7 @@
     <string name="inbox_forward_vault_warning_cancel">Back</string>
     <string name="inbox_forward_sim_select_title">Choose SIM to forward</string>
     <string name="inbox_forward_sim_select_subtitle">Select which SIM card to use for this forward.</string>
+    <string name="inbox_forward_sim_select_empty">Checking available SIM cards. Go back to continue with your default SIM.</string>
     <string name="inbox_forward_sim_select_cancel">Back</string>
     <string name="inbox_forward_countdown_title">Sending soon</string>
     <plurals name="inbox_forward_countdown_status">

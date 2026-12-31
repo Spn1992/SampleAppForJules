@@ -698,10 +698,14 @@ class LiveConversationViewModel(
         val body: String,
         val attachmentUris: List<String>,
         val subId: Int,
-        val isPrivateVaultLocked: Boolean,
+        val isPrivateVaultLockedProvider: () -> Boolean = { true },
         val isRetry: Boolean,
+        val sessionGeneration: Long = 0L,
         val onCompleted: ((ForwardFanOutResult) -> Unit)?,
     )
+
+    private val forwardSessionGeneration = AtomicLong(0L)
+    private var forwardDispatchJob: Job? = null
 
     private val _forwardSessionState =
         MutableStateFlow(ForwardSessionSavedStateCodec.restore(savedStateHandle, appContext))
@@ -3456,6 +3460,7 @@ class LiveConversationViewModel(
                         )
                     }
                 }
+                syncRefreshedSimsIntoForwardSession(refreshed.sims)
             }
     }
 
@@ -4681,7 +4686,10 @@ class LiveConversationViewModel(
         )
 
     fun openForwardSession(payload: PendingForwardPayload) {
+        forwardSessionGeneration.incrementAndGet()
         forwardSendDelayCoordinator.cancel()
+        forwardDispatchJob?.cancel()
+        forwardDispatchJob = null
         val snapshot = _uiState.value
         val next =
             ConversationForwardSessionState(
@@ -4730,49 +4738,54 @@ class LiveConversationViewModel(
     }
 
     fun requestStartForward(
-        isPrivateVaultLocked: Boolean = true,
+        isPrivateVaultLockedProvider: () -> Boolean = { true },
         onCompleted: ((ForwardFanOutResult) -> Unit)? = null,
     ) {
         val session = _forwardSessionState.value ?: return
+        if (session.phase != ForwardSheetPhase.PICKING || isForwardDispatchActive()) return
         if (session.selectedChats.isEmpty()) return
         if (session.payload.body.isBlank() && session.payload.attachmentUris.isEmpty()) return
         advanceForwardPreSendGuards(
             session = session,
-            isPrivateVaultLocked = isPrivateVaultLocked,
+            isPrivateVaultLockedProvider = isPrivateVaultLockedProvider,
             onCompleted = onCompleted,
         )
     }
 
     fun confirmForwardVaultBoundary(
-        isPrivateVaultLocked: Boolean = true,
+        isPrivateVaultLockedProvider: () -> Boolean = { true },
         onCompleted: ((ForwardFanOutResult) -> Unit)? = null,
     ) {
         val session = _forwardSessionState.value ?: return
+        if (session.phase != ForwardSheetPhase.VAULT_BOUNDARY_CONFIRM || isForwardDispatchActive()) return
         val confirmed = session.copy(vaultBoundaryConfirmed = true)
         updateForwardSessionState { confirmed }
         advanceForwardPreSendGuards(
             session = confirmed,
-            isPrivateVaultLocked = isPrivateVaultLocked,
+            isPrivateVaultLockedProvider = isPrivateVaultLockedProvider,
             onCompleted = onCompleted,
         )
     }
 
     fun selectForwardSim(
         subscriptionId: Int,
-        isPrivateVaultLocked: Boolean = true,
+        isPrivateVaultLockedProvider: () -> Boolean = { true },
         onCompleted: ((ForwardFanOutResult) -> Unit)? = null,
     ) {
         val session = _forwardSessionState.value ?: return
+        if (session.phase != ForwardSheetPhase.SIM_SELECTION || isForwardDispatchActive()) return
         val updated = session.copy(selectedSubscriptionId = subscriptionId)
         updateForwardSessionState { updated }
         advanceForwardPreSendGuards(
             session = updated,
-            isPrivateVaultLocked = isPrivateVaultLocked,
+            isPrivateVaultLockedProvider = isPrivateVaultLockedProvider,
             onCompleted = onCompleted,
         )
     }
 
     fun cancelForwardGuardStep() {
+        val session = _forwardSessionState.value ?: return
+        if (session.isDispatching || forwardDispatchJob?.isActive == true) return
         forwardSendDelayCoordinator.cancel()
         updateForwardSessionState { current ->
             current?.copy(
@@ -4783,15 +4796,34 @@ class LiveConversationViewModel(
         }
     }
 
+    fun cancelForwardCountdownOnVaultLock() {
+        val session = _forwardSessionState.value
+        if (session?.phase != ForwardSheetPhase.COUNTDOWN && !forwardSendDelayCoordinator.hasPending) return
+        forwardSendDelayCoordinator.cancel()
+        updateForwardSessionState { current ->
+            if (current?.phase == ForwardSheetPhase.COUNTDOWN) {
+                current.copy(
+                    phase = ForwardSheetPhase.PICKING,
+                    countdown = null,
+                )
+            } else {
+                current
+            }
+        }
+    }
+
     fun sendForwardNow() {
+        val session = _forwardSessionState.value ?: return
+        if (session.phase != ForwardSheetPhase.COUNTDOWN || isForwardDispatchActive()) return
         forwardSendDelayCoordinator.sendNow()
     }
 
     fun retryFailedForwardTargets(
-        isPrivateVaultLocked: Boolean = true,
+        isPrivateVaultLockedProvider: () -> Boolean = { true },
         onCompleted: ((ForwardFanOutResult) -> Unit)? = null,
     ) {
         val session = _forwardSessionState.value ?: return
+        if (session.phase != ForwardSheetPhase.PARTIAL_FAILURE || isForwardDispatchActive()) return
         val retryTargets = session.failedTargets.map { it.target }
         if (retryTargets.isEmpty()) return
         val resolvedSubId = resolveForwardSubscriptionId(session)
@@ -4801,8 +4833,9 @@ class LiveConversationViewModel(
                 body = session.payload.body,
                 attachmentUris = session.payload.attachmentUris,
                 subId = resolvedSubId,
-                isPrivateVaultLocked = isPrivateVaultLocked,
+                isPrivateVaultLockedProvider = isPrivateVaultLockedProvider,
                 isRetry = true,
+                sessionGeneration = forwardSessionGeneration.get(),
                 onCompleted = onCompleted,
             ),
         )
@@ -4814,7 +4847,10 @@ class LiveConversationViewModel(
             updateForwardSessionState { state -> state?.copy(showInFlightDismissWarning = true) }
             return
         }
+        forwardSessionGeneration.incrementAndGet()
         forwardSendDelayCoordinator.cancel()
+        forwardDispatchJob?.cancel()
+        forwardDispatchJob = null
         updateForwardSessionState { null }
     }
 
@@ -4824,9 +4860,29 @@ class LiveConversationViewModel(
         }
     }
 
+    private fun isForwardDispatchActive(): Boolean =
+        forwardDispatchJob?.isActive == true || _forwardSessionState.value?.isDispatching == true
+
+    private fun syncRefreshedSimsIntoForwardSession(sims: List<ActiveSimSlot>) {
+        if (_forwardSessionState.value == null) return
+        updateForwardSessionState { current ->
+            if (current == null) {
+                null
+            } else if (current.phase == ForwardSheetPhase.SIM_SELECTION && sims.size < 2) {
+                current.copy(
+                    availableSims = sims,
+                    phase = ForwardSheetPhase.PICKING,
+                    selectedSubscriptionId = null,
+                )
+            } else {
+                current.copy(availableSims = sims)
+            }
+        }
+    }
+
     private fun advanceForwardPreSendGuards(
         session: ConversationForwardSessionState,
-        isPrivateVaultLocked: Boolean,
+        isPrivateVaultLockedProvider: () -> Boolean,
         onCompleted: ((ForwardFanOutResult) -> Unit)?,
     ) {
         val snapshot = _uiState.value
@@ -4870,8 +4926,9 @@ class LiveConversationViewModel(
                 body = session.payload.body,
                 attachmentUris = session.payload.attachmentUris,
                 subId = resolvedSubId,
-                isPrivateVaultLocked = isPrivateVaultLocked,
+                isPrivateVaultLockedProvider = isPrivateVaultLockedProvider,
                 isRetry = false,
+                sessionGeneration = forwardSessionGeneration.get(),
                 onCompleted = onCompleted,
             )
         val delaySeconds = snapshot.smsSendDelaySeconds
@@ -4895,7 +4952,7 @@ class LiveConversationViewModel(
             ?: activeSimProvider.getDefaultSmsSubscriptionId()
 
     private fun onForwardCountdownEntryChanged(entry: PendingSendDelayEntry<PendingForwardDispatchRequest>?) {
-        if (entry == null) return
+        if (entry == null || entry.payload.sessionGeneration != forwardSessionGeneration.get()) return
         updateForwardSessionState { current ->
             current?.copy(
                 phase = ForwardSheetPhase.COUNTDOWN,
@@ -4910,6 +4967,7 @@ class LiveConversationViewModel(
     }
 
     private fun launchForwardFanOutDispatch(request: PendingForwardDispatchRequest) {
+        if (isForwardDispatchActive() || request.sessionGeneration != forwardSessionGeneration.get()) return
         if (smsRoleController?.isSmsRoleHeld() == false) {
             _uiState.update {
                 it.copy(
@@ -4922,35 +4980,57 @@ class LiveConversationViewModel(
             }
             return
         }
+        val expectedGeneration = request.sessionGeneration
         val (priorSentCount, originalTotal) = prepareForwardDispatchSession(request)
-        viewModelScope.launch {
-            val result =
-                ConversationForwardFanOutDispatcher.dispatch(
-                    targets = request.targets,
-                    body = request.body,
-                    attachmentUris = request.attachmentUris,
-                    subId = request.subId,
-                    isPrivateVaultLocked = request.isPrivateVaultLocked,
-                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
-                    mmsTransportCoordinator = mmsTransportCoordinator,
-                    mmsAttachmentUriLoader = mmsAttachmentUriLoader,
-                    isGroupMmsCarrierSupported = { effectiveSubId ->
-                        withContext(ioDispatcher) {
-                            effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId).groupMmsEnabled
-                        }
-                    },
-                    vaultMembershipResolver = vaultTrashDao?.let { VaultMembershipResolver(it, appMetadataDao) },
-                    ioDispatcher = ioDispatcher,
-                    onProgress = ::applyForwardDispatchProgress,
-                )
-            handleForwardSessionDispatchResult(
-                request = request,
-                result = result,
-                priorSentCount = priorSentCount,
-                originalTotal = originalTotal,
-            )
+        lateinit var launchedJob: Job
+        launchedJob =
+            viewModelScope.launch {
+                try {
+                    val result = executeForwardFanOutDispatch(request, expectedGeneration)
+                    if (forwardSessionGeneration.get() != expectedGeneration) return@launch
+                    handleForwardSessionDispatchResult(
+                        request = request,
+                        result = result,
+                        priorSentCount = priorSentCount,
+                        originalTotal = originalTotal,
+                    )
+                } finally {
+                    if (forwardDispatchJob === launchedJob) {
+                        forwardDispatchJob = null
+                    }
+                }
+            }
+        if (launchedJob.isActive) {
+            forwardDispatchJob = launchedJob
         }
     }
+
+    private suspend fun executeForwardFanOutDispatch(
+        request: PendingForwardDispatchRequest,
+        expectedGeneration: Long,
+    ): ForwardFanOutResult =
+        ConversationForwardFanOutDispatcher.dispatch(
+            targets = request.targets,
+            body = request.body,
+            attachmentUris = request.attachmentUris,
+            subId = request.subId,
+            isPrivateVaultLocked = request.isPrivateVaultLockedProvider(),
+            outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+            mmsTransportCoordinator = mmsTransportCoordinator,
+            mmsAttachmentUriLoader = mmsAttachmentUriLoader,
+            isGroupMmsCarrierSupported = { effectiveSubId ->
+                withContext(ioDispatcher) {
+                    effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId).groupMmsEnabled
+                }
+            },
+            vaultMembershipResolver = vaultTrashDao?.let { VaultMembershipResolver(it, appMetadataDao) },
+            ioDispatcher = ioDispatcher,
+            onProgress = { progress ->
+                if (forwardSessionGeneration.get() == expectedGeneration) {
+                    applyForwardDispatchProgress(progress)
+                }
+            },
+        )
 
     private fun prepareForwardDispatchSession(request: PendingForwardDispatchRequest): Pair<Int, Int> {
         val priorSentCount = if (request.isRetry) _forwardSessionState.value?.sentCount ?: 0 else 0
@@ -5054,7 +5134,8 @@ class LiveConversationViewModel(
         _forwardSessionState.update { current ->
             transform(current).also { nextState = it }
         }
-        ForwardSessionSavedStateCodec.save(savedStateHandle, nextState)
+        val persistable = if (_uiState.value.isVaultOwnedThread) null else nextState
+        ForwardSessionSavedStateCodec.save(savedStateHandle, persistable)
     }
 
     fun forwardPayloadToChats(
