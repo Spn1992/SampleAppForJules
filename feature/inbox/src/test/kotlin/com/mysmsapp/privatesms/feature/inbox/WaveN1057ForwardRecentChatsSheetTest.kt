@@ -383,7 +383,7 @@ class WaveN1057ForwardRecentChatsSheetTest {
             VaultPreRegisteredContactsStore(db.appMetadataDao())
                 .registerContact("+1 (555) 000-0077", "PreRegistered Secret", baseTs)
             val contacts = mockk<ContactsResolver>()
-            every { contacts.searchContacts("a", any()) } returns
+            coEvery { contacts.searchContactsCancellable("a", any()) } returns
                 listOf(
                     ContactSummary("Alice Public", "+15550000001"),
                     ContactSummary("Secret Vaulted", "+1 (555) 000-0004"),
@@ -421,7 +421,7 @@ class WaveN1057ForwardRecentChatsSheetTest {
     fun searchAdditionalContacts_failsClosedWhenVaultSourceNullOrThrowsAndRethrowsCancellation() =
         runTest {
             val contacts = mockk<ContactsResolver>()
-            every { contacts.searchContacts("a", any()) } returns listOf(ContactSummary("Alice", "+15550000001"))
+            coEvery { contacts.searchContactsCancellable("a", any()) } returns listOf(ContactSummary("Alice", "+15550000001"))
 
             val nullResolverResults =
                 RecentForwardChatsResolver.searchAdditionalContacts(
@@ -632,6 +632,7 @@ class WaveN1057ForwardRecentChatsSheetTest {
                     query = "Dav",
                     existingChats = emptyList(),
                     contactsResolver = cancellingContacts,
+                    isPrivateVaultLocked = false,
                     ioDispatcher = Dispatchers.Unconfined,
                 )
                 fail("Expected CancellationException to be rethrown")

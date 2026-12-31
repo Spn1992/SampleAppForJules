@@ -414,7 +414,22 @@ class ConversationForwardFanOutDispatcherTest {
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
 
-            assertEquals(ForwardFanOutResult(totalCount = 2, sentCount = 1, failedCount = 1, blockedByVaultCount = 1), result)
+            assertEquals(
+                ForwardFanOutResult(
+                    totalCount = 2,
+                    sentCount = 1,
+                    failedCount = 1,
+                    blockedByVaultCount = 1,
+                    failedTargets =
+                        listOf(
+                            ForwardFanOutTargetFailure(
+                                target = groupChat(2, "+15550000002", "+15550000004"),
+                                reason = ForwardFanOutFailureReason.VAULT_LOCKED_OR_BLOCKED,
+                            ),
+                        ),
+                ),
+                result,
+            )
             assertEquals(0, carrierCheckCalls.get())
             coVerify(exactly = 1) {
                 smsHandler.sendAndPersistSmsSuspend(listOf("+15550000004"), "Unlocked vault sms and group", 1, any())
@@ -444,38 +459,74 @@ class ConversationForwardFanOutDispatcherTest {
                     vaultMembershipResolver = resolver,
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
-            assertEquals(ForwardFanOutResult(totalCount = 3, sentCount = 1, failedCount = 2, blockedByVaultCount = 2), locked)
+            assertEquals(
+                ForwardFanOutResult(
+                    totalCount = 3,
+                    sentCount = 1,
+                    failedCount = 2,
+                    blockedByVaultCount = 2,
+                    failedTargets =
+                        listOf(
+                            ForwardFanOutTargetFailure(smsChat(4), ForwardFanOutFailureReason.VAULT_LOCKED_OR_BLOCKED),
+                            ForwardFanOutTargetFailure(
+                                groupChat(6, "+15550000002", "+15550000004"),
+                                ForwardFanOutFailureReason.VAULT_LOCKED_OR_BLOCKED,
+                            ),
+                        ),
+                ),
+                locked,
+            )
 
             val throwingDao = mockk<VaultTrashDao>()
             coEvery { throwingDao.getAllVaultedThreads() } throws IllegalStateException("vault db failure")
-            val unlockedNull =
-                ConversationForwardFanOutDispatcher.dispatch(
-                    targets = listOf(smsChat(1), smsChat(4)),
-                    body = "Fail closed",
-                    attachmentUris = emptyList(),
-                    subId = 1,
-                    isPrivateVaultLocked = false,
-                    outboundSmsCustodyHandler = smsHandler,
-                    vaultMembershipResolver = null,
-                    ioDispatcher = StandardTestDispatcher(testScheduler),
-                )
+            val failClosedTargets = listOf(smsChat(1), smsChat(4))
+            val unlockedNull = dispatchFailClosed(failClosedTargets, smsHandler, resolver = null, StandardTestDispatcher(testScheduler))
             val unlockedThrowing =
-                ConversationForwardFanOutDispatcher.dispatch(
-                    targets = listOf(smsChat(1), smsChat(4)),
-                    body = "Fail closed",
-                    attachmentUris = emptyList(),
-                    subId = 1,
-                    isPrivateVaultLocked = false,
-                    outboundSmsCustodyHandler = smsHandler,
-                    vaultMembershipResolver = VaultMembershipResolver(throwingDao, db.appMetadataDao()),
-                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                dispatchFailClosed(
+                    failClosedTargets,
+                    smsHandler,
+                    resolver = VaultMembershipResolver(throwingDao, db.appMetadataDao()),
+                    dispatcher = StandardTestDispatcher(testScheduler),
                 )
-            val expectedFailClosed = ForwardFanOutResult(totalCount = 2, sentCount = 0, failedCount = 2, blockedByVaultCount = 2)
+            val expectedFailClosed = expectedVaultUnavailableResult(smsChat(1), smsChat(4))
             assertEquals(expectedFailClosed, unlockedNull)
             assertEquals(expectedFailClosed, unlockedThrowing)
             coVerify(exactly = 0) { smsHandler.sendAndPersistSmsSuspend(any(), any(), any(), any()) }
             coVerify(exactly = 0) { smsHandler.sendVaultMmsSuspend(any(), any(), any(), any(), any(), any(), any()) }
         }
+
+    private suspend fun dispatchFailClosed(
+        targets: List<ForwardRecentChatItem>,
+        smsHandler: OutboundSmsCustodyHandler,
+        resolver: VaultMembershipResolver?,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    ): ForwardFanOutResult =
+        ConversationForwardFanOutDispatcher.dispatch(
+            targets = targets,
+            body = "Fail closed",
+            attachmentUris = emptyList(),
+            subId = 1,
+            isPrivateVaultLocked = false,
+            outboundSmsCustodyHandler = smsHandler,
+            vaultMembershipResolver = resolver,
+            ioDispatcher = dispatcher,
+        )
+
+    private fun expectedVaultUnavailableResult(vararg targets: ForwardRecentChatItem): ForwardFanOutResult =
+        ForwardFanOutResult(
+            totalCount = targets.size,
+            sentCount = 0,
+            failedCount = targets.size,
+            blockedByVaultCount = targets.size,
+            abortedFailureReason = ForwardFanOutFailureReason.VAULT_STATE_UNAVAILABLE,
+            failedTargets =
+                targets.map { target ->
+                    ForwardFanOutTargetFailure(
+                        target = target,
+                        reason = ForwardFanOutFailureReason.VAULT_STATE_UNAVAILABLE,
+                    )
+                },
+        )
 
     private suspend fun vaultThread(
         threadId: Long,

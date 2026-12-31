@@ -601,5 +601,45 @@
         <item quantity="one">Failed to forward to %1$d chat</item>
         <item quantity="other">Failed to forward to %1$d chats</item>
     </plurals>
+    <string name="inbox_forward_vault_warning_title">Forward from Private Vault?</string>
+    <string name="inbox_forward_vault_warning_body">This message comes from an encrypted Private Vault thread. Forwarding it to standard chats sends it via regular carrier SMS or MMS outside the Private Vault.</string>
+    <string name="inbox_forward_vault_warning_confirm">Continue</string>
+    <string name="inbox_forward_vault_warning_cancel">Back</string>
+    <string name="inbox_forward_sim_select_title">Choose SIM to forward</string>
+    <string name="inbox_forward_sim_select_subtitle">Select which SIM card to use for this forward.</string>
+    <string name="inbox_forward_sim_select_cancel">Back</string>
+    <string name="inbox_forward_countdown_title">Sending soon</string>
+    <plurals name="inbox_forward_countdown_status">
+        <item quantity="one">Forwarding to %1$d chat in %2$d second…</item>
+        <item quantity="other">Forwarding to %1$d chats in %2$d seconds…</item>
+    </plurals>
+    <string name="inbox_forward_countdown_send_now">Send now</string>
+    <string name="inbox_forward_countdown_cancel">Cancel</string>
+    <string name="inbox_forward_progress_title">Forwarding messages</string>
+    <string name="inbox_forward_progress_status">Sending %1$d of %2$d…</string>
+    <string name="inbox_forward_progress_cd">Forwarding messages in progress</string>
+    <string name="inbox_forward_in_flight_dismiss_warning">Messages are still sending. Closing this sheet will let remaining sends continue in the background.</string>
+    <string name="inbox_forward_in_flight_keep_open">Keep open</string>
+    <string name="inbox_forward_in_flight_close_anyway">Close anyway</string>
+    <string name="inbox_forward_failure_title">Some forwards failed</string>
+    <string name="inbox_forward_failure_all_title">Forwarding failed</string>
+    <string name="inbox_forward_failure_partial_subtitle">%1$d of %2$d sent. Review failed recipients below.</string>
+    <plurals name="inbox_forward_failure_all_subtitle">
+        <item quantity="one">Could not forward to %1$d recipient.</item>
+        <item quantity="other">Could not forward to %1$d recipients.</item>
+    </plurals>
+    <string name="inbox_forward_retry_failed_cta">Retry failed</string>
+    <string name="inbox_forward_failure_close_cta">Done</string>
+    <string name="inbox_forward_reason_attachment_unreadable">Could not read forwarded attachment.</string>
+    <string name="inbox_forward_reason_vault_blocked">Blocked by Private Vault while locked.</string>
+    <string name="inbox_forward_reason_vault_unavailable">Could not verify Private Vault status.</string>
+    <string name="inbox_forward_reason_empty_recipients">Recipient address is missing.</string>
+    <string name="inbox_forward_reason_mms_unavailable">MMS sending is unavailable.</string>
+    <string name="inbox_forward_reason_group_mms_unsupported">Group MMS is not supported on this SIM.</string>
+    <string name="inbox_forward_reason_permission_denied">SMS permission is required to send.</string>
+    <string name="inbox_forward_reason_sms_failed">SMS failed to send.</string>
+    <string name="inbox_forward_reason_mms_rejected">MMS was rejected by the carrier.</string>
+    <string name="inbox_forward_reason_mms_failed">MMS failed to send.</string>
+    <string name="inbox_forward_reason_vault_mms_failed">Private Vault MMS failed to send.</string>
     <string name="inbox_menu_add_to_home_screen">Add to home screen</string>
 </resources>

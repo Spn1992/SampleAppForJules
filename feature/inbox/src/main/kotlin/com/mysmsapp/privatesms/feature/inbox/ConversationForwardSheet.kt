@@ -43,10 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -86,12 +84,33 @@ object ConversationForwardSheetTestTags {
     const val SELECTION_CAP_NOTICE = "conversation_forward_selection_cap_notice"
     const val EDIT_IN_COMPOSE_BUTTON = "conversation_forward_edit_in_compose_button"
     const val CONFIRM_FORWARD_BUTTON = "conversation_forward_confirm_button"
+    const val VAULT_WARNING_STEP = "conversation_forward_vault_warning_step"
+    const val VAULT_WARNING_CONFIRM_BUTTON = "conversation_forward_vault_warning_confirm_button"
+    const val VAULT_WARNING_CANCEL_BUTTON = "conversation_forward_vault_warning_cancel_button"
+    const val SIM_SELECTION_STEP = "conversation_forward_sim_selection_step"
+    const val SIM_SELECTION_CANCEL_BUTTON = "conversation_forward_sim_selection_cancel_button"
+    const val COUNTDOWN_STEP = "conversation_forward_countdown_step"
+    const val COUNTDOWN_TEXT = "conversation_forward_countdown_text"
+    const val COUNTDOWN_SEND_NOW_BUTTON = "conversation_forward_countdown_send_now_button"
+    const val COUNTDOWN_CANCEL_BUTTON = "conversation_forward_countdown_cancel_button"
+    const val PROGRESS_STEP = "conversation_forward_progress_step"
+    const val PROGRESS_TEXT = "conversation_forward_progress_text"
+    const val IN_FLIGHT_DISMISS_WARNING = "conversation_forward_in_flight_dismiss_warning"
+    const val IN_FLIGHT_DISMISS_ANYWAY_BUTTON = "conversation_forward_in_flight_dismiss_anyway_button"
+    const val FAILURE_STEP = "conversation_forward_failure_step"
+    const val FAILURE_LIST = "conversation_forward_failure_list"
+    const val RETRY_FAILED_BUTTON = "conversation_forward_retry_failed_button"
+    const val DISMISS_FAILURE_BUTTON = "conversation_forward_dismiss_failure_button"
 
     fun chatRow(threadKey: String): String = "conversation_forward_chat_row_$threadKey"
 
     fun chatCheckbox(threadKey: String): String = "conversation_forward_chat_checkbox_$threadKey"
 
     fun selectedChip(threadKey: String): String = "conversation_forward_selected_chip_$threadKey"
+
+    fun simOption(subscriptionId: Int): String = "conversation_forward_sim_option_$subscriptionId"
+
+    fun failedTargetRow(threadKey: String): String = "conversation_forward_failed_target_$threadKey"
 }
 
 @Immutable
@@ -114,6 +133,16 @@ data class ConversationForwardCallbacks(
     val onSearchContacts: (suspend (String, List<ForwardRecentChatItem>) -> List<ForwardRecentChatItem>)? = null,
     val onForwardToRecipients: (recipients: String, body: String, attachmentUris: List<String>) -> Unit,
     val onForwardToChats: ((chats: List<ForwardRecentChatItem>, body: String, attachmentUris: List<String>) -> Unit)? = null,
+    val onSearchQueryChange: ((String) -> Unit)? = null,
+    val onToggleChatSelection: ((ForwardRecentChatItem) -> Unit)? = null,
+    val onRemoveSelectedChat: ((ForwardRecentChatItem) -> Unit)? = null,
+    val onConfirmVaultBoundary: (() -> Unit)? = null,
+    val onSelectSim: ((Int) -> Unit)? = null,
+    val onCancelGuardStep: (() -> Unit)? = null,
+    val onSendNow: (() -> Unit)? = null,
+    val onRetryFailed: (() -> Unit)? = null,
+    val onKeepOpenDuringDispatch: (() -> Unit)? = null,
+    val onForceDismiss: (() -> Unit)? = null,
 )
 
 @Immutable
@@ -124,31 +153,42 @@ data class PendingForwardPayload(
 
 @Composable
 fun ConversationForwardSheetOverlay(
-    payload: PendingForwardPayload?,
+    sessionState: ConversationForwardSessionState?,
     callbacks: ConversationForwardCallbacks?,
     onDismiss: () -> Unit,
 ) {
-    if (payload == null || callbacks == null) return
+    if (sessionState == null || callbacks == null) return
+    val forceDismiss = callbacks.onForceDismiss ?: onDismiss
     ConversationForwardBottomSheet(
-        payload = payload,
+        payload = sessionState.payload,
+        sessionState = sessionState,
         onLoadRecentChats = callbacks.onLoadRecentChats,
         onSearchContacts = callbacks.onSearchContacts,
         onSelectChat = { chat, targetPayload ->
-            onDismiss()
+            forceDismiss()
             callbacks.onForwardToRecipients(chat.recipientsArg, targetPayload.body, targetPayload.attachmentUris)
         },
         onForwardToChats =
             callbacks.onForwardToChats?.let { forwardToChats ->
                 { chats, targetPayload ->
-                    onDismiss()
                     forwardToChats(chats, targetPayload.body, targetPayload.attachmentUris)
                 }
             },
         onNewMessage = { targetPayload ->
-            onDismiss()
+            forceDismiss()
             callbacks.onForwardToRecipients("", targetPayload.body, targetPayload.attachmentUris)
         },
         onDismiss = onDismiss,
+        onSearchQueryChange = callbacks.onSearchQueryChange,
+        onToggleChatSelection = callbacks.onToggleChatSelection,
+        onRemoveSelectedChat = callbacks.onRemoveSelectedChat,
+        onConfirmVaultBoundary = callbacks.onConfirmVaultBoundary,
+        onSelectSim = callbacks.onSelectSim,
+        onCancelGuardStep = callbacks.onCancelGuardStep,
+        onSendNow = callbacks.onSendNow,
+        onRetryFailed = callbacks.onRetryFailed,
+        onKeepOpenDuringDispatch = callbacks.onKeepOpenDuringDispatch,
+        onForceDismiss = forceDismiss,
     )
 }
 
@@ -483,12 +523,32 @@ internal fun ConversationForwardBottomSheet(
     onForwardToChats: ((List<ForwardRecentChatItem>, PendingForwardPayload) -> Unit)? = null,
     maxSelectionCount: Int = MAX_MULTI_FORWARD_CHATS,
     searchDebounceMs: Long = FORWARD_CONTACT_SEARCH_DEBOUNCE_MS,
+    sessionState: ConversationForwardSessionState? = null,
+    onSearchQueryChange: ((String) -> Unit)? = null,
+    onToggleChatSelection: ((ForwardRecentChatItem) -> Unit)? = null,
+    onRemoveSelectedChat: ((ForwardRecentChatItem) -> Unit)? = null,
+    onConfirmVaultBoundary: (() -> Unit)? = null,
+    onSelectSim: ((Int) -> Unit)? = null,
+    onCancelGuardStep: (() -> Unit)? = null,
+    onSendNow: (() -> Unit)? = null,
+    onRetryFailed: (() -> Unit)? = null,
+    onKeepOpenDuringDispatch: (() -> Unit)? = null,
+    onForceDismiss: (() -> Unit)? = null,
 ) {
     var recentChats by remember { mutableStateOf<List<ForwardRecentChatItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-    var searchQuery by remember { mutableStateOf("") }
+    var localSearchQuery by remember { mutableStateOf("") }
     var contactSearchMatches by remember { mutableStateOf<List<ForwardRecentChatItem>>(emptyList()) }
-    var selectedChats by remember(payload) { mutableStateOf<LinkedHashMap<String, ForwardRecentChatItem>>(LinkedHashMap()) }
+    var localSelectedChats by remember(payload) { mutableStateOf<LinkedHashMap<String, ForwardRecentChatItem>>(LinkedHashMap()) }
+
+    val activeSearchQuery = sessionState?.searchQuery ?: localSearchQuery
+    val activeSelectedList = sessionState?.selectedChats ?: localSelectedChats.values.toList()
+    val activeSelectedKeys =
+        remember(activeSelectedList) {
+            activeSelectedList.mapTo(HashSet()) { forwardSelectionKey(it) }
+        }
+    val activePhase = sessionState?.phase ?: ForwardSheetPhase.PICKING
+    val isDispatching = activePhase == ForwardSheetPhase.DISPATCHING
     val multiSelectEnabled = onForwardToChats != null
     val effectiveCap = maxSelectionCount.coerceAtLeast(1)
 
@@ -498,8 +558,8 @@ internal fun ConversationForwardBottomSheet(
         isLoading = false
     }
 
-    LaunchedEffect(searchQuery, recentChats, searchDebounceMs) {
-        val query = searchQuery.trim()
+    LaunchedEffect(activeSearchQuery, recentChats, searchDebounceMs) {
+        val query = activeSearchQuery.trim()
         if (query.isEmpty() || onSearchContacts == null) {
             contactSearchMatches = emptyList()
             return@LaunchedEffect
@@ -514,17 +574,18 @@ internal fun ConversationForwardBottomSheet(
     }
 
     val displayedChats =
-        remember(recentChats, searchQuery, contactSearchMatches) {
-            val filtered = RecentForwardChatsResolver.filterRecentChats(recentChats, searchQuery)
+        remember(recentChats, activeSearchQuery, contactSearchMatches) {
+            val filtered = RecentForwardChatsResolver.filterRecentChats(recentChats, activeSearchQuery)
             if (contactSearchMatches.isEmpty()) filtered else filtered + contactSearchMatches
         }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
+        allowScrimDismiss = !isDispatching,
+        confirmDismiss = { !isDispatching },
         scrollable = false,
         testTag = ConversationForwardSheetTestTags.SHEET,
     ) {
-        val hasPreview = payload.body.trim().isNotEmpty() || payload.attachmentUris.isNotEmpty()
         Column(
             modifier =
                 Modifier
@@ -532,102 +593,148 @@ internal fun ConversationForwardBottomSheet(
                     .imePadding()
                     .navigationBarsPadding(),
         ) {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .testTag(ConversationForwardSheetTestTags.CHAT_LIST),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item(key = "forward_header_title") {
-                    Text(
-                        text = stringResource(R.string.inbox_forward_sheet_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                }
-                if (hasPreview) {
-                    item(key = "forward_header_preview") {
-                        ForwardPayloadPreviewCard(payload = payload)
-                    }
-                }
-                item(key = "forward_header_search") {
-                    PrivateSmsSearchField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = stringResource(R.string.inbox_forward_search_label),
-                        placeholder = stringResource(R.string.inbox_forward_search_placeholder),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(ConversationForwardSheetTestTags.SEARCH_FIELD),
-                    )
-                }
-                item(key = "forward_header_new_message") {
-                    ForwardNewMessageActionRow(
-                        onClick = { onNewMessage(payload) },
-                    )
-                }
-                item(key = "forward_header_divider") {
-                    HorizontalDivider()
-                }
-                forwardRecentChatListItems(
+            if (activePhase == ForwardSheetPhase.PICKING) {
+                ForwardPickingContent(
+                    payload = payload,
                     isLoading = isLoading,
-                    searchQuery = searchQuery,
-                    displayedChats = displayedChats,
-                    multiSelectEnabled = multiSelectEnabled,
-                    selectedKeys = selectedChats.keys,
-                    isAtSelectionCap = selectedChats.size >= effectiveCap,
-                    onSelectChat = { chat ->
-                        if (multiSelectEnabled) {
-                            val key =
-                                chat.threadKey.ifBlank {
-                                    chat.recipientAddresses
-                                        .map(::normalizeRecipientKey)
-                                        .sorted()
-                                        .joinToString("|")
-                                }
-                            val updated = LinkedHashMap(selectedChats)
-                            if (updated.containsKey(key)) {
-                                updated.remove(key)
-                                selectedChats = updated
-                            } else if (updated.size < effectiveCap) {
-                                updated[key] = chat
-                                selectedChats = updated
-                            }
+                    searchQuery = activeSearchQuery,
+                    onSearchQueryChange = { next ->
+                        if (onSearchQueryChange != null) {
+                            onSearchQueryChange(next)
                         } else {
-                            onSelectChat(chat, payload)
+                            localSearchQuery = next
                         }
                     },
-                )
-                item(key = "forward_bottom_spacer") {
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-            }
-            if (multiSelectEnabled && selectedChats.isNotEmpty()) {
-                val selectedList = selectedChats.values.toList()
-                ForwardMultiSelectBottomBar(
-                    selectedChats = selectedList,
-                    maxSelectionCount = effectiveCap,
-                    onRemoveChat = { chat ->
-                        val key =
-                            chat.threadKey.ifBlank {
-                                chat.recipientAddresses
-                                    .map(::normalizeRecipientKey)
-                                    .sorted()
-                                    .joinToString("|")
-                            }
-                        val updated = LinkedHashMap(selectedChats)
-                        updated.remove(key)
-                        selectedChats = updated
+                    displayedChats = displayedChats,
+                    multiSelectEnabled = multiSelectEnabled,
+                    selectedList = activeSelectedList,
+                    selectedKeys = activeSelectedKeys,
+                    effectiveCap = effectiveCap,
+                    onNewMessage = { onNewMessage(payload) },
+                    onChatRowClick = { chat ->
+                        handleForwardChatRowClick(
+                            chat = chat,
+                            payload = payload,
+                            multiSelectEnabled = multiSelectEnabled,
+                            effectiveCap = effectiveCap,
+                            onSelectChat = onSelectChat,
+                            onToggleChatSelection = onToggleChatSelection,
+                            localSelectedChats = localSelectedChats,
+                            onUpdateLocalSelection = { localSelectedChats = it },
+                        )
+                    },
+                    onRemoveSelectedChat = { chat ->
+                        if (onRemoveSelectedChat != null) {
+                            onRemoveSelectedChat(chat)
+                        } else {
+                            localSelectedChats =
+                                LinkedHashMap(localSelectedChats).apply {
+                                    remove(forwardSelectionKey(chat))
+                                }
+                        }
                     },
                     onEditSingleInCompose = { chat -> onSelectChat(chat, payload) },
-                    onConfirmForward = { onForwardToChats.invoke(selectedList, payload) },
+                    onConfirmForward = { onForwardToChats?.invoke(activeSelectedList, payload) },
+                )
+            } else {
+                ForwardNonPickingPhaseContent(
+                    phase = activePhase,
+                    sessionState = sessionState,
+                    selectedCount = activeSelectedList.size,
+                    onConfirmVaultBoundary = { onConfirmVaultBoundary?.invoke() },
+                    onSelectSim = { subId -> onSelectSim?.invoke(subId) },
+                    onCancelGuardStep = { onCancelGuardStep?.invoke() },
+                    onSendNow = { onSendNow?.invoke() },
+                    onRetryFailed = { onRetryFailed?.invoke() },
+                    onKeepOpenDuringDispatch = { onKeepOpenDuringDispatch?.invoke() },
+                    onForceDismiss = { (onForceDismiss ?: onDismiss).invoke() },
                 )
             }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ForwardPickingContent(
+    payload: PendingForwardPayload,
+    isLoading: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    displayedChats: List<ForwardRecentChatItem>,
+    multiSelectEnabled: Boolean,
+    selectedList: List<ForwardRecentChatItem>,
+    selectedKeys: Set<String>,
+    effectiveCap: Int,
+    onNewMessage: () -> Unit,
+    onChatRowClick: (ForwardRecentChatItem) -> Unit,
+    onRemoveSelectedChat: (ForwardRecentChatItem) -> Unit,
+    onEditSingleInCompose: (ForwardRecentChatItem) -> Unit,
+    onConfirmForward: () -> Unit,
+) {
+    val hasPreview = payload.body.trim().isNotEmpty() || payload.attachmentUris.isNotEmpty()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LazyColumn(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .testTag(ConversationForwardSheetTestTags.CHAT_LIST),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "forward_header_title") {
+                Text(
+                    text = stringResource(R.string.inbox_forward_sheet_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+            if (hasPreview) {
+                item(key = "forward_header_preview") {
+                    ForwardPayloadPreviewCard(payload = payload)
+                }
+            }
+            item(key = "forward_header_search") {
+                PrivateSmsSearchField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    label = stringResource(R.string.inbox_forward_search_label),
+                    placeholder = stringResource(R.string.inbox_forward_search_placeholder),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(ConversationForwardSheetTestTags.SEARCH_FIELD),
+                )
+            }
+            item(key = "forward_header_new_message") {
+                ForwardNewMessageActionRow(onClick = onNewMessage)
+            }
+            item(key = "forward_header_divider") {
+                HorizontalDivider()
+            }
+            forwardRecentChatListItems(
+                isLoading = isLoading,
+                searchQuery = searchQuery,
+                displayedChats = displayedChats,
+                multiSelectEnabled = multiSelectEnabled,
+                selectedKeys = selectedKeys,
+                isAtSelectionCap = selectedList.size >= effectiveCap,
+                onSelectChat = onChatRowClick,
+            )
+            item(key = "forward_bottom_spacer") {
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+        if (multiSelectEnabled && selectedList.isNotEmpty()) {
+            ForwardMultiSelectBottomBar(
+                selectedChats = selectedList,
+                maxSelectionCount = effectiveCap,
+                onRemoveChat = onRemoveSelectedChat,
+                onEditSingleInCompose = onEditSingleInCompose,
+                onConfirmForward = onConfirmForward,
+            )
         }
     }
 }
@@ -780,33 +887,6 @@ private fun LazyListScope.forwardRecentChatListItems(
             isSelected = isSelected,
             isSelectionDisabled = multiSelectEnabled && !isSelected && isAtSelectionCap,
             onClick = { onSelectChat(chat) },
-        )
-    }
-}
-
-@Composable
-private fun ForwardEmptyStateNotice(searchQuery: String) {
-    Box(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 24.dp)
-                .semantics(mergeDescendants = true) {
-                    liveRegion = LiveRegionMode.Polite
-                }.testTag(ConversationForwardSheetTestTags.EMPTY_STATE),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text =
-                stringResource(
-                    if (searchQuery.isBlank()) {
-                        R.string.inbox_forward_empty_recent
-                    } else {
-                        R.string.inbox_forward_empty_search
-                    },
-                ),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.telephony.SubscriptionManager
+import androidx.compose.runtime.Immutable
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
@@ -24,16 +25,55 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 const val MAX_MULTI_FORWARD_CHATS = 10
 internal const val DEFAULT_MULTI_FORWARD_CONCURRENCY = 4
+
+enum class ForwardFanOutFailureReason {
+    ATTACHMENT_UNREADABLE,
+    VAULT_LOCKED_OR_BLOCKED,
+    VAULT_STATE_UNAVAILABLE,
+    EMPTY_RECIPIENTS,
+    MMS_UNAVAILABLE,
+    GROUP_MMS_UNSUPPORTED,
+    PERMISSION_DENIED,
+    SMS_SEND_FAILED,
+    MMS_REJECTED,
+    MMS_SEND_FAILED,
+    VAULT_MMS_FAILED,
+}
+
+@Immutable
+data class ForwardFanOutTargetFailure(
+    val target: ForwardRecentChatItem,
+    val reason: ForwardFanOutFailureReason,
+) {
+    val threadKey: String
+        get() = target.threadKey
+
+    val displayLabel: String
+        get() = target.displayLabel
+
+    val recipientAddresses: List<String>
+        get() = target.recipientAddresses
+}
+
+@Immutable
+data class ForwardFanOutProgress(
+    val completedCount: Int,
+    val totalCount: Int,
+    val sentCount: Int = 0,
+    val failedCount: Int = 0,
+)
 
 data class ForwardFanOutResult(
     val totalCount: Int,
     val sentCount: Int,
     val failedCount: Int,
     val blockedByVaultCount: Int = 0,
-    val abortedErrorMessage: String? = null,
+    val abortedFailureReason: ForwardFanOutFailureReason? = null,
+    val failedTargets: List<ForwardFanOutTargetFailure> = emptyList(),
 )
 
 private sealed interface PreparedForwardTarget {
@@ -56,10 +96,134 @@ private sealed interface PreparedForwardTarget {
     ) : PreparedForwardTarget
 }
 
-private enum class TargetDispatchOutcome {
-    SENT,
-    FAILED,
-    BLOCKED_BY_VAULT,
+private sealed interface TargetDispatchOutcome {
+    data object Sent : TargetDispatchOutcome
+
+    data class Failed(
+        val reason: ForwardFanOutFailureReason,
+    ) : TargetDispatchOutcome
+
+    data object BlockedByVault : TargetDispatchOutcome
+}
+
+private fun abortedResult(
+    targets: List<ForwardRecentChatItem>,
+    reason: ForwardFanOutFailureReason,
+    blockedByVaultCount: Int,
+    onProgress: ((ForwardFanOutProgress) -> Unit)?,
+): ForwardFanOutResult {
+    val result =
+        ForwardFanOutResult(
+            totalCount = targets.size,
+            sentCount = 0,
+            failedCount = targets.size,
+            blockedByVaultCount = blockedByVaultCount,
+            abortedFailureReason = reason,
+            failedTargets = targets.map { target -> ForwardFanOutTargetFailure(target = target, reason = reason) },
+        )
+    onProgress?.invoke(
+        ForwardFanOutProgress(
+            completedCount = targets.size,
+            totalCount = targets.size,
+            sentCount = 0,
+            failedCount = targets.size,
+        ),
+    )
+    return result
+}
+
+private fun buildFanOutResult(
+    totalCount: Int,
+    outcomes: List<Pair<ForwardRecentChatItem, TargetDispatchOutcome>>,
+): ForwardFanOutResult {
+    val sentCount = outcomes.count { (_, outcome) -> outcome is TargetDispatchOutcome.Sent }
+    val blockedByVaultCount = outcomes.count { (_, outcome) -> outcome is TargetDispatchOutcome.BlockedByVault }
+    val failedTargets =
+        outcomes.mapNotNull { (target, outcome) ->
+            when (outcome) {
+                TargetDispatchOutcome.Sent -> null
+                TargetDispatchOutcome.BlockedByVault ->
+                    ForwardFanOutTargetFailure(
+                        target = target,
+                        reason = ForwardFanOutFailureReason.VAULT_LOCKED_OR_BLOCKED,
+                    )
+                is TargetDispatchOutcome.Failed ->
+                    ForwardFanOutTargetFailure(target = target, reason = outcome.reason)
+            }
+        }
+    return ForwardFanOutResult(
+        totalCount = totalCount,
+        sentCount = sentCount,
+        failedCount = failedTargets.size,
+        blockedByVaultCount = blockedByVaultCount,
+        failedTargets = failedTargets,
+    )
+}
+
+private fun outcomeFromFailureReason(reason: ForwardFanOutFailureReason?): TargetDispatchOutcome =
+    if (reason == null) TargetDispatchOutcome.Sent else TargetDispatchOutcome.Failed(reason)
+
+@Suppress("LongParameterList")
+private suspend fun dispatchMmsPreparedTarget(
+    prepared: PreparedForwardTarget.Mms,
+    body: String,
+    resolvedAttachments: List<MmsAttachmentInput>,
+    effectiveSubId: Int,
+    mmsTransportCoordinator: MmsTransportCoordinator?,
+    groupMmsSupported: Boolean,
+    semaphore: Semaphore,
+    ioDispatcher: CoroutineDispatcher,
+    sendMms: suspend (
+        List<String>,
+        String,
+        List<MmsAttachmentInput>,
+        Int,
+        MmsTransportCoordinator,
+        CoroutineDispatcher,
+    ) -> ForwardFanOutFailureReason?,
+): TargetDispatchOutcome =
+    when {
+        mmsTransportCoordinator == null ->
+            TargetDispatchOutcome.Failed(ForwardFanOutFailureReason.MMS_UNAVAILABLE)
+        prepared.recipients.size > 1 && !groupMmsSupported ->
+            TargetDispatchOutcome.Failed(ForwardFanOutFailureReason.GROUP_MMS_UNSUPPORTED)
+        else ->
+            outcomeFromFailureReason(
+                semaphore.withPermit {
+                    sendMms(
+                        prepared.recipients,
+                        body,
+                        resolvedAttachments,
+                        effectiveSubId,
+                        mmsTransportCoordinator,
+                        ioDispatcher,
+                    )
+                },
+            )
+    }
+
+private class ForwardProgressTracker(
+    private val totalCount: Int,
+    private val onProgress: ((ForwardFanOutProgress) -> Unit)?,
+) {
+    private val completedCounter = AtomicInteger(0)
+    private val sentCounter = AtomicInteger(0)
+    private val failedCounter = AtomicInteger(0)
+
+    fun record(outcome: TargetDispatchOutcome) {
+        val sentNow = if (outcome is TargetDispatchOutcome.Sent) sentCounter.incrementAndGet() else sentCounter.get()
+        val failedNow =
+            if (outcome !is TargetDispatchOutcome.Sent) failedCounter.incrementAndGet() else failedCounter.get()
+        val completedNow = completedCounter.incrementAndGet()
+        onProgress?.invoke(
+            ForwardFanOutProgress(
+                completedCount = completedNow,
+                totalCount = totalCount,
+                sentCount = sentNow,
+                failedCount = failedNow,
+            ),
+        )
+    }
 }
 
 internal object ConversationForwardFanOutDispatcher {
@@ -79,10 +243,19 @@ internal object ConversationForwardFanOutDispatcher {
         appMetadataDao: AppMetadataDao? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         maxConcurrentTargets: Int = DEFAULT_MULTI_FORWARD_CONCURRENCY,
+        onProgress: ((ForwardFanOutProgress) -> Unit)? = null,
     ): ForwardFanOutResult {
         if (targets.isEmpty() || (body.isBlank() && attachmentUris.isEmpty())) {
             return ForwardFanOutResult(totalCount = 0, sentCount = 0, failedCount = 0)
         }
+        onProgress?.invoke(
+            ForwardFanOutProgress(
+                completedCount = 0,
+                totalCount = targets.size,
+                sentCount = 0,
+                failedCount = 0,
+            ),
+        )
         val vaultSnapshot =
             loadVaultSnapshotFailClosed(
                 vaultMembershipResolver = vaultMembershipResolver,
@@ -90,11 +263,11 @@ internal object ConversationForwardFanOutDispatcher {
                 appMetadataDao = appMetadataDao,
                 ioDispatcher = ioDispatcher,
             )
-                ?: return ForwardFanOutResult(
-                    totalCount = targets.size,
-                    sentCount = 0,
-                    failedCount = targets.size,
+                ?: return abortedResult(
+                    targets = targets,
+                    reason = ForwardFanOutFailureReason.VAULT_STATE_UNAVAILABLE,
                     blockedByVaultCount = targets.size,
+                    onProgress = onProgress,
                 )
 
         val attachmentInputs =
@@ -104,11 +277,11 @@ internal object ConversationForwardFanOutDispatcher {
                 ioDispatcher = ioDispatcher,
             )
         if (attachmentUris.isNotEmpty() && attachmentInputs == null) {
-            return ForwardFanOutResult(
-                totalCount = targets.size,
-                sentCount = 0,
-                failedCount = targets.size,
-                abortedErrorMessage = "Could not read forwarded attachment.",
+            return abortedResult(
+                targets = targets,
+                reason = ForwardFanOutFailureReason.ATTACHMENT_UNREADABLE,
+                blockedByVaultCount = 0,
+                onProgress = onProgress,
             )
         }
 
@@ -127,6 +300,7 @@ internal object ConversationForwardFanOutDispatcher {
             isGroupMmsCarrierSupported = isGroupMmsCarrierSupported,
             ioDispatcher = ioDispatcher,
             maxConcurrentTargets = maxConcurrentTargets,
+            onProgress = onProgress,
         )
     }
 
@@ -144,19 +318,21 @@ internal object ConversationForwardFanOutDispatcher {
         isGroupMmsCarrierSupported: suspend (Int) -> Boolean,
         ioDispatcher: CoroutineDispatcher,
         maxConcurrentTargets: Int,
+        onProgress: ((ForwardFanOutProgress) -> Unit)?,
     ): ForwardFanOutResult {
         val preparedTargets =
             targets.map { target ->
-                prepareTarget(
-                    target = target,
-                    resolvedAttachments = resolvedAttachments,
-                    vaultSnapshot = vaultSnapshot,
-                    isPrivateVaultLocked = isPrivateVaultLocked,
-                )
+                target to
+                    prepareTarget(
+                        target = target,
+                        resolvedAttachments = resolvedAttachments,
+                        vaultSnapshot = vaultSnapshot,
+                        isPrivateVaultLocked = isPrivateVaultLocked,
+                    )
             }
         val needsGroupMmsCheck =
             mmsTransportCoordinator != null &&
-                preparedTargets.any { it is PreparedForwardTarget.Mms && it.recipients.size > 1 }
+                preparedTargets.any { (_, prepared) -> prepared is PreparedForwardTarget.Mms && prepared.recipients.size > 1 }
         val groupMmsSupported =
             if (needsGroupMmsCheck) {
                 isGroupMmsCarrierSupported(effectiveSubId)
@@ -165,36 +341,32 @@ internal object ConversationForwardFanOutDispatcher {
             }
 
         val semaphore = Semaphore(maxConcurrentTargets.coerceAtLeast(1))
+        val progressTracker = ForwardProgressTracker(totalCount = targets.size, onProgress = onProgress)
         val outcomes =
             coroutineScope {
                 preparedTargets
-                    .map { prepared ->
+                    .map { (target, prepared) ->
                         async {
-                            dispatchPreparedTarget(
-                                prepared = prepared,
-                                body = body,
-                                resolvedAttachments = resolvedAttachments,
-                                subId = subId,
-                                effectiveSubId = effectiveSubId,
-                                outboundSmsCustodyHandler = outboundSmsCustodyHandler,
-                                mmsTransportCoordinator = mmsTransportCoordinator,
-                                groupMmsSupported = groupMmsSupported,
-                                semaphore = semaphore,
-                                ioDispatcher = ioDispatcher,
-                            )
+                            val outcome =
+                                dispatchPreparedTarget(
+                                    prepared = prepared,
+                                    body = body,
+                                    resolvedAttachments = resolvedAttachments,
+                                    subId = subId,
+                                    effectiveSubId = effectiveSubId,
+                                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                                    mmsTransportCoordinator = mmsTransportCoordinator,
+                                    groupMmsSupported = groupMmsSupported,
+                                    semaphore = semaphore,
+                                    ioDispatcher = ioDispatcher,
+                                )
+                            progressTracker.record(outcome)
+                            target to outcome
                         }
                     }.awaitAll()
             }
 
-        val sentCount = outcomes.count { it == TargetDispatchOutcome.SENT }
-        val blockedByVaultCount = outcomes.count { it == TargetDispatchOutcome.BLOCKED_BY_VAULT }
-        val failedCount = outcomes.size - sentCount
-        return ForwardFanOutResult(
-            totalCount = targets.size,
-            sentCount = sentCount,
-            failedCount = failedCount,
-            blockedByVaultCount = blockedByVaultCount,
-        )
+        return buildFanOutResult(totalCount = targets.size, outcomes = outcomes)
     }
 
     @Suppress("ReturnCount")
@@ -259,10 +431,11 @@ internal object ConversationForwardFanOutDispatcher {
         ioDispatcher: CoroutineDispatcher,
     ): TargetDispatchOutcome =
         when (prepared) {
-            PreparedForwardTarget.VaultBlocked -> TargetDispatchOutcome.BLOCKED_BY_VAULT
-            PreparedForwardTarget.EmptyRecipients -> TargetDispatchOutcome.FAILED
-            is PreparedForwardTarget.Sms -> {
-                val failureReason =
+            PreparedForwardTarget.VaultBlocked -> TargetDispatchOutcome.BlockedByVault
+            PreparedForwardTarget.EmptyRecipients ->
+                TargetDispatchOutcome.Failed(ForwardFanOutFailureReason.EMPTY_RECIPIENTS)
+            is PreparedForwardTarget.Sms ->
+                outcomeFromFailureReason(
                     semaphore.withPermit {
                         dispatchSingleSmsTarget(
                             recipient = prepared.recipient,
@@ -271,11 +444,10 @@ internal object ConversationForwardFanOutDispatcher {
                             outboundSmsCustodyHandler = outboundSmsCustodyHandler,
                             ioDispatcher = ioDispatcher,
                         )
-                    }
-                if (failureReason == null) TargetDispatchOutcome.SENT else TargetDispatchOutcome.FAILED
-            }
-            is PreparedForwardTarget.VaultMms -> {
-                val failureReason =
+                    },
+                )
+            is PreparedForwardTarget.VaultMms ->
+                outcomeFromFailureReason(
                     semaphore.withPermit {
                         dispatchSingleVaultMmsTarget(
                             threadId = prepared.threadId,
@@ -287,27 +459,20 @@ internal object ConversationForwardFanOutDispatcher {
                             outboundSmsCustodyHandler = outboundSmsCustodyHandler,
                             ioDispatcher = ioDispatcher,
                         )
-                    }
-                if (failureReason == null) TargetDispatchOutcome.SENT else TargetDispatchOutcome.FAILED
-            }
-            is PreparedForwardTarget.Mms -> {
-                if (mmsTransportCoordinator == null || (prepared.recipients.size > 1 && !groupMmsSupported)) {
-                    TargetDispatchOutcome.FAILED
-                } else {
-                    val failureReason =
-                        semaphore.withPermit {
-                            dispatchSingleMmsTarget(
-                                recipients = prepared.recipients,
-                                body = body,
-                                attachments = resolvedAttachments,
-                                effectiveSubId = effectiveSubId,
-                                mmsTransportCoordinator = mmsTransportCoordinator,
-                                ioDispatcher = ioDispatcher,
-                            )
-                        }
-                    if (failureReason == null) TargetDispatchOutcome.SENT else TargetDispatchOutcome.FAILED
-                }
-            }
+                    },
+                )
+            is PreparedForwardTarget.Mms ->
+                dispatchMmsPreparedTarget(
+                    prepared = prepared,
+                    body = body,
+                    resolvedAttachments = resolvedAttachments,
+                    effectiveSubId = effectiveSubId,
+                    mmsTransportCoordinator = mmsTransportCoordinator,
+                    groupMmsSupported = groupMmsSupported,
+                    semaphore = semaphore,
+                    ioDispatcher = ioDispatcher,
+                    sendMms = ::dispatchSingleMmsTarget,
+                )
         }
 
     @Suppress("TooGenericExceptionCaught")
@@ -317,7 +482,7 @@ internal object ConversationForwardFanOutDispatcher {
         subId: Int,
         outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
         ioDispatcher: CoroutineDispatcher,
-    ): String? =
+    ): ForwardFanOutFailureReason? =
         try {
             val result =
                 withContext(ioDispatcher) {
@@ -329,14 +494,14 @@ internal object ConversationForwardFanOutDispatcher {
                 }
             when (result) {
                 is OutboundSmsResult.Sent -> null
-                is OutboundSmsResult.Failed -> result.reason.ifBlank { "sms_failed" }
+                is OutboundSmsResult.Failed -> ForwardFanOutFailureReason.SMS_SEND_FAILED
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: SecurityException) {
-            "permission"
+            ForwardFanOutFailureReason.PERMISSION_DENIED
         } catch (_: Throwable) {
-            "sms_failed"
+            ForwardFanOutFailureReason.SMS_SEND_FAILED
         }
 
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
@@ -349,7 +514,7 @@ internal object ConversationForwardFanOutDispatcher {
         subId: Int,
         outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
         ioDispatcher: CoroutineDispatcher,
-    ): String? =
+    ): ForwardFanOutFailureReason? =
         try {
             val result =
                 withContext(ioDispatcher) {
@@ -364,14 +529,14 @@ internal object ConversationForwardFanOutDispatcher {
                 }
             when (result) {
                 is OutboundSmsResult.Sent -> null
-                is OutboundSmsResult.Failed -> result.reason.ifBlank { "vault_mms_failed" }
+                is OutboundSmsResult.Failed -> ForwardFanOutFailureReason.VAULT_MMS_FAILED
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: SecurityException) {
-            "permission"
+            ForwardFanOutFailureReason.PERMISSION_DENIED
         } catch (_: Throwable) {
-            "vault_mms_failed"
+            ForwardFanOutFailureReason.VAULT_MMS_FAILED
         }
 
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
@@ -382,7 +547,7 @@ internal object ConversationForwardFanOutDispatcher {
         effectiveSubId: Int,
         mmsTransportCoordinator: MmsTransportCoordinator,
         ioDispatcher: CoroutineDispatcher,
-    ): String? =
+    ): ForwardFanOutFailureReason? =
         try {
             val result =
                 withContext(ioDispatcher) {
@@ -398,12 +563,12 @@ internal object ConversationForwardFanOutDispatcher {
                 }
             when (result) {
                 is MmsSubmissionResult.InFlight -> null
-                is MmsSubmissionResult.Rejected -> "mms_rejected"
+                is MmsSubmissionResult.Rejected -> ForwardFanOutFailureReason.MMS_REJECTED
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
-            "mms_failed"
+            ForwardFanOutFailureReason.MMS_SEND_FAILED
         }
 
     @Suppress("TooGenericExceptionCaught")

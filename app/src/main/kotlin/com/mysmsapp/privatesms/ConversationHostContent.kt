@@ -12,11 +12,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -229,7 +227,7 @@ internal fun ConversationHostContent(
             }
         }
 
-    var pendingForwardPayload by remember { mutableStateOf<PendingForwardPayload?>(null) }
+    val forwardSessionState by conversationViewModel.forwardSessionState.collectAsStateWithLifecycle()
     val onForwardMessage =
         remember(conversationViewModel, callbacks) {
             { msg: EvaluatedSmsMessage ->
@@ -238,7 +236,7 @@ internal fun ConversationHostContent(
                     callbacks = callbacks,
                     body = msg.sms.body,
                     attachmentUris = emptyList(),
-                    onOpenRecentForwardSheet = { pendingForwardPayload = it },
+                    onOpenRecentForwardSheet = conversationViewModel::openForwardSession,
                 )
             }
         }
@@ -250,7 +248,7 @@ internal fun ConversationHostContent(
                     callbacks = callbacks,
                     body = msg.sms.body,
                     attachmentUris = attachmentUris,
-                    onOpenRecentForwardSheet = { pendingForwardPayload = it },
+                    onOpenRecentForwardSheet = conversationViewModel::openForwardSession,
                 )
             }
         }
@@ -692,9 +690,9 @@ internal fun ConversationHostContent(
             modifier = Modifier.fillMaxSize(),
         )
         ConversationForwardSheetOverlay(
-            payload = pendingForwardPayload,
+            sessionState = forwardSessionState,
             callbacks = rememberConversationForwardCallbacks(callbacks, conversationViewModel),
-            onDismiss = { pendingForwardPayload = null },
+            onDismiss = { conversationViewModel.requestDismissForwardSession(force = false) },
         )
     }
 }
@@ -705,17 +703,7 @@ private fun rememberConversationForwardCallbacks(
     conversationViewModel: LiveConversationViewModel,
 ): ConversationForwardCallbacks? {
     val onForwardToRecipients = callbacks.onForwardToRecipients ?: return null
-    val onForwardToChats =
-        callbacks.onForwardToChats ?: { chats, body, attachmentUris ->
-            conversationViewModel.forwardPayloadToChats(
-                targets = chats,
-                body = body,
-                attachmentUris = attachmentUris,
-                isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
-                onCompleted = { callbacks.onRefreshInbox() },
-            )
-        }
-    return remember(conversationViewModel, callbacks.isPrivateVaultLocked, onForwardToRecipients, onForwardToChats) {
+    return remember(conversationViewModel, callbacks.isPrivateVaultLocked, callbacks.onRefreshInbox, onForwardToRecipients) {
         ConversationForwardCallbacks(
             onLoadRecentChats = {
                 conversationViewModel.loadForwardRecentChats(
@@ -730,7 +718,38 @@ private fun rememberConversationForwardCallbacks(
                 )
             },
             onForwardToRecipients = onForwardToRecipients,
-            onForwardToChats = onForwardToChats,
+            onForwardToChats = { _, _, _ ->
+                conversationViewModel.requestStartForward(
+                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                    onCompleted = { callbacks.onRefreshInbox() },
+                )
+            },
+            onSearchQueryChange = conversationViewModel::updateForwardSearchQuery,
+            onToggleChatSelection = { chat -> conversationViewModel.toggleForwardChatSelection(chat) },
+            onRemoveSelectedChat = conversationViewModel::removeForwardSelectedChat,
+            onConfirmVaultBoundary = {
+                conversationViewModel.confirmForwardVaultBoundary(
+                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                    onCompleted = { callbacks.onRefreshInbox() },
+                )
+            },
+            onSelectSim = { subId ->
+                conversationViewModel.selectForwardSim(
+                    subscriptionId = subId,
+                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                    onCompleted = { callbacks.onRefreshInbox() },
+                )
+            },
+            onCancelGuardStep = conversationViewModel::cancelForwardGuardStep,
+            onSendNow = conversationViewModel::sendForwardNow,
+            onRetryFailed = {
+                conversationViewModel.retryFailedForwardTargets(
+                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                    onCompleted = { callbacks.onRefreshInbox() },
+                )
+            },
+            onKeepOpenDuringDispatch = conversationViewModel::dismissForwardInFlightWarning,
+            onForceDismiss = { conversationViewModel.requestDismissForwardSession(force = true) },
         )
     }
 }
