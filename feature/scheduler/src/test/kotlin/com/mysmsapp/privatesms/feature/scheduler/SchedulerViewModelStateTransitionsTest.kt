@@ -21,10 +21,12 @@ import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
+import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
@@ -346,9 +348,51 @@ class SchedulerViewModelStateTransitionsTest {
             collector.cancel()
         }
 
+    @Test
+    fun snapshotMapping_populatesEditableDetailsAcrossStatesAndExcludesSent() =
+        runTest(testDispatcher) {
+            val bundles = buildAllStateSnapshotBundles()
+            val viewModel = createSnapshotViewModel(bundles.all)
+            val collector = launch { viewModel.uiState.collect {} }
+
+            val loaded =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading && it.totalQueueCount == 6 }
+                }
+            assertSnapshotEditableDetails(loaded.editableDetailsByUuid, bundles)
+            collector.cancel()
+        }
+
+    @Test
+    fun snapshotMapping_appliesSearchAndStatusFilterMetadataFlagsAcrossAllStates() =
+        runTest(testDispatcher) {
+            val bundles = buildAllStateSnapshotBundles()
+            val viewModel = createSnapshotViewModel(bundles.all)
+            val collector = launch { viewModel.uiState.collect {} }
+
+            val loaded =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading && it.totalQueueCount == 6 }
+                }
+            assertAllStateFilterCounts(loaded.filterCounts)
+            assertStatusFiltersAcrossStates(viewModel, bundles)
+            assertSearchQueriesAcrossStates(viewModel, bundles)
+            collector.cancel()
+        }
+
+    private fun createSnapshotViewModel(bundles: List<ScheduledMessageWithParts>): SchedulerViewModel =
+        createViewModel(
+            ledgerDao =
+                DelegatingLedgerDao(database.scheduledMessageLedgerDao()) {
+                    flow { emit(bundles) }
+                },
+            searchDebounceMillis = 0L,
+        )
+
     private fun createViewModel(
         ledgerDao: ScheduledMessageLedgerDao,
         dispatcher: ScheduledSmsRadioDispatcher = radioDispatcher,
+        searchDebounceMillis: Long = SchedulerViewModel.DEFAULT_SEARCH_DEBOUNCE_MILLIS,
     ): SchedulerViewModel =
         SchedulerViewModel(
             ledgerDao = ledgerDao,
@@ -362,6 +406,7 @@ class SchedulerViewModelStateTransitionsTest {
                     override val io: CoroutineDispatcher = testDispatcher
                     override val default: CoroutineDispatcher = testDispatcher
                 },
+            searchDebounceMillis = searchDebounceMillis,
         )
 
     private fun createRadioDispatcher(ledgerDao: ScheduledMessageLedgerDao): ScheduledSmsRadioDispatcher {
@@ -624,4 +669,296 @@ class SchedulerViewModelStateTransitionsTest {
         override suspend fun getWithParts(scheduleUuid: String): ScheduledMessageWithParts? =
             getWithPartsOverride?.invoke(scheduleUuid) ?: delegate.getWithParts(scheduleUuid)
     }
+}
+
+private data class AllStateSnapshotBundles(
+    val needsAttentionUuid: String,
+    val failedUuid: String,
+    val scheduledUuid: String,
+    val pausedUuid: String,
+    val sendingUuid: String,
+    val sentUuid: String,
+    val needsAttentionScheduledFor: Long,
+    val recurrenceEndEpochMillis: Long,
+    val all: List<ScheduledMessageWithParts>,
+)
+
+private fun assertSnapshotEditableDetails(
+    editableDetailsByUuid: Map<String, ScheduledMessageActionSheetTarget>,
+    bundles: AllStateSnapshotBundles,
+) {
+    val needsAttentionTarget = editableDetailsByUuid[bundles.needsAttentionUuid]!!
+    assertEquals(bundles.needsAttentionUuid, needsAttentionTarget.scheduleUuid)
+    assertEquals(
+        TelephonyTimeFormatters.formatDateTime(bundles.needsAttentionScheduledFor),
+        needsAttentionTarget.scheduleSubtitle,
+    )
+    assertEquals("Needs attention body", needsAttentionTarget.bodyText)
+    assertEquals(bundles.needsAttentionScheduledFor, needsAttentionTarget.scheduledForEpochMillis)
+    assertEquals(1, needsAttentionTarget.sentPartCount)
+    assertEquals(2, needsAttentionTarget.subId)
+    assertEquals("SIM 2", needsAttentionTarget.simLabel)
+    assertEquals(ReminderRecurrenceCalculator.RULE_DAILY, needsAttentionTarget.recurrenceRule)
+    assertTrue(needsAttentionTarget.isMms)
+    assertEquals("AlertSubject", needsAttentionTarget.mmsSubject)
+    assertEquals(2, needsAttentionTarget.attachmentCount)
+    assertEquals(2, needsAttentionTarget.groupRecipientCount)
+    assertEquals(bundles.recurrenceEndEpochMillis, needsAttentionTarget.recurrenceEndEpochMillis)
+    assertEquals(5, needsAttentionTarget.recurrenceMaxOccurrences)
+    assertEquals(0, needsAttentionTarget.recurrenceCompletedCount)
+    assertFalse(needsAttentionTarget.isPaused)
+    assertFalse(needsAttentionTarget.isPending)
+
+    val failedTarget = editableDetailsByUuid[bundles.failedUuid]!!
+    assertEquals(3, failedTarget.recurrenceCompletedCount)
+    assertFalse(failedTarget.isPaused)
+    assertFalse(failedTarget.isPending)
+
+    val scheduledTarget = editableDetailsByUuid[bundles.scheduledUuid]!!
+    assertEquals(2, scheduledTarget.recurrenceCompletedCount)
+    assertEquals(ReminderRecurrenceCalculator.RULE_WEEKLY, scheduledTarget.recurrenceRule)
+    assertFalse(scheduledTarget.isPaused)
+    assertTrue(scheduledTarget.isPending)
+
+    val pausedTarget = editableDetailsByUuid[bundles.pausedUuid]!!
+    assertEquals(0, pausedTarget.recurrenceCompletedCount)
+    assertEquals(ReminderRecurrenceCalculator.RULE_MONTHLY, pausedTarget.recurrenceRule)
+    assertTrue(pausedTarget.isPaused)
+    assertTrue(pausedTarget.isPending)
+
+    val sendingTarget = editableDetailsByUuid[bundles.sendingUuid]!!
+    assertEquals(0, sendingTarget.recurrenceCompletedCount)
+    assertFalse(sendingTarget.isPaused)
+    assertFalse(sendingTarget.isPending)
+
+    assertNull(editableDetailsByUuid[bundles.sentUuid])
+}
+
+private fun assertAllStateFilterCounts(counts: SchedulerFilterCounts) {
+    assertEquals(6, counts.all)
+    assertEquals(2, counts.needsAttention)
+    assertEquals(2, counts.upcoming)
+    assertEquals(1, counts.paused)
+    assertEquals(3, counts.recurring)
+    assertEquals(1, counts.sent)
+}
+
+private suspend fun assertStatusFiltersAcrossStates(
+    viewModel: SchedulerViewModel,
+    bundles: AllStateSnapshotBundles,
+) {
+    viewModel.onSelectStatusFilter(SchedulerStatusFilter.PAUSED)
+    val pausedOnly =
+        withTimeout(5_000L) {
+            viewModel.uiState.first { it.selectedStatusFilter == SchedulerStatusFilter.PAUSED }
+        }
+    assertEquals(listOf(bundles.pausedUuid), pausedOnly.scheduledItems.map { it.scheduleUuid })
+    assertTrue(pausedOnly.needsAttentionItems.isEmpty())
+    assertTrue(pausedOnly.sentItems.isEmpty())
+
+    viewModel.onSelectStatusFilter(SchedulerStatusFilter.UPCOMING)
+    val upcomingOnly =
+        withTimeout(5_000L) {
+            viewModel.uiState.first { it.selectedStatusFilter == SchedulerStatusFilter.UPCOMING }
+        }
+    assertEquals(
+        setOf(bundles.scheduledUuid, bundles.sendingUuid),
+        upcomingOnly.scheduledItems.map { it.scheduleUuid }.toSet(),
+    )
+
+    viewModel.onSelectStatusFilter(SchedulerStatusFilter.RECURRING)
+    val recurringOnly =
+        withTimeout(5_000L) {
+            viewModel.uiState.first { it.selectedStatusFilter == SchedulerStatusFilter.RECURRING }
+        }
+    assertEquals(listOf(bundles.needsAttentionUuid), recurringOnly.needsAttentionItems.map { it.scheduleUuid })
+    assertEquals(
+        setOf(bundles.scheduledUuid, bundles.pausedUuid),
+        recurringOnly.scheduledItems.map { it.scheduleUuid }.toSet(),
+    )
+    assertTrue(recurringOnly.sentItems.isEmpty())
+}
+
+private suspend fun assertSearchQueriesAcrossStates(
+    viewModel: SchedulerViewModel,
+    bundles: AllStateSnapshotBundles,
+) {
+    viewModel.onSelectStatusFilter(SchedulerStatusFilter.ALL)
+    viewModel.onSearchQueryChange("AlertSubject")
+    val subjectMatch =
+        withTimeout(5_000L) {
+            viewModel.uiState.first { it.searchQuery == "AlertSubject" }
+        }
+    assertEquals(listOf(bundles.needsAttentionUuid), subjectMatch.needsAttentionItems.map { it.scheduleUuid })
+    assertTrue(subjectMatch.scheduledItems.isEmpty())
+    assertTrue(subjectMatch.sentItems.isEmpty())
+
+    viewModel.onSearchQueryChange("+919820144111")
+    val groupAddressMatch =
+        withTimeout(5_000L) {
+            viewModel.uiState.first { it.searchQuery == "+919820144111" }
+        }
+    assertEquals(
+        listOf(bundles.needsAttentionUuid),
+        groupAddressMatch.needsAttentionItems.map { it.scheduleUuid },
+    )
+
+    viewModel.onSearchQueryChange("Sent archived body")
+    val sentBodyMatch =
+        withTimeout(5_000L) {
+            viewModel.uiState.first { it.searchQuery == "Sent archived body" }
+        }
+    assertEquals(listOf(bundles.sentUuid), sentBodyMatch.sentItems.map { it.scheduleUuid })
+    assertEquals(0, sentBodyMatch.filterCounts.recurring)
+    assertEquals(0, sentBodyMatch.filterCounts.paused)
+}
+
+private fun buildAllStateSnapshotBundles(): AllStateSnapshotBundles {
+    val now = 1_765_800_000_000L
+    val recurrenceEnd = now + 86_400_000L
+    val needsAttentionUuid = "10000000-0000-4000-8000-000000000001"
+    val failedUuid = "10000000-0000-4000-8000-000000000002"
+    val scheduledUuid = "10000000-0000-4000-8000-000000000003"
+    val pausedUuid = "10000000-0000-4000-8000-000000000004"
+    val sendingUuid = "10000000-0000-4000-8000-000000000005"
+    val sentUuid = "10000000-0000-4000-8000-000000000006"
+
+    return AllStateSnapshotBundles(
+        needsAttentionUuid = needsAttentionUuid,
+        failedUuid = failedUuid,
+        scheduledUuid = scheduledUuid,
+        pausedUuid = pausedUuid,
+        sendingUuid = sendingUuid,
+        sentUuid = sentUuid,
+        needsAttentionScheduledFor = now + 1_200_000L,
+        recurrenceEndEpochMillis = recurrenceEnd,
+        all =
+            listOf(
+                buildNeedsAttentionSnapshotBundle(needsAttentionUuid, now, recurrenceEnd),
+                buildSimpleStateBundle(
+                    uuid = failedUuid,
+                    state = ScheduledMessageState.FAILED,
+                    now = now,
+                    recurrenceRule = null,
+                    recurrenceCompletedCount = 3,
+                ),
+                buildSimpleStateBundle(
+                    uuid = scheduledUuid,
+                    state = ScheduledMessageState.SCHEDULED,
+                    now = now,
+                    recurrenceRule = "FREQ=WEEKLY",
+                    recurrenceCompletedCount = 2,
+                ),
+                buildSimpleStateBundle(
+                    uuid = pausedUuid,
+                    state = ScheduledMessageState.PAUSED,
+                    now = now,
+                    recurrenceRule = "FREQ=MONTHLY",
+                    recurrenceCompletedCount = null,
+                ),
+                buildSimpleStateBundle(
+                    uuid = sendingUuid,
+                    state = ScheduledMessageState.SENDING,
+                    now = now,
+                    recurrenceRule = null,
+                    recurrenceCompletedCount = null,
+                ),
+                buildSimpleStateBundle(
+                    uuid = sentUuid,
+                    state = ScheduledMessageState.SENT,
+                    now = now,
+                    recurrenceRule = "FREQ=DAILY",
+                    recurrenceCompletedCount = null,
+                ),
+            ),
+    )
+}
+
+private fun buildNeedsAttentionSnapshotBundle(
+    uuid: String,
+    now: Long,
+    recurrenceEnd: Long,
+): ScheduledMessageWithParts =
+    ScheduledMessageWithParts(
+        message =
+            ScheduledMessageEntity(
+                scheduleUuid = uuid,
+                conversationId = 10L,
+                recipientAddress = "+919820144110",
+                recipientDisplayName = "Ananya",
+                bodyText = "Needs attention body",
+                subId = 2,
+                simLabel = "SIM 2",
+                scheduledForEpochMillis = now + 1_200_000L,
+                exactAlarmGranted = true,
+                state = ScheduledMessageState.NEEDS_ATTENTION.name,
+                attemptCount = 1,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+                recurrenceRule = "FREQ=DAILY",
+                recurrenceEndEpochMillis = recurrenceEnd,
+                recurrenceMaxOccurrences = 5,
+                recurrenceCompletedCount = null,
+                isMms = true,
+                mmsSubject = "AlertSubject",
+                groupRecipientsJson = """["+919820144110","+919820144111"]""",
+                attachmentCount = 2,
+            ),
+        parts =
+            listOf(
+                ScheduledMessagePartEntity(
+                    scheduleUuid = uuid,
+                    partIndex = 0,
+                    totalParts = 2,
+                    charStartOffset = 0,
+                    charEndOffset = 10,
+                    state = ScheduledMessagePartState.SENT.name,
+                    requestCode = 3001,
+                    attemptCount = 1,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+                ScheduledMessagePartEntity(
+                    scheduleUuid = uuid,
+                    partIndex = 1,
+                    totalParts = 2,
+                    charStartOffset = 10,
+                    charEndOffset = 20,
+                    state = ScheduledMessagePartState.FAILED.name,
+                    requestCode = 3002,
+                    attemptCount = 1,
+                    failureReason = "Radio error",
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            ),
+    )
+
+private fun buildSimpleStateBundle(
+    uuid: String,
+    state: ScheduledMessageState,
+    now: Long,
+    recurrenceRule: String?,
+    recurrenceCompletedCount: Int?,
+): ScheduledMessageWithParts {
+    val isSent = state == ScheduledMessageState.SENT
+    return ScheduledMessageWithParts(
+        message =
+            ScheduledMessageEntity(
+                scheduleUuid = uuid,
+                conversationId = 11L + state.ordinal,
+                recipientAddress = "+91982014411${state.ordinal}",
+                recipientDisplayName = "Recipient ${state.name}",
+                bodyText = if (isSent) "Sent archived body" else "${state.name} body",
+                scheduledForEpochMillis = if (isSent) now - 60_000L else now + 1_800_000L,
+                exactAlarmGranted = true,
+                state = state.name,
+                attemptCount = if (isSent) 1 else 0,
+                createdAtEpochMillis = now - 120_000L,
+                updatedAtEpochMillis = now - 30_000L,
+                recurrenceRule = recurrenceRule,
+                recurrenceCompletedCount = recurrenceCompletedCount,
+            ),
+        parts = emptyList(),
+    )
 }
