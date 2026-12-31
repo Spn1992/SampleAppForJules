@@ -1064,14 +1064,14 @@ class AndroidSmsNotificationDispatcher private constructor(
 
     private suspend fun dispatchIncomingNotificationSuspend(request: IncomingNotificationDispatchRequest) {
         val dispatchContext = resolveIncomingDispatchContextSuspend(request) ?: return
-        if (dispatchContext.previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
+        if (dispatchContext.previewPrivacyMode.hidesSenderIdentity) {
             dispatchRedactedIncomingNotificationSuspend(
                 request = request,
                 dispatchContext = dispatchContext,
             )
             return
         }
-        if (dispatchContext.previewPrivacyMode == NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY) {
+        if (dispatchContext.previewPrivacyMode.hidesMessageContent) {
             dispatchSenderOnlyIncomingNotificationSuspend(
                 request = request,
                 dispatchContext = dispatchContext,
@@ -1393,8 +1393,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 !dispatchContext.scamOrPhishing &&
                 dispatchContext.effectiveCategory != SmsCategory.SPAM &&
                 !isWholeAppLocked() &&
-                dispatchContext.previewPrivacyMode != NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT &&
-                dispatchContext.previewPrivacyMode != NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY
+                !dispatchContext.previewPrivacyMode.hidesMessageContent
         if (!eligible) return null
         val candidate =
             request.mediaAttachment
@@ -1422,8 +1421,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     ): Boolean =
         attachment != null &&
             !isWholeAppLocked() &&
-            previewPrivacyMode != NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT &&
-            previewPrivacyMode != NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY &&
+            !previewPrivacyMode.hidesMessageContent &&
             isAttachableImagePreview(attachment) &&
             NotificationThumbnailFileSupport.thumbnailFileExists(context, attachment.contentUri)
 
@@ -1625,7 +1623,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val existing = threadStates[notificationId]
         val channelId = existing?.channelId ?: NotificationChannelRouter.CHANNEL_PERSONAL
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
-        if (isWholeAppLocked() || previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
+        if (isWholeAppLocked() || previewPrivacyMode.hidesSenderIdentity) {
             removeAndReleaseThreadState(notificationId)
             postSafely(
                 notificationId,
@@ -1643,7 +1641,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             effectiveDisplayName ?: effectiveSender.ifBlank {
                 context.getString(R.string.notification_default_conversation_title)
             }
-        if (previewPrivacyMode == NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY) {
+        if (previewPrivacyMode.hidesMessageContent) {
             removeAndReleaseThreadState(notificationId)
             postSafely(
                 notificationId,
@@ -2076,7 +2074,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             }
         val notification =
             when {
-                previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT -> {
+                previewPrivacyMode.hidesSenderIdentity -> {
                     if (trackedState != null) {
                         redactedRepeatContexts.putIfAbsent(
                             notificationId,
@@ -2100,7 +2098,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     )
                 }
 
-                previewPrivacyMode == NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY -> {
+                previewPrivacyMode.hidesMessageContent -> {
                     val repeatDisplayName =
                         trackedState?.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
                             ?: redactedState?.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
@@ -2239,9 +2237,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
 
-        val isRedacted =
-            isWholeAppLocked() ||
-                resolvePreviewPrivacyModeSuspend() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        val isRedacted = resolveEffectivePreviewPrivacyModeSuspend().hidesSenderIdentity
         postFailedMessageNotification(
             messageUri = messageUri,
             recipient = recipient,
@@ -2284,9 +2280,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val effectiveDisplayName =
             senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: existing?.senderDisplayName?.takeIf { it.isNotBlank() }
-        val isRedacted =
-            isWholeAppLocked() ||
-                resolvePreviewPrivacyModeSuspend() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        val isRedacted = resolveEffectivePreviewPrivacyModeSuspend().hidesSenderIdentity
         val targetNotificationId =
             if (notificationId > 0) {
                 cancelFailedMessageNotification(failedMessageUri)
@@ -2678,7 +2672,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         otpCode: String?,
         mode: NotificationPreviewPrivacyMode,
     ): String =
-        if (mode == NotificationPreviewPrivacyMode.HIDE_OTP_CODES) {
+        if (mode.masksOtpCodes) {
             NotificationPreviewPrivacyModeResolver.maskOtpCodeInText(text, otpCode)
         } else {
             text
@@ -2726,7 +2720,15 @@ class AndroidSmsNotificationDispatcher private constructor(
         allowBubble: Boolean = false,
         actionSlotsConfig: NotificationActionSlotsConfig = NotificationActionSlotsConfig.DEFAULT,
     ): Notification {
-        if (previewPrivacyMode == NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY) {
+        if (previewPrivacyMode.hidesSenderIdentity) {
+            return buildRedactedLockedNotification(
+                notificationId = notificationId,
+                channelId = channelId,
+                redactedText = redactedText,
+                silentOverride = silentOverride,
+            )
+        }
+        if (previewPrivacyMode.hidesMessageContent) {
             return buildSenderOnlyNotification(
                 notificationId = notificationId,
                 channelId = channelId,
@@ -2767,7 +2769,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                         .build()
                 }
             val entryText =
-                if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_OTP_CODES) {
+                if (previewPrivacyMode.masksOtpCodes) {
                     maskTextIfNeeded(
                         text = entry.text,
                         otpCode = NotificationChannelRouter.extractOtpCode(entry.text),
@@ -3066,10 +3068,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     ) {
         val hasValidTarget = sender.isNotBlank() || (threadId != null && threadId > 0L)
         if (!allowBubble || otpCode != null || !hasValidTarget) return
-        if (
-            previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT ||
-            previewPrivacyMode == NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY
-        ) {
+        if (previewPrivacyMode.hidesMessageContent) {
             return
         }
         val shortcutId =

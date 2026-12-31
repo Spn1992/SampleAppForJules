@@ -31,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class NotificationPreviewPrivacyModeTest {
@@ -644,6 +645,61 @@ class NotificationPreviewPrivacyModeTest {
         assertEquals("Keep 123456", NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("Keep 123456", "   "))
         assertEquals("", NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("", "123456"))
     }
+
+    @Test
+    fun `policy properties exhaustively define redaction rules for every privacy mode`() {
+        val expectedByMode =
+            mapOf(
+                NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS to listOf(false, false, false, false),
+                NotificationPreviewPrivacyMode.HIDE_OTP_CODES to listOf(false, false, true, false),
+                NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY to listOf(false, true, false, true),
+                NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT to listOf(true, true, false, true),
+            )
+
+        assertEquals(NotificationPreviewPrivacyMode.entries.toSet(), expectedByMode.keys)
+        for (mode in NotificationPreviewPrivacyMode.entries) {
+            val actual =
+                listOf(
+                    mode.hidesSenderIdentity,
+                    mode.hidesMessageContent,
+                    mode.masksOtpCodes,
+                    mode.redactsNonMessageAlertDetails,
+                )
+            assertEquals("Unexpected policy flags for $mode", expectedByMode.getValue(mode), actual)
+        }
+    }
+
+    @Test
+    fun `SHOW_SENDER_ONLY keeps failed message recipient visible while hiding it under Whole-App Lock`() =
+        runBlocking {
+            val context = prepareContext()
+            val dispatcher = createSenderOnlyDispatcher(context)
+
+            dispatcher.notifyFailedMessage(
+                messageUri = Uri.parse("content://sms/failed/609"),
+                recipient = "+919876543212",
+                threadId = 69L,
+                recipientDisplayName = "Rohan Mehta",
+            )
+
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val failedNotif =
+                shadowOf(manager)
+                    .allNotifications
+                    .first { (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
+            val text =
+                failedNotif.extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    ?.toString()
+                    .orEmpty()
+            assertTrue("Expected recipient visible in SHOW_SENDER_ONLY failed alert: $text", text.contains("Rohan Mehta"))
+            val publicText =
+                failedNotif.publicVersion.extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    ?.toString()
+                    .orEmpty()
+            assertFalse("Lock-screen publicVersion must redact failed recipient", publicText.contains("Rohan Mehta"))
+        }
 
     @Test
     fun `maskOtpCodesInPreviewText masks extracted OTPs and preserves non-OTP text`() {

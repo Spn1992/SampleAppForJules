@@ -35,7 +35,8 @@ data class BudgetAlertNotificationPayload(
  *   that omits rupee amounts and category labels on the lock screen.
  * - Fails closed when Whole-App Lock is active (`VaultAuthSessionManager.isWholeAppLocked()`),
  *   when Finance Lock is active (`FinanceAuthSessionManager.isFinanceLocked()`),
- *   or when `NotificationPreviewPrivacyMode` is `HIDE_SENDER_AND_CONTENT`.
+ *   or when `NotificationPreviewPrivacyMode.redactsNonMessageAlertDetails` is true
+ *   (`SHOW_SENDER_ONLY` or `HIDE_SENDER_AND_CONTENT`).
  * - Never logs rupee amounts, category names, merchant names, account digits, or SMS bodies.
  */
 @Singleton
@@ -97,7 +98,7 @@ class BudgetAlertNotificationHelper private constructor(
         val shouldRedact =
             isWholeAppLocked ||
                 isFinanceLocked ||
-                previewMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+                previewMode.redactsNonMessageAlertDetails
 
         val redactedTitle = context.getString(R.string.notification_budget_alert_redacted_title)
         val redactedBody = context.getString(R.string.notification_budget_alert_redacted_body)

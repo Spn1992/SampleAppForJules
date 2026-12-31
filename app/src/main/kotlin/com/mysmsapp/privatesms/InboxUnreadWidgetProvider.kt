@@ -110,6 +110,7 @@ class InboxUnreadWidgetProvider : AppWidgetProvider() {
                     contactsResolver = entryPoint.contactsResolver(),
                     previewPreferencesStore = entryPoint.notificationPreviewPreferencesStore(),
                     threadTriageStateDao = entryPoint.threadTriageStateDao(),
+                    redactedSnippetPlaceholder = context.getString(R.string.widget_redacted_snippet_placeholder),
                 ),
         )
     }

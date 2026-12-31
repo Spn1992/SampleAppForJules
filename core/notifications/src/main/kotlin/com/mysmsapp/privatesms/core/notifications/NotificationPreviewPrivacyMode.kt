@@ -38,6 +38,46 @@ enum class NotificationPreviewPrivacyMode {
     HIDE_SENDER_AND_CONTENT,
     ;
 
+    /** Whether this mode hides sender names and conversation titles in unlocked previews. */
+    val hidesSenderIdentity: Boolean
+        get() =
+            when (this) {
+                SHOW_FULL_PREVIEWS -> false
+                HIDE_OTP_CODES -> false
+                SHOW_SENDER_ONLY -> false
+                HIDE_SENDER_AND_CONTENT -> true
+            }
+
+    /** Whether this mode hides message bodies, snippets, media thumbnails, quick replies, and bubbles. */
+    val hidesMessageContent: Boolean
+        get() =
+            when (this) {
+                SHOW_FULL_PREVIEWS -> false
+                HIDE_OTP_CODES -> false
+                SHOW_SENDER_ONLY -> true
+                HIDE_SENDER_AND_CONTENT -> true
+            }
+
+    /** Whether this mode masks extracted OTP verification codes inside visible preview text. */
+    val masksOtpCodes: Boolean
+        get() =
+            when (this) {
+                SHOW_FULL_PREVIEWS -> false
+                HIDE_OTP_CODES -> true
+                SHOW_SENDER_ONLY -> false
+                HIDE_SENDER_AND_CONTENT -> false
+            }
+
+    /** Whether this mode redacts non-message alert details (reminders, scheduled SMS outcomes, budget alerts). */
+    val redactsNonMessageAlertDetails: Boolean
+        get() =
+            when (this) {
+                SHOW_FULL_PREVIEWS -> false
+                HIDE_OTP_CODES -> false
+                SHOW_SENDER_ONLY -> true
+                HIDE_SENDER_AND_CONTENT -> true
+            }
+
     companion object {
         val DEFAULT: NotificationPreviewPrivacyMode = HIDE_OTP_CODES
 
