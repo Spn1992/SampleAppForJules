@@ -35,7 +35,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -1844,35 +1843,13 @@ private fun CouponGridCard(
         }
     }
     val bookmarkAction: @Composable () -> Unit = {
-        IconButton(
-            onClick = onToggleBookmark,
-            modifier =
-                Modifier
-                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .testTag(OffersTestTags.bookmarkButton(offer.offerId)),
-        ) {
-            Icon(
-                imageVector =
-                    if (offer.isBookmarked) {
-                        Icons.Filled.Bookmark
-                    } else {
-                        Icons.Outlined.BookmarkBorder
-                    },
-                contentDescription =
-                    if (offer.isBookmarked) {
-                        stringResource(R.string.offers_bookmark_remove_cd, offer.merchantDisplayName)
-                    } else {
-                        stringResource(R.string.offers_bookmark_save_cd, offer.merchantDisplayName)
-                    },
-                tint =
-                    if (offer.isBookmarked) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        OfferBookmarkIconButton(
+            isBookmarked = offer.isBookmarked,
+            merchantDisplayName = offer.merchantDisplayName,
+            onToggleBookmark = onToggleBookmark,
+            modifier = Modifier.testTag(OffersTestTags.bookmarkButton(offer.offerId)),
+            iconSize = 20.dp,
+        )
     }
 
     Surface(
