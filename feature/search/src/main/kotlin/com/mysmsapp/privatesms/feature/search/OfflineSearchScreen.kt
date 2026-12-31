@@ -209,6 +209,7 @@ fun OfflineSearchRoute(
         onCycleSimFilter = viewModel::cycleSimFilter,
         onToggleAmountOnly = viewModel::toggleAmountOnly,
         onSetAmountRange = viewModel::setAmountRange,
+        onSetAmountCurrency = viewModel::setAmountCurrency,
         onClearAmountFilter = viewModel::clearAmountFilter,
         onToggleUnreadOnly = viewModel::toggleUnreadOnly,
         onToggleDraftsOnly = viewModel::toggleDraftsOnly,
@@ -325,6 +326,7 @@ fun OfflineSearchTab(
     onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
     onSelectLiveContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
     onSetAmountRange: ((Double?, Double?) -> Unit)? = null,
+    onSetAmountCurrency: ((String?) -> Unit)? = null,
     onClearAmountFilter: (() -> Unit)? = null,
 ) {
     val effectiveSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? =
@@ -358,6 +360,7 @@ fun OfflineSearchTab(
             onToggleLinksOnly = onToggleLinksOnly,
             onToggleAmountOnly = onToggleAmountOnly,
             onSetAmountRange = onSetAmountRange,
+            onSetAmountCurrency = onSetAmountCurrency,
             onClearAmountFilter = onClearAmountFilter,
             onContactFilterChange = onContactFilterChange,
             onSelectContactSuggestion = effectiveSelectContactSuggestion,

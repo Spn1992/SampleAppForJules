@@ -436,7 +436,7 @@ private fun buildActiveFilterSummaries(
                 onRemove = { callbacks.onToggleLinksOnly?.invoke() },
             )
     }
-    if (filters.amountOnly || filters.hasAmountRange) {
+    if (filters.hasAmountFilter) {
         items +=
             ActiveFilterSummaryItem(
                 testTag = "search_active_filter_amounts",
@@ -446,6 +446,9 @@ private fun buildActiveFilterSummaries(
                         ?: run {
                             if (filters.hasAmountRange) {
                                 callbacks.onSetAmountRange?.invoke(null, null)
+                            }
+                            if (filters.normalizedCurrencyCode != null) {
+                                callbacks.onSetAmountCurrency?.invoke(null)
                             }
                             if (filters.amountOnly) {
                                 callbacks.onToggleAmountOnly?.invoke()
@@ -469,24 +472,50 @@ private fun buildActiveFilterSummaries(
 private fun formatAmountFilterSummary(filters: SearchFilterCriteria): String {
     val locale = LocalLocale.current.platformLocale
     val (minAmount, maxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
-    return when {
-        minAmount != null && maxAmount != null ->
-            stringResource(
-                R.string.offline_search_filter_amount_range_between,
-                formatAmountFilterNumber(minAmount, locale),
-                formatAmountFilterNumber(maxAmount, locale),
-            )
-        minAmount != null ->
-            stringResource(
-                R.string.offline_search_filter_amount_range_min,
-                formatAmountFilterNumber(minAmount, locale),
-            )
-        maxAmount != null ->
-            stringResource(
-                R.string.offline_search_filter_amount_range_max,
-                formatAmountFilterNumber(maxAmount, locale),
-            )
-        else -> stringResource(R.string.offline_search_filter_amounts)
+    val currencyCode = filters.normalizedCurrencyCode
+    return if (currencyCode != null) {
+        when {
+            minAmount != null && maxAmount != null ->
+                stringResource(
+                    R.string.offline_search_filter_amount_currency_range_between,
+                    currencyCode,
+                    formatAmountFilterNumber(minAmount, locale),
+                    formatAmountFilterNumber(maxAmount, locale),
+                )
+            minAmount != null ->
+                stringResource(
+                    R.string.offline_search_filter_amount_currency_range_min,
+                    currencyCode,
+                    formatAmountFilterNumber(minAmount, locale),
+                )
+            maxAmount != null ->
+                stringResource(
+                    R.string.offline_search_filter_amount_currency_range_max,
+                    currencyCode,
+                    formatAmountFilterNumber(maxAmount, locale),
+                )
+            else -> stringResource(R.string.offline_search_filter_amount_currency_only, currencyCode)
+        }
+    } else {
+        when {
+            minAmount != null && maxAmount != null ->
+                stringResource(
+                    R.string.offline_search_filter_amount_range_between,
+                    formatAmountFilterNumber(minAmount, locale),
+                    formatAmountFilterNumber(maxAmount, locale),
+                )
+            minAmount != null ->
+                stringResource(
+                    R.string.offline_search_filter_amount_range_min,
+                    formatAmountFilterNumber(minAmount, locale),
+                )
+            maxAmount != null ->
+                stringResource(
+                    R.string.offline_search_filter_amount_range_max,
+                    formatAmountFilterNumber(maxAmount, locale),
+                )
+            else -> stringResource(R.string.offline_search_filter_amounts)
+        }
     }
 }
 

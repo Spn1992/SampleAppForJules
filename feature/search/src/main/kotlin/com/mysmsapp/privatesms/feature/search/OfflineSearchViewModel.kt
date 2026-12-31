@@ -777,7 +777,7 @@ class OfflineSearchViewModel(
     fun toggleAmountOnly() {
         pendingRetryAction = null
         _uiState.update { current ->
-            val disableAmount = current.filters.amountOnly || current.filters.hasAmountRange
+            val disableAmount = current.filters.hasAmountFilter
             current.copy(
                 filters =
                     if (disableAmount) {
@@ -785,6 +785,7 @@ class OfflineSearchViewModel(
                             amountOnly = false,
                             minAmount = null,
                             maxAmount = null,
+                            currencyCode = null,
                         )
                     } else {
                         current.filters.copy(amountOnly = true)
@@ -812,6 +813,20 @@ class OfflineSearchViewModel(
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
+    fun setAmountCurrency(currencyCode: String?) {
+        pendingRetryAction = null
+        val normalized = normalizeAmountCurrencyCode(currencyCode)
+        _uiState.update { current ->
+            current.copy(
+                filters =
+                    current.filters.copy(
+                        currencyCode = normalized,
+                    ),
+            )
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
     fun clearAmountFilter() {
         pendingRetryAction = null
         _uiState.update { current ->
@@ -821,6 +836,7 @@ class OfflineSearchViewModel(
                         amountOnly = false,
                         minAmount = null,
                         maxAmount = null,
+                        currencyCode = null,
                     ),
             )
         }

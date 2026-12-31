@@ -3,6 +3,7 @@
 package com.mysmsapp.privatesms.feature.search
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -16,12 +17,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CurrencyRupee
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -38,11 +39,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -60,7 +64,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.resolveCustomFolderPresentations
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import java.text.DecimalFormatSymbols
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -88,6 +94,7 @@ internal data class OfflineSearchFilterCallbacks(
     val onToggleLinksOnly: (() -> Unit)? = null,
     val onToggleAmountOnly: (() -> Unit)? = null,
     val onSetAmountRange: ((Double?, Double?) -> Unit)? = null,
+    val onSetAmountCurrency: ((String?) -> Unit)? = null,
     val onClearAmountFilter: (() -> Unit)? = null,
     val onContactFilterChange: ((String) -> Unit)? = null,
     val onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
@@ -113,6 +120,7 @@ internal data class OfflineSearchFilterCallbacks(
                 onToggleLinksOnly != null ||
                 onToggleAmountOnly != null ||
                 onSetAmountRange != null ||
+                onSetAmountCurrency != null ||
                 onClearAmountFilter != null ||
                 onContactFilterChange != null ||
                 onSelectContactSuggestion != null ||
@@ -867,30 +875,80 @@ private fun StatusAndContentFilterSection(
 private enum class AmountRangePreset(
     val minAmount: Double?,
     val maxAmount: Double?,
-    val labelRes: Int,
     val testTag: String,
 ) {
     UNDER_500(
         minAmount = null,
         maxAmount = 500.0,
-        labelRes = R.string.offline_search_filter_amount_preset_under_500,
         testTag = "search_filter_amount_preset_under_500",
     ),
     BETWEEN_500_AND_5000(
         minAmount = 500.0,
         maxAmount = 5000.0,
-        labelRes = R.string.offline_search_filter_amount_preset_500_to_5000,
         testTag = "search_filter_amount_preset_500_to_5000",
     ),
     OVER_5000(
         minAmount = 5000.0,
         maxAmount = null,
-        labelRes = R.string.offline_search_filter_amount_preset_over_5000,
         testTag = "search_filter_amount_preset_over_5000",
     ),
 }
 
-private sealed interface AmountBoundInputResult {
+private enum class AmountCurrencyOption(
+    val currencyCode: String?,
+    val labelRes: Int,
+    val testTag: String,
+) {
+    ANY(
+        currencyCode = null,
+        labelRes = R.string.offline_search_filter_amount_currency_any,
+        testTag = "search_filter_amount_currency_any",
+    ),
+    INR(
+        currencyCode = "INR",
+        labelRes = R.string.offline_search_filter_amount_currency_inr,
+        testTag = "search_filter_amount_currency_inr",
+    ),
+    USD(
+        currencyCode = "USD",
+        labelRes = R.string.offline_search_filter_amount_currency_usd,
+        testTag = "search_filter_amount_currency_usd",
+    ),
+    EUR(
+        currencyCode = "EUR",
+        labelRes = R.string.offline_search_filter_amount_currency_eur,
+        testTag = "search_filter_amount_currency_eur",
+    ),
+    GBP(
+        currencyCode = "GBP",
+        labelRes = R.string.offline_search_filter_amount_currency_gbp,
+        testTag = "search_filter_amount_currency_gbp",
+    ),
+}
+
+@Composable
+private fun AmountRangePreset.formattedLabel(locale: Locale): String =
+    when {
+        minAmount != null && maxAmount != null ->
+            stringResource(
+                R.string.offline_search_filter_amount_preset_between,
+                formatAmountFilterNumber(minAmount, locale),
+                formatAmountFilterNumber(maxAmount, locale),
+            )
+        minAmount != null ->
+            stringResource(
+                R.string.offline_search_filter_amount_preset_over,
+                formatAmountFilterNumber(minAmount, locale),
+            )
+        maxAmount != null ->
+            stringResource(
+                R.string.offline_search_filter_amount_preset_under,
+                formatAmountFilterNumber(maxAmount, locale),
+            )
+        else -> stringResource(R.string.offline_search_filter_amounts)
+    }
+
+internal sealed interface AmountBoundInputResult {
     data class Valid(
         val value: Double?,
     ) : AmountBoundInputResult
@@ -898,10 +956,13 @@ private sealed interface AmountBoundInputResult {
     data object Invalid : AmountBoundInputResult
 }
 
-private fun parseAmountBoundInput(raw: String): AmountBoundInputResult {
+internal fun parseAmountBoundInput(
+    raw: String,
+    locale: Locale = Locale.getDefault(),
+): AmountBoundInputResult {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return AmountBoundInputResult.Valid(null)
-    val parsed = trimmed.replace(",", "").toDoubleOrNull()
+    val parsed = canonicalizeLocalizedAmount(trimmed, locale)?.toDoubleOrNull()
     return if (parsed != null && parsed.isFinite() && parsed >= 0.0) {
         AmountBoundInputResult.Valid(if (parsed == 0.0) 0.0 else parsed)
     } else {
@@ -909,13 +970,84 @@ private fun parseAmountBoundInput(raw: String): AmountBoundInputResult {
     }
 }
 
-private fun formatEditableAmountBound(value: Double?): String {
+private fun canonicalizeLocalizedAmount(
+    trimmed: String,
+    locale: Locale,
+): String? {
+    val symbols = DecimalFormatSymbols.getInstance(locale)
+    val decimalSep = symbols.decimalSeparator
+    val groupingSep = symbols.groupingSeparator
+    val normalizedRaw =
+        if (groupingSep.isWhitespace()) {
+            trimmed.replace(' ', groupingSep)
+        } else {
+            trimmed
+        }
+    val decimalCount = normalizedRaw.count { it == decimalSep }
+    if (decimalCount > 1) return null
+    val decimalIndex = normalizedRaw.indexOf(decimalSep)
+    val rawIntegerPart = if (decimalIndex >= 0) normalizedRaw.substring(0, decimalIndex) else normalizedRaw
+    val rawFractionPart = if (decimalIndex >= 0) normalizedRaw.substring(decimalIndex + 1) else null
+    val hasValidFraction =
+        rawFractionPart == null || (rawFractionPart.isNotEmpty() && rawFractionPart.all { it in '0'..'9' })
+    val cleanIntegerPart =
+        if (hasValidFraction) {
+            parseValidLocalizedIntegerPart(rawIntegerPart, groupingSep, decimalSep)
+        } else {
+            null
+        }
+    return if (cleanIntegerPart != null && (cleanIntegerPart.isNotEmpty() || !rawFractionPart.isNullOrEmpty())) {
+        if (rawFractionPart != null) {
+            "${cleanIntegerPart.ifEmpty { "0" }}.$rawFractionPart"
+        } else {
+            cleanIntegerPart
+        }
+    } else {
+        null
+    }
+}
+
+private fun parseValidLocalizedIntegerPart(
+    rawIntegerPart: String,
+    groupingSep: Char,
+    decimalSep: Char,
+): String? {
+    if (rawIntegerPart.isEmpty()) return ""
+    val hasGrouping = groupingSep != decimalSep && rawIntegerPart.contains(groupingSep)
+    if (!hasGrouping) {
+        return rawIntegerPart.takeIf { it.all { ch -> ch in '0'..'9' } }
+    }
+    val groups = rawIntegerPart.split(groupingSep)
+    val allDigits = groups.all { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
+    val firstGroupLen = groups.firstOrNull()?.length ?: 0
+    val lastGroupLen = groups.lastOrNull()?.length ?: 0
+    val middleGroups = groups.drop(1).dropLast(1)
+    val isValidGrouping =
+        allDigits &&
+            firstGroupLen in 1..MAX_GROUPING_DIGITS &&
+            lastGroupLen == MAX_GROUPING_DIGITS &&
+            middleGroups.all { it.length == MIN_INDIAN_GROUPING_DIGITS || it.length == MAX_GROUPING_DIGITS }
+    return if (isValidGrouping) groups.joinToString(separator = "") else null
+}
+
+private const val MIN_INDIAN_GROUPING_DIGITS = 2
+private const val MAX_GROUPING_DIGITS = 3
+
+internal fun formatEditableAmountBound(
+    value: Double?,
+    locale: Locale = Locale.getDefault(),
+): String {
     if (value == null || !value.isFinite() || value < 0.0) return ""
     val normalized = if (value == 0.0) 0.0 else value
     return if (normalized % 1.0 == 0.0) {
         normalized.toLong().toString()
     } else {
-        normalized.toBigDecimal().stripTrailingZeros().toPlainString()
+        val decimalSeparator = DecimalFormatSymbols.getInstance(locale).decimalSeparator
+        normalized
+            .toBigDecimal()
+            .stripTrailingZeros()
+            .toPlainString()
+            .replace('.', decimalSeparator)
     }
 }
 
@@ -925,7 +1057,7 @@ private fun AmountFilterSection(
     callbacks: OfflineSearchFilterCallbacks,
 ) {
     val (normalizedMin, normalizedMax) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
-    val isAmountFilterActive = filters.amountOnly || filters.hasAmountRange
+    val isAmountFilterActive = filters.hasAmountFilter
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle(stringResource(R.string.offline_search_filters_section_amounts))
@@ -935,6 +1067,13 @@ private fun AmountFilterSection(
             normalizedMax = normalizedMax,
             callbacks = callbacks,
         )
+        val onSetAmountCurrency = callbacks.onSetAmountCurrency
+        if (onSetAmountCurrency != null) {
+            AmountCurrencyChipsRow(
+                selectedCurrencyCode = filters.normalizedCurrencyCode,
+                onSetAmountCurrency = onSetAmountCurrency,
+            )
+        }
         val onSetAmountRange = callbacks.onSetAmountRange
         if (onSetAmountRange != null) {
             AmountRangeInputsRow(
@@ -947,12 +1086,34 @@ private fun AmountFilterSection(
 }
 
 @Composable
+private fun AmountCurrencyChipsRow(
+    selectedCurrencyCode: String?,
+    onSetAmountCurrency: (String?) -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (option in AmountCurrencyOption.entries) {
+            val isSelected = selectedCurrencyCode == option.currencyCode
+            PrivateSmsFilterChip(
+                selected = isSelected,
+                onClick = { onSetAmountCurrency(option.currencyCode) },
+                label = { Text(stringResource(option.labelRes)) },
+                modifier = Modifier.testTag(option.testTag),
+            )
+        }
+    }
+}
+
+@Composable
 private fun AmountFilterChipsRow(
     isAmountFilterActive: Boolean,
     normalizedMin: Double?,
     normalizedMax: Double?,
     callbacks: OfflineSearchFilterCallbacks,
 ) {
+    val locale = LocalLocale.current.platformLocale
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -969,7 +1130,7 @@ private fun AmountFilterChipsRow(
             enabled = callbacks.onToggleAmountOnly != null || callbacks.onClearAmountFilter != null,
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Outlined.CurrencyRupee,
+                    imageVector = Icons.Outlined.Payments,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -989,7 +1150,7 @@ private fun AmountFilterChipsRow(
                     }
                 },
                 enabled = callbacks.onSetAmountRange != null,
-                label = { Text(stringResource(preset.labelRes)) },
+                label = { Text(preset.formattedLabel(locale)) },
                 modifier = Modifier.testTag(preset.testTag),
             )
         }
@@ -1011,87 +1172,217 @@ private fun AmountFilterChipsRow(
     }
 }
 
+private data class AmountRangeDraftEvaluation(
+    val minError: String?,
+    val maxError: String?,
+    val isInvertedRange: Boolean,
+    val validDraftBounds: Pair<Double?, Double?>?,
+    val isApplyEnabled: Boolean,
+)
+
+private fun evaluateAmountRangeDraft(
+    minText: String,
+    maxText: String,
+    appliedBounds: Pair<Double?, Double?>,
+    locale: Locale,
+    invalidError: String,
+): AmountRangeDraftEvaluation {
+    val parsedMin = parseAmountBoundInput(minText, locale)
+    val parsedMax = parseAmountBoundInput(maxText, locale)
+    val minError = if (parsedMin is AmountBoundInputResult.Invalid) invalidError else null
+    val maxError = if (parsedMax is AmountBoundInputResult.Invalid) invalidError else null
+    val minValue = (parsedMin as? AmountBoundInputResult.Valid)?.value
+    val maxValue = (parsedMax as? AmountBoundInputResult.Valid)?.value
+    val bothValidSyntax = parsedMin is AmountBoundInputResult.Valid && parsedMax is AmountBoundInputResult.Valid
+    val isInvertedRange = bothValidSyntax && minValue != null && maxValue != null && minValue > maxValue
+    val validDraftBounds = if (bothValidSyntax && !isInvertedRange) minValue to maxValue else null
+    val isApplyEnabled = validDraftBounds != null && validDraftBounds != appliedBounds
+    return AmountRangeDraftEvaluation(
+        minError = minError,
+        maxError = maxError,
+        isInvertedRange = isInvertedRange,
+        validDraftBounds = validDraftBounds,
+        isApplyEnabled = isApplyEnabled,
+    )
+}
+
 @Composable
 private fun AmountRangeInputsRow(
     normalizedMin: Double?,
     normalizedMax: Double?,
     onSetAmountRange: (Double?, Double?) -> Unit,
 ) {
-    var minText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMin)) }
-    var maxText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMax)) }
+    val locale = LocalLocale.current.platformLocale
+    var minText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMin, locale)) }
+    var maxText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMax, locale)) }
 
-    LaunchedEffect(normalizedMin, normalizedMax) {
-        if (resolveLocalNormalizedAmountBounds(minText, maxText) != (normalizedMin to normalizedMax)) {
-            minText = formatEditableAmountBound(normalizedMin)
-            maxText = formatEditableAmountBound(normalizedMax)
+    LaunchedEffect(normalizedMin, normalizedMax, locale) {
+        if (resolveLocalDraftAmountBounds(minText, maxText, locale) != (normalizedMin to normalizedMax)) {
+            minText = formatEditableAmountBound(normalizedMin, locale)
+            maxText = formatEditableAmountBound(normalizedMax, locale)
         }
     }
 
     val invalidError = stringResource(R.string.offline_search_filter_amount_invalid_error)
-    val minError = if (parseAmountBoundInput(minText) is AmountBoundInputResult.Invalid) invalidError else null
-    val maxError = if (parseAmountBoundInput(maxText) is AmountBoundInputResult.Invalid) invalidError else null
+    val evaluation =
+        evaluateAmountRangeDraft(
+            minText = minText,
+            maxText = maxText,
+            appliedBounds = normalizedMin to normalizedMax,
+            locale = locale,
+            invalidError = invalidError,
+        )
 
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PrivateSmsLabeledTextField(
-            value = minText,
-            onValueChange = { updated ->
-                minText = updated
-                dispatchValidAmountRange(minRaw = updated, maxRaw = maxText, onSetAmountRange = onSetAmountRange)
-            },
-            label = stringResource(R.string.offline_search_filter_amount_min_label),
-            placeholder = stringResource(R.string.offline_search_filter_amount_min_placeholder),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            errorMessage = minError,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .testTag("search_filter_amount_min_input"),
+        AmountRangeAdaptiveFields(
+            minText = minText,
+            maxText = maxText,
+            minError = evaluation.minError,
+            maxError = evaluation.maxError,
+            onMinTextChange = { minText = it },
+            onMaxTextChange = { maxText = it },
         )
-        PrivateSmsLabeledTextField(
-            value = maxText,
-            onValueChange = { updated ->
-                maxText = updated
-                dispatchValidAmountRange(minRaw = minText, maxRaw = updated, onSetAmountRange = onSetAmountRange)
-            },
-            label = stringResource(R.string.offline_search_filter_amount_max_label),
-            placeholder = stringResource(R.string.offline_search_filter_amount_max_placeholder),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            errorMessage = maxError,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .testTag("search_filter_amount_max_input"),
-        )
+        if (evaluation.isInvertedRange) {
+            Text(
+                text = stringResource(R.string.offline_search_filter_amount_inverted_error),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("search_filter_amount_range_error"),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Button(
+                onClick = { evaluation.validDraftBounds?.let { (minVal, maxVal) -> onSetAmountRange(minVal, maxVal) } },
+                enabled = evaluation.isApplyEnabled,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_amount_apply"),
+            ) {
+                Text(stringResource(R.string.offline_search_filter_amount_apply))
+            }
+        }
     }
 }
 
-private fun resolveLocalNormalizedAmountBounds(
+@Composable
+private fun AmountRangeAdaptiveFields(
     minText: String,
     maxText: String,
-): Pair<Double?, Double?>? {
-    val parsedMin = parseAmountBoundInput(minText)
-    val parsedMax = parseAmountBoundInput(maxText)
-    return if (parsedMin is AmountBoundInputResult.Valid && parsedMax is AmountBoundInputResult.Valid) {
-        normalizeAmountBounds(parsedMin.value, parsedMax.value)
-    } else {
-        null
+    minError: String?,
+    maxError: String?,
+    onMinTextChange: (String) -> Unit,
+    onMaxTextChange: (String) -> Unit,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val shouldStackVertically =
+            shouldReflowAdaptiveLayout(
+                maxWidth = maxWidth,
+                fontScale = fontScale,
+            )
+        if (shouldStackVertically) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AmountBoundTextField(
+                    value = minText,
+                    onValueChange = onMinTextChange,
+                    label = stringResource(R.string.offline_search_filter_amount_min_label),
+                    placeholder = stringResource(R.string.offline_search_filter_amount_min_placeholder),
+                    errorMessage = minError,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("search_filter_amount_min_input"),
+                )
+                AmountBoundTextField(
+                    value = maxText,
+                    onValueChange = onMaxTextChange,
+                    label = stringResource(R.string.offline_search_filter_amount_max_label),
+                    placeholder = stringResource(R.string.offline_search_filter_amount_max_placeholder),
+                    errorMessage = maxError,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("search_filter_amount_max_input"),
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AmountBoundTextField(
+                    value = minText,
+                    onValueChange = onMinTextChange,
+                    label = stringResource(R.string.offline_search_filter_amount_min_label),
+                    placeholder = stringResource(R.string.offline_search_filter_amount_min_placeholder),
+                    errorMessage = minError,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag("search_filter_amount_min_input"),
+                )
+                AmountBoundTextField(
+                    value = maxText,
+                    onValueChange = onMaxTextChange,
+                    label = stringResource(R.string.offline_search_filter_amount_max_label),
+                    placeholder = stringResource(R.string.offline_search_filter_amount_max_placeholder),
+                    errorMessage = maxError,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag("search_filter_amount_max_input"),
+                )
+            }
+        }
     }
 }
 
-private fun dispatchValidAmountRange(
-    minRaw: String,
-    maxRaw: String,
-    onSetAmountRange: (Double?, Double?) -> Unit,
+@Composable
+private fun AmountBoundTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    errorMessage: String?,
+    modifier: Modifier = Modifier,
 ) {
-    val parsedMin = parseAmountBoundInput(minRaw)
-    val parsedMax = parseAmountBoundInput(maxRaw)
-    if (parsedMin is AmountBoundInputResult.Valid && parsedMax is AmountBoundInputResult.Valid) {
-        onSetAmountRange(parsedMin.value, parsedMax.value)
+    PrivateSmsLabeledTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = label,
+        placeholder = placeholder,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        errorMessage = errorMessage,
+        modifier = modifier,
+    )
+}
+
+private fun resolveLocalDraftAmountBounds(
+    minText: String,
+    maxText: String,
+    locale: Locale,
+): Pair<Double?, Double?>? {
+    val parsedMin = parseAmountBoundInput(minText, locale)
+    val parsedMax = parseAmountBoundInput(maxText, locale)
+    return if (parsedMin is AmountBoundInputResult.Valid && parsedMax is AmountBoundInputResult.Valid) {
+        parsedMin.value to parsedMax.value
+    } else {
+        null
     }
 }
 

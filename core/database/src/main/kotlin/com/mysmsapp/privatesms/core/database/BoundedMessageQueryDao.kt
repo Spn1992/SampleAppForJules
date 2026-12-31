@@ -1597,6 +1597,9 @@ $PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL
               OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%€%'
               OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%£%'
               OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%rupees%'
+              OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%usd%'
+              OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%eur%'
+              OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%gbp%'
           )
           AND (
               :linksOnly = 0

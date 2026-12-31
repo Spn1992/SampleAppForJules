@@ -138,6 +138,7 @@ data class SearchFilterCriteria(
     val customEndMillis: Long? = null,
     val minAmount: Double? = null,
     val maxAmount: Double? = null,
+    val currencyCode: String? = null,
     val sortOrder: SearchSortOrder = SearchSortOrder.NEWEST_FIRST,
     val resultGrouping: SearchResultGrouping = SearchResultGrouping.MESSAGES,
 ) {
@@ -149,6 +150,12 @@ data class SearchFilterCriteria(
             val (normalizedMin, normalizedMax) = normalizeAmountBounds(minAmount, maxAmount)
             return normalizedMin != null || normalizedMax != null
         }
+
+    val normalizedCurrencyCode: String?
+        get() = normalizeAmountCurrencyCode(currencyCode)
+
+    val hasAmountFilter: Boolean
+        get() = amountOnly || hasAmountRange || normalizedCurrencyCode != null
 
     val normalizedCustomFolderName: String?
         get() = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
@@ -192,7 +199,7 @@ data class SearchFilterCriteria(
             if (unreadOnly) count++
             if (draftsOnly) count++
             if (linksOnly) count++
-            if (amountOnly || hasAmountRange) count++
+            if (hasAmountFilter) count++
             return count
         }
 }
@@ -220,15 +227,46 @@ internal fun normalizeAmountBounds(
     }
 }
 
-internal fun extractCurrencyAmounts(text: String): List<Double> {
+internal val SUPPORTED_AMOUNT_CURRENCY_CODES: List<String> = listOf("INR", "USD", "EUR", "GBP")
+
+internal fun normalizeAmountCurrencyCode(raw: String?): String? {
+    val normalized = raw?.trim()?.uppercase(Locale.ROOT) ?: return null
+    return normalized.takeIf { it in SUPPORTED_AMOUNT_CURRENCY_CODES }
+}
+
+internal data class CurrencyAmountMatch(
+    val value: Double,
+    val currencyCode: String,
+)
+
+private fun normalizeMatchedCurrencyToken(token: String): String? =
+    when (token.trim().lowercase(Locale.ROOT).removeSuffix(".")) {
+        "₹", "rs", "inr", "rupees" -> "INR"
+        "$", "usd" -> "USD"
+        "€", "eur" -> "EUR"
+        "£", "gbp" -> "GBP"
+        else -> null
+    }
+
+internal fun extractCurrencyAmountEntries(text: String): List<CurrencyAmountMatch> {
     if (text.isBlank()) return emptyList()
     return MessageSearchRepository.AMOUNT_REGEX
         .findAll(text)
         .mapNotNull { match ->
-            val rawNumber = match.groupValues[1].ifEmpty { match.groupValues[2] }
-            rawNumber.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+            val rawCurrency = match.groupValues[1].ifEmpty { match.groupValues[4] }
+            val rawNumber = match.groupValues[2].ifEmpty { match.groupValues[3] }
+            val currencyCode = normalizeMatchedCurrencyToken(rawCurrency) ?: return@mapNotNull null
+            val parsedValue =
+                rawNumber.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                    ?: return@mapNotNull null
+            CurrencyAmountMatch(
+                value = if (parsedValue == 0.0) 0.0 else parsedValue,
+                currencyCode = currencyCode,
+            )
         }.toList()
 }
+
+internal fun extractCurrencyAmounts(text: String): List<Double> = extractCurrencyAmountEntries(text).map { it.value }
 
 data class SearchContactSuggestion(
     val threadId: Long,
@@ -1953,7 +1991,7 @@ class MessageSearchRepository private constructor(
     }
 
     private fun requiresFullBody(filters: SearchFilterCriteria): Boolean =
-        filters.amountOnly || filters.hasAmountRange || filters.linksOnly || filters.mediaFilter == SearchMediaFilter.VIDEOS
+        filters.hasAmountFilter || filters.linksOnly || filters.mediaFilter == SearchMediaFilter.VIDEOS
 
     private suspend fun loadFullBodiesIfNeeded(
         records: List<MessageMetaRecord>,
@@ -2019,7 +2057,7 @@ class MessageSearchRepository private constructor(
             unreadOnly = normalizedFilters.unreadOnly,
             contactFilterPattern = buildAsciiSqlContactPattern(filters.contactFilter),
             isOutbound = resolveSqlOutboundFlag(normalizedFilters.directionFilter),
-            amountOnly = normalizedFilters.amountOnly || normalizedFilters.hasAmountRange,
+            amountOnly = normalizedFilters.hasAmountFilter,
             linksOnly = normalizedFilters.linksOnly,
             category = normalizedFilters.category?.name,
             customFolderName = normalizedFilters.normalizedCustomFolderName,
@@ -3163,8 +3201,7 @@ class MessageSearchRepository private constructor(
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
     ): Boolean =
-        filters.amountOnly ||
-            filters.hasAmountRange ||
+        filters.hasAmountFilter ||
             filters.linksOnly ||
             filters.mediaFilter == SearchMediaFilter.VIDEOS ||
             filters.senderTypeFilter != SearchSenderTypeFilter.ANY ||
@@ -4194,7 +4231,7 @@ class MessageSearchRepository private constructor(
         ) {
             return false
         }
-        if ((filters.amountOnly || filters.hasAmountRange) && !matchesAmountFilter(candidateBody, filters)) return false
+        if (filters.hasAmountFilter && !matchesAmountFilter(candidateBody, filters)) return false
         if (filters.unreadOnly && record.isRead) return false
         if (filters.draftsOnly && !draftThreadIndex.matches(record)) return false
         if (filters.linksOnly && !containsLink(candidateBody)) return false
@@ -4261,13 +4298,17 @@ class MessageSearchRepository private constructor(
         candidateBody: String,
         filters: SearchFilterCriteria,
     ): Boolean {
-        val amounts = extractCurrencyAmounts(candidateBody)
+        val requiredCurrency = filters.normalizedCurrencyCode
+        val amounts =
+            extractCurrencyAmountEntries(candidateBody).filter { entry ->
+                requiredCurrency == null || entry.currencyCode == requiredCurrency
+            }
         if (amounts.isEmpty()) return false
         val (minAmount, maxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
         if (minAmount == null && maxAmount == null) return true
-        return amounts.any { value ->
-            (minAmount == null || value >= minAmount) &&
-                (maxAmount == null || value <= maxAmount)
+        return amounts.any { entry ->
+            (minAmount == null || entry.value >= minAmount) &&
+                (maxAmount == null || entry.value <= maxAmount)
         }
     }
 
@@ -4619,7 +4660,7 @@ class MessageSearchRepository private constructor(
         internal val AMOUNT_REGEX =
             Regex(
                 pattern =
-                    """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*(?:inr|rs\.?|rupees)\b""",
+                    """(?i)(?:(\b(?:rs\.?|inr|usd|eur|gbp)|₹|\$|€|£)\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*((?:inr|rs|rupees|usd|eur|gbp)\b|rs\.(?!\w)))""",
             )
         private val LINK_REGEX =
             Regex(
