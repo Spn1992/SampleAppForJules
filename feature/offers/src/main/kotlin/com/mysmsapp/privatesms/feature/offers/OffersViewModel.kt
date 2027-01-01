@@ -459,11 +459,13 @@ private sealed interface FilteredOffersStreamState {
         val selectedBrand: String?,
         val selectedCategory: OfferCategory?,
         val selectedSort: OfferSortOption,
+        val viewMode: OffersViewMode,
     ) : FilteredOffersStreamState
 
     data class Loaded(
         val filtered: FilteredOffersSnapshot,
         val bookmarkedOfferIds: Set<String>,
+        val viewMode: OffersViewMode,
     ) : FilteredOffersStreamState
 
     data class Failed(
@@ -472,11 +474,11 @@ private sealed interface FilteredOffersStreamState {
         val selectedBrand: String?,
         val selectedCategory: OfferCategory?,
         val selectedSort: OfferSortOption,
+        val viewMode: OffersViewMode,
     ) : FilteredOffersStreamState
 }
 
 private data class OffersPresentationState(
-    val viewMode: OffersViewMode = OffersViewMode.GRID,
     val collapsedMerchantKeys: Set<String> = emptySet(),
     val selectedOfferId: String? = null,
 )
@@ -500,7 +502,7 @@ private fun buildOffersUiState(
                 selectedBrand = filteredState.selectedBrand,
                 selectedCategory = filteredState.selectedCategory,
                 selectedSort = filteredState.selectedSort,
-                viewMode = presentationState.viewMode,
+                viewMode = filteredState.viewMode,
                 collapsedMerchantKeys = presentationState.collapsedMerchantKeys,
                 autoRemindBookmarkedOffers = autoRemindEnabled,
                 errorMessage = errorMessage,
@@ -517,7 +519,7 @@ private fun buildOffersUiState(
                 selectedBrand = filteredState.selectedBrand,
                 selectedCategory = filteredState.selectedCategory,
                 selectedSort = filteredState.selectedSort,
-                viewMode = presentationState.viewMode,
+                viewMode = filteredState.viewMode,
                 collapsedMerchantKeys = presentationState.collapsedMerchantKeys,
                 autoRemindBookmarkedOffers = autoRemindEnabled,
                 errorMessage = errorMessage,
@@ -555,10 +557,14 @@ private fun buildLoadedOffersUiState(
         }
     val canRetryLastMutation = errorState.isRetryableMutation()
     val merchantGroups =
-        OffersUiStateMapper.applyCollapsedMerchantKeys(
-            filtered.merchantGroups,
-            presentationState.collapsedMerchantKeys,
-        )
+        if (filteredState.viewMode == OffersViewMode.BY_MERCHANT) {
+            OffersUiStateMapper.applyCollapsedMerchantKeys(
+                filtered.merchantGroups,
+                presentationState.collapsedMerchantKeys,
+            )
+        } else {
+            emptyList()
+        }
     return OffersUiState(
         isLoading = false,
         query = filtered.query,
@@ -570,7 +576,7 @@ private fun buildLoadedOffersUiState(
         availableCategories = filtered.snapshot.availableCategories,
         expiringTonightFeatured = filtered.expiringTonightFeatured,
         visibleOffers = filtered.visibleOffers,
-        viewMode = presentationState.viewMode,
+        viewMode = filteredState.viewMode,
         collapsedMerchantKeys = presentationState.collapsedMerchantKeys,
         merchantGroups = merchantGroups,
         activeCount = filtered.snapshot.activeCount,
@@ -900,8 +906,12 @@ class OffersViewModel
                     )
                 },
                 bookmarkStore.bookmarkedOfferIds,
-            ) { criteria, bookmarkedIds ->
-                criteria.copy(bookmarkedOfferIds = bookmarkedIds)
+                viewModeFlow,
+            ) { criteria, bookmarkedIds, viewMode ->
+                criteria.copy(
+                    bookmarkedOfferIds = bookmarkedIds,
+                    includeMerchantGroups = viewMode == OffersViewMode.BY_MERCHANT,
+                )
             }.distinctUntilChanged()
 
         private val filteredOffersFlow: Flow<FilteredOffersStreamState> =
@@ -909,6 +919,7 @@ class OffersViewModel
                 mappedOffersFlow,
                 filterCriteriaFlow,
             ) { mappedState, criteria ->
+                val viewMode = if (criteria.includeMerchantGroups) OffersViewMode.BY_MERCHANT else OffersViewMode.GRID
                 when (mappedState) {
                     MappedOffersStreamState.Loading ->
                         FilteredOffersStreamState.Loading(
@@ -917,6 +928,7 @@ class OffersViewModel
                             selectedBrand = criteria.selectedBrand,
                             selectedCategory = criteria.selectedCategory,
                             selectedSort = criteria.selectedSort,
+                            viewMode = viewMode,
                         )
 
                     MappedOffersStreamState.Failed ->
@@ -926,6 +938,7 @@ class OffersViewModel
                             selectedBrand = criteria.selectedBrand,
                             selectedCategory = criteria.selectedCategory,
                             selectedSort = criteria.selectedSort,
+                            viewMode = viewMode,
                         )
 
                     is MappedOffersStreamState.Loaded ->
@@ -938,6 +951,7 @@ class OffersViewModel
                                     )
                                 },
                             bookmarkedOfferIds = criteria.bookmarkedOfferIds,
+                            viewMode = viewMode,
                         )
                 }
             }.distinctUntilChanged()
@@ -949,12 +963,10 @@ class OffersViewModel
 
         private val presentationStateFlow: Flow<OffersPresentationState> =
             combine(
-                viewModeFlow,
                 collapsedMerchantKeysFlow,
                 selectedOfferIdFlow,
-            ) { viewMode, collapsedMerchantKeys, selectedOfferId ->
+            ) { collapsedMerchantKeys, selectedOfferId ->
                 OffersPresentationState(
-                    viewMode = viewMode,
                     collapsedMerchantKeys = collapsedMerchantKeys,
                     selectedOfferId = selectedOfferId,
                 )
@@ -1264,6 +1276,8 @@ class OffersViewModel
                         selectedCategory = selectedCategoryFlow.value,
                         selectedSort = selectedSortFlow.value,
                         bookmarkedOfferIds = bookmarkStore.bookmarkedOfferIds.value,
+                        includeMerchantGroups = false,
+                        includeAvailableBrands = false,
                     ),
                 currentState = uiState.value,
                 latestMappedSnapshot = latestMappedSnapshot,

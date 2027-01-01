@@ -75,6 +75,8 @@ internal data class OffersFilterCriteria(
     val selectedCategory: OfferCategory? = null,
     val selectedSort: OfferSortOption = OfferSortOption.EXPIRING_SOONEST,
     val bookmarkedOfferIds: Set<String> = emptySet(),
+    val includeMerchantGroups: Boolean = true,
+    val includeAvailableBrands: Boolean = true,
 ) {
     val hasSecondaryFilters: Boolean
         get() = query.isNotBlank() || selectedBrand != null || selectedCategory != null
@@ -211,7 +213,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
         val usedItems = ArrayList<OfferCardItem>()
         val expiredItems = ArrayList<OfferCardItem>()
         var expiringTonightFeatured: OfferCardItem? = null
-        val brandsByKey = LinkedHashMap<String, OfferBrandOption>()
+        val brandsByKey = LinkedHashMap<String, BrandCountAccumulator>()
         val categoriesPresent = LinkedHashSet<OfferCategory>()
 
         for (entity in entities) {
@@ -252,7 +254,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
             expiringSoonItems = expiringSoonItems,
             usedItems = usedItems,
             expiringTonightFeatured = expiringTonightFeatured,
-            availableBrands = sortBrandOptions(brandsByKey.values, locale),
+            availableBrands = sortBrandAccumulators(brandsByKey.values, locale),
             availableCategories = OfferCategory.entries.filter { it in categoriesPresent },
             expiredItems = expiredItems,
         )
@@ -276,12 +278,16 @@ internal object OffersUiStateMapper : OffersStateMapper {
         val savedCount = countSavedOffers(snapshot, criteria.bookmarkedOfferIds)
         val baseForFilter = resolveBaseOffers(snapshot, criteria.selectedFilter, criteria.bookmarkedOfferIds)
         val availableBrands =
-            computeAvailableBrands(
-                baseOffers = baseForFilter,
-                criteria = criteria,
-                fallbackBrands = snapshot.availableBrands,
-                locale = locale,
-            )
+            if (criteria.includeAvailableBrands) {
+                computeAvailableBrands(
+                    baseOffers = baseForFilter,
+                    criteria = criteria,
+                    fallbackBrands = snapshot.availableBrands,
+                    locale = locale,
+                )
+            } else {
+                emptyList()
+            }
         val filtered =
             applySecondaryFilters(baseForFilter, criteria)
                 .withBookmarkStates(criteria.bookmarkedOfferIds)
@@ -294,11 +300,16 @@ internal object OffersUiStateMapper : OffersStateMapper {
                 sorted
             }
         val merchantGroups =
-            groupOffersByMerchant(
-                offers = sorted,
-                locale = locale,
-                selectedSort = criteria.selectedSort,
-            )
+            if (criteria.includeMerchantGroups) {
+                groupOffersByMerchant(
+                    offers = sorted,
+                    locale = locale,
+                    selectedSort = criteria.selectedSort,
+                    alreadySorted = true,
+                )
+            } else {
+                emptyList()
+            }
         return FilteredOffersSnapshot(
             snapshot = snapshot,
             query = criteria.query,
@@ -320,27 +331,16 @@ internal object OffersUiStateMapper : OffersStateMapper {
         locale: Locale = Locale.getDefault(),
     ): List<OfferCardItem> {
         if (offers.size <= 1) return offers
-        val comparator =
-            when (selectedSort) {
-                OfferSortOption.EXPIRING_SOONEST ->
-                    compareBy<OfferCardItem, Long?>(nullsLast()) { it.expiryEpochMillis }
-                        .thenByDescending { it.receivedAtEpochMillis }
-                        .thenBy { it.merchantDisplayName.lowercase(locale) }
-                        .thenBy { it.offerId }
-
-                OfferSortOption.NEWEST_RECEIVED ->
-                    compareByDescending<OfferCardItem> { it.receivedAtEpochMillis }
-                        .thenBy(nullsLast()) { it.expiryEpochMillis }
-                        .thenBy { it.merchantDisplayName.lowercase(locale) }
-                        .thenBy { it.offerId }
-
-                OfferSortOption.MERCHANT_AZ ->
-                    compareBy<OfferCardItem> { it.merchantDisplayName.lowercase(locale) }
-                        .thenBy(nullsLast()) { it.expiryEpochMillis }
-                        .thenByDescending { it.receivedAtEpochMillis }
-                        .thenBy { it.offerId }
+        val entries =
+            Array(offers.size) { index ->
+                val offer = offers[index]
+                OfferSortEntry(
+                    offer = offer,
+                    normalizedMerchantName = offer.merchantDisplayName.lowercase(locale),
+                )
             }
-        return offers.sortedWith(comparator)
+        entries.sortWith(OffersSortSupport.offerComparator(selectedSort))
+        return List(entries.size) { index -> entries[index].offer }
     }
 
     internal fun groupOffersByMerchant(
@@ -348,30 +348,19 @@ internal object OffersUiStateMapper : OffersStateMapper {
         collapsedMerchantKeys: Set<String> = emptySet(),
         locale: Locale = Locale.getDefault(),
         selectedSort: OfferSortOption = OfferSortOption.EXPIRING_SOONEST,
+        alreadySorted: Boolean = false,
     ): List<OfferMerchantGroup> {
         if (offers.isEmpty()) return emptyList()
-        val sortedOffers = sortOffers(offers, selectedSort, locale)
+        val sortedOffers = if (alreadySorted) offers else sortOffers(offers, selectedSort, locale)
         val grouped = LinkedHashMap<String, MutableList<OfferCardItem>>()
         for (offer in sortedOffers) {
             val key = resolveMerchantGroupKey(offer, locale)
             grouped.getOrPut(key) { ArrayList() }.add(offer)
         }
-        val groupComparator =
-            when (selectedSort) {
-                OfferSortOption.MERCHANT_AZ ->
-                    compareBy<OfferMerchantGroup> { it.displayName.lowercase(locale) }
-                        .thenBy { it.merchantKey }
-
-                OfferSortOption.EXPIRING_SOONEST,
-                OfferSortOption.NEWEST_RECEIVED,
-                ->
-                    compareByDescending<OfferMerchantGroup> { it.offerCount }
-                        .thenBy { it.displayName.lowercase(locale) }
-                        .thenBy { it.merchantKey }
-            }
-        return grouped.entries
-            .map { (merchantKey, groupOffers) ->
-                val representative = groupOffers.first()
+        val entries = ArrayList<MerchantGroupSortEntry>(grouped.size)
+        for ((merchantKey, groupOffers) in grouped) {
+            val representative = groupOffers.first()
+            val group =
                 OfferMerchantGroup(
                     merchantKey = merchantKey,
                     displayName = representative.merchantDisplayName,
@@ -379,7 +368,17 @@ internal object OffersUiStateMapper : OffersStateMapper {
                     offers = groupOffers,
                     isExpanded = merchantKey !in collapsedMerchantKeys,
                 )
-            }.sortedWith(groupComparator)
+            entries.add(
+                MerchantGroupSortEntry(
+                    group = group,
+                    normalizedDisplayName = representative.merchantDisplayName.lowercase(locale),
+                ),
+            )
+        }
+        if (entries.size > 1) {
+            entries.sortWith(OffersSortSupport.merchantGroupComparator(selectedSort))
+        }
+        return List(entries.size) { index -> entries[index].group }
     }
 
     internal fun applyCollapsedMerchantKeys(
@@ -395,15 +394,26 @@ internal object OffersUiStateMapper : OffersStateMapper {
             }
         }
 
-    private fun sortBrandOptions(
-        brands: Collection<OfferBrandOption>,
+    private fun sortBrandAccumulators(
+        accumulators: Collection<BrandCountAccumulator>,
         locale: Locale,
-    ): List<OfferBrandOption> =
-        brands.sortedWith(
-            compareByDescending<OfferBrandOption> { it.offerCount }
-                .thenBy { it.displayName.lowercase(locale) }
-                .thenBy { it.normalizedKey },
-        )
+    ): List<OfferBrandOption> {
+        if (accumulators.isEmpty()) return emptyList()
+        if (accumulators.size == 1) {
+            return listOf(accumulators.first().toBrandOption())
+        }
+        val entries = ArrayList<BrandSortEntry>(accumulators.size)
+        for (accumulator in accumulators) {
+            entries.add(
+                BrandSortEntry(
+                    option = accumulator.toBrandOption(),
+                    normalizedDisplayName = accumulator.displayName.lowercase(locale),
+                ),
+            )
+        }
+        entries.sortWith(OffersSortSupport.brandComparator)
+        return List(entries.size) { index -> entries[index].option }
+    }
 
     private fun computeAvailableBrands(
         baseOffers: List<OfferCardItem>,
@@ -412,31 +422,36 @@ internal object OffersUiStateMapper : OffersStateMapper {
         locale: Locale,
     ): List<OfferBrandOption> {
         val trimmedQuery = criteria.query.trim()
-        val brandsByKey = LinkedHashMap<String, OfferBrandOption>()
+        val brandsByKey = LinkedHashMap<String, BrandCountAccumulator>()
         for (item in baseOffers) {
             if (item.merchantNormalized.isBlank()) continue
             if (criteria.selectedCategory != null && item.category != criteria.selectedCategory) continue
             if (trimmedQuery.isNotEmpty() && !item.matchesQuery(trimmedQuery)) continue
             val existing = brandsByKey[item.merchantNormalized]
-            brandsByKey[item.merchantNormalized] =
-                if (existing == null) {
-                    OfferBrandOption(
+            if (existing == null) {
+                brandsByKey[item.merchantNormalized] =
+                    BrandCountAccumulator(
                         normalizedKey = item.merchantNormalized,
                         displayName = item.merchantDisplayName,
                         offerCount = 1,
                     )
-                } else {
-                    existing.copy(offerCount = existing.offerCount + 1)
-                }
+            } else {
+                existing.offerCount += 1
+            }
         }
         val selectedBrandKey = criteria.selectedBrand
         if (selectedBrandKey != null && selectedBrandKey !in brandsByKey) {
             val fallback = fallbackBrands.firstOrNull { it.normalizedKey == selectedBrandKey }
             if (fallback != null) {
-                brandsByKey[selectedBrandKey] = fallback.copy(offerCount = 0)
+                brandsByKey[selectedBrandKey] =
+                    BrandCountAccumulator(
+                        normalizedKey = fallback.normalizedKey,
+                        displayName = fallback.displayName,
+                        offerCount = 0,
+                    )
             }
         }
-        return sortBrandOptions(brandsByKey.values, locale)
+        return sortBrandAccumulators(brandsByKey.values, locale)
     }
 
     private fun resolveMerchantGroupKey(
@@ -643,23 +658,100 @@ private fun isLiveActiveOffer(
     return expiry == null || expiry > nowMillis
 }
 
+private class BrandCountAccumulator(
+    val normalizedKey: String,
+    val displayName: String,
+    var offerCount: Int = 1,
+) {
+    fun toBrandOption(): OfferBrandOption =
+        OfferBrandOption(
+            normalizedKey = normalizedKey,
+            displayName = displayName,
+            offerCount = offerCount,
+        )
+}
+
+private class OfferSortEntry(
+    val offer: OfferCardItem,
+    val normalizedMerchantName: String,
+)
+
+private class MerchantGroupSortEntry(
+    val group: OfferMerchantGroup,
+    val normalizedDisplayName: String,
+)
+
+private class BrandSortEntry(
+    val option: OfferBrandOption,
+    val normalizedDisplayName: String,
+)
+
+private object OffersSortSupport {
+    private val expiringSoonestComparator: Comparator<OfferSortEntry> =
+        compareBy<OfferSortEntry, Long?>(nullsLast()) { it.offer.expiryEpochMillis }
+            .thenByDescending { it.offer.receivedAtEpochMillis }
+            .thenBy { it.normalizedMerchantName }
+            .thenBy { it.offer.offerId }
+
+    private val newestReceivedComparator: Comparator<OfferSortEntry> =
+        compareByDescending<OfferSortEntry> { it.offer.receivedAtEpochMillis }
+            .thenBy(nullsLast()) { it.offer.expiryEpochMillis }
+            .thenBy { it.normalizedMerchantName }
+            .thenBy { it.offer.offerId }
+
+    private val merchantAzComparator: Comparator<OfferSortEntry> =
+        compareBy<OfferSortEntry> { it.normalizedMerchantName }
+            .thenBy(nullsLast()) { it.offer.expiryEpochMillis }
+            .thenByDescending { it.offer.receivedAtEpochMillis }
+            .thenBy { it.offer.offerId }
+
+    private val merchantGroupAzComparator: Comparator<MerchantGroupSortEntry> =
+        compareBy<MerchantGroupSortEntry> { it.normalizedDisplayName }
+            .thenBy { it.group.merchantKey }
+
+    private val merchantGroupCountComparator: Comparator<MerchantGroupSortEntry> =
+        compareByDescending<MerchantGroupSortEntry> { it.group.offerCount }
+            .thenBy { it.normalizedDisplayName }
+            .thenBy { it.group.merchantKey }
+
+    val brandComparator: Comparator<BrandSortEntry> =
+        compareByDescending<BrandSortEntry> { it.option.offerCount }
+            .thenBy { it.normalizedDisplayName }
+            .thenBy { it.option.normalizedKey }
+
+    fun offerComparator(selectedSort: OfferSortOption): Comparator<OfferSortEntry> =
+        when (selectedSort) {
+            OfferSortOption.EXPIRING_SOONEST -> expiringSoonestComparator
+            OfferSortOption.NEWEST_RECEIVED -> newestReceivedComparator
+            OfferSortOption.MERCHANT_AZ -> merchantAzComparator
+        }
+
+    fun merchantGroupComparator(selectedSort: OfferSortOption): Comparator<MerchantGroupSortEntry> =
+        when (selectedSort) {
+            OfferSortOption.MERCHANT_AZ -> merchantGroupAzComparator
+            OfferSortOption.EXPIRING_SOONEST,
+            OfferSortOption.NEWEST_RECEIVED,
+            -> merchantGroupCountComparator
+        }
+}
+
 private fun recordOfferMetadata(
     item: OfferCardItem,
-    brandsByKey: MutableMap<String, OfferBrandOption>,
+    brandsByKey: MutableMap<String, BrandCountAccumulator>,
     categoriesPresent: MutableSet<OfferCategory>,
 ) {
     if (item.merchantNormalized.isNotBlank()) {
         val existing = brandsByKey[item.merchantNormalized]
-        brandsByKey[item.merchantNormalized] =
-            if (existing == null) {
-                OfferBrandOption(
+        if (existing == null) {
+            brandsByKey[item.merchantNormalized] =
+                BrandCountAccumulator(
                     normalizedKey = item.merchantNormalized,
                     displayName = item.merchantDisplayName,
                     offerCount = 1,
                 )
-            } else {
-                existing.copy(offerCount = existing.offerCount + 1)
-            }
+        } else {
+            existing.offerCount += 1
+        }
     }
     categoriesPresent.add(item.category)
 }
