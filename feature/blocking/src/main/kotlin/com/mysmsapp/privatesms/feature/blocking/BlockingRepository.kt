@@ -24,10 +24,13 @@ import com.mysmsapp.privatesms.core.database.Trai1909ReportDao
 import com.mysmsapp.privatesms.core.database.Trai1909ReportEntity
 import com.mysmsapp.privatesms.core.database.Trai1909ReportStatus
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
@@ -53,11 +56,13 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -251,6 +256,8 @@ class BlockingRepository internal constructor(
     private val reminderScheduleDao: ReminderScheduleDao? = null,
     private val purgeRemindersForSourceMessageIds: (suspend (Collection<Long>, Long) -> Int)? = null,
     private val purgeRemindersForNormalizedSenderKeys: (suspend (Collection<String>, Long) -> Int)? = null,
+    private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
+    private val vaultMembershipResolver: VaultMembershipResolver? = null,
 ) {
     private val resolvedClassificationAuditDao: ClassificationAuditDao?
         get() = classificationAuditDao ?: database?.classificationAuditDao()
@@ -298,6 +305,8 @@ class BlockingRepository internal constructor(
         systemBlockedNumbersProvider: SystemBlockedNumbersProvider,
         systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator,
         scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
+        vaultAuthSessionManager: VaultAuthSessionManager,
+        vaultMembershipResolver: VaultMembershipResolver,
     ) : this(
         blockRuleDao = blockRuleDao,
         passbookDao = passbookDao,
@@ -333,6 +342,8 @@ class BlockingRepository internal constructor(
                 nowEpochMillis = nowEpochMillis,
             )
         },
+        vaultAuthSessionManager = vaultAuthSessionManager,
+        vaultMembershipResolver = vaultMembershipResolver,
     )
 
     constructor(
@@ -449,7 +460,68 @@ class BlockingRepository internal constructor(
         restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
     }
 
-    fun observeTrustedSenders(): Flow<List<String>> = trustedSenderStore.observeTrustedSenders()
+    private val isVaultIsolationConfigured: Boolean
+        get() = vaultAuthSessionManager != null || vaultMembershipResolver != null
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun resolveVaultVisibility(): BlockingVaultVisibility {
+        if (!isVaultIsolationConfigured) return BlockingVaultVisibility.Unrestricted
+        if (vaultAuthSessionManager?.isUnlocked?.value == true) {
+            return BlockingVaultVisibility.Unrestricted
+        }
+        val resolver = vaultMembershipResolver ?: return BlockingVaultVisibility.FailClosed
+        return try {
+            BlockingVaultVisibility.Filtered(resolver.loadSnapshot())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            BlockingVaultVisibility.FailClosed
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeVaultVisibility(): Flow<BlockingVaultVisibility> {
+        if (!isVaultIsolationConfigured) {
+            return flowOf(BlockingVaultVisibility.Unrestricted)
+        }
+        val unlockedFlow = vaultAuthSessionManager?.isUnlocked ?: flowOf(false)
+        return unlockedFlow
+            .distinctUntilChanged()
+            .flatMapLatest { unlocked ->
+                if (unlocked) {
+                    flowOf(BlockingVaultVisibility.Unrestricted)
+                } else {
+                    val resolver = vaultMembershipResolver
+                    if (resolver == null) {
+                        flowOf(BlockingVaultVisibility.FailClosed)
+                    } else {
+                        flow {
+                            emitAll(
+                                resolver
+                                    .observeSnapshot()
+                                    .map<VaultMembershipSnapshot, BlockingVaultVisibility> { snapshot ->
+                                        BlockingVaultVisibility.Filtered(snapshot)
+                                    },
+                            )
+                        }.catch { error ->
+                            if (error is CancellationException) throw error
+                            emit(BlockingVaultVisibility.FailClosed)
+                        }
+                    }
+                }
+            }.distinctUntilChanged()
+    }
+
+    fun observeTrustedSenders(): Flow<List<String>> {
+        val rawSenders = trustedSenderStore.observeTrustedSenders()
+        if (!isVaultIsolationConfigured) return rawSenders
+        return combine(
+            rawSenders,
+            observeVaultVisibility(),
+        ) { senders, visibility ->
+            BlockingVaultPolicy.filterVisibleTrustedSenders(senders, visibility)
+        }.distinctUntilChanged()
+    }
 
     fun observeReport1909History(): Flow<List<Trai1909ReportItem>> =
         resolvedTrai1909ReportDao
@@ -514,7 +586,14 @@ class BlockingRepository internal constructor(
         }
     }
 
-    suspend fun getTrustedSenders(): List<String> = trustedSenderStore.getTrustedSenders()
+    suspend fun getTrustedSenders(): List<String> {
+        val visibility = resolveVaultVisibility()
+        if (visibility == BlockingVaultVisibility.FailClosed) return emptyList()
+        return BlockingVaultPolicy.filterVisibleTrustedSenders(
+            senders = trustedSenderStore.getTrustedSenders(),
+            visibility = visibility,
+        )
+    }
 
     suspend fun addTrustedSender(
         rawSender: String,
@@ -748,12 +827,22 @@ class BlockingRepository internal constructor(
         }
     }
 
-    fun observeRules(): Flow<List<BlockRuleItem>> =
-        blockRuleDao
-            .observeAllRules()
-            .map { entities ->
-                entities.mapNotNull { entity -> entity.toDomainOrNull() }
-            }.flowOn(scanConfig.computeDispatcher)
+    fun observeRules(): Flow<List<BlockRuleItem>> {
+        val rawRules = blockRuleDao.observeAllRules()
+        if (!isVaultIsolationConfigured) {
+            return rawRules
+                .map { entities -> entities.mapNotNull { entity -> entity.toDomainOrNull() } }
+                .flowOn(scanConfig.computeDispatcher)
+        }
+        return combine(
+            rawRules,
+            observeVaultVisibility(),
+        ) { entities, visibility ->
+            entities
+                .filter { entity -> BlockingVaultPolicy.isBlockRuleEntityVisible(entity, visibility) }
+                .mapNotNull { entity -> entity.toDomainOrNull() }
+        }.flowOn(scanConfig.computeDispatcher)
+    }
 
     fun observeQuarantinedMessages(): Flow<List<QuarantinedMessageItem>> {
         val messageDao = passbookDao ?: return flowOf(emptyList())
@@ -1578,7 +1667,13 @@ class BlockingRepository internal constructor(
         )
     }
 
-    suspend fun getAllRulesSnapshot(): List<BlockRuleItem> = blockRuleDao.getAllRules().mapNotNull { entity -> entity.toDomainOrNull() }
+    suspend fun getAllRulesSnapshot(): List<BlockRuleItem> {
+        val visibility = resolveVaultVisibility()
+        return blockRuleDao
+            .getAllRules()
+            .filter { entity -> BlockingVaultPolicy.isBlockRuleEntityVisible(entity, visibility) }
+            .mapNotNull { entity -> entity.toDomainOrNull() }
+    }
 
     suspend fun applyBlocklistImport(
         parsed: ParsedBlocklistImport,
@@ -1587,12 +1682,14 @@ class BlockingRepository internal constructor(
         reEnableDisabledDuplicates: Boolean = false,
         deferDerivedArtifactPurge: Boolean = false,
     ): BlocklistImportApplyResult {
+        val visibility = resolveVaultVisibility()
         val previousEnabledNumericSenders = loadEnabledNumericSenderRules()
         val applier =
             BlocklistImportApplier(
                 blockRuleDao = blockRuleDao,
                 trustedSenderStore = trustedSenderStore,
                 database = database,
+                visibility = visibility,
             )
         val result =
             applier.apply(

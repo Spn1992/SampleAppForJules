@@ -9,6 +9,7 @@ android {
 
 dependencies {
     implementation(project(":core:database"))
+    implementation(project(":core:security"))
     implementation(project(":core:telephony"))
 
     implementation(libs.androidx.activity.compose)
@@ -16,7 +17,6 @@ dependencies {
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-    testImplementation(project(":core:security"))
     testImplementation(testFixtures(project(":core:designsystem")))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)

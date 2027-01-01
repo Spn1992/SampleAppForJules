@@ -1,7 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup
 
-import com.mysmsapp.privatesms.core.database.CanonicalBlockRuleKind
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
+import com.mysmsapp.privatesms.core.database.VaultRuleIsolationPolicy
+import com.mysmsapp.privatesms.core.database.asVaultedAddressPredicate
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeMetadataKeys
 import kotlinx.serialization.json.Json
@@ -26,14 +27,7 @@ internal sealed interface TransferVaultVisibility {
 }
 
 internal object SettingsAndRulesTransferVaultPolicy {
-    private val NON_CONTACT_BLOCK_RULE_TYPES: Set<String> =
-        setOf(
-            CanonicalBlockRuleKind.KEYWORD.storageType,
-            CanonicalBlockRuleKind.NON_NUMERIC.storageType,
-        )
-
-    fun isNonContactBlockRuleType(rawRuleType: String): Boolean =
-        CanonicalBlockRuleKind.fromStorageType(rawRuleType)?.storageType in NON_CONTACT_BLOCK_RULE_TYPES
+    fun isNonContactBlockRuleType(rawRuleType: String): Boolean = VaultRuleIsolationPolicy.isNonContactBlockRuleType(rawRuleType)
 
     fun isSenderRuleVaulted(
         normalizedSender: String,
@@ -121,13 +115,23 @@ internal object BackupVaultIsolationPolicy {
         pattern: String,
         normalizedPattern: String,
         isVaultedAddress: (String) -> Boolean,
-    ): Boolean = isVaultedAddress(pattern) || isVaultedAddress(normalizedPattern)
+    ): Boolean =
+        VaultRuleIsolationPolicy.isBlockRuleVaulted(
+            pattern = pattern,
+            normalizedPattern = normalizedPattern,
+            isVaultedAddress = isVaultedAddress,
+        )
 
     fun isTrustedSenderVaulted(
         normalizedAddress: String,
         displayAddress: String,
         isVaultedAddress: (String) -> Boolean,
-    ): Boolean = isVaultedAddress(normalizedAddress) || isVaultedAddress(displayAddress)
+    ): Boolean =
+        VaultRuleIsolationPolicy.isTrustedSenderVaulted(
+            normalizedAddress = normalizedAddress,
+            displayAddress = displayAddress,
+            isVaultedAddress = isVaultedAddress,
+        )
 
     fun isTrai1909ReportVaulted(
         senderAddress: String,
@@ -241,24 +245,10 @@ private const val COMPOSE_LISTS_FIELD_ID = "id"
 private const val COMPOSE_LISTS_FIELD_MEMBERS = "members"
 private const val COMPOSE_LISTS_FIELD_PHONE = "p"
 
-internal fun VaultMembershipSnapshot.asVaultedAddressPredicate(): (String) -> Boolean =
-    { address -> isAddressOrGroupVaulted(address) { single -> isVaulted(threadId = null, address = single) } }
-
 private fun isAddressOrGroupVaulted(
     address: String,
     isVaultedAddress: (String) -> Boolean,
-): Boolean {
-    if (isVaultedAddress(address)) return true
-    if (',' in address) {
-        return address
-            .split(',')
-            .any { part ->
-                val trimmed = part.trim()
-                trimmed.isNotEmpty() && isVaultedAddress(trimmed)
-            }
-    }
-    return false
-}
+): Boolean = VaultRuleIsolationPolicy.isAddressOrGroupVaulted(address, isVaultedAddress)
 
 private fun parseExclusionLines(raw: String): List<String> =
     raw
