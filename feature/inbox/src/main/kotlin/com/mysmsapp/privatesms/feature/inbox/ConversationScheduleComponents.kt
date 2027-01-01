@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -454,37 +455,60 @@ internal fun EditScheduledMessageDialog(
             updateRecurrenceEndRules: Boolean,
         ) -> Unit
     )? = null,
+    isVaultOwnedThread: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    var bodyText by remember(scheduled.scheduleUuid) { mutableStateOf(scheduled.bodyText) }
-    var targetEpochMillis by remember(scheduled.scheduleUuid) { mutableLongStateOf(scheduled.scheduledForEpochMillis) }
+    var bodyText by rememberSaveable(
+        scheduled.scheduleUuid,
+        isVaultOwnedThread,
+        stateSaver =
+            vaultRedactedStringSaver(
+                isVaultOwnedThread = isVaultOwnedThread,
+                fallback = scheduled.bodyText,
+            ),
+    ) {
+        mutableStateOf(scheduled.bodyText)
+    }
+    var targetEpochMillis by rememberSaveable(scheduled.scheduleUuid) {
+        mutableLongStateOf(scheduled.scheduledForEpochMillis)
+    }
     val initialRecurrenceOption =
         remember(scheduled.scheduleUuid, scheduled.recurrenceRule) {
             ScheduleSendRecurrenceOption.fromRule(scheduled.recurrenceRule)
         }
-    var selectedRecurrenceOption by remember(scheduled.scheduleUuid, scheduled.recurrenceRule) {
+    var selectedRecurrenceOption by rememberSaveable(
+        scheduled.scheduleUuid,
+        scheduled.recurrenceRule,
+        stateSaver = enumNameSaver(ScheduleSendRecurrenceOption.entries, initialRecurrenceOption),
+    ) {
         mutableStateOf(initialRecurrenceOption)
     }
-    var hasModifiedRecurrence by remember(scheduled.scheduleUuid, scheduled.recurrenceRule) {
+    var hasModifiedRecurrence by rememberSaveable(scheduled.scheduleUuid, scheduled.recurrenceRule) {
         mutableStateOf(false)
     }
-    var selectedRecurrenceEndEpochMillis by remember(scheduled.scheduleUuid, scheduled.recurrenceEndEpochMillis) {
+    var selectedRecurrenceEndEpochMillis by rememberSaveable(
+        scheduled.scheduleUuid,
+        scheduled.recurrenceEndEpochMillis,
+    ) {
         mutableStateOf(scheduled.recurrenceEndEpochMillis)
     }
-    var selectedRecurrenceMaxOccurrences by remember(scheduled.scheduleUuid, scheduled.recurrenceMaxOccurrences) {
+    var selectedRecurrenceMaxOccurrences by rememberSaveable(
+        scheduled.scheduleUuid,
+        scheduled.recurrenceMaxOccurrences,
+    ) {
         mutableStateOf(scheduled.recurrenceMaxOccurrences)
     }
-    var hasModifiedRecurrenceEndRules by remember(
+    var hasModifiedRecurrenceEndRules by rememberSaveable(
         scheduled.scheduleUuid,
         scheduled.recurrenceEndEpochMillis,
         scheduled.recurrenceMaxOccurrences,
     ) {
         mutableStateOf(false)
     }
-    var validationError by remember(scheduled.scheduleUuid) { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-    var showDiscardConfirmDialog by remember(scheduled.scheduleUuid) { mutableStateOf(false) }
+    var validationError by rememberSaveable(scheduled.scheduleUuid) { mutableStateOf<String?>(null) }
+    var showDatePicker by rememberSaveable(scheduled.scheduleUuid) { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable(scheduled.scheduleUuid) { mutableStateOf(false) }
+    var showDiscardConfirmDialog by rememberSaveable(scheduled.scheduleUuid) { mutableStateOf(false) }
     val emptyBodyError = stringResource(R.string.inbox_inline_scheduled_edit_empty_error)
     val pastTimeError = stringResource(R.string.inbox_schedule_future_time_error)
     val hasUnsavedChanges =

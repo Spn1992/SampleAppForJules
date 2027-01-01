@@ -38,6 +38,37 @@ data class SimSelectorOption(
 )
 
 /**
+ * Returns true when the dual-SIM selector chip has an actionable click behavior: either phone-state
+ * permission still needs to be requested, or more than one active SIM is available to choose from.
+ */
+fun shouldShowDualSimSelectorChip(
+    availableSimCount: Int,
+    hasReadPhoneStatePermission: Boolean,
+): Boolean = !hasReadPhoneStatePermission || availableSimCount > 1
+
+private fun shouldRenderDualSimSelectorChip(
+    hideWhenSingleSim: Boolean,
+    availableSimCount: Int,
+    hasReadPhoneStatePermission: Boolean,
+): Boolean =
+    !hideWhenSingleSim ||
+        shouldShowDualSimSelectorChip(
+            availableSimCount = availableSimCount,
+            hasReadPhoneStatePermission = hasReadPhoneStatePermission,
+        )
+
+private fun resolveSelectedSimOption(
+    availableSims: List<SimSelectorOption>,
+    selectedSimSubscriptionId: Int?,
+    selectedSimLabel: String,
+): SimSelectorOption? =
+    if (selectedSimSubscriptionId != null) {
+        availableSims.firstOrNull { it.subscriptionId == selectedSimSubscriptionId }
+    } else {
+        availableSims.firstOrNull { it.chipLabel == selectedSimLabel }
+    }
+
+/**
  * Shared dual-SIM selector chip with integrated dropdown menu, optional accessible per-SIM color
  * tinting, and `READ_PHONE_STATE` click branching.
  */
@@ -55,7 +86,11 @@ fun DualSimSelectorChip(
     labelStyle: TextStyle = MaterialTheme.typography.labelMedium,
     containerColor: Color = Color.Unspecified,
     selectedSimSubscriptionId: Int? = null,
+    hideWhenSingleSim: Boolean = false,
 ) {
+    if (!shouldRenderDualSimSelectorChip(hideWhenSingleSim, availableSims.size, hasReadPhoneStatePermission)) {
+        return
+    }
     var simMenuExpanded by remember { mutableStateOf(false) }
     val colorScheme = MaterialTheme.colorScheme
     val isDarkTheme = colorScheme.surface.luminance() < 0.5f
@@ -69,12 +104,7 @@ fun DualSimSelectorChip(
                 fallbackColors = defaultColors,
             )
         }
-    val selectedOption =
-        if (selectedSimSubscriptionId != null) {
-            availableSims.firstOrNull { it.subscriptionId == selectedSimSubscriptionId }
-        } else {
-            availableSims.firstOrNull { it.chipLabel == selectedSimLabel }
-        }
+    val selectedOption = resolveSelectedSimOption(availableSims, selectedSimSubscriptionId, selectedSimLabel)
     val selectedResolvedColors = selectedOption?.let { resolvedOptionColors[it.subscriptionId] }
     val effectiveContainerColor =
         containerColor.takeOrElse {
