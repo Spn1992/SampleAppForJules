@@ -55,7 +55,14 @@ class WaveN1387PassbookBudgetStoreParityTest {
         assertEquals(inMemory.budgets.value.size, room.budgets.value.size)
         assertEquals(inMemory.budgets.value.toSet(), room.budgets.value.toSet())
         assertEquals(inMemory.warningThresholdsByScope.value, room.warningThresholdsByScope.value)
-        assertEquals(inMemory.budgets.value.toSet(), database.passbookMonthlyBudgetDao().getAllSnapshot().toCanonicalBudgetConfigs().toSet())
+        assertEquals(
+            inMemory.budgets.value.toSet(),
+            database
+                .passbookMonthlyBudgetDao()
+                .getAllSnapshot()
+                .toCanonicalBudgetConfigs()
+                .toSet(),
+        )
     }
 
     @Test
