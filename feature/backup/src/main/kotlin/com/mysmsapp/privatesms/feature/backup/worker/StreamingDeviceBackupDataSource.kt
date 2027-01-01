@@ -116,6 +116,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import java.io.IOException
 import java.io.InputStream
 import java.util.Base64
 import java.util.Locale
@@ -287,7 +288,7 @@ internal class StreamingDeviceBackupDataSource(
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun loadCaptureVaultSuppressionFilterOrNull(): CaptureVaultSuppressionFilter? =
+    private suspend fun loadCaptureVaultSuppressionFilter(): CaptureVaultSuppressionFilter =
         try {
             val vaultTrashDao = database.vaultTrashDao()
             val vaultSnapshot =
@@ -312,15 +313,15 @@ internal class StreamingDeviceBackupDataSource(
                 suppressedMmsProviderIds = suppressedMmsIds,
             )
         } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // Fail closed on database or JSON decode errors so vaulted/suppressed rows are never exported.
-            null
+            currentCoroutineContext().ensureActive()
+            throw IOException("Failed to load Vault suppression filter for backup", ce)
+        } catch (e: Exception) {
+            throw IOException("Failed to load Vault suppression filter for backup", e)
         }
 
     override fun smsMessages(): Flow<SmsMessageRecord> =
         flow {
-            val captureFilter = loadCaptureVaultSuppressionFilterOrNull() ?: return@flow
+            val captureFilter = loadCaptureVaultSuppressionFilter()
             val stream =
                 BackupDeviceDataReader.openTelephonySmsStreamWithThreadId(context.contentResolver).also {
                     openResources.add(it)
@@ -382,7 +383,7 @@ internal class StreamingDeviceBackupDataSource(
     override fun mmsMessages(): Flow<MmsMessageBackupSource> {
         val gateway = providerGateway ?: return emptyFlow()
         return flow {
-            val captureFilter = loadCaptureVaultSuppressionFilterOrNull() ?: return@flow
+            val captureFilter = loadCaptureVaultSuppressionFilter()
             val capturedMmsAddressesByThreadId = HashMap<Long, String>()
             val stream = gateway.openMmsRecordStream().also { openResources.add(it) }
             var streamedCount = 0
@@ -502,7 +503,15 @@ internal class StreamingDeviceBackupDataSource(
     @Suppress("TooGenericExceptionCaught")
     override fun pinnedMessages(): Flow<PinnedMessageBackupRecord> =
         flow {
-            val entities = database.pinnedMessageDao().getAllPinnedMessages()
+            val entities =
+                try {
+                    database.pinnedMessageDao().getAllPinnedMessages()
+                } catch (ce: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    throw IOException("Failed to load pinned messages for backup", ce)
+                } catch (e: Exception) {
+                    throw IOException("Failed to load pinned messages for backup", e)
+                }
             if (entities.isEmpty()) return@flow
             val vaultTrashDao = database.vaultTrashDao()
             val vaultSnapshot =
@@ -512,10 +521,10 @@ internal class StreamingDeviceBackupDataSource(
                         appMetadataDao = database.appMetadataDao(),
                     ).loadSnapshot()
                 } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    // Fail closed on database or JSON decode errors so Vault pins are never exported.
-                    return@flow
+                    currentCoroutineContext().ensureActive()
+                    throw IOException("Failed to load Vault membership snapshot for pinned messages backup", ce)
+                } catch (e: Exception) {
+                    throw IOException("Failed to load Vault membership snapshot for pinned messages backup", e)
                 }
             val nonVaultedEntities =
                 if (vaultSnapshot.vaultedThreadIds.isEmpty()) {
