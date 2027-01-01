@@ -137,9 +137,7 @@ class RemindersCalendarBehaviorUiTest {
 
         composeRule.onNodeWithTag(RemindersCalendarTestTags.CALENDAR_MODE_BUTTON).performClick()
         composeRule.waitForIdle()
-        scrollToNode(hasTestTag("reminders_filter_AUTOPAY"))
-        composeRule.onNodeWithTag("reminders_filter_AUTOPAY").performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.AUTOPAY)
 
         // Locked: shows locked notice, never exposes masked AutoPay title, never renders empty calendar grid.
         scrollToNode(hasTestTag(RemindersTestTags.AUTOPAY_LOCKED_NOTICE))

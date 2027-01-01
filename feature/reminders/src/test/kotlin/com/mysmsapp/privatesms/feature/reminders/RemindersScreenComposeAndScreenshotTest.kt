@@ -236,7 +236,7 @@ class RemindersScreenComposeAndScreenshotTest {
         composeRule.onNodeWithTag(RemindersTestTags.SUGGESTED_SECTION_HEADER).assertIsDisplayed()
         composeRule.onNodeWithTag("suggested_confirm_$suggestedId").performClick()
         composeRule.onNodeWithTag("suggested_dismiss_$suggestedId").performClick()
-        composeRule.onNodeWithTag("reminders_filter_TRAVEL").performClick()
+        composeRule.selectReminderFilter(ReminderFilterCategory.TRAVEL)
         composeRule.onNodeWithTag("smart_assist_pnr_status_$trainId").performClick()
         composeRule.onNodeWithTag("reminder_snooze_$trainId").performClick()
         composeRule.onNodeWithTag("snooze_option_1h").performClick()
@@ -421,11 +421,7 @@ class RemindersScreenComposeAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
-            .performScrollToNode(hasTestTag("reminders_filter_COMPLETED"))
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
 
         composeRule.onNodeWithTag(RemindersTestTags.COMPLETED_SECTION_HEADER).assertIsDisplayed()
         composeRule.onNodeWithTag(RemindersTestTags.CLEAR_COMPLETED_BUTTON).assertIsDisplayed()
@@ -533,11 +529,7 @@ class RemindersScreenComposeAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
-            .performScrollToNode(hasTestTag("reminders_filter_AUTOPAY"))
-        composeRule.onNodeWithTag("reminders_filter_AUTOPAY").performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.AUTOPAY)
 
         composeRule.onNodeWithTag(RemindersTestTags.AUTOPAY_LOCKED_NOTICE).assertIsDisplayed()
         composeRule.onNodeWithTag(RemindersTestTags.FILTER_EMPTY_STATE).assertDoesNotExist()

@@ -19,20 +19,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -57,6 +61,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Train
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -125,14 +130,18 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -173,6 +182,12 @@ object RemindersTestTags {
     const val EMPTY_STATE = "reminders_empty_state"
     const val LOADING_STATE = "reminders_loading_state"
     const val FILTER_CHIPS_ROW = "reminders_filter_chips_row"
+    const val FILTER_MORE_BUTTON = "reminders_filter_more_button"
+    const val FILTER_SHEET = "reminders_filter_sheet"
+    const val FILTER_SHEET_CLOSE_BUTTON = "reminders_filter_sheet_close_button"
+
+    fun filterSheetOption(category: ReminderFilterCategory): String = "reminders_filter_sheet_${category.name}"
+
     const val SUGGESTED_SECTION_HEADER = "reminders_suggested_section_header"
     const val AUTOPAY_LOCKED_NOTICE = "reminders_autopay_locked_notice"
     const val AUTOPAY_UNLOCK_BUTTON = "reminders_autopay_unlock_button"
@@ -226,6 +241,8 @@ object RemindersTestTags {
     fun billPaymentProgress(reminderId: String): String = "reminder_bill_payment_progress_$reminderId"
 
     fun logPaymentAction(reminderId: String): String = "reminder_log_payment_$reminderId"
+
+    fun inlineLogPaymentAction(reminderId: String): String = "reminder_inline_log_payment_$reminderId"
 
     fun deletePaymentButton(paymentId: String): String = "reminder_delete_payment_$paymentId"
 
@@ -1151,6 +1168,7 @@ fun RemindersScreen(
                     }
                     ReminderDetailCard(
                         item = reminder,
+                        hideBalances = state.hidePassbookBalances,
                         onMarkDoneClick = {
                             val useStagedCompletion = onStageReminderCompletionClick != null
                             if (useStagedCompletion) {
@@ -1386,6 +1404,7 @@ fun RemindersScreen(
                             AutoPayNoticeCard(
                                 item = notice,
                                 onOpenSourceSms = onOpen,
+                                hideBalances = state.hidePassbookBalances,
                             )
                         },
                         unpaidBillsSummaryCard = {
@@ -1393,6 +1412,7 @@ fun RemindersScreen(
                                 unpaidBillsTotalPaise = state.unpaidBillsTotalPaise,
                                 unpaidBillsCount = state.unpaidBillsCount,
                                 overdueBillsCount = state.overdueBillsCount,
+                                hideBalances = state.hidePassbookBalances,
                             )
                         },
                         overdueBillsHeader = {
@@ -1438,6 +1458,7 @@ fun RemindersScreen(
                         completedReminderCard = { completed ->
                             CompletedReminderCard(
                                 item = completed,
+                                hideBalances = state.hidePassbookBalances,
                                 onReopenClick = {
                                     onReopenReminderClick(completed.reminderId)
                                     if (showImmediateActionSnackbars) {
@@ -2066,37 +2087,187 @@ private fun RemindersTopBar(onOpenSchedulerClick: () -> Unit) {
     }
 }
 
+private val COMPACT_PRIMARY_FILTER_CATEGORIES =
+    listOf(
+        ReminderFilterCategory.ALL,
+        ReminderFilterCategory.BILLS,
+        ReminderFilterCategory.DELIVERIES,
+    )
+
+internal fun compactReminderFilterCategories(selectedFilter: ReminderFilterCategory): List<ReminderFilterCategory> =
+    if (selectedFilter in COMPACT_PRIMARY_FILTER_CATEGORIES) {
+        COMPACT_PRIMARY_FILTER_CATEGORIES
+    } else {
+        listOf(
+            ReminderFilterCategory.ALL,
+            ReminderFilterCategory.BILLS,
+            selectedFilter,
+        )
+    }
+
 @Composable
 private fun ReminderCategoryFilterRow(
     selectedFilter: ReminderFilterCategory,
     onSelectFilter: (ReminderFilterCategory) -> Unit,
 ) {
-    PrivateSmsSingleSelectChipGroup(
-        layout = SingleSelectChipLayout.FlowWrap,
-        modifier = Modifier.testTag(RemindersTestTags.FILTER_CHIPS_ROW),
+    var showAllFiltersSheet by rememberSaveable { mutableStateOf(false) }
+    val visibleCategories = remember(selectedFilter) { compactReminderFilterCategories(selectedFilter) }
+    val moreFiltersLabel = stringResource(R.string.reminders_filter_more)
+    val moreFiltersCd = stringResource(R.string.reminders_filter_more_cd)
+    val chipColors =
+        FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+    FlowRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(RemindersTestTags.FILTER_CHIPS_ROW),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        ReminderFilterCategory.entries.forEach { category ->
-            val isSelected = selectedFilter == category
-            RadioChip(
-                selected = isSelected,
-                onClick = { onSelectFilter(category) },
-                label = {
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            visibleCategories.forEach { category ->
+                val isSelected = selectedFilter == category
+                PrivateSmsFilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectFilter(category) },
+                    label = {
+                        Text(
+                            text = stringResource(category.labelRes),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                    role = Role.RadioButton,
+                    shape = CircleShape,
+                    colors = chipColors,
+                    modifier = Modifier.testTag("reminders_filter_${category.name}"),
+                )
+            }
+        }
+        PrivateSmsActionChip(
+            onClick = { showAllFiltersSheet = true },
+            label = {
+                Text(
+                    text = moreFiltersLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+            shape = CircleShape,
+            colors =
+                AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            modifier =
+                Modifier
+                    .testTag(RemindersTestTags.FILTER_MORE_BUTTON)
+                    .semantics {
+                        contentDescription = moreFiltersCd
+                    },
+        )
+    }
+
+    if (showAllFiltersSheet) {
+        ReminderCategoryFilterBottomSheet(
+            selectedFilter = selectedFilter,
+            onSelectFilter = { category ->
+                onSelectFilter(category)
+                showAllFiltersSheet = false
+            },
+            onDismiss = { showAllFiltersSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun ReminderCategoryFilterBottomSheet(
+    selectedFilter: ReminderFilterCategory,
+    onSelectFilter: (ReminderFilterCategory) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetTitle = stringResource(R.string.reminders_filter_sheet_title)
+    val closeCd = stringResource(R.string.reminder_sheet_close_cd_format, sheetTitle)
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        testTag = RemindersTestTags.FILTER_SHEET,
+        scrollable = false,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AdaptiveHeaderRow(
+                titleContent = {
                     Text(
-                        text = stringResource(category.labelRes),
-                        style = MaterialTheme.typography.labelLarge,
+                        text = sheetTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() },
                     )
                 },
-                shape = CircleShape,
-                colors =
-                    FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                modifier = Modifier.testTag("reminders_filter_${category.name}"),
+                trailingContent = {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(RemindersTestTags.FILTER_SHEET_CLOSE_BUTTON)
+                                .semantics {
+                                    contentDescription = closeCd
+                                },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                        )
+                    }
+                },
             )
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+            ) {
+                ReminderFilterCategory.entries.forEach { category ->
+                    val isSelected = selectedFilter == category
+                    RadioChip(
+                        selected = isSelected,
+                        onClick = { onSelectFilter(category) },
+                        label = {
+                            Text(
+                                text = stringResource(category.labelRes),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        },
+                        shape = CircleShape,
+                        colors =
+                            FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        modifier = Modifier.testTag(RemindersTestTags.filterSheetOption(category)),
+                    )
+                }
+            }
         }
     }
 }
@@ -2235,6 +2406,7 @@ private fun AutoPayNoticeCard(
     item: SmartReminderItem,
     onOpenSourceSms: () -> Unit,
     modifier: Modifier = Modifier,
+    hideBalances: Boolean = false,
 ) {
     val (badgeBg, badgeFg, badgeLabel) =
         when (item.state) {
@@ -2332,11 +2504,24 @@ private fun AutoPayNoticeCard(
                     }
                 }
             }
+            val hiddenAmountLabel = stringResource(R.string.reminder_bill_payment_amount_hidden_cd)
+            val amountDisplay =
+                InrCurrencyFormatter.formatMaskedAmountDisplay(
+                    paise = item.amountPaise,
+                    hideBalances = hideBalances,
+                    hiddenAmountLabel = hiddenAmountLabel,
+                )
             val amountContent: @Composable () -> Unit = {
                 Text(
-                    text = InrCurrencyFormatter.formatRupeesFromPaise(item.amountPaise),
+                    text = amountDisplay.visualText,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier =
+                        if (hideBalances) {
+                            Modifier.semantics { contentDescription = amountDisplay.spokenText }
+                        } else {
+                            Modifier
+                        },
                 )
             }
             if (reflow) {
@@ -2370,6 +2555,7 @@ private fun CompletedReminderCard(
     onDeleteClick: () -> Unit,
     onViewSmsClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    hideBalances: Boolean = false,
     onManagePaymentsClick: (() -> Unit)? = null,
     onOpenPassbookTransaction: ((String) -> Unit)? = null,
 ) {
@@ -2399,6 +2585,7 @@ private fun CompletedReminderCard(
                 )
                 ReminderCardHeader(
                     item = item,
+                    hideBalances = hideBalances,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
@@ -2510,7 +2697,7 @@ private fun CompletedReminderOverflowMenu(
     ) { dismiss ->
         if (onManagePaymentsClick != null) {
             ReminderOverflowMenuItem(
-                label = "Payment history (${item.payments.size})",
+                label = stringResource(R.string.reminder_bill_payment_history_count_action, item.payments.size),
                 icon = Icons.Outlined.Payments,
                 testTag = RemindersTestTags.logPaymentAction(item.reminderId),
                 onDismiss = dismiss,
@@ -2543,8 +2730,10 @@ private fun CompletedReminderOverflowMenu(
 private fun ReminderCardHeader(
     item: ReminderCardUiModel,
     modifier: Modifier = Modifier,
+    hideBalances: Boolean = false,
     scheduleContent: @Composable ColumnScope.() -> Unit,
 ) {
+    val hiddenAmountLabel = stringResource(R.string.reminder_bill_payment_amount_hidden_cd)
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -2567,11 +2756,26 @@ private fun ReminderCardHeader(
                     } else {
                         totalPaise
                     }
+                val amountDisplay =
+                    InrCurrencyFormatter.formatMaskedAmountDisplay(
+                        paise = displayedPaise,
+                        hideBalances = hideBalances,
+                        hiddenAmountLabel = hiddenAmountLabel,
+                    )
                 Text(
-                    text = InrCurrencyFormatter.formatRupeesFromPaise(displayedPaise),
+                    text = amountDisplay.visualText,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(start = 8.dp),
+                    modifier =
+                        Modifier
+                            .padding(start = 8.dp)
+                            .let { base ->
+                                if (hideBalances) {
+                                    base.semantics { contentDescription = amountDisplay.spokenText }
+                                } else {
+                                    base
+                                }
+                            },
                 )
             }
         }
@@ -2581,43 +2785,88 @@ private fun ReminderCardHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (!item.isCompleted && item.reminderType == ReminderType.BILL && item.paidAmountPaise > 0L) {
-            val totalPaise = item.amountPaise
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(RemindersTestTags.billPaymentProgress(item.reminderId)),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                val progressText =
-                    if (totalPaise != null && totalPaise > 0L) {
-                        val paidText = InrCurrencyFormatter.formatRupeesFromPaise(item.paidAmountPaise)
-                        val totalText = InrCurrencyFormatter.formatRupeesFromPaise(totalPaise)
-                        "Paid $paidText of $totalText"
-                    } else {
-                        "Paid ${InrCurrencyFormatter.formatRupeesFromPaise(item.paidAmountPaise)}"
-                    }
-                Text(
-                    text = progressText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                if (totalPaise != null && totalPaise > 0L) {
-                    val fraction = (item.paidAmountPaise.toFloat() / totalPaise.toFloat()).coerceIn(0f, 1f)
-                    val progressPercent = (fraction * 100f).roundToInt().coerceIn(0, 100)
-                    AccessibleProgressIndicator(
-                        contentDescription =
-                            stringResource(
-                                R.string.reminder_bill_payment_progress_cd_format,
-                                progressPercent,
-                            ),
-                        progress = { fraction },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
+            ReminderCardPaymentProgress(
+                item = item,
+                hideBalances = hideBalances,
+                hiddenAmountLabel = hiddenAmountLabel,
+            )
         }
         scheduleContent()
+    }
+}
+
+@Composable
+private fun ReminderCardPaymentProgress(
+    item: ReminderCardUiModel,
+    hideBalances: Boolean,
+    hiddenAmountLabel: String,
+) {
+    val totalPaise = item.amountPaise
+    val paidDisplay =
+        InrCurrencyFormatter.formatMaskedAmountDisplay(
+            paise = item.paidAmountPaise,
+            hideBalances = hideBalances,
+            hiddenAmountLabel = hiddenAmountLabel,
+        )
+    val (progressVisual, progressSpoken) =
+        if (totalPaise != null && totalPaise > 0L) {
+            val totalDisplay =
+                InrCurrencyFormatter.formatMaskedAmountDisplay(
+                    paise = totalPaise,
+                    hideBalances = hideBalances,
+                    hiddenAmountLabel = hiddenAmountLabel,
+                )
+            stringResource(
+                R.string.reminder_bill_payment_progress_with_total,
+                paidDisplay.visualText,
+                totalDisplay.visualText,
+            ) to
+                stringResource(
+                    R.string.reminder_bill_payment_progress_with_total,
+                    paidDisplay.spokenText,
+                    totalDisplay.spokenText,
+                )
+        } else {
+            stringResource(
+                R.string.reminder_bill_payment_summary_paid_only,
+                paidDisplay.visualText,
+            ) to
+                stringResource(
+                    R.string.reminder_bill_payment_summary_paid_only,
+                    paidDisplay.spokenText,
+                )
+        }
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(RemindersTestTags.billPaymentProgress(item.reminderId)),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = progressVisual,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier =
+                if (progressSpoken != progressVisual) {
+                    Modifier.semantics { contentDescription = progressSpoken }
+                } else {
+                    Modifier
+                },
+        )
+        if (totalPaise != null && totalPaise > 0L) {
+            val fraction = (item.paidAmountPaise.toFloat() / totalPaise.toFloat()).coerceIn(0f, 1f)
+            val progressPercent = (fraction * 100f).roundToInt().coerceIn(0, 100)
+            AccessibleProgressIndicator(
+                contentDescription =
+                    stringResource(
+                        R.string.reminder_bill_payment_progress_cd_format,
+                        progressPercent,
+                    ),
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -2627,6 +2876,7 @@ internal fun UnpaidBillsSummaryCard(
     unpaidBillsCount: Int,
     overdueBillsCount: Int,
     modifier: Modifier = Modifier,
+    hideBalances: Boolean = false,
 ) {
     val unpaidBillsCountLabel =
         pluralStringResource(
@@ -2634,6 +2884,7 @@ internal fun UnpaidBillsSummaryCard(
             count = unpaidBillsCount,
             unpaidBillsCount,
         )
+    val hiddenAmountLabel = stringResource(R.string.reminder_bill_payment_amount_hidden_cd)
     Surface(
         modifier =
             modifier
@@ -2680,10 +2931,22 @@ internal fun UnpaidBillsSummaryCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (unpaidBillsTotalPaise > 0L) {
+                        val totalDisplay =
+                            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                                paise = unpaidBillsTotalPaise,
+                                hideBalances = hideBalances,
+                                hiddenAmountLabel = hiddenAmountLabel,
+                            )
                         Text(
-                            text = InrCurrencyFormatter.formatRupeesFromPaise(unpaidBillsTotalPaise),
+                            text = totalDisplay.visualText,
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface,
+                            modifier =
+                                if (hideBalances) {
+                                    Modifier.semantics { contentDescription = totalDisplay.spokenText }
+                                } else {
+                                    Modifier
+                                },
                         )
                     } else {
                         Text(
@@ -2799,7 +3062,7 @@ private fun OverdueStatusPill(
 
 @Suppress("LongParameterList")
 @Composable
-private fun ReminderDetailCard(
+internal fun ReminderDetailCard(
     item: ReminderCardUiModel,
     onMarkDoneClick: () -> Unit,
     onSnoozeClick: () -> Unit,
@@ -2812,6 +3075,7 @@ private fun ReminderDetailCard(
     onSmartAssistClick: (SmartAssistAction) -> Unit,
     onCopyCodeClick: (CopyableReferenceCode) -> Unit,
     modifier: Modifier = Modifier,
+    hideBalances: Boolean = false,
 ) {
     val copyableCode =
         remember(item.reminderType, item.title, item.providerName, item.referenceCode) {
@@ -2860,6 +3124,7 @@ private fun ReminderDetailCard(
                 }
                 ReminderCardHeader(
                     item = item,
+                    hideBalances = hideBalances,
                     modifier = Modifier.weight(1f),
                 ) {
                     Row(
@@ -2987,14 +3252,96 @@ private fun ReminderDetailCard(
                 }
             }
 
+            ReminderContextualActionsRow(
+                item = item,
+                onSmartAssistClick = onSmartAssistClick,
+                onManagePaymentsClick = onManagePaymentsClick,
+            )
+
             HorizontalDivider(color = LocalPrivateSmsExtendedColors.current.controlBorder)
 
             ReminderActionFooter(
                 item = item,
                 onMarkDoneClick = onMarkDoneClick,
                 onSnoozeClick = onSnoozeClick,
-                onSmartAssistClick = onSmartAssistClick,
             )
+        }
+    }
+}
+
+@Composable
+private fun ReminderContextualActionsRow(
+    item: ReminderCardUiModel,
+    onSmartAssistClick: (SmartAssistAction) -> Unit,
+    onManagePaymentsClick: () -> Unit,
+) {
+    val primarySmartAssist = item.smartAssistActions.firstOrNull()
+    val showInlineBillPayment = item.reminderType == ReminderType.BILL
+    if (primarySmartAssist == null && !showInlineBillPayment) return
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (primarySmartAssist != null) {
+            val smartAssistLabel =
+                primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label
+            OutlinedButton(
+                onClick = { onSmartAssistClick(primarySmartAssist) },
+                shape = CircleShape,
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}")
+                        .accessibleLabelWithContext(
+                            visibleLabel = smartAssistLabel,
+                            supplementalContext = item.title,
+                        ),
+            ) {
+                Text(
+                    text = smartAssistLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+        if (showInlineBillPayment) {
+            val paymentActionLabel =
+                if (item.payments.isNotEmpty()) {
+                    stringResource(
+                        R.string.reminder_bill_payment_log_with_count_action,
+                        item.payments.size,
+                    )
+                } else {
+                    stringResource(R.string.reminder_bill_payment_log_partial_action)
+                }
+            OutlinedButton(
+                onClick = onManagePaymentsClick,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(RemindersTestTags.inlineLogPaymentAction(item.reminderId))
+                        .accessibleLabelWithContext(
+                            visibleLabel = paymentActionLabel,
+                            supplementalContext = item.title,
+                        ),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Payments,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = paymentActionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
         }
     }
 }
@@ -3004,7 +3351,6 @@ private fun ReminderActionFooter(
     item: ReminderCardUiModel,
     onMarkDoneClick: () -> Unit,
     onSnoozeClick: () -> Unit,
-    onSmartAssistClick: (SmartAssistAction) -> Unit,
 ) {
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -3022,7 +3368,6 @@ private fun ReminderActionFooter(
                     buttonModifier = { this },
                     onMarkDoneClick = onMarkDoneClick,
                     onSnoozeClick = onSnoozeClick,
-                    onSmartAssistClick = onSmartAssistClick,
                 )
             }
         } else {
@@ -3037,7 +3382,6 @@ private fun ReminderActionFooter(
                     buttonModifier = { weight(1f) },
                     onMarkDoneClick = onMarkDoneClick,
                     onSnoozeClick = onSnoozeClick,
-                    onSmartAssistClick = onSmartAssistClick,
                 )
             }
         }
@@ -3051,21 +3395,9 @@ private fun ReminderActionFooterButtons(
     buttonModifier: Modifier.() -> Modifier,
     onMarkDoneClick: () -> Unit,
     onSnoozeClick: () -> Unit,
-    onSmartAssistClick: (SmartAssistAction) -> Unit,
 ) {
-    val primarySmartAssist = item.smartAssistActions.firstOrNull()
-    val buttonPadding =
-        if (primarySmartAssist != null) {
-            PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-        } else {
-            PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-        }
-    val buttonTextStyle =
-        if (primarySmartAssist != null) {
-            MaterialTheme.typography.labelMedium
-        } else {
-            MaterialTheme.typography.labelLarge
-        }
+    val buttonPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    val buttonTextStyle = MaterialTheme.typography.labelLarge
     val completionLabel =
         if (item.reminderType == ReminderType.BILL) {
             stringResource(R.string.reminders_mark_paid_action)
@@ -3081,31 +3413,6 @@ private fun ReminderActionFooterButtons(
     val maxLines = if (singleLine) 1 else Int.MAX_VALUE
     val overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
 
-    if (primarySmartAssist != null) {
-        val smartAssistLabel = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label
-        OutlinedButton(
-            onClick = { onSmartAssistClick(primarySmartAssist) },
-            shape = CircleShape,
-            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-            contentPadding = buttonPadding,
-            modifier =
-                Modifier
-                    .buttonModifier()
-                    .heightIn(min = 48.dp)
-                    .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}")
-                    .accessibleLabelWithContext(
-                        visibleLabel = smartAssistLabel,
-                        supplementalContext = item.title,
-                    ),
-        ) {
-            Text(
-                text = smartAssistLabel,
-                style = buttonTextStyle,
-                maxLines = maxLines,
-                overflow = overflow,
-            )
-        }
-    }
     val snoozeLabel = stringResource(R.string.reminders_snooze_action)
     OutlinedButton(
         onClick = onSnoozeClick,
@@ -3196,9 +3503,12 @@ private fun ReminderOverflowMenu(
         if (item.reminderType == ReminderType.BILL) {
             val paymentMenuLabel =
                 if (item.payments.isNotEmpty()) {
-                    "Log payment (${item.payments.size} paid)"
+                    stringResource(
+                        R.string.reminder_bill_payment_log_with_count_action,
+                        item.payments.size,
+                    )
                 } else {
-                    "Log partial payment"
+                    stringResource(R.string.reminder_bill_payment_log_partial_action)
                 }
             ReminderOverflowMenuItem(
                 label = paymentMenuLabel,

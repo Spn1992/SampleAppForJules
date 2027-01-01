@@ -427,7 +427,7 @@ class RemindersConfirmedSaveSnackbarsTest {
 
         // Switch to Completed tab and test reopen failure -> retry succeeds
         shouldFail.set(true)
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performScrollTo().performClick()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("completed_reopen_route-comp-1").fetchSemanticsNodes().isNotEmpty()
         }

@@ -222,9 +222,7 @@ class WaveN1243RemindersAccessibilityReflowTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("reminders_filter_COMPLETED"))
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
 
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag(RemindersTestTags.COMPLETED_SECTION_HEADER))
         composeRule.waitForIdle()
