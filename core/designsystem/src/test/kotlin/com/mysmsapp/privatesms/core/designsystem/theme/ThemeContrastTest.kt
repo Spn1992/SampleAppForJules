@@ -235,6 +235,29 @@ class ThemeContrastTest {
     }
 
     @Test
+    fun `selectedSurface container supports primary, onSurface, onSurfaceVariant, and tertiary at WCAG AA across themes`() {
+        val matrices =
+            listOf(
+                Triple("Light", LightColors, LightExtendedColors),
+                Triple("Dark", DarkColors, DarkExtendedColors),
+                Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+            )
+        matrices.forEach { (name, scheme, extended) ->
+            val container = extended.selectedSurface.container
+            assertEquals(1f, container.alpha, "$name selectedSurface.container must be opaque")
+            assertContrastAtLeast("$name: primary on selectedSurface.container", scheme.primary, container, WCAG_AA_NORMAL_TEXT)
+            assertContrastAtLeast("$name: onSurface on selectedSurface.container", scheme.onSurface, container, WCAG_AA_NORMAL_TEXT)
+            assertContrastAtLeast(
+                "$name: onSurfaceVariant on selectedSurface.container",
+                scheme.onSurfaceVariant,
+                container,
+                WCAG_AA_NORMAL_TEXT,
+            )
+            assertContrastAtLeast("$name: tertiary on selectedSurface.container", scheme.tertiary, container, WCAG_AA_NORMAL_TEXT)
+        }
+    }
+
+    @Test
     fun `privateSmsSwitch states meet WCAG 2_2 contrast across Light, Dark, and AMOLED`() {
         val matrices =
             listOf(
@@ -1962,6 +1985,10 @@ class WaveN476SemanticContrastTokenTest {
         val translucentPrimaryBodyText =
             "Surface(color = colors.primaryContainer.copy(alpha = 0.65f)) { " +
                 "Text(text = \"7d\", color = colors.onPrimaryContainer) }"
+        val translucentPrimaryLocalVar =
+            "val containerColor = if (isPrimary) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f) " +
+                "else MaterialTheme.colorScheme.surfaceContainer\n" +
+                "Surface(color = containerColor) { Text(text = \"Keep\", color = MaterialTheme.colorScheme.primary) }"
         val opaqueTonalBadge =
             "Surface(color = PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor(), " +
                 "contentColor = PrivateSmsInteractiveSurfaceDefaults.tonalContentColor()) { Text(text = \"7d\") }"
@@ -1976,6 +2003,10 @@ class WaveN476SemanticContrastTokenTest {
         assertTrue(
             NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(translucentPrimaryBodyText).isNotEmpty(),
             "Expected detector to catch translucent primaryContainer.copy(alpha = ...) behind onPrimaryContainer text",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(translucentPrimaryLocalVar).isNotEmpty(),
+            "Expected detector to catch translucent primaryContainer.copy(alpha = ...) assigned to a local surface container variable",
         )
         assertTrue(
             NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(opaqueTonalBadge).isEmpty(),
@@ -2012,7 +2043,6 @@ private object NonTextContrastDetectors {
     private val nullableBorderBranchRegex = Regex("""\bborder\s*=\s*if\s*\([^)]*\)\s*null\b""")
     private val primaryContainerRegex = Regex("""\bprimaryContainer\b""")
     private val primaryContainerAlphaRegex = Regex("""\bprimaryContainer\.copy\s*\([^)]*(?:alpha\s*=|[0-9]+(?:\.[0-9]+)?f)""")
-    private val onPrimaryContainerRegex = Regex("""\bonPrimaryContainer\b""")
     private val prominentContainerRegex = Regex("""\bprominentContainer\b""")
     private val secondaryContainerRegex = Regex("""\bsecondaryContainer\b""")
     private val secondaryContainerAlphaRegex = Regex("""\bsecondaryContainer\.copy\s*\(""")
@@ -2046,13 +2076,13 @@ private object NonTextContrastDetectors {
                     }
             }.map { "Surface(..., border = BorderStroke(..., cardBorder))" }
 
-    fun findTranslucentPrimaryContainerWithOnPrimaryContainer(source: String): List<String> =
-        extractCallBlocksWithTrailingLambda(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
-            .filter { (args, body) ->
-                val argsWithoutBorders = stripCallBlocks(args, borderStrokeCallRegex)
-                primaryContainerAlphaRegex.containsMatchIn(argsWithoutBorders) &&
-                    (onPrimaryContainerRegex.containsMatchIn(args) || onPrimaryContainerRegex.containsMatchIn(body))
-            }.map { "Surface(..., color = primaryContainer.copy(alpha = ...)) with onPrimaryContainer content" }
+    fun findTranslucentPrimaryContainerWithOnPrimaryContainer(source: String): List<String> {
+        val withoutBorders = stripCallBlocks(source, borderStrokeCallRegex)
+        return primaryContainerAlphaRegex
+            .findAll(withoutBorders)
+            .map { "Translucent primaryContainer.copy(alpha = ...) surface fill" }
+            .toList()
+    }
 
     fun findRawFilledTonalButtons(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])FilledTonalButton\s*\("""))
@@ -2151,47 +2181,6 @@ private object NonTextContrastDetectors {
                     index++
                 }
                 source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
-            }.toList()
-
-    private fun extractCallBlocksWithTrailingLambda(
-        source: String,
-        callRegex: Regex,
-    ): List<Pair<String, String>> =
-        callRegex
-            .findAll(source)
-            .map { match ->
-                val openParenIndex = match.range.last
-                var depth = 1
-                var index = openParenIndex + 1
-                while (index < source.length && depth > 0) {
-                    when (source[index]) {
-                        '(' -> depth++
-                        ')' -> depth--
-                    }
-                    index++
-                }
-                val args = source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
-                var cursor = index
-                while (cursor < source.length && source[cursor].isWhitespace()) {
-                    cursor++
-                }
-                val body =
-                    if (cursor < source.length && source[cursor] == '{') {
-                        val openBraceIndex = cursor
-                        var braceDepth = 1
-                        cursor++
-                        while (cursor < source.length && braceDepth > 0) {
-                            when (source[cursor]) {
-                                '{' -> braceDepth++
-                                '}' -> braceDepth--
-                            }
-                            cursor++
-                        }
-                        source.substring(openBraceIndex + 1, (cursor - 1).coerceAtLeast(openBraceIndex + 1))
-                    } else {
-                        ""
-                    }
-                args to body
             }.toList()
 
     private fun stripCallBlocks(

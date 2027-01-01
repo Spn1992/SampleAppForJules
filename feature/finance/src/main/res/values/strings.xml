@@ -1774,6 +1774,7 @@
     <string name="passbook_reconcile_last_checkpoint_masked">Last reconciled %1$s · Hidden</string>
     <string name="passbook_reconcile_cleared_balance_label">Cleared balance</string>
     <string name="passbook_reconcile_statement_input_label">Statement balance</string>
+    <string name="passbook_reconcile_statement_input_label_currency">Statement balance (%1$s)</string>
     <string name="passbook_reconcile_statement_input_placeholder">Enter statement balance</string>
     <string name="passbook_reconcile_statement_input_invalid">Enter a valid amount.</string>
     <string name="passbook_reconcile_difference_label">Difference</string>
@@ -1784,7 +1785,7 @@
     <string name="passbook_reconcile_unlocked_empty">All transactions in this account are already reconciled.</string>
     <string name="passbook_reconcile_lock_cta">Lock Reconciled</string>
     <string name="passbook_reconcile_adjustment_cta">Create Adjustment</string>
-    <string name="passbook_reconcile_adjustment_helper">Creates a local manual cash adjustment entry without modifying or deleting SMS records.</string>
+    <string name="passbook_reconcile_adjustment_helper">Creates a local manual adjustment entry without modifying or deleting SMS records.</string>
     <string name="passbook_reconcile_adjustment_privacy_guard_helper">Disable Privacy Mode to review the difference before creating a reconciliation adjustment.</string>
     <string name="passbook_reconcile_adjustment_confirm_title">Create reconciliation adjustment?</string>
     <string name="passbook_reconcile_adjustment_confirm_body">Add a cleared %1$s adjustment of %2$s to %3$s? Bank SMS records will not be modified.</string>
@@ -1820,6 +1821,11 @@
     <string name="passbook_amount_calc_evaluate_cd">Calculate amount</string>
     <string name="passbook_amount_calc_preview">= %1$s</string>
     <string name="passbook_amount_calc_preview_cd">Calculated total %1$s</string>
+    <string name="passbook_amount_calc_error_division_by_zero">Cannot divide by zero</string>
+    <string name="passbook_amount_calc_error_non_positive">Result must be greater than zero</string>
+    <string name="passbook_amount_calc_error_negative">Result must be 0 or greater</string>
+    <string name="passbook_amount_calc_error_out_of_range">Calculated amount is too large</string>
+    <string name="passbook_amount_calc_error_malformed">Enter a valid calculation</string>
     <string name="passbook_linked_transaction_unavailable_notice">This linked transaction is no longer available in Passbook. It may have been deleted or moved to Trash.</string>
 
     <!-- Recurring Renewal Reminder Alerts -->

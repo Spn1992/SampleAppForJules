@@ -79,7 +79,7 @@ internal suspend fun loadUpcomingBillsWidgetState(
     vaultAuth.awaitHydration()
     financeAuth.awaitHydration()
 
-    if (shouldRedactUpcomingBillsWidget(vaultAuth, financeAuth)) {
+    if (shouldRedactFinanceWidget(vaultAuth, financeAuth)) {
         return UpcomingBillsWidgetState.Locked
     }
 
@@ -91,7 +91,7 @@ internal suspend fun loadUpcomingBillsWidgetState(
     }
 
     val hideBalances =
-        resolveHideBalancesPreference(
+        resolveFinanceWidgetHideBalancesPreference(
             store = dependencies.passbookPrivacyPreferencesStore,
             override = dependencies.hideBalancesOverride,
         ) ?: return UpcomingBillsWidgetState.LoadError
@@ -105,7 +105,7 @@ internal suspend fun loadUpcomingBillsWidgetState(
     )
 }
 
-private fun shouldRedactUpcomingBillsWidget(
+internal fun shouldRedactFinanceWidget(
     vaultAuth: VaultAuthSessionManager,
     financeAuth: FinanceAuthSessionManager,
 ): Boolean {
@@ -132,7 +132,7 @@ private suspend fun resolveUpcomingBillsPreviewPrivacyMode(
     }
 }
 
-private suspend fun resolveHideBalancesPreference(
+internal suspend fun resolveFinanceWidgetHideBalancesPreference(
     store: PassbookPrivacyPreferencesStore?,
     override: (suspend () -> Boolean)?,
 ): Boolean? {

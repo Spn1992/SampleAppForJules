@@ -5,7 +5,9 @@ package com.mysmsapp.privatesms.feature.reminders
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -24,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,13 +36,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
@@ -58,8 +65,11 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.rememberCustomDateTimePickerState
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -141,6 +151,45 @@ internal fun formatReminderTriggerTimestamp(
 
 private const val ONE_HOUR_MILLIS = 3_600_000L
 private const val ONE_MINUTE_MILLIS = 60_000L
+private const val PAISE_DECIMAL_SCALE = 2
+private val BILL_AMOUNT_PATTERN = Regex("^(?:\\d+(?:,\\d+)*)(?:\\.\\d{1,2})?$|^\\.\\d{1,2}$")
+private val MAX_BILL_AMOUNT_PAISE_DECIMAL = BigDecimal.valueOf(Long.MAX_VALUE)
+
+internal sealed interface BillAmountParseResult {
+    data object Empty : BillAmountParseResult
+
+    data class Valid(
+        val amountPaise: Long,
+    ) : BillAmountParseResult
+
+    data object Invalid : BillAmountParseResult
+
+    data object Overflow : BillAmountParseResult
+}
+
+internal fun parseOptionalBillAmountPaise(input: String): BillAmountParseResult {
+    val trimmed = input.trim()
+    return when {
+        trimmed.isEmpty() -> BillAmountParseResult.Empty
+        !BILL_AMOUNT_PATTERN.matches(trimmed) -> BillAmountParseResult.Invalid
+        else -> parseValidatedBillAmountDecimal(trimmed.replace(",", ""))
+    }
+}
+
+private fun parseValidatedBillAmountDecimal(normalized: String): BillAmountParseResult {
+    val decimal = runCatching { BigDecimal(normalized) }.getOrNull() ?: return BillAmountParseResult.Invalid
+    if (decimal.compareTo(BigDecimal.ZERO) <= 0) return BillAmountParseResult.Invalid
+    val paiseDecimal = decimal.movePointRight(PAISE_DECIMAL_SCALE)
+    if (paiseDecimal.compareTo(MAX_BILL_AMOUNT_PAISE_DECIMAL) > 0) {
+        return BillAmountParseResult.Overflow
+    }
+    val paise = runCatching { paiseDecimal.longValueExact() }.getOrNull()
+    return when {
+        paise == null -> BillAmountParseResult.Overflow
+        paise > 0L -> BillAmountParseResult.Valid(paise)
+        else -> BillAmountParseResult.Invalid
+    }
+}
 
 @Composable
 internal fun ReminderEditorBottomSheet(
@@ -190,7 +239,7 @@ internal fun ReminderEditorBottomSheet(
     )
 }
 
-@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+@Suppress("LongParameterList")
 @Composable
 internal fun ReminderEditorBottomSheet(
     sheetTitle: String,
@@ -205,7 +254,57 @@ internal fun ReminderEditorBottomSheet(
     onDismiss: () -> Unit,
     onSave: (String, ReminderType, Long, String?, List<Long>) -> Unit,
 ) {
+    ReminderEditorBottomSheet(
+        sheetTitle = sheetTitle,
+        initialTitle = initialTitle,
+        initialType = initialType,
+        initialEventEpochMillis = initialEventEpochMillis,
+        initialRecurrenceRule = initialRecurrenceRule,
+        initialAlertOffsetsMillis = initialAlertOffsetsMillis,
+        initialProviderName = null,
+        initialAmountPaise = null,
+        isFinanceLocked = false,
+        hidePassbookBalances = false,
+        nowProvider = nowProvider,
+        zoneId = zoneId,
+        notificationPermissionGuard = notificationPermissionGuard,
+        onDismiss = onDismiss,
+        onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis, _, _ ->
+            onSave(title, type, triggerMillis, recurrenceRule, alertOffsetsMillis)
+        },
+    )
+}
+
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+@Composable
+internal fun ReminderEditorBottomSheet(
+    sheetTitle: String,
+    initialTitle: String,
+    initialType: ReminderType,
+    initialEventEpochMillis: Long? = null,
+    initialRecurrenceRule: String? = null,
+    initialAlertOffsetsMillis: List<Long> = listOf(0L),
+    initialProviderName: String? = null,
+    initialAmountPaise: Long? = null,
+    isFinanceLocked: Boolean = false,
+    hidePassbookBalances: Boolean = false,
+    nowProvider: () -> Long = System::currentTimeMillis,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    notificationPermissionGuard: NotificationPermissionGuardState? = null,
+    onDismiss: () -> Unit,
+    onSave: (String, ReminderType, Long, String?, List<Long>, String?, Long?) -> Unit,
+) {
     val hasExistingTimestamp = initialEventEpochMillis != null && initialEventEpochMillis > 0L
+    val normalizedInitialProvider = remember(initialProviderName) { initialProviderName?.trim().orEmpty() }
+    val normalizedInitialAmountPaise = remember(initialAmountPaise) { initialAmountPaise?.takeIf { it > 0L } }
+    val hasExistingBillAmount = normalizedInitialAmountPaise != null
+    val isExistingAmountLocked = isFinanceLocked && hasExistingBillAmount
+    val isExistingAmountHidden = (isFinanceLocked || hidePassbookBalances) && hasExistingBillAmount
+    val initialFormattedAmount =
+        remember(normalizedInitialAmountPaise) {
+            normalizedInitialAmountPaise?.let { formatMinorUnitsForDecimalInput(it) }.orEmpty()
+        }
+    val initialDisplayedAmount = if (isExistingAmountHidden) "" else initialFormattedAmount
     val normalizedInitialRecurrence =
         remember(initialRecurrenceRule) { ReminderRecurrencePreset.normalizeRule(initialRecurrenceRule) }
     val initialRecurrencePreset =
@@ -218,8 +317,8 @@ internal fun ReminderEditorBottomSheet(
     val locale = LocalLocale.current.platformLocale
     val initialCustomSeedMillis =
         remember(initialEventEpochMillis, initialNowMillis, zone) {
-            if (hasExistingTimestamp) {
-                initialEventEpochMillis!!
+            if (initialEventEpochMillis != null && initialEventEpochMillis > 0L) {
+                initialEventEpochMillis
             } else {
                 ReminderScheduleMath.computeTomorrowNineAmMillis(initialNowMillis, zone)
             }
@@ -231,6 +330,15 @@ internal fun ReminderEditorBottomSheet(
 
     var titleInput by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(initialTitle) }
     var titleDirty by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(false) }
+    var billerInput by rememberSaveable(normalizedInitialProvider, initialEventEpochMillis) {
+        mutableStateOf(normalizedInitialProvider)
+    }
+    var amountInput by rememberSaveable(initialDisplayedAmount, initialEventEpochMillis) {
+        mutableStateOf(initialDisplayedAmount)
+    }
+    var amountDirty by rememberSaveable(initialDisplayedAmount, initialEventEpochMillis) {
+        mutableStateOf(false)
+    }
     var submitAttempted by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(false) }
     var selectedTypeName by rememberSaveable(initialType, initialEventEpochMillis) { mutableStateOf(initialType.name) }
     var selectedPresetName by rememberSaveable(initialEventEpochMillis) {
@@ -253,6 +361,12 @@ internal fun ReminderEditorBottomSheet(
         )
     var showDiscardConfirmDialog by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(false) }
 
+    LaunchedEffect(isExistingAmountHidden) {
+        if (isExistingAmountHidden && !amountDirty) {
+            amountInput = ""
+        }
+    }
+
     val initialPresetName =
         if (hasExistingTimestamp) ReminderTimePreset.KEEP_CURRENT.name else ReminderTimePreset.TOMORROW_9_AM.name
     val initialCustomEpochDay = initialCustomZoned.toLocalDate().toEpochDay()
@@ -265,6 +379,20 @@ internal fun ReminderEditorBottomSheet(
         }
 
     val selectedType = runCatching { ReminderType.valueOf(selectedTypeName) }.getOrDefault(ReminderType.CUSTOM)
+    val isBillTypeSelected = selectedType == ReminderType.BILL
+    val billAmountParseResult =
+        remember(amountInput) {
+            parseOptionalBillAmountPaise(amountInput)
+        }
+    val isBillAmountValid =
+        !isBillTypeSelected ||
+            isExistingAmountLocked ||
+            billAmountParseResult is BillAmountParseResult.Empty ||
+            billAmountParseResult is BillAmountParseResult.Valid
+
+    FlagSecureScreenEffect(
+        enabled = isBillTypeSelected && (hasExistingBillAmount || amountInput.isNotBlank()),
+    )
     val selectedPreset =
         runCatching { ReminderTimePreset.valueOf(selectedPresetName) }
             .getOrDefault(if (hasExistingTimestamp) ReminderTimePreset.KEEP_CURRENT else ReminderTimePreset.TOMORROW_9_AM)
@@ -315,6 +443,8 @@ internal fun ReminderEditorBottomSheet(
             (triggerMillis > effectiveNowMillis && hasFutureAlertTrigger)
     val hasUnsavedChanges =
         titleInput != initialTitle ||
+            billerInput != normalizedInitialProvider ||
+            amountInput != initialDisplayedAmount ||
             selectedTypeName != initialType.name ||
             selectedPresetName != initialPresetName ||
             selectedRecurrenceName != initialRecurrencePreset?.name ||
@@ -361,8 +491,8 @@ internal fun ReminderEditorBottomSheet(
                     .verticalScroll(rememberScrollState())
                     .imePadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             SheetHeaderRow(title = sheetTitle, closeTestTag = "new_reminder_close_button", onDismiss = requestDismiss)
 
@@ -403,6 +533,21 @@ internal fun ReminderEditorBottomSheet(
                 selectedType = selectedType,
                 onSelectType = { selectedTypeName = it.name },
             )
+
+            if (isBillTypeSelected) {
+                ReminderBillMetadataSection(
+                    billerInput = billerInput,
+                    onBillerChange = { billerInput = it },
+                    amountInput = amountInput,
+                    onAmountChange = {
+                        amountInput = it
+                        amountDirty = true
+                    },
+                    billAmountParseResult = billAmountParseResult,
+                    isExistingAmountLocked = isExistingAmountLocked,
+                    isExistingAmountHidden = isExistingAmountHidden,
+                )
+            }
 
             ReminderPresetChipRow(
                 presets = availablePresets,
@@ -496,7 +641,7 @@ internal fun ReminderEditorBottomSheet(
             Button(
                 onClick = {
                     submitAttempted = true
-                    if (titleInput.isBlank()) return@Button
+                    if (titleInput.isBlank() || !isBillAmountValid) return@Button
                     val saveNowMillis = nowProvider()
                     validationNowMillis = saveNowMillis
                     val resolvedTriggerMillis =
@@ -519,6 +664,23 @@ internal fun ReminderEditorBottomSheet(
                         resolvedTriggerMillis > saveNowMillis && saveAlertTriggers.any { it > saveNowMillis }
                     if (preserveExisting || hasFutureSaveTrigger) {
                         val trimmedTitle = titleInput.trim()
+                        val resolvedProviderName =
+                            when {
+                                isBillTypeSelected -> billerInput.trim().takeIf { it.isNotBlank() }
+                                initialType == ReminderType.BILL -> null
+                                else -> normalizedInitialProvider.takeIf { it.isNotBlank() }
+                            }
+                        val resolvedAmountPaise =
+                            when {
+                                !isBillTypeSelected ->
+                                    if (initialType == ReminderType.BILL) null else normalizedInitialAmountPaise
+                                isExistingAmountLocked -> normalizedInitialAmountPaise
+                                billAmountParseResult is BillAmountParseResult.Valid ->
+                                    billAmountParseResult.amountPaise
+                                billAmountParseResult is BillAmountParseResult.Empty ->
+                                    if (isExistingAmountHidden) normalizedInitialAmountPaise else null
+                                else -> null
+                            }
                         val performSave = {
                             onSave(
                                 trimmedTitle,
@@ -526,6 +688,8 @@ internal fun ReminderEditorBottomSheet(
                                 resolvedTriggerMillis,
                                 resolvedRecurrenceRule,
                                 selectedAlertOffsetsMillis,
+                                resolvedProviderName,
+                                resolvedAmountPaise,
                             )
                         }
                         if (notificationPermissionGuard != null) {
@@ -709,6 +873,137 @@ private fun SheetHeaderRow(
             }
         },
     )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ReminderBillMetadataSection(
+    billerInput: String,
+    onBillerChange: (String) -> Unit,
+    amountInput: String,
+    onAmountChange: (String) -> Unit,
+    billAmountParseResult: BillAmountParseResult,
+    isExistingAmountLocked: Boolean,
+    isExistingAmountHidden: Boolean,
+) {
+    val billAmountErrorMessage =
+        if (isExistingAmountLocked) {
+            null
+        } else {
+            when (billAmountParseResult) {
+                BillAmountParseResult.Invalid ->
+                    stringResource(R.string.reminder_sheet_bill_amount_error_invalid)
+                BillAmountParseResult.Overflow ->
+                    stringResource(R.string.reminder_sheet_bill_amount_error_overflow)
+                BillAmountParseResult.Empty,
+                is BillAmountParseResult.Valid,
+                -> null
+            }
+        }
+    val billAmountHelperText =
+        when {
+            isExistingAmountLocked -> stringResource(R.string.reminder_sheet_bill_amount_locked_helper)
+            isExistingAmountHidden -> stringResource(R.string.reminder_sheet_bill_amount_hidden_helper)
+            else -> null
+        }
+    val hiddenPlaceholderText = stringResource(R.string.reminder_sheet_bill_amount_hidden_placeholder)
+    val hiddenPlaceholderCd = stringResource(R.string.reminder_sheet_bill_amount_hidden_cd)
+
+    val billerField: @Composable (Modifier) -> Unit = { fieldModifier ->
+        PrivateSmsLabeledTextField(
+            value = billerInput,
+            onValueChange = onBillerChange,
+            label = stringResource(R.string.reminder_sheet_biller_label),
+            placeholder = stringResource(R.string.reminder_sheet_biller_placeholder),
+            singleLine = true,
+            modifier =
+                fieldModifier
+                    .heightIn(min = 48.dp)
+                    .testTag("new_reminder_biller_input"),
+        )
+    }
+
+    val amountField: @Composable (Modifier) -> Unit = { fieldModifier ->
+        PrivateSmsLabeledTextField(
+            value = amountInput,
+            onValueChange = onAmountChange,
+            label = stringResource(R.string.reminder_sheet_bill_amount_label),
+            placeholder =
+                if (isExistingAmountHidden) {
+                    null
+                } else {
+                    stringResource(R.string.reminder_sheet_bill_amount_placeholder)
+                },
+            placeholderContent =
+                if (isExistingAmountHidden) {
+                    {
+                        Text(
+                            text = hiddenPlaceholderText,
+                            modifier = Modifier.semantics { contentDescription = hiddenPlaceholderCd },
+                        )
+                    }
+                } else {
+                    null
+                },
+            supportingText = billAmountHelperText,
+            supportingTextModifier =
+                if (billAmountHelperText != null) {
+                    Modifier.testTag("new_reminder_bill_amount_helper")
+                } else {
+                    Modifier
+                },
+            enabled = !isExistingAmountLocked,
+            isError = billAmountErrorMessage != null,
+            errorMessage = billAmountErrorMessage,
+            errorContent =
+                billAmountErrorMessage?.let { message ->
+                    { _ ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier =
+                                Modifier
+                                    .semantics { liveRegion = LiveRegionMode.Assertive }
+                                    .testTag("new_reminder_bill_amount_error"),
+                        )
+                    }
+                },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier =
+                fieldModifier
+                    .heightIn(min = 48.dp)
+                    .testTag("new_reminder_bill_amount_input"),
+        )
+    }
+
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val shouldStack =
+            shouldReflowAdaptiveLayout(
+                maxWidth = maxWidth,
+                fontScale = fontScale,
+                minWidthForInline = 320.dp,
+            )
+        if (shouldStack) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                billerField(Modifier.fillMaxWidth())
+                amountField(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                billerField(Modifier.weight(1f))
+                amountField(Modifier.weight(1f))
+            }
+        }
+    }
 }
 
 @Composable

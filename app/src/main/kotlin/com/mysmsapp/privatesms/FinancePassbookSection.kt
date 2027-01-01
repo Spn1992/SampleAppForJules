@@ -15,7 +15,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
@@ -28,7 +27,7 @@ import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
-import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
+import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -100,17 +99,6 @@ internal data class PassbookBiometricMessages(
                 recoverFailed = context.getString(R.string.finance_auth_recover_failed),
                 disableFailedPin = context.getString(R.string.finance_auth_disable_failed_pin),
                 failedFallback = context.getString(R.string.finance_auth_failed_fallback),
-            )
-
-        fun pinSheetStrings(context: Context): SharedVaultPinSheetStrings =
-            SharedVaultPinSheetStrings(
-                titleEnter = context.getString(R.string.finance_pin_title_enter),
-                titleCreate = context.getString(R.string.finance_pin_title_create),
-                titleConfirm = context.getString(R.string.finance_pin_title_confirm),
-                subtitleCreate = context.getString(R.string.finance_pin_subtitle_create),
-                subtitleConfirm = context.getString(R.string.finance_pin_subtitle_confirm),
-                submitSave = context.getString(R.string.finance_pin_submit_save),
-                forgotPinCta = context.getString(R.string.finance_pin_forgot_cta),
             )
     }
 }
@@ -903,8 +891,16 @@ internal fun PassbookPinGateOverlay(
     onPinError: (String) -> Unit,
     onThrottleUpdated: (Long) -> Unit,
 ) {
-    val context = LocalContext.current
-    val pinSheetStrings = remember(context) { PassbookBiometricMessages.pinSheetStrings(context) }
+    val pinSheetStrings =
+        defaultSharedVaultPinSheetStrings().copy(
+            titleEnter = stringResource(R.string.finance_pin_title_enter),
+            titleCreate = stringResource(R.string.finance_pin_title_create),
+            titleConfirm = stringResource(R.string.finance_pin_title_confirm),
+            subtitleCreate = stringResource(R.string.finance_pin_subtitle_create),
+            subtitleConfirm = stringResource(R.string.finance_pin_subtitle_confirm),
+            submitSave = stringResource(R.string.finance_pin_submit_save),
+            forgotPinCta = stringResource(R.string.finance_pin_forgot_cta),
+        )
     val pinVerifyErrorMessage = stringResource(R.string.finance_pin_verify_error)
     val pinIncorrectMessage = stringResource(R.string.finance_pin_incorrect)
     val pinDeviceLockRequiredMessage = stringResource(R.string.finance_pin_verify_device_lock_required)

@@ -1,10 +1,25 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.os.Build
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -154,6 +169,110 @@ class WaveN1295PassbookRenewalControlsAndLockTest {
         composeRule
             .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_DONE_BUTTON)
             .performClick()
+    }
+
+    @Test
+    fun renewalReminderControls_separatesSwitchFromRadioSelectableGroup() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookRenewalReminderControls(
+                    reminderEnabled = true,
+                    onToggleReminderEnabled = {},
+                    selectedLeadDays = 3,
+                    onSelectLeadDays = {},
+                    toggleTestTag = "renewal_switch_test",
+                    leadDaysChipTestTag = { days -> "renewal_lead_$days" },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val switchNode = composeRule.onNodeWithTag("renewal_switch_test").assertIsDisplayed().fetchSemanticsNode()
+        assertEquals(Role.Switch, switchNode.config.getOrNull(SemanticsProperties.Role))
+        assertFalse(
+            "Switch must not be a descendant of a selectableGroup()",
+            generateSequence(switchNode.parent) { it.parent }.any {
+                it.config.contains(SemanticsProperties.SelectableGroup)
+            },
+        )
+
+        val leadParents =
+            PassbookRecurringRenewalAlertKeys.REMINDER_LEAD_DAYS_PRESETS
+                .map { days ->
+                    val chipNode = composeRule.onNodeWithTag("renewal_lead_$days").assertIsDisplayed().fetchSemanticsNode()
+                    assertEquals(Role.RadioButton, chipNode.config.getOrNull(SemanticsProperties.Role))
+                    val groupParent =
+                        generateSequence(chipNode.parent) { it.parent }.firstOrNull {
+                            it.config.contains(SemanticsProperties.SelectableGroup)
+                        }
+                    assertTrue("Lead-time chip $days must be inside a selectableGroup()", groupParent != null)
+                    groupParent!!.id
+                }.toSet()
+        assertEquals("All 4 lead-time radio chips must share one selectableGroup()", 1, leadParents.size)
+    }
+
+    @Test
+    fun recurringAlertsDialog_exposesHeadingSemanticsAndScrollableBodyAt200PercentFontScale() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    PassbookRecurringRenewalAlertSettingsDialog(
+                        alertsEnabled = true,
+                        defaultLeadDays = 3,
+                        onSetAlertsEnabled = {},
+                        onSetDefaultLeadDays = {},
+                        onRequestNotificationPermission = null,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("Renewal alerts")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_DONE_BUTTON)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun recurringBillsCard_headerReflowsCleanlyAt320dpAnd200PercentFontScale() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        PassbookRecurringBillsCard(
+                            summary = PassbookRecurringBillsSummary(),
+                            hideBalances = false,
+                            recurringRenewalAlertsEnabled = true,
+                            recurringRenewalDefaultLeadDays = 3,
+                            onSetRecurringRenewalAlertsEnabled = {},
+                            onSetRecurringRenewalDefaultLeadDays = {},
+                            onAddManualRecurring = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val alertsBounds =
+            composeRule
+                .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_SETTINGS_BUTTON)
+                .assertIsDisplayed()
+                .getBoundsInRoot()
+        val addBounds =
+            composeRule
+                .onNodeWithTag(PassbookManualRecurringTestTags.ADD_BUTTON)
+                .assertIsDisplayed()
+                .getBoundsInRoot()
+        assertTrue("Alerts button height >= 48dp", alertsBounds.height >= 48.dp)
+        assertTrue("Add button height >= 48dp", addBounds.height >= 48.dp)
     }
 
     private fun sampleTransaction(
