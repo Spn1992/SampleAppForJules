@@ -50,6 +50,7 @@ import java.io.IOException
 import java.time.YearMonth
 import java.time.ZonedDateTime
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -591,7 +592,7 @@ class PassbookCopyContrastAndReflowTest {
     }
 
     @Test
-    fun transactionDetailStickyFooter_rendersInlineSideBySideWith48dpTargetsAtDefaultFontScaleOn390dpWidth() {
+    fun transactionDetailStickyFooter_staysInlineWith48dpTargetsAtStandardFontScaleOn390dpWidth() {
         var saveClicks = 0
         var duplicateClicks = 0
 
@@ -630,16 +631,12 @@ class PassbookCopyContrastAndReflowTest {
             saveBounds.overlaps(duplicateBounds),
         )
         assertTrue(
-            "Expected Save (${saveBounds.right}) side by side to the left of Duplicate (${duplicateBounds.left})",
+            "Expected Save (${saveBounds.right}) beside Duplicate (${duplicateBounds.left})",
             saveBounds.right <= duplicateBounds.left + 1.dp,
         )
         assertTrue(
-            "Expected Save ($saveBounds) and Duplicate ($duplicateBounds) to share vertical row alignment",
-            saveBounds.bottom > duplicateBounds.top && duplicateBounds.bottom > saveBounds.top,
-        )
-        assertTrue(
-            "Expected Save right (${saveBounds.right}) within container (${containerBounds.right})",
-            saveBounds.right <= containerBounds.right + 1.dp,
+            "Expected Save (${saveBounds.top}) and Duplicate (${duplicateBounds.top}) aligned on the same row",
+            abs((saveBounds.top - duplicateBounds.top).value) <= 2f,
         )
         assertTrue(
             "Expected Duplicate right (${duplicateBounds.right}) within container (${containerBounds.right})",
