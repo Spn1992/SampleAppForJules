@@ -7,10 +7,18 @@ import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
@@ -91,11 +99,195 @@ class ComposeLoopFindingsFixTest {
         composeRule
             .onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON)
             .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals(
+                ApplicationProvider
+                    .getApplicationContext<Context>()
+                    .getString(R.string.compose_schedule_send_cta),
+            )
         composeRule
             .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+
+        val scheduleBounds = composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON).getUnclippedBoundsInRoot()
+        val sendBounds = composeRule.onNodeWithTag(ComposeTestTags.SEND_BUTTON).getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected SCHEDULE_BUTTON (${scheduleBounds.right}) to sit to the left of SEND_BUTTON (${sendBounds.left}) in a single row at 2.0x font scale",
+            scheduleBounds.right <= sendBounds.left + 1.dp,
+        )
+        assertTrue(
+            "Expected SCHEDULE_BUTTON and SEND_BUTTON to share a single horizontal row at 2.0x font scale",
+            scheduleBounds.top < sendBounds.bottom && sendBounds.top < scheduleBounds.bottom,
+        )
+    }
+
+    @Test
+    fun composeScreen_idleEmptySmsDraft_hidesZeroCounterAndScheduleButton() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = ComposeUiState(),
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSendClick = {},
+                    onBackClick = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertDoesNotExist()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER).assertDoesNotExist()
+        composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun composeScreen_statusCounterAppearsImmediatelyForBodySubjectAttachmentAndGroupMms() {
+        var state by mutableStateOf(ComposeUiState())
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = state,
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSendClick = {},
+                    onBackClick = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertDoesNotExist()
+
+        state = ComposeUiState(body = "H")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+
+        state = ComposeUiState(subject = "Agenda")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+
+        state =
+            ComposeUiState(
+                pendingAttachments =
+                    listOf(
+                        DraftMmsAttachment(
+                            uri = "content://media/external/images/media/1",
+                            contentType = "image/jpeg",
+                            displayName = "photo.jpg",
+                            sizeBytes = 2048L,
+                        ),
+                    ),
+            )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+
+        state =
+            ComposeUiState(
+                recipients = "+15551111111, +15552222222",
+                selectedRecipients =
+                    listOf(
+                        SelectedRecipientChip(phoneNumber = "+15551111111"),
+                        SelectedRecipientChip(phoneNumber = "+15552222222"),
+                    ),
+                multiRecipientSendMode = MultiRecipientSendMode.GROUP_MMS,
+            )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun composeScreen_scheduleIconButton_visibleAt48dpWhenSchedulableOrEditingScheduledDraft() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scheduleLabel = context.getString(R.string.compose_schedule_send_cta)
+        var state by mutableStateOf(
+            ComposeUiState(
+                recipients = "+15551234567",
+                body = "Hello",
+            ),
+        )
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = state,
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSendClick = {},
+                    onBackClick = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON)
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals(scheduleLabel)
+
+        state =
+            ComposeUiState(
+                recipients = "+15551234567",
+                body = "",
+                editingScheduleUuid = "sched-uuid-1",
+            )
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON)
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals(scheduleLabel)
+    }
+
+    @Test
+    fun composeScreen_narrowWidthUnder200dp_stacksScheduleAndSendButtonsVertically() {
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(196.dp)) {
+                    ComposeScreen(
+                        uiState =
+                            ComposeUiState(
+                                recipients = "+15551234567",
+                                body = "Hello narrow",
+                            ),
+                        onRecipientsChanged = {},
+                        onBodyChanged = {},
+                        onSendClick = {},
+                        onBackClick = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val scheduleBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON)
+                .assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        val sendBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected SCHEDULE_BUTTON (${scheduleBounds.bottom}) to stack above SEND_BUTTON (${sendBounds.top}) below 200.dp",
+            scheduleBounds.bottom <= sendBounds.top + 1.dp,
+        )
     }
 
     private fun buildLargeTextUiState(): ComposeUiState =
