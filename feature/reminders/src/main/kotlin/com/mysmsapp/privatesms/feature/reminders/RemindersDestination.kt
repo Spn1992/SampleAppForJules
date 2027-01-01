@@ -510,7 +510,38 @@ fun RemindersRoute(
         onEditReminderWithRecurrence = { id, title, type, triggerMillis, recurrenceRule ->
             viewModel.onEditReminder(id, title, type, triggerMillis, recurrenceRule)
         },
-        onEditReminderWithAlerts = viewModel::onEditReminder,
+        onEditReminderWithAlerts = { id, title, type, triggerMillis, recurrenceRule, alertOffsetsMillis ->
+            viewModel.onEditReminder(
+                reminderId = id,
+                title = title,
+                reminderType = type,
+                triggerEpochMillis = triggerMillis,
+                recurrenceRule = recurrenceRule,
+                alertOffsetsMillis = alertOffsetsMillis,
+            )
+        },
+        onEditReminderWithBillDetails = {
+            id,
+            title,
+            type,
+            triggerMillis,
+            recurrenceRule,
+            alertOffsetsMillis,
+            providerName,
+            amountPaise,
+            ->
+            viewModel.onEditReminder(
+                reminderId = id,
+                title = title,
+                reminderType = type,
+                triggerEpochMillis = triggerMillis,
+                recurrenceRule = recurrenceRule,
+                alertOffsetsMillis = alertOffsetsMillis,
+                providerName = providerName,
+                amountPaise = amountPaise,
+                updateBillMetadata = true,
+            )
+        },
         onSmartAssistActionClick = { action ->
             val resolvedActionLabel = action.labelRes?.let(resources::getString) ?: action.label
             val launched =
@@ -574,7 +605,35 @@ fun RemindersRoute(
         onCreateReminderWithRecurrence = { title, type, triggerMillis, providerName, recurrenceRule ->
             viewModel.onCreateReminder(title, type, triggerMillis, providerName, recurrenceRule)
         },
-        onCreateReminderWithAlerts = viewModel::onCreateReminder,
+        onCreateReminderWithAlerts = { title, type, triggerMillis, providerName, recurrenceRule, alertOffsetsMillis ->
+            viewModel.onCreateReminder(
+                title = title,
+                reminderType = type,
+                triggerEpochMillis = triggerMillis,
+                providerName = providerName,
+                recurrenceRule = recurrenceRule,
+                alertOffsetsMillis = alertOffsetsMillis,
+            )
+        },
+        onCreateReminderWithBillDetails = {
+            title,
+            type,
+            triggerMillis,
+            providerName,
+            recurrenceRule,
+            alertOffsetsMillis,
+            amountPaise,
+            ->
+            viewModel.onCreateReminder(
+                title = title,
+                reminderType = type,
+                triggerEpochMillis = triggerMillis,
+                providerName = providerName,
+                recurrenceRule = recurrenceRule,
+                alertOffsetsMillis = alertOffsetsMillis,
+                amountPaise = amountPaise,
+            )
+        },
         onReopenReminderClick = { reminderId ->
             val target = state.completedReminders.firstOrNull { it.reminderId == reminderId }
             viewModel.onReopenReminder(reminderId = reminderId, title = target?.title)
@@ -752,6 +811,12 @@ fun RemindersScreen(
     onEditReminderWithRecurrence: ((String, String, ReminderType, Long, String?) -> Unit)? = null,
     onCreateReminderWithAlerts: ((String, ReminderType, Long, String?, String?, List<Long>) -> Unit)? = null,
     onEditReminderWithAlerts: ((String, String, ReminderType, Long, String?, List<Long>) -> Unit)? = null,
+    onCreateReminderWithBillDetails: (
+        (String, ReminderType, Long, String?, String?, List<Long>, Long?) -> Unit
+    )? = null,
+    onEditReminderWithBillDetails: (
+        (String, String, ReminderType, Long, String?, List<Long>, String?, Long?) -> Unit
+    )? = null,
     onStageReminderCompletionClick: ((String) -> Unit)? = null,
     onCancelStagedReminderCompletionClick: ((String) -> Unit)? = null,
     onCommitStagedReminderCompletionClick: ((String) -> Unit)? = null,
@@ -1543,24 +1608,38 @@ fun RemindersScreen(
                 initialEventEpochMillis = createInitialEventEpochMillis,
                 initialRecurrenceRule = null,
                 initialAlertOffsetsMillis = listOf(0L),
+                initialProviderName = null,
+                initialAmountPaise = null,
+                isFinanceLocked = state.isFinanceLocked,
+                hidePassbookBalances = state.hidePassbookBalances,
                 nowProvider = currentTimeMillisProvider,
                 zoneId = zoneIdProvider(),
                 notificationPermissionGuard = notificationPermissionGuard,
                 onDismiss = { showCreateSheet = false },
-                onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis ->
+                onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis, providerName, amountPaise ->
                     when {
+                        onCreateReminderWithBillDetails != null ->
+                            onCreateReminderWithBillDetails(
+                                title,
+                                type,
+                                triggerMillis,
+                                providerName,
+                                recurrenceRule,
+                                alertOffsetsMillis,
+                                amountPaise,
+                            )
                         onCreateReminderWithAlerts != null ->
                             onCreateReminderWithAlerts(
                                 title,
                                 type,
                                 triggerMillis,
-                                null,
+                                providerName,
                                 recurrenceRule,
                                 alertOffsetsMillis,
                             )
                         onCreateReminderWithRecurrence != null ->
-                            onCreateReminderWithRecurrence(title, type, triggerMillis, null, recurrenceRule)
-                        else -> onCreateReminder(title, type, triggerMillis, null)
+                            onCreateReminderWithRecurrence(title, type, triggerMillis, providerName, recurrenceRule)
+                        else -> onCreateReminder(title, type, triggerMillis, providerName)
                     }
                     showCreateSheet = false
                 },
@@ -1581,10 +1660,25 @@ fun RemindersScreen(
                 initialEventEpochMillis = initialEditTimestamp,
                 initialRecurrenceRule = target.recurrenceRule,
                 initialAlertOffsetsMillis = target.alertOffsetsMillis,
+                initialProviderName = target.providerName,
+                initialAmountPaise = target.amountPaise,
+                isFinanceLocked = state.isFinanceLocked,
+                hidePassbookBalances = state.hidePassbookBalances,
                 notificationPermissionGuard = notificationPermissionGuard,
                 onDismiss = { editingReminderId = null },
-                onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis ->
+                onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis, providerName, amountPaise ->
                     when {
+                        onEditReminderWithBillDetails != null ->
+                            onEditReminderWithBillDetails(
+                                target.reminderId,
+                                title,
+                                type,
+                                triggerMillis,
+                                recurrenceRule,
+                                alertOffsetsMillis,
+                                providerName,
+                                amountPaise,
+                            )
                         onEditReminderWithAlerts != null ->
                             onEditReminderWithAlerts(
                                 target.reminderId,
