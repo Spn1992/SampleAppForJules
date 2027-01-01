@@ -1,12 +1,19 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,6 +27,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.max
+import kotlin.math.min
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -240,5 +249,169 @@ class PassbookBudgetPaceTest {
                 .joinToString(" ")
         assertFalse(progressCd.contains("75"))
         assertFalse(progressCd.contains("3,600"))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun resolvePaceMarkerColors_isOpaqueAndMeetsWcag3To1AcrossAllThemesAndStates() {
+        val schemes = linkedMapOf<ThemePreference, ColorScheme>()
+        composeRule.setContent {
+            for (preference in listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED)) {
+                MySmsTheme(themePreference = preference) {
+                    schemes[preference] = MaterialTheme.colorScheme
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        for ((preference, scheme) in schemes) {
+            val indicatorColors =
+                listOf(
+                    "primary" to scheme.primary,
+                    "tertiary" to scheme.tertiary,
+                    "error" to scheme.error,
+                )
+            for ((tokenName, indicatorColor) in indicatorColors) {
+                val filledColors =
+                    resolvePaceMarkerColors(
+                        colorScheme = scheme,
+                        indicatorColor = indicatorColor,
+                        clampedFraction = 0.4f,
+                        clampedProgress = 0.6f,
+                    )
+                assertEquals(
+                    "Expected opaque stroke on filled $tokenName in $preference",
+                    1f,
+                    filledColors.strokeColor.alpha,
+                    0.001f,
+                )
+                assertEquals(
+                    "Expected opaque halo on filled $tokenName in $preference",
+                    1f,
+                    filledColors.haloColor.alpha,
+                    0.001f,
+                )
+                val filledRatio = contrastRatio(filledColors.strokeColor, indicatorColor)
+                assertTrue(
+                    "Expected pace marker >= 3.0:1 on filled $tokenName in $preference, got $filledRatio",
+                    filledRatio >= 3.0,
+                )
+                val haloVsStrokeRatio = contrastRatio(filledColors.haloColor, filledColors.strokeColor)
+                assertTrue(
+                    "Expected halo vs stroke >= 3.0:1 on filled $tokenName in $preference, got $haloVsStrokeRatio",
+                    haloVsStrokeRatio >= 3.0,
+                )
+            }
+
+            val unfilledColors =
+                resolvePaceMarkerColors(
+                    colorScheme = scheme,
+                    indicatorColor = scheme.primary,
+                    clampedFraction = 0.8f,
+                    clampedProgress = 0.4f,
+                )
+            assertEquals(
+                "Expected opaque stroke on unfilled track in $preference",
+                1f,
+                unfilledColors.strokeColor.alpha,
+                0.001f,
+            )
+            val unfilledRatio = contrastRatio(unfilledColors.strokeColor, scheme.surfaceContainerHigh)
+            assertTrue(
+                "Expected pace marker >= 3.0:1 on unfilled surfaceContainerHigh in $preference, got $unfilledRatio",
+                unfilledRatio >= 3.0,
+            )
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun paceLineVisualText_showsExplicitAheadOfPaceStatusForOverallAndCategoryBudgets() {
+        val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val overallAhead =
+            PassbookBudgetProgress(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = "2026-04",
+                isMonthOverride = false,
+                category = null,
+                limitPaise = 300_000L,
+                spentPaise = 200_000L,
+                remainingPaise = 100_000L,
+                overspentPaise = 0L,
+                utilizationRatio = 0.67f,
+                utilizationPercent = 67,
+                alertLevel = BudgetAlertLevel.NORMAL,
+                isAlertDismissed = false,
+                elapsedCycleFraction = 0.5f,
+                elapsedDays = 15,
+                totalCycleDays = 30,
+                remainingDays = 16,
+                dailySafeToSpendPaise = 6_250L,
+                projectedMonthEndSpendPaise = 400_000L,
+                isPacingAhead = true,
+            )
+        val categoryAhead =
+            overallAhead.copy(
+                scopeKey = foodKey.rawKey,
+                category = PassbookExpenseCategory.FOOD_AND_DINING,
+                isPacingAhead = true,
+            )
+        val categoryOnTrack =
+            overallAhead.copy(
+                scopeKey = PassbookCategoryKey.of(PassbookExpenseCategory.BILLS_AND_UTILITIES).rawKey,
+                category = PassbookExpenseCategory.BILLS_AND_UTILITIES,
+                isPacingAhead = false,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                androidx.compose.foundation.layout.Column {
+                    PassbookBudgetHeroStrip(
+                        overallProgress = overallAhead,
+                        hasAnyBudget = true,
+                        monthLabel = "Apr 2026",
+                        hideBalances = false,
+                        onOpenBudgetEditor = {},
+                    )
+                    PassbookCategoryBudgetsCard(
+                        categoryProgresses = listOf(categoryAhead, categoryOnTrack),
+                        hideBalances = false,
+                        onEditCategoryBudget = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_LINE, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Ahead of pace", substring = true)
+
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.paceLine(categoryAhead.scopeKey), useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Ahead of pace", substring = true)
+
+        val onTrackText =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.paceLine(categoryOnTrack.scopeKey), useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .joinToString(" ") { it.text }
+        assertTrue(onTrackText.contains("Day 15/30"))
+        assertFalse("On-track pace line should not show Ahead of pace: $onTrackText", onTrackText.contains("Ahead of pace"))
+    }
+
+    private fun contrastRatio(
+        foreground: Color,
+        background: Color,
+    ): Double {
+        val fg = if (foreground.alpha < 1f) foreground.compositeOver(background) else foreground
+        val l1 = fg.luminance().toDouble()
+        val l2 = background.luminance().toDouble()
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
     }
 }

@@ -129,6 +129,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -7779,7 +7780,7 @@ private fun TransactionDetailSourceSmsCard(
 }
 
 @Composable
-private fun TransactionDetailStickyFooter(
+internal fun TransactionDetailStickyFooter(
     enabled: Boolean,
     onSave: () -> Unit,
     onDuplicate: (() -> Unit)? = null,
@@ -7788,37 +7789,54 @@ private fun TransactionDetailStickyFooter(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onDuplicate != null) {
-                PrivateSmsOutlinedButton(
-                    onClick = onDuplicate,
+        val footerModifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        if (onDuplicate != null) {
+            AdaptiveActionRow(
+                primaryAction = { actionModifier ->
+                    Button(
+                        onClick = onSave,
+                        enabled = enabled,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier =
+                            actionModifier
+                                .heightIn(min = 48.dp)
+                                .testTag("save_override_button"),
+                    ) {
+                        Text(stringResource(R.string.passbook_save_override_button))
+                    }
+                },
+                secondaryAction = { actionModifier ->
+                    PrivateSmsOutlinedButton(
+                        onClick = onDuplicate,
+                        modifier =
+                            actionModifier
+                                .heightIn(min = 48.dp)
+                                .testTag("detail_duplicate_transaction_button"),
+                    ) {
+                        Text(stringResource(R.string.passbook_detail_duplicate_button))
+                    }
+                },
+                modifier = footerModifier,
+            )
+        } else {
+            Box(modifier = footerModifier) {
+                Button(
+                    onClick = onSave,
+                    enabled = enabled,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier =
                         Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("detail_duplicate_transaction_button"),
+                            .testTag("save_override_button"),
                 ) {
-                    Text(stringResource(R.string.passbook_detail_duplicate_button))
+                    Text(stringResource(R.string.passbook_save_override_button))
                 }
-            }
-            Button(
-                onClick = onSave,
-                enabled = enabled,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("save_override_button"),
-            ) {
-                Text(stringResource(R.string.passbook_save_override_button))
             }
         }
     }

@@ -302,9 +302,10 @@ private fun CategoryGroupRollupHeaderRow(
                 )
             },
             valueContent = {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = passbookMaskedAmountWithShare(amountDisplay.visualText, rollup.sharePercent, hideBalances),
@@ -727,9 +728,10 @@ private fun AnalyticsBreakdownRow(
                             },
                     )
                 }
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = valueText,
