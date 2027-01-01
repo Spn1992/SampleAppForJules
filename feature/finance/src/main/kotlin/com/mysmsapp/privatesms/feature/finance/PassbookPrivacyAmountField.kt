@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -21,6 +20,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +51,7 @@ internal object PassbookAmountCalculatorTestTags {
     const val OPERATOR_DIVIDE = "passbook_amount_calc_divide"
     const val OPERATOR_EVALUATE = "passbook_amount_calc_evaluate"
     const val PREVIEW = "passbook_amount_calc_preview"
+    const val EXPRESSION_ERROR = "passbook_amount_calc_error"
 }
 
 internal sealed interface PassbookOptionalAmountResolution {
@@ -63,7 +66,7 @@ internal sealed interface PassbookOptionalAmountResolution {
 internal class PassbookPrivacyAmountState(
     private val savedPaise: Long?,
     private val hideBalances: Boolean,
-    private val allowZero: Boolean = false,
+    val allowZero: Boolean = false,
     currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
     initialTextOverride: String? = null,
 ) {
@@ -111,8 +114,20 @@ internal class PassbookPrivacyAmountState(
                     currencyCode = currencyCode,
                 )
 
+    val expressionEvaluationResult: PassbookAmountExpressionResult?
+        get() =
+            if (hasArithmeticExpression) {
+                PassbookBudgetCalculator.evaluateArithmeticExpressionResult(
+                    rawInput = text,
+                    currencyCode = currencyCode,
+                    allowZero = allowZero,
+                )
+            } else {
+                null
+            }
+
     val evaluatedExpressionPaise: Long?
-        get() = if (hasArithmeticExpression) parseInputToPaise(text) else null
+        get() = (expressionEvaluationResult as? PassbookAmountExpressionResult.Valid)?.minorUnits
 
     val isDirty: Boolean
         get() =
@@ -131,14 +146,22 @@ internal class PassbookPrivacyAmountState(
         hasUserEdited = true
     }
 
-    fun appendOperator(operator: Char): Boolean {
+    fun canAppendOperator(operator: Char): Boolean {
         if (!PassbookAmountExpressionEvaluator.isArithmeticOperator(operator)) return false
         if (isShowingPrivacyHint) return false
         val trimmed = text.trimEnd()
         if (trimmed.isEmpty() || trimmed.endsWith('.')) return false
+        if (PassbookAmountExpressionEvaluator.isSameOperator(trimmed.last(), operator)) {
+            return false
+        }
+        return true
+    }
+
+    fun appendOperator(operator: Char): Boolean {
+        if (!canAppendOperator(operator)) return false
+        val trimmed = text.trimEnd()
         val nextText =
             if (PassbookAmountExpressionEvaluator.isArithmeticOperator(trimmed.last())) {
-                if (trimmed.last() == operator) return false
                 trimmed.dropLast(1) + operator
             } else {
                 "$trimmed$operator"
@@ -196,7 +219,7 @@ internal class PassbookPrivacyAmountState(
         if (!hasUserEdited && savedPaise != null) {
             return savedPaise
         }
-        return parseInputToPaise(text)
+        return parsePrivacyAmountInputToPaise(text, allowZero, currencyCode)
     }
 
     fun resolveOptionalPaise(): PassbookOptionalAmountResolution {
@@ -210,26 +233,13 @@ internal class PassbookPrivacyAmountState(
         if (trimmed.isEmpty()) {
             return PassbookOptionalAmountResolution.Valid(null)
         }
-        val parsed = parseInputToPaise(trimmed)
+        val parsed = parsePrivacyAmountInputToPaise(trimmed, allowZero, currencyCode)
         return if (parsed != null) {
             PassbookOptionalAmountResolution.Valid(parsed)
         } else {
             PassbookOptionalAmountResolution.Invalid
         }
     }
-
-    private fun parseInputToPaise(rawInput: String): Long? =
-        if (allowZero) {
-            PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
-                rawInput = rawInput,
-                currencyCode = currencyCode,
-            )
-        } else {
-            PassbookBudgetCalculator.parseRupeeInputToPaise(
-                rawInput = rawInput,
-                currencyCode = currencyCode,
-            )
-        }
 
     private fun formatPaise(paise: Long): String =
         if (allowZero) {
@@ -243,7 +253,58 @@ internal class PassbookPrivacyAmountState(
                 currencyCode = currencyCode,
             )
         }
+
+    companion object {
+        fun saver(
+            savedPaise: Long?,
+            hideBalances: Boolean,
+            allowZero: Boolean,
+            currencyCode: String,
+            initialTextOverride: String?,
+        ): Saver<PassbookPrivacyAmountState, Any> =
+            listSaver(
+                save = { state ->
+                    listOf(
+                        state.text,
+                        state.hasUserEdited,
+                        state.isRevealed,
+                        state.pendingMaskedPaise,
+                    )
+                },
+                restore = { saved ->
+                    PassbookPrivacyAmountState(
+                        savedPaise = savedPaise,
+                        hideBalances = hideBalances,
+                        allowZero = allowZero,
+                        currencyCode = currencyCode,
+                        initialTextOverride = initialTextOverride,
+                    ).apply {
+                        text = saved[0] as String
+                        hasUserEdited = saved[1] as Boolean
+                        isRevealed = saved[2] as Boolean
+                        pendingMaskedPaise = saved[3] as Long?
+                    }
+                },
+            )
+    }
 }
+
+private fun parsePrivacyAmountInputToPaise(
+    rawInput: String,
+    allowZero: Boolean,
+    currencyCode: String,
+): Long? =
+    if (allowZero) {
+        PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
+            rawInput = rawInput,
+            currencyCode = currencyCode,
+        )
+    } else {
+        PassbookBudgetCalculator.parseRupeeInputToPaise(
+            rawInput = rawInput,
+            currencyCode = currencyCode,
+        )
+    }
 
 @Suppress("LongParameterList")
 @Composable
@@ -256,7 +317,21 @@ internal fun rememberPassbookPrivacyAmountState(
     initialTextOverride: String? = null,
 ): PassbookPrivacyAmountState {
     val normalizedCurrencyCode = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
-    return remember(savedPaise, hideBalances, allowZero, normalizedCurrencyCode, *resetKeys) {
+    return rememberSaveable(
+        savedPaise,
+        hideBalances,
+        allowZero,
+        normalizedCurrencyCode,
+        *resetKeys,
+        saver =
+            PassbookPrivacyAmountState.saver(
+                savedPaise = savedPaise,
+                hideBalances = hideBalances,
+                allowZero = allowZero,
+                currencyCode = normalizedCurrencyCode,
+                initialTextOverride = initialTextOverride,
+            ),
+    ) {
         PassbookPrivacyAmountState(
             savedPaise = savedPaise,
             hideBalances = hideBalances,
@@ -337,7 +412,8 @@ internal fun PassbookPrivacyAmountField(
     val normalizedError = errorMessage?.takeIf { it.isNotBlank() }
     val resolvedSpokenError = errorSpokenMessage?.takeIf { it.isNotBlank() } ?: normalizedError
     var hasGroupFocus by remember { mutableStateOf(false) }
-    val evaluatedPaise = if (normalizedError == null) state.evaluatedExpressionPaise else null
+    val expressionResult = if (normalizedError == null) state.expressionEvaluationResult else null
+    val evaluatedPaise = (expressionResult as? PassbookAmountExpressionResult.Valid)?.minorUnits
     val formattedPreviewAmount =
         evaluatedPaise?.let { paise ->
             InrCurrencyFormatter.formatAmount(
@@ -353,22 +429,50 @@ internal fun PassbookPrivacyAmountField(
         formattedPreviewAmount?.let { formatted ->
             stringResource(R.string.passbook_amount_calc_preview_cd, formatted)
         }
+    val expressionErrorSupportingText =
+        when (expressionResult) {
+            PassbookAmountExpressionResult.DivisionByZero ->
+                stringResource(R.string.passbook_amount_calc_error_division_by_zero)
+            PassbookAmountExpressionResult.NonPositiveResult ->
+                stringResource(
+                    if (state.allowZero) {
+                        R.string.passbook_amount_calc_error_negative
+                    } else {
+                        R.string.passbook_amount_calc_error_non_positive
+                    },
+                )
+            PassbookAmountExpressionResult.OutOfRange ->
+                stringResource(R.string.passbook_amount_calc_error_out_of_range)
+            PassbookAmountExpressionResult.Malformed ->
+                stringResource(R.string.passbook_amount_calc_error_malformed)
+            is PassbookAmountExpressionResult.Valid,
+            PassbookAmountExpressionResult.Incomplete,
+            null,
+            -> null
+        }
     val resolvedSupportingText =
         when {
             previewSupportingText != null -> previewSupportingText
+            expressionErrorSupportingText != null -> expressionErrorSupportingText
             showPrivacyHint -> privacyHint
             else -> null
         }
     val resolvedSupportingTextModifier =
-        if (previewSpokenText != null) {
-            Modifier
-                .testTag(PassbookAmountCalculatorTestTags.PREVIEW)
-                .semantics {
-                    contentDescription = previewSpokenText
-                    liveRegion = LiveRegionMode.Polite
-                }
-        } else {
-            Modifier
+        when {
+            previewSpokenText != null ->
+                Modifier
+                    .testTag(PassbookAmountCalculatorTestTags.PREVIEW)
+                    .semantics {
+                        contentDescription = previewSpokenText
+                        liveRegion = LiveRegionMode.Polite
+                    }
+            expressionErrorSupportingText != null ->
+                Modifier
+                    .testTag(PassbookAmountCalculatorTestTags.EXPRESSION_ERROR)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    }
+            else -> Modifier
         }
     val showCalculatorBar = enabled && (hasGroupFocus || state.hasArithmeticExpression)
 
@@ -437,6 +541,7 @@ internal fun PassbookPrivacyAmountField(
         )
         if (showCalculatorBar) {
             PassbookAmountCalculatorBar(
+                canAppendOperator = state::canAppendOperator,
                 canEvaluate = state.evaluatedExpressionPaise != null,
                 onOperatorClick = { op ->
                     if (state.appendOperator(op)) {
@@ -453,9 +558,9 @@ internal fun PassbookPrivacyAmountField(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PassbookAmountCalculatorBar(
+    canAppendOperator: (Char) -> Boolean,
     canEvaluate: Boolean,
     onOperatorClick: (Char) -> Unit,
     onEvaluateClick: () -> Unit,
@@ -473,24 +578,28 @@ private fun PassbookAmountCalculatorBar(
             symbol = "+",
             contentDescription = stringResource(R.string.passbook_amount_calc_add_cd),
             testTag = PassbookAmountCalculatorTestTags.OPERATOR_ADD,
+            enabled = canAppendOperator('+'),
             onClick = { onOperatorClick('+') },
         )
         PassbookAmountCalculatorButton(
             symbol = "−",
             contentDescription = stringResource(R.string.passbook_amount_calc_subtract_cd),
             testTag = PassbookAmountCalculatorTestTags.OPERATOR_SUBTRACT,
+            enabled = canAppendOperator('-'),
             onClick = { onOperatorClick('-') },
         )
         PassbookAmountCalculatorButton(
             symbol = "×",
             contentDescription = stringResource(R.string.passbook_amount_calc_multiply_cd),
             testTag = PassbookAmountCalculatorTestTags.OPERATOR_MULTIPLY,
+            enabled = canAppendOperator('×'),
             onClick = { onOperatorClick('×') },
         )
         PassbookAmountCalculatorButton(
             symbol = "÷",
             contentDescription = stringResource(R.string.passbook_amount_calc_divide_cd),
             testTag = PassbookAmountCalculatorTestTags.OPERATOR_DIVIDE,
+            enabled = canAppendOperator('÷'),
             onClick = { onOperatorClick('÷') },
         )
         PassbookAmountCalculatorButton(

@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.core.notifications
 
-import android.app.NotificationManager
 import android.content.Context
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
@@ -42,10 +41,7 @@ data class BudgetAlertNotificationPayload(
 @Singleton
 class BudgetAlertNotificationHelper private constructor(
     private val context: Context,
-    private val vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
-    private val financeAuthSessionManagerProvider: (() -> FinanceAuthSessionManager?)?,
-    private val previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)?,
-    private val passbookPrivacyPreferencesStoreProvider: (() -> PassbookPrivacyPreferencesStore?)?,
+    private val privacyProviders: PassbookPrivacyProviders,
 ) {
     @Inject
     constructor(
@@ -56,10 +52,13 @@ class BudgetAlertNotificationHelper private constructor(
         passbookPrivacyPreferencesStore: Lazy<PassbookPrivacyPreferencesStore>,
     ) : this(
         context = context,
-        vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
-        financeAuthSessionManagerProvider = { financeAuthSessionManager.get() },
-        previewPreferencesStoreProvider = { previewPreferencesStore.get() },
-        passbookPrivacyPreferencesStoreProvider = { passbookPrivacyPreferencesStore.get() },
+        privacyProviders =
+            PassbookPrivacyProviders.fromLazy(
+                vaultAuthSessionManager = vaultAuthSessionManager,
+                financeAuthSessionManager = financeAuthSessionManager,
+                previewPreferencesStore = previewPreferencesStore,
+                passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
+            ),
     )
 
     constructor(
@@ -70,10 +69,13 @@ class BudgetAlertNotificationHelper private constructor(
         passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
     ) : this(
         context = context,
-        vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
-        financeAuthSessionManagerProvider = financeAuthSessionManager?.let { manager -> { manager } },
-        previewPreferencesStoreProvider = previewPreferencesStore?.let { store -> { store } },
-        passbookPrivacyPreferencesStoreProvider = passbookPrivacyPreferencesStore?.let { store -> { store } },
+        privacyProviders =
+            PassbookPrivacyProviders.fromNullable(
+                vaultAuthSessionManager = vaultAuthSessionManager,
+                financeAuthSessionManager = financeAuthSessionManager,
+                previewPreferencesStore = previewPreferencesStore,
+                passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
+            ),
     )
 
     fun ensureChannelsRegistered() {
@@ -84,44 +86,17 @@ class BudgetAlertNotificationHelper private constructor(
         cancelActiveBudgetAlertNotifications(context)
     }
 
-    suspend fun postBudgetAlertNotification(payload: BudgetAlertNotificationPayload): Boolean {
-        ensureChannelsRegistered()
-        if (!NotificationChannelSupport.canPostNotifications(context)) return false
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-
-        val shouldRedact =
-            NotificationPrivacyLockSupport.shouldRedactFinancialAlertDetails(
-                vaultAuthSessionManagerProvider = vaultAuthSessionManagerProvider,
-                financeAuthSessionManagerProvider = financeAuthSessionManagerProvider,
-                previewPreferencesStoreProvider = previewPreferencesStoreProvider,
-                passbookPrivacyPreferencesStoreProvider = passbookPrivacyPreferencesStoreProvider,
-            )
-
-        val redactedTitle = context.getString(R.string.notification_budget_alert_redacted_title)
-        val redactedBody = context.getString(R.string.notification_budget_alert_redacted_body)
-
-        val (contentTitle, contentBody) =
-            if (shouldRedact) {
-                redactedTitle to redactedBody
-            } else {
-                buildUnlockedCopy(payload)
-            }
-
-        val notificationId = notificationIdFor(payload.yearMonth, payload.scopeKey)
-        val notification =
-            PassbookNotificationSupport.buildPrivatePassbookReminderNotification(
-                context = context,
-                channelId = NotificationChannelRouter.CHANNEL_BUDGET_ALERTS,
-                notificationId = notificationId,
-                contentTitle = contentTitle,
-                contentBody = contentBody,
-                redactedTitle = redactedTitle,
-                redactedBody = redactedBody,
-            )
-
-        manager.notify(notificationId, notification)
-        return true
-    }
+    suspend fun postBudgetAlertNotification(payload: BudgetAlertNotificationPayload): Boolean =
+        PassbookNotificationSupport.postPrivatePassbookReminderNotification(
+            context = context,
+            privacyProviders = privacyProviders,
+            channelId = NotificationChannelRouter.CHANNEL_BUDGET_ALERTS,
+            notificationId = notificationIdFor(payload.yearMonth, payload.scopeKey),
+            redactedTitleRes = R.string.notification_budget_alert_redacted_title,
+            redactedBodyRes = R.string.notification_budget_alert_redacted_body,
+            notificationTag = null,
+            buildUnlockedCopy = { buildUnlockedCopy(payload) },
+        )
 
     private fun buildUnlockedCopy(payload: BudgetAlertNotificationPayload): Pair<String, String> {
         val scopeLabel =
@@ -179,15 +154,11 @@ class BudgetAlertNotificationHelper private constructor(
             )
 
         fun cancelActiveBudgetAlertNotifications(context: Context) {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            val activeBudgetIds =
-                runCatching {
-                    manager.activeNotifications
-                        .filter { sbn -> sbn.notification.channelId == NotificationChannelRouter.CHANNEL_BUDGET_ALERTS }
-                        .map { it.id }
-                }.getOrDefault(emptyList())
-            for (id in activeBudgetIds) {
-                manager.cancel(id)
+            PassbookNotificationSupport.cancelActiveNotifications(
+                context = context,
+                useTag = false,
+            ) { sbn ->
+                sbn.notification.channelId == NotificationChannelRouter.CHANNEL_BUDGET_ALERTS
             }
         }
     }

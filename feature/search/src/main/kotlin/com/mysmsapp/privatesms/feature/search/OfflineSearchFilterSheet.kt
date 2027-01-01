@@ -63,6 +63,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.resolveCustomFolderPresentations
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -959,79 +961,7 @@ internal sealed interface AmountBoundInputResult {
 internal fun parseAmountBoundInput(
     raw: String,
     locale: Locale = Locale.getDefault(),
-): AmountBoundInputResult {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return AmountBoundInputResult.Valid(null)
-    val parsed = canonicalizeLocalizedAmount(trimmed, locale)?.toDoubleOrNull()
-    return if (parsed != null && parsed.isFinite() && parsed >= 0.0) {
-        AmountBoundInputResult.Valid(if (parsed == 0.0) 0.0 else parsed)
-    } else {
-        AmountBoundInputResult.Invalid
-    }
-}
-
-private fun canonicalizeLocalizedAmount(
-    trimmed: String,
-    locale: Locale,
-): String? {
-    val symbols = DecimalFormatSymbols.getInstance(locale)
-    val decimalSep = symbols.decimalSeparator
-    val groupingSep = symbols.groupingSeparator
-    val normalizedRaw =
-        if (groupingSep.isWhitespace()) {
-            trimmed.replace(' ', groupingSep)
-        } else {
-            trimmed
-        }
-    val decimalCount = normalizedRaw.count { it == decimalSep }
-    if (decimalCount > 1) return null
-    val decimalIndex = normalizedRaw.indexOf(decimalSep)
-    val rawIntegerPart = if (decimalIndex >= 0) normalizedRaw.substring(0, decimalIndex) else normalizedRaw
-    val rawFractionPart = if (decimalIndex >= 0) normalizedRaw.substring(decimalIndex + 1) else null
-    val hasValidFraction =
-        rawFractionPart == null || (rawFractionPart.isNotEmpty() && rawFractionPart.all { it in '0'..'9' })
-    val cleanIntegerPart =
-        if (hasValidFraction) {
-            parseValidLocalizedIntegerPart(rawIntegerPart, groupingSep, decimalSep)
-        } else {
-            null
-        }
-    return if (cleanIntegerPart != null && (cleanIntegerPart.isNotEmpty() || !rawFractionPart.isNullOrEmpty())) {
-        if (rawFractionPart != null) {
-            "${cleanIntegerPart.ifEmpty { "0" }}.$rawFractionPart"
-        } else {
-            cleanIntegerPart
-        }
-    } else {
-        null
-    }
-}
-
-private fun parseValidLocalizedIntegerPart(
-    rawIntegerPart: String,
-    groupingSep: Char,
-    decimalSep: Char,
-): String? {
-    if (rawIntegerPart.isEmpty()) return ""
-    val hasGrouping = groupingSep != decimalSep && rawIntegerPart.contains(groupingSep)
-    if (!hasGrouping) {
-        return rawIntegerPart.takeIf { it.all { ch -> ch in '0'..'9' } }
-    }
-    val groups = rawIntegerPart.split(groupingSep)
-    val allDigits = groups.all { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
-    val firstGroupLen = groups.firstOrNull()?.length ?: 0
-    val lastGroupLen = groups.lastOrNull()?.length ?: 0
-    val middleGroups = groups.drop(1).dropLast(1)
-    val isValidGrouping =
-        allDigits &&
-            firstGroupLen in 1..MAX_GROUPING_DIGITS &&
-            lastGroupLen == MAX_GROUPING_DIGITS &&
-            middleGroups.all { it.length == MIN_INDIAN_GROUPING_DIGITS || it.length == MAX_GROUPING_DIGITS }
-    return if (isValidGrouping) groups.joinToString(separator = "") else null
-}
-
-private const val MIN_INDIAN_GROUPING_DIGITS = 2
-private const val MAX_GROUPING_DIGITS = 3
+): AmountBoundInputResult = SearchAmountParser.parseBoundInput(raw, locale)
 
 internal fun formatEditableAmountBound(
     value: Double?,
@@ -1090,13 +1020,15 @@ private fun AmountCurrencyChipsRow(
     selectedCurrencyCode: String?,
     onSetAmountCurrency: (String?) -> Unit,
 ) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        groupModifier = Modifier.testTag("search_filter_amount_currency_group"),
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 8.dp,
     ) {
         for (option in AmountCurrencyOption.entries) {
             val isSelected = selectedCurrencyCode == option.currencyCode
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = isSelected,
                 onClick = { onSetAmountCurrency(option.currencyCode) },
                 label = { Text(stringResource(option.labelRes)) },

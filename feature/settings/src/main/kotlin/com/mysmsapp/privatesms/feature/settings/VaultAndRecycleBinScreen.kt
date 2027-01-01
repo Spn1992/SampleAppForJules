@@ -22,6 +22,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.Close
@@ -39,6 +40,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,8 +58,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -357,18 +365,18 @@ private fun PrivateVaultInventoryCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(
+            PrivateSmsPrimaryButton(
                 onClick = onManageVaultClick,
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier =
                     Modifier
+                        .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .testTag("manage_vault_button"),
             ) {
                 Text(
                     text = stringResource(R.string.private_vault_manage_cta),
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -384,24 +392,31 @@ private fun RecycleBinInventoryCard(
     onEmptyBinClick: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
+    var showRetentionSheet by remember { mutableStateOf(false) }
     val isLoading = inventory == null
     val messageCount = inventory?.recycleBinMessageCount ?: 0
     val leadItemTitle = inventory?.recycleBinLeadItemTitle
-    val countSubtitle =
-        if (inventory != null) {
+    val loadingStatusText = stringResource(R.string.recycle_bin_loading_status)
+    val badgeContainerColor: Color
+    val badgeContentColor: Color
+    val countSubtitle: String?
+    val description: String?
+    if (inventory == null) {
+        badgeContainerColor = MaterialTheme.colorScheme.surfaceContainer
+        badgeContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        countSubtitle = null
+        description = null
+    } else {
+        badgeContainerColor = extended.primaryFixed.copy(alpha = 0.45f)
+        badgeContentColor = MaterialTheme.colorScheme.primary
+        countSubtitle =
             pluralStringResource(
                 R.plurals.recycle_bin_counts_format,
                 messageCount,
                 messageCount,
                 recycleBinRetentionWindow.days,
             )
-        } else {
-            null
-        }
-    val loadingStatusText = stringResource(R.string.recycle_bin_loading_status)
-
-    val description =
-        if (inventory != null) {
+        description =
             when {
                 messageCount <= 0 || leadItemTitle.isNullOrBlank() ->
                     stringResource(R.string.recycle_bin_empty_description, recycleBinRetentionWindow.days)
@@ -410,9 +425,7 @@ private fun RecycleBinInventoryCard(
                 else ->
                     stringResource(R.string.recycle_bin_lead_and_others_format, leadItemTitle, messageCount - 1)
             }
-        } else {
-            null
-        }
+    }
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -436,20 +449,10 @@ private fun RecycleBinInventoryCard(
             )
             StatusPillBadge(
                 label = stringResource(R.string.recycle_bin_badge_encrypted),
-                containerColor =
-                    if (isLoading) {
-                        MaterialTheme.colorScheme.surfaceContainer
-                    } else {
-                        extended.primaryFixed.copy(alpha = 0.45f)
-                    },
-                contentColor =
-                    if (isLoading) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
+                containerColor = badgeContainerColor,
+                contentColor = badgeContentColor,
             )
-            if (isLoading) {
+            if (description == null) {
                 Box(
                     modifier =
                         Modifier
@@ -462,17 +465,60 @@ private fun RecycleBinInventoryCard(
                                 contentDescription = loadingStatusText
                             }.testTag("recycle_bin_loading_description_placeholder"),
                 )
-            } else if (description != null) {
+            } else {
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            RecycleBinRetentionSelector(
-                selectedWindow = recycleBinRetentionWindow,
-                onSelect = onSelectRecycleBinRetention,
-            )
+            if (onSelectRecycleBinRetention != null) {
+                PrivateSmsInteractiveRowSurface(
+                    onClick = { showRetentionSheet = true },
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, extended.cardBorder),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("recycle_bin_retention_trigger"),
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.recycle_bin_retention_label),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.recycle_bin_retention_days_option,
+                                        recycleBinRetentionWindow.days,
+                                    ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -523,6 +569,30 @@ private fun RecycleBinInventoryCard(
             }
         }
     }
+
+    if (showRetentionSheet && onSelectRecycleBinRetention != null) {
+        MySmsModalBottomSheet(
+            onDismissRequest = { showRetentionSheet = false },
+            testTag = "recycle_bin_retention_sheet",
+            securePolicy = SecureFlagPolicy.SecureOn,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                RecycleBinRetentionSelector(
+                    selectedWindow = recycleBinRetentionWindow,
+                    onSelect = { window ->
+                        onSelectRecycleBinRetention(window)
+                        showRetentionSheet = false
+                    },
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -536,11 +606,11 @@ private fun RecycleBinRetentionSelector(
             Modifier
                 .fillMaxWidth()
                 .testTag("recycle_bin_retention_selector"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = stringResource(R.string.recycle_bin_retention_label),
-            style = MaterialTheme.typography.labelLarge,
+        SectionHeader(
+            title = stringResource(R.string.recycle_bin_retention_label),
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
         FlowRow(
@@ -571,8 +641,8 @@ private fun DefaultSmsOffboardingCard(
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = extended.secondaryFixed.copy(alpha = 0.40f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f)),
+        color = extended.surfaceLowest,
+        border = BorderStroke(1.dp, extended.cardBorder),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -585,22 +655,29 @@ private fun DefaultSmsOffboardingCard(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SectionHeader(
                     title = stringResource(R.string.offboarding_card_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = extended.onSecondaryFixed,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = stringResource(R.string.offboarding_card_body),
                     style = MaterialTheme.typography.bodySmall,
-                    color = extended.onSecondaryFixedVariant,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                PrivateSmsPrimaryButton(
+                OutlinedButton(
                     onClick = onRestoreOrBackupClick,
                     shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, extended.controlBorder),
+                    colors =
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = extended.surfaceLowest,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("restore_or_backup_before_switching_button"),
                 ) {
                     Text(
@@ -620,7 +697,7 @@ private fun DefaultSmsOffboardingCard(
                     Text(
                         text = stringResource(R.string.offboarding_card_secondary_cta),
                         style = MaterialTheme.typography.labelLarge,
-                        color = extended.onSecondaryFixedVariant,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

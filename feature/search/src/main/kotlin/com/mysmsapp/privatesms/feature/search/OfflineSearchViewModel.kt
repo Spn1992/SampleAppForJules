@@ -1390,18 +1390,32 @@ class OfflineSearchViewModel(
                     .onSuccess { applyInitialSearchSuccess(it) }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
-                        pendingRetryAction = null
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                isLoadingMore = false,
-                                hasMore = false,
-                                errorMessage = SEARCH_ERROR_MESSAGE,
-                                errorMessageRes = R.string.offline_search_error_search,
-                            )
-                        }
+                        applyInitialSearchFailure()
                     }
             }
+    }
+
+    private fun applyInitialSearchFailure() {
+        pendingRetryAction = null
+        cancelAndClearExpansions()
+        nextCursorTimestampMillis = null
+        nextCursorMessageMetaId = null
+        nextCursorThreadId = null
+        _uiState.update {
+            it.copy(
+                results = emptyList(),
+                conversationGroups = emptyList(),
+                expandedThreadIds = emptySet(),
+                expandedThreadStates = emptyMap(),
+                categoriesByMetaId = emptyMap(),
+                archivedMetaIds = emptySet(),
+                isLoading = false,
+                isLoadingMore = false,
+                hasMore = false,
+                errorMessage = SEARCH_ERROR_MESSAGE,
+                errorMessageRes = R.string.offline_search_error_search,
+            )
+        }
     }
 
     private fun launchSilentRefresh(): Job? {

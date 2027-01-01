@@ -43,8 +43,8 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.time.Instant
+import java.time.YearMonth
 import java.time.ZoneId
-import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -85,11 +85,15 @@ class WaveAp1AppOnboardingWiringTest {
         }
 
     private fun samplePassbookRecords(now: Long): List<PassbookSmsRecord> {
-        val previousMonthTimestamp =
-            Instant
-                .ofEpochMilli(now)
-                .atZone(ZoneId.of("Asia/Kolkata"))
+        val passbookZone = ZoneId.of("Asia/Kolkata")
+        val latestTimestamp = now - 30_000L
+        val prevMonthTimestamp =
+            YearMonth
+                .from(Instant.ofEpochMilli(latestTimestamp).atZone(passbookZone))
                 .minusMonths(1)
+                .atDay(15)
+                .atTime(12, 0)
+                .atZone(passbookZone)
                 .toInstant()
                 .toEpochMilli()
         return listOf(
@@ -99,7 +103,7 @@ class WaveAp1AppOnboardingWiringTest {
                 body =
                     "Rs 300.00 debited from A/c XX4821 on 06-11-25 to VPA zomato@okaxis " +
                         "(UPI Ref No 501512345600). Avl Bal Rs 18,250.00.",
-                timestampEpochMillis = previousMonthTimestamp,
+                timestampEpochMillis = prevMonthTimestamp,
             ),
             PassbookSmsRecord(
                 smsId = "sms-debit-1",
@@ -115,7 +119,7 @@ class WaveAp1AppOnboardingWiringTest {
                 body =
                     "Rs 1200.00 credited to A/c XX4821 on 06-12-25 by NEFT ACME PAYROLL. " +
                         "Avl Bal Rs 19,750.00.",
-                timestampEpochMillis = now - 30_000L,
+                timestampEpochMillis = latestTimestamp,
             ),
         )
     }
@@ -155,12 +159,15 @@ class WaveAp1AppOnboardingWiringTest {
     @Test
     fun financePassbookSection_wiresMonthNavigationSearchDirectionAndExportCallbacksToViewModel() {
         val now =
-            ZonedDateTime
-                .of(2026, 12, 15, 12, 0, 0, 0, ZoneId.of("Asia/Kolkata"))
-                .toInstant()
+            java.time.Instant
+                .parse("2026-12-15T12:00:00Z")
                 .toEpochMilli()
         val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
-        val viewModel = PassbookViewModel(financeAuthSessionManager = financeAuth)
+        val viewModel =
+            PassbookViewModel(
+                initialReferenceTimeMillis = now,
+                financeAuthSessionManager = financeAuth,
+            )
         runBlocking { viewModel.ingestMessages(samplePassbookRecords(now), referenceTimeMillis = now) }
         val initialMonth = requireNotNull(viewModel.uiState.value.selectedYearMonth)
 

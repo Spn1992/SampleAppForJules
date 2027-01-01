@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
@@ -174,6 +175,14 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("Clinic Lab Report (MMS) and 11 others can be restored anytime").assertIsDisplayed()
         composeRule.onNodeWithText("Switching default SMS app?").assertIsDisplayed()
         composeRule.onNodeWithText("Restore or backup before switching").assertIsDisplayed()
+        composeRule.onNodeWithTag("manage_vault_button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag("restore_or_backup_before_switching_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag("recycle_bin_retention_selector").assertDoesNotExist()
+        composeRule.onNodeWithTag("recycle_bin_retention_trigger").assertDoesNotExist()
 
         composeRule.onNodeWithTag("vault_recycle_bin_screen").captureRoboImage(
             file = File("src/test/screenshots/vault_recycle_bin_screen.png"),

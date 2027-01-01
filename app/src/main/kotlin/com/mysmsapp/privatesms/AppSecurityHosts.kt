@@ -103,7 +103,8 @@ internal fun AppLockSecurityGateHost(
         )
     val currentOnResumeTimeoutCheck by rememberUpdatedState(onResumeTimeoutCheck)
 
-    // Check Whole-App Lock (and optional caller-specific) inactivity timeouts on ON_RESUME.
+    // Evaluate Whole-App Lock monotonic background grace and foreground inactivity timeouts
+    // (plus optional caller-specific timeout checks) on ON_RESUME.
     LifecycleResumeEffect(authSessionManager) {
         authSessionManager.checkAutoLockOnTimeout()
         currentOnResumeTimeoutCheck?.invoke()

@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.core.database
 
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.model.SenderKind
+import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
@@ -236,11 +238,13 @@ class BlockRuleMatcher private constructor(
     suspend fun isBlocked(
         senderAddress: String?,
         messageBody: String? = null,
-    ): Boolean = findMatchingRule(senderAddress, messageBody) != null
+        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     suspend fun findMatchingRule(
         senderAddress: String?,
         messageBody: String? = null,
+        isSavedContact: Boolean = false,
     ): BlockRuleEntity? {
         val compiled = loadCompiledRules()
         if (compiled.isEmpty) return null
@@ -249,6 +253,7 @@ class BlockRuleMatcher private constructor(
             compiledRules = compiled,
             senderAddress = senderAddress,
             messageBody = messageBody,
+            isSavedContact = isSavedContact,
         )
     }
 
@@ -256,44 +261,51 @@ class BlockRuleMatcher private constructor(
         rules: List<BlockRuleEntity>,
         senderAddress: String?,
         messageBody: String? = null,
-    ): Boolean = findMatchingRule(rules, senderAddress, messageBody) != null
+        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(rules, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun isBlocked(
         rules: List<BlockRuleEntity>,
         trustedSenders: List<TrustedSenderEntity>,
         senderAddress: String?,
         messageBody: String?,
-    ): Boolean = findMatchingRule(rules, trustedSenders, senderAddress, messageBody) != null
+        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(rules, trustedSenders, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun isBlocked(
         compiledRules: CompiledBlockRuleSet,
         senderAddress: String?,
         messageBody: String? = null,
-    ): Boolean = findMatchingRule(compiledRules, senderAddress, messageBody) != null
+        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(compiledRules, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun isBlocked(
         compiledRules: CompiledBlockRuleSet,
         trustedSenders: List<TrustedSenderEntity>,
         senderAddress: String?,
         messageBody: String?,
-    ): Boolean = findMatchingRule(compiledRules, trustedSenders, senderAddress, messageBody) != null
+        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(compiledRules, trustedSenders, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun isBlocked(
         snapshot: CompiledBlockRuleSnapshot,
         senderAddress: String?,
         messageBody: String? = null,
-    ): Boolean = findMatchingRule(snapshot, senderAddress, messageBody) != null
+        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(snapshot, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun findMatchingRule(
         rules: List<BlockRuleEntity>,
         senderAddress: String?,
         messageBody: String? = null,
+        isSavedContact: Boolean = false,
     ): BlockRuleEntity? {
         if (rules.isEmpty()) return null
         return findMatchingRule(
             compiledRules = getOrCompile(rules),
             senderAddress = senderAddress,
             messageBody = messageBody,
+            isSavedContact = isSavedContact,
         )
     }
 
@@ -302,12 +314,14 @@ class BlockRuleMatcher private constructor(
         trustedSenders: List<TrustedSenderEntity>,
         senderAddress: String?,
         messageBody: String?,
+        isSavedContact: Boolean = false,
     ): BlockRuleEntity? {
         if (rules.isEmpty() || isTrustedSender(trustedSenders, senderAddress)) return null
         return findMatchingRule(
             compiledRules = getOrCompile(rules),
             senderAddress = senderAddress,
             messageBody = messageBody,
+            isSavedContact = isSavedContact,
         )
     }
 
@@ -316,12 +330,14 @@ class BlockRuleMatcher private constructor(
         trustedSenders: List<TrustedSenderEntity>,
         senderAddress: String?,
         messageBody: String?,
+        isSavedContact: Boolean = false,
     ): BlockRuleEntity? {
         if (compiledRules.isEmpty || isTrustedSender(trustedSenders, senderAddress)) return null
         return findMatchingRule(
             compiledRules = compiledRules,
             senderAddress = senderAddress,
             messageBody = messageBody,
+            isSavedContact = isSavedContact,
         )
     }
 
@@ -329,6 +345,7 @@ class BlockRuleMatcher private constructor(
         snapshot: CompiledBlockRuleSnapshot,
         senderAddress: String?,
         messageBody: String? = null,
+        isSavedContact: Boolean = false,
     ): BlockRuleEntity? {
         if (snapshot.isEmpty) return null
         if (matchesTrustedKeys(senderAddress, snapshot.trustedSenderKeys)) return null
@@ -336,6 +353,7 @@ class BlockRuleMatcher private constructor(
             compiledRules = snapshot.compiledRules,
             senderAddress = senderAddress,
             messageBody = messageBody,
+            isSavedContact = isSavedContact,
         )
     }
 
@@ -343,7 +361,8 @@ class BlockRuleMatcher private constructor(
         compiledRules: CompiledBlockRuleSet,
         senderAddress: String?,
         messageBody: String? = null,
-    ): BlockRuleEntity? = Companion.findMatchingRule(compiledRules, senderAddress, messageBody)
+        isSavedContact: Boolean = false,
+    ): BlockRuleEntity? = Companion.findMatchingRule(compiledRules, senderAddress, messageBody, isSavedContact = isSavedContact)
 
     private fun getOrCompileTrustedKeys(trustedSenders: List<TrustedSenderEntity>): Set<String> {
         if (trustedSenders.isEmpty()) return emptySet()
@@ -479,15 +498,17 @@ class BlockRuleMatcher private constructor(
             val wildcardCompactSender: String,
             val isNonNumericSender: Boolean,
             val internationalForm: String?,
+            val isExemptFromBodyRules: Boolean,
         )
 
         fun findMatchingRule(
             compiledRules: CompiledBlockRuleSet,
             senderAddress: String?,
             messageBody: String? = null,
+            isSavedContact: Boolean = false,
         ): BlockRuleEntity? {
             if (compiledRules.isEmpty) return null
-            val context = buildEvaluationContext(compiledRules, senderAddress, messageBody)
+            val context = buildEvaluationContext(compiledRules, senderAddress, messageBody, isSavedContact)
             var bestIndex = Int.MAX_VALUE
             if (compiledRules.hasSenderRules) {
                 bestIndex =
@@ -521,10 +542,18 @@ class BlockRuleMatcher private constructor(
             return if (bestIndex != Int.MAX_VALUE) compiledRules.rules[bestIndex].entity else null
         }
 
+        private data class HeaderAndExemptionContext(
+            val rawUpper: String,
+            val headerCode: String,
+            val normalizedHeader: String,
+            val isExemptFromBodyRules: Boolean,
+        )
+
         private fun buildEvaluationContext(
             compiledRules: CompiledBlockRuleSet,
             senderAddress: String?,
             messageBody: String?,
+            isSavedContact: Boolean,
         ): MessageEvaluationContext {
             val rawSender = senderAddress.orEmpty().trim()
             val hasSender = rawSender.isNotEmpty()
@@ -536,16 +565,16 @@ class BlockRuleMatcher private constructor(
                     ""
                 }
             val digits = if (hasSender && compiledRules.needsSenderDigits) extractDigits(rawSender) else ""
-            val (rawUpper, headerCode, normalizedHeader) =
-                extractHeaderContext(rawSender, hasSender && compiledRules.hasHeaderRules)
+            val headerCtx = resolveHeaderAndExemption(rawSender, hasSender, compiledRules, isSavedContact)
+            val evaluateBody = !headerCtx.isExemptFromBodyRules
             val lowerBody =
-                if (compiledRules.hasKeywordRules) {
+                if (compiledRules.hasKeywordRules && evaluateBody) {
                     messageBody?.trim()?.lowercase(Locale.US).orEmpty()
                 } else {
                     ""
                 }
             val rawBody =
-                if (compiledRules.hasRegexRules) {
+                if (compiledRules.hasRegexRules && evaluateBody) {
                     messageBody?.trim().orEmpty()
                 } else {
                     ""
@@ -553,20 +582,67 @@ class BlockRuleMatcher private constructor(
             val (wildcardCompact, nonNumeric, internationalForm) =
                 extractExtendedSenderContext(rawSender, hasSender, compiledRules)
             return MessageEvaluationContext(
-                rawSender = if (compiledRules.hasRegexRules) rawSender else "",
+                rawSender = if (compiledRules.hasRegexRules && evaluateBody) rawSender else "",
                 rawBody = rawBody,
-                rawSenderUpper = rawUpper,
+                rawSenderUpper = headerCtx.rawUpper,
                 compactSender = compact,
                 canonicalSender = canonical,
                 senderDigits = digits,
-                headerCode = headerCode,
-                normalizedHeaderSender = normalizedHeader,
+                headerCode = headerCtx.headerCode,
+                normalizedHeaderSender = headerCtx.normalizedHeader,
                 lowerBody = lowerBody,
                 wildcardCompactSender = wildcardCompact,
                 isNonNumericSender = nonNumeric,
                 internationalForm = internationalForm,
+                isExemptFromBodyRules = headerCtx.isExemptFromBodyRules,
             )
         }
+
+        private fun resolveHeaderAndExemption(
+            rawSender: String,
+            hasSender: Boolean,
+            compiledRules: CompiledBlockRuleSet,
+            isSavedContact: Boolean,
+        ): HeaderAndExemptionContext {
+            val needsTraiParseForBody =
+                !isSavedContact && (compiledRules.hasKeywordRules || compiledRules.hasRegexRules)
+            val parsedTraiHeader =
+                if (hasSender && (compiledRules.hasHeaderRules || needsTraiParseForBody)) {
+                    TraiHeaderParser.parse(rawSender)
+                } else {
+                    null
+                }
+            val isExempt =
+                isSavedContact ||
+                    (
+                        parsedTraiHeader != null &&
+                            isSafeSenderForBodyRules(parsedTraiHeader.suffix, parsedTraiHeader.senderKind)
+                    )
+            if (!hasSender || !compiledRules.hasHeaderRules || parsedTraiHeader == null) {
+                return HeaderAndExemptionContext("", "", "", isExempt)
+            }
+            val code =
+                parsedTraiHeader.principalEntityCode
+                    ?.trim()
+                    ?.uppercase(Locale.US)
+                    .orEmpty()
+            val normalized = parsedTraiHeader.normalizedSender.trim().uppercase(Locale.US)
+            return HeaderAndExemptionContext(
+                rawUpper = rawSender.uppercase(Locale.US),
+                headerCode = code,
+                normalizedHeader = normalized,
+                isExemptFromBodyRules = isExempt,
+            )
+        }
+
+        private fun isSafeSenderForBodyRules(
+            suffix: TraiSuffix,
+            senderKind: SenderKind,
+        ): Boolean =
+            suffix == TraiSuffix.T ||
+                suffix == TraiSuffix.S ||
+                suffix == TraiSuffix.G ||
+                senderKind == SenderKind.SERVICE_NUMERIC_160
 
         private fun extractExtendedSenderContext(
             rawSender: String,
@@ -590,21 +666,6 @@ class BlockRuleMatcher private constructor(
                     null
                 }
             return Triple(wildcardCompact, nonNumeric, internationalForm)
-        }
-
-        private fun extractHeaderContext(
-            rawSender: String,
-            enabled: Boolean,
-        ): Triple<String, String, String> {
-            if (!enabled) return Triple("", "", "")
-            val parsed = TraiHeaderParser.parse(rawSender)
-            val code =
-                parsed.principalEntityCode
-                    ?.trim()
-                    ?.uppercase(Locale.US)
-                    .orEmpty()
-            val normalized = parsed.normalizedSender.trim().uppercase(Locale.US)
-            return Triple(rawSender.uppercase(Locale.US), code, normalized)
         }
 
         private fun matchesRule(
@@ -637,7 +698,9 @@ class BlockRuleMatcher private constructor(
                     )
 
                 CompiledBlockRuleKind.KEYWORD ->
-                    context.lowerBody.isNotEmpty() && context.lowerBody.contains(rule.lowerPattern)
+                    !context.isExemptFromBodyRules &&
+                        context.lowerBody.isNotEmpty() &&
+                        context.lowerBody.contains(rule.lowerPattern)
 
                 CompiledBlockRuleKind.WILDCARD ->
                     ExtendedBlockRuleSupport.matchesWildcard(
@@ -656,11 +719,12 @@ class BlockRuleMatcher private constructor(
                     )
 
                 CompiledBlockRuleKind.REGEX ->
-                    matchesRegexRule(
-                        rule = rule,
-                        rawSender = context.rawSender,
-                        rawBody = context.rawBody,
-                    )
+                    !context.isExemptFromBodyRules &&
+                        matchesRegexRule(
+                            rule = rule,
+                            rawSender = context.rawSender,
+                            rawBody = context.rawBody,
+                        )
             }
 
         private fun matchesRegexRule(

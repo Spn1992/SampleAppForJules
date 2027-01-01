@@ -235,6 +235,29 @@ class ThemeContrastTest {
     }
 
     @Test
+    fun `selectedSurface container supports primary, onSurface, onSurfaceVariant, and tertiary at WCAG AA across themes`() {
+        val matrices =
+            listOf(
+                Triple("Light", LightColors, LightExtendedColors),
+                Triple("Dark", DarkColors, DarkExtendedColors),
+                Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+            )
+        matrices.forEach { (name, scheme, extended) ->
+            val container = extended.selectedSurface.container
+            assertEquals(1f, container.alpha, "$name selectedSurface.container must be opaque")
+            assertContrastAtLeast("$name: primary on selectedSurface.container", scheme.primary, container, WCAG_AA_NORMAL_TEXT)
+            assertContrastAtLeast("$name: onSurface on selectedSurface.container", scheme.onSurface, container, WCAG_AA_NORMAL_TEXT)
+            assertContrastAtLeast(
+                "$name: onSurfaceVariant on selectedSurface.container",
+                scheme.onSurfaceVariant,
+                container,
+                WCAG_AA_NORMAL_TEXT,
+            )
+            assertContrastAtLeast("$name: tertiary on selectedSurface.container", scheme.tertiary, container, WCAG_AA_NORMAL_TEXT)
+        }
+    }
+
+    @Test
     fun `privateSmsSwitch states meet WCAG 2_2 contrast across Light, Dark, and AMOLED`() {
         val matrices =
             listOf(
@@ -1708,6 +1731,33 @@ class NonTextContrastGuardrailTest {
     }
 
     @Test
+    fun `detector catches raw OutlinedButton without border inside secondaryContainer Surface`() {
+        val rawOutlinedInSecondarySurface =
+            "Surface(color = MaterialTheme.colorScheme.secondaryContainer) { " +
+                "OutlinedButton(onClick = {}) { Text(\"Close anyway\") } }"
+        val privateSmsOutlinedInSecondarySurface =
+            "Surface(color = MaterialTheme.colorScheme.secondaryContainer) { " +
+                "PrivateSmsOutlinedButton(onClick = {}, " +
+                "border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondaryContainer)) { Text(\"Close anyway\") } }"
+        val borderedRawOutlinedInSecondarySurface =
+            "Surface(color = MaterialTheme.colorScheme.secondaryContainer) { " +
+                "OutlinedButton(onClick = {}, " +
+                "border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondaryContainer)) { Text(\"Close anyway\") } }"
+        assertTrue(
+            NonTextContrastDetectors.findRawOutlinedButtonsOnSecondaryContainer(rawOutlinedInSecondarySurface).isNotEmpty(),
+            "Expected detector to catch raw OutlinedButton without border inside secondaryContainer Surface",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findRawOutlinedButtonsOnSecondaryContainer(privateSmsOutlinedInSecondarySurface).isEmpty(),
+            "Expected detector to allow PrivateSmsOutlinedButton with explicit border inside secondaryContainer Surface",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findRawOutlinedButtonsOnSecondaryContainer(borderedRawOutlinedInSecondarySurface).isEmpty(),
+            "Expected detector to allow OutlinedButton with explicit border inside secondaryContainer Surface",
+        )
+    }
+
+    @Test
     fun `ui sources enforce FAB, low-contrast Button, borderless Surface, and SimChipColors guardrails`() {
         val root = repoRoot()
         val allMainUiFiles = mainUiKotlinFiles(root)
@@ -1754,6 +1804,15 @@ class NonTextContrastGuardrailTest {
             guidance =
                 "Never pair controlBorder with secondaryContainer (2.96:1 in Dark/AMOLED); " +
                     "use onSecondaryContainer or primary instead",
+        )
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = allMainUiFiles,
+            detector = NonTextContrastDetectors::findRawOutlinedButtonsOnSecondaryContainer,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_RAW_OUTLINED_BUTTON_ON_SECONDARY_CONTAINER_COUNTS,
+            guidance =
+                "Raw OutlinedButton without an explicit border inside secondaryContainer falls back to outline " +
+                    "(2.96:1 in Dark/AMOLED); use PrivateSmsOutlinedButton with onSecondaryContainer or primary border",
         )
     }
 
@@ -1962,6 +2021,10 @@ class WaveN476SemanticContrastTokenTest {
         val translucentPrimaryBodyText =
             "Surface(color = colors.primaryContainer.copy(alpha = 0.65f)) { " +
                 "Text(text = \"7d\", color = colors.onPrimaryContainer) }"
+        val translucentPrimaryLocalVar =
+            "val containerColor = if (isPrimary) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f) " +
+                "else MaterialTheme.colorScheme.surfaceContainer\n" +
+                "Surface(color = containerColor) { Text(text = \"Keep\", color = MaterialTheme.colorScheme.primary) }"
         val opaqueTonalBadge =
             "Surface(color = PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor(), " +
                 "contentColor = PrivateSmsInteractiveSurfaceDefaults.tonalContentColor()) { Text(text = \"7d\") }"
@@ -1976,6 +2039,10 @@ class WaveN476SemanticContrastTokenTest {
         assertTrue(
             NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(translucentPrimaryBodyText).isNotEmpty(),
             "Expected detector to catch translucent primaryContainer.copy(alpha = ...) behind onPrimaryContainer text",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(translucentPrimaryLocalVar).isNotEmpty(),
+            "Expected detector to catch translucent primaryContainer.copy(alpha = ...) assigned to a local surface container variable",
         )
         assertTrue(
             NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(opaqueTonalBadge).isEmpty(),
@@ -2012,13 +2079,13 @@ private object NonTextContrastDetectors {
     private val nullableBorderBranchRegex = Regex("""\bborder\s*=\s*if\s*\([^)]*\)\s*null\b""")
     private val primaryContainerRegex = Regex("""\bprimaryContainer\b""")
     private val primaryContainerAlphaRegex = Regex("""\bprimaryContainer\.copy\s*\([^)]*(?:alpha\s*=|[0-9]+(?:\.[0-9]+)?f)""")
-    private val onPrimaryContainerRegex = Regex("""\bonPrimaryContainer\b""")
     private val prominentContainerRegex = Regex("""\bprominentContainer\b""")
     private val secondaryContainerRegex = Regex("""\bsecondaryContainer\b""")
     private val secondaryContainerAlphaRegex = Regex("""\bsecondaryContainer\.copy\s*\(""")
     private val lowContrastButtonContainerRegex =
         Regex("""\b(primaryContainer|secondaryContainer|errorContainer|surfaceContainer|surfaceContainerLow)\b""")
     private val controlBorderRegex = Regex("""\bcontrolBorder\b""")
+    private val rawOutlinedButtonRegex = Regex("""(?<![A-Za-z0-9_])OutlinedButton\s*\(""")
 
     val LEGACY_INTERACTIVE_CARD_BORDER_COUNTS: Map<String, Int> = emptyMap()
 
@@ -2036,6 +2103,8 @@ private object NonTextContrastDetectors {
 
     val LEGACY_CONTROL_BORDER_ON_SECONDARY_CONTAINER_COUNTS: Map<String, Int> = emptyMap()
 
+    val LEGACY_RAW_OUTLINED_BUTTON_ON_SECONDARY_CONTAINER_COUNTS: Map<String, Int> = emptyMap()
+
     fun findInteractiveCardBorderSurfaces(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
             .filter { args ->
@@ -2046,13 +2115,13 @@ private object NonTextContrastDetectors {
                     }
             }.map { "Surface(..., border = BorderStroke(..., cardBorder))" }
 
-    fun findTranslucentPrimaryContainerWithOnPrimaryContainer(source: String): List<String> =
-        extractCallBlocksWithTrailingLambda(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
-            .filter { (args, body) ->
-                val argsWithoutBorders = stripCallBlocks(args, borderStrokeCallRegex)
-                primaryContainerAlphaRegex.containsMatchIn(argsWithoutBorders) &&
-                    (onPrimaryContainerRegex.containsMatchIn(args) || onPrimaryContainerRegex.containsMatchIn(body))
-            }.map { "Surface(..., color = primaryContainer.copy(alpha = ...)) with onPrimaryContainer content" }
+    fun findTranslucentPrimaryContainerWithOnPrimaryContainer(source: String): List<String> {
+        val withoutBorders = stripCallBlocks(source, borderStrokeCallRegex)
+        return primaryContainerAlphaRegex
+            .findAll(withoutBorders)
+            .map { "Translucent primaryContainer.copy(alpha = ...) surface fill" }
+            .toList()
+    }
 
     fun findRawFilledTonalButtons(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])FilledTonalButton\s*\("""))
@@ -2092,6 +2161,22 @@ private object NonTextContrastDetectors {
             .filter { args ->
                 controlBorderRegex.containsMatchIn(args) && secondaryContainerRegex.containsMatchIn(args)
             }.map { "SimChipColors/SimSelectorChip pairing controlBorder with secondaryContainer" }
+
+    fun findRawOutlinedButtonsOnSecondaryContainer(source: String): List<String> =
+        extractCallBlocksWithTrailingLambda(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
+            .flatMap { (args, body) ->
+                val argsWithoutBorders = stripCallBlocks(args, borderStrokeCallRegex)
+                val isSecondaryContainerSurface =
+                    secondaryContainerRegex.containsMatchIn(argsWithoutBorders) &&
+                        !secondaryContainerAlphaRegex.containsMatchIn(argsWithoutBorders)
+                if (!isSecondaryContainerSurface) {
+                    emptyList()
+                } else {
+                    extractCallBlocks(body, rawOutlinedButtonRegex)
+                        .filterNot { buttonArgs -> borderParamRegex.containsMatchIn(buttonArgs) }
+                        .map { "OutlinedButton(...) without explicit border inside secondaryContainer Surface" }
+                }
+            }
 
     fun assertRatchetedCounts(
         root: File,
@@ -2151,47 +2236,6 @@ private object NonTextContrastDetectors {
                     index++
                 }
                 source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
-            }.toList()
-
-    private fun extractCallBlocksWithTrailingLambda(
-        source: String,
-        callRegex: Regex,
-    ): List<Pair<String, String>> =
-        callRegex
-            .findAll(source)
-            .map { match ->
-                val openParenIndex = match.range.last
-                var depth = 1
-                var index = openParenIndex + 1
-                while (index < source.length && depth > 0) {
-                    when (source[index]) {
-                        '(' -> depth++
-                        ')' -> depth--
-                    }
-                    index++
-                }
-                val args = source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
-                var cursor = index
-                while (cursor < source.length && source[cursor].isWhitespace()) {
-                    cursor++
-                }
-                val body =
-                    if (cursor < source.length && source[cursor] == '{') {
-                        val openBraceIndex = cursor
-                        var braceDepth = 1
-                        cursor++
-                        while (cursor < source.length && braceDepth > 0) {
-                            when (source[cursor]) {
-                                '{' -> braceDepth++
-                                '}' -> braceDepth--
-                            }
-                            cursor++
-                        }
-                        source.substring(openBraceIndex + 1, (cursor - 1).coerceAtLeast(openBraceIndex + 1))
-                    } else {
-                        ""
-                    }
-                args to body
             }.toList()
 
     private fun stripCallBlocks(

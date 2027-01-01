@@ -805,6 +805,209 @@ class VaultPinBiometricUnlockPersistenceTest {
         assertTrue(session3.isBiometricUnlockEnabled.value)
         assertTrue(KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }).read().biometricUnlockEnabled)
     }
+
+    @Test
+    fun `background grace defaults to 0L immediate lock and persists selected preset across restarts`() {
+        val wrappingKey = testWrappingKey()
+        var wallNow = 10_000_000L
+        var monoNow = 500_000L
+
+        val session1 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { wallNow },
+                pbkdf2Iterations = 10_000,
+                elapsedRealtimeMillis = { monoNow },
+            )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS,
+            session1.backgroundGraceTimeoutMillis.value,
+        )
+        session1.unlockVaultWithBiometricSuccess()
+        session1.configureVaultPin("7391".toCharArray())
+        session1.setAppLockEnabled(true)
+        assertTrue(session1.isAppUnlocked.value)
+
+        // Default 0L locks Whole-App Lock and Private Vault immediately on background
+        session1.lockSessionOnBackground()
+        assertFalse(session1.isAppUnlocked.value)
+        assertEquals(VaultSessionMode.LOCKED, session1.vaultSessionMode.value)
+
+        // Unsupported preset is rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            session1.setBackgroundGraceTimeoutMillis(15_000L)
+        }
+
+        // Persist 30s preset and verify reload across cold restart (process death starts locked)
+        session1.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS)
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS,
+            session1.backgroundGraceTimeoutMillis.value,
+        )
+
+        val session2 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { wallNow },
+                pbkdf2Iterations = 10_000,
+                elapsedRealtimeMillis = { monoNow },
+            )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS,
+            session2.backgroundGraceTimeoutMillis.value,
+        )
+        assertFalse(session2.isAppUnlocked.value, "Cold restart must start with Whole-App Lock locked")
+
+        // clearForErasure resets background grace back to 0L
+        session2.clearForErasure()
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS,
+            session2.backgroundGraceTimeoutMillis.value,
+        )
+    }
+
+    @Test
+    fun `background grace allows return within window, locks after expiry, and always locks Private Vault immediately`() {
+        var wallNow = 10_000_000L
+        var monoNow = 1_000_000L
+        val session =
+            VaultAuthSessionManager(
+                pinStore = InMemoryVaultPinStore(),
+                clockMillis = { wallNow },
+                inactivityTimeoutMillis = VaultAuthSessionManager.INACTIVITY_TIMEOUT_5_MIN_MILLIS,
+                pbkdf2Iterations = 10_000,
+                elapsedRealtimeMillis = { monoNow },
+            )
+        session.unlockVaultWithBiometricSuccess()
+        session.configureVaultPin("7391".toCharArray())
+        session.setAppLockEnabled(true)
+        session.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS)
+        session.unlockVaultWithBiometricSuccess()
+        session.recordBiometricVerificationForAction(allowPinConfiguration = true)
+        assertEquals(VaultSessionMode.UNLOCKED_REAL, session.vaultSessionMode.value)
+        assertTrue(session.isAppUnlocked.value)
+
+        // Backgrounding locks Private Vault immediately and clears pinConfigurationAuthorized,
+        // while keeping Whole-App Lock unlocked during grace.
+        session.lockSessionOnBackground()
+        assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+        assertTrue(session.isAppUnlocked.value)
+        assertThrows(IllegalStateException::class.java) {
+            session.configureVaultPin("2468".toCharArray())
+        }
+
+        // Return after 15s (within 30s grace) -> stays unlocked and clears pending grace deadline
+        wallNow += 15_000L
+        monoNow += 15_000L
+        session.checkAutoLockOnTimeout()
+        assertTrue(session.isAppUnlocked.value)
+
+        // Staying in foreground past original 30s background deadline must NOT lock because grace was cleared on resume
+        wallNow += 20_000L
+        monoNow += 20_000L
+        session.checkAutoLockOnTimeout()
+        assertTrue(session.isAppUnlocked.value)
+
+        // Background again, stay away 31s (> 30s grace) even if wall clock moved backward -> locks on resume
+        session.lockSessionOnBackground()
+        wallNow -= 60_000L
+        monoNow += 31_000L
+        session.checkAutoLockOnTimeout()
+        assertFalse(session.isAppUnlocked.value, "Wall clock rollback must not extend monotonic background grace")
+    }
+
+    @Test
+    fun `background grace is capped by remaining foreground inactivity timeout and fails closed on monotonic regression`() {
+        var wallNow = 20_000_000L
+        var monoNow = 2_000_000L
+        val session =
+            VaultAuthSessionManager(
+                pinStore = InMemoryVaultPinStore(),
+                clockMillis = { wallNow },
+                inactivityTimeoutMillis = VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+                pbkdf2Iterations = 10_000,
+                elapsedRealtimeMillis = { monoNow },
+            )
+        session.unlockVaultWithBiometricSuccess()
+        session.configureVaultPin("7391".toCharArray())
+        session.setAppLockEnabled(true)
+        session.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS)
+
+        // Idle in foreground for 50s of 60s -> only 10s remain
+        wallNow += 50_000L
+        monoNow += 50_000L
+        session.lockSessionOnBackground()
+        assertTrue(session.isAppUnlocked.value)
+
+        // Returning after 11s exceeds capped 10s remaining foreground limit -> locks immediately
+        wallNow -= 30_000L
+        monoNow += 11_000L
+        session.onAppUserInteraction()
+        assertFalse(session.isAppUnlocked.value, "Background grace must be capped by remaining foreground inactivity")
+
+        // Re-unlock, arm grace, then regress monotonic clock -> fail-closed lock
+        wallNow = 20_100_000L
+        session.unlockAppWithBiometricSuccess()
+        assertTrue(session.isAppUnlocked.value)
+        session.lockSessionOnBackground()
+        assertTrue(session.isAppUnlocked.value)
+
+        monoNow -= 1_000L
+        session.checkAutoLockOnTimeout()
+        assertFalse(session.isAppUnlocked.value, "Monotonic clock regression must fail closed")
+    }
+
+    @Test
+    fun `manual lockSession clears active grace window and storage read errors force immediate lock`() {
+        var wallNow = 30_000_000L
+        var monoNow = 3_000_000L
+        val session =
+            VaultAuthSessionManager(
+                pinStore = InMemoryVaultPinStore(),
+                clockMillis = { wallNow },
+                pbkdf2Iterations = 10_000,
+                elapsedRealtimeMillis = { monoNow },
+            )
+        session.unlockVaultWithBiometricSuccess()
+        session.configureVaultPin("7391".toCharArray())
+        session.setAppLockEnabled(true)
+        session.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS)
+
+        session.lockSessionOnBackground()
+        assertTrue(session.isAppUnlocked.value)
+
+        // Manual lockSession bypasses and clears active grace immediately
+        session.lockSession()
+        assertFalse(session.isAppUnlocked.value)
+
+        // Storage read error forces 0L immediate background lock fail-closed
+        val brokenStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+
+                override fun read(): VaultPinRecord = throw IOException("Simulated keystore read failure")
+
+                override fun write(record: VaultPinRecord) = Unit
+
+                override fun clear() = Unit
+            }
+        val readErrorSession =
+            VaultAuthSessionManager(
+                pinStore = brokenStore,
+                clockMillis = { wallNow },
+                pbkdf2Iterations = 10_000,
+                elapsedRealtimeMillis = { monoNow },
+            )
+        assertTrue(readErrorSession.hasPinStorageReadError.value)
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS,
+            readErrorSession.backgroundGraceTimeoutMillis.value,
+        )
+        readErrorSession.unlockAppWithBiometricSuccess()
+        assertTrue(readErrorSession.isAppUnlocked.value)
+        readErrorSession.lockSessionOnBackground()
+        assertFalse(readErrorSession.isAppUnlocked.value, "Storage read error must force immediate background lock")
+    }
 }
 
 internal class ThreadRecordingDelayedVaultPinStore(

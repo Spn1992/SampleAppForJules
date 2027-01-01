@@ -14,8 +14,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -23,7 +21,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -848,9 +845,9 @@ private fun assertUnlockedDiscreetToggleAndLabelRetries(
     fakeStore: FaultInjectingDiscreetStore,
 ) {
     fakeStore.failNextWrite.set(true)
-    composeRule
-        .onNode(hasScrollAction())
-        .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+    composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_discreet_alerts_card").performScrollTo()
     composeRule.onNodeWithTag("vault_discreet_alerts_switch").performClick()
     composeRule.waitUntil(timeoutMillis = 5_000) {
         composeRule
@@ -878,12 +875,10 @@ private fun assertUnlockedDiscreetToggleAndLabelRetries(
     composeRule.waitForIdle()
 
     fakeStore.failNextWrite.set(true)
-    composeRule
-        .onNode(hasScrollAction())
-        .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
-    composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
+    composeRule.onNodeWithTag("vault_discreet_alerts_card").performScrollTo()
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().performTextClearance()
     composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("System check")
-    composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performClick()
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performScrollTo().performClick()
     composeRule.waitUntil(timeoutMillis = 5_000) {
         composeRule
             .onAllNodesWithText("Couldn't save discreet Vault alert settings. Please try again.")
@@ -909,12 +904,10 @@ private fun assertUnlockedDiscreetToggleAndLabelRetries(
     composeRule.waitForIdle()
 
     fakeStore.failNextWrite.set(true)
-    composeRule
-        .onNode(hasScrollAction())
-        .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
-    composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
+    composeRule.onNodeWithTag("vault_discreet_alerts_card").performScrollTo()
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().performTextClearance()
     composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("After lock")
-    composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performClick()
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performScrollTo().performClick()
     composeRule.waitUntil(timeoutMillis = 5_000) {
         composeRule
             .onAllNodesWithText("Couldn't save discreet Vault alert settings. Please try again.")

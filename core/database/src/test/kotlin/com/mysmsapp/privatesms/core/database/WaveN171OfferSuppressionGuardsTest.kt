@@ -287,17 +287,45 @@ class WaveN171OfferSuppressionGuardsTest {
             observeOffersPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
         )
 
+        val offerNotSuppressedSql = SuppressionSqlPredicates.OFFER_NOT_SUPPRESSED_SQL
         val observeVisiblePlan =
             explainQueryPlan(
                 sqliteDb,
                 """
                 SELECT * FROM (
                     SELECT eo.* FROM extracted_offers eo
-                    WHERE eo.status != 'DISMISSED'
+                    WHERE eo.status = 'ACTIVE'
                       AND eo.expiry_epoch_millis IS NOT NULL
-                      AND (eo.status != 'ACTIVE' OR eo.expiry_epoch_millis > $nowMillis)
-                      AND $suppressionPredicateSql
+                      AND eo.expiry_epoch_millis > $nowMillis
+                      AND $offerNotSuppressedSql
                     ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
+                    LIMIT 500
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT eo.* FROM extracted_offers eo
+                    WHERE eo.status = 'ACTIVE'
+                      AND eo.expiry_epoch_millis IS NULL
+                      AND $offerNotSuppressedSql
+                    ORDER BY eo.received_at_epoch_millis DESC
+                    LIMIT 500
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT eo.* FROM extracted_offers eo
+                    WHERE eo.status = 'USED'
+                      AND eo.expiry_epoch_millis IS NOT NULL
+                      AND $offerNotSuppressedSql
+                    ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
+                    LIMIT 500
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT eo.* FROM extracted_offers eo
+                    WHERE eo.status = 'USED'
+                      AND eo.expiry_epoch_millis IS NULL
+                      AND $offerNotSuppressedSql
+                    ORDER BY eo.received_at_epoch_millis DESC
                     LIMIT 500
                 )
                 UNION ALL
@@ -306,17 +334,8 @@ class WaveN171OfferSuppressionGuardsTest {
                     WHERE eo.status = 'ACTIVE'
                       AND eo.expiry_epoch_millis IS NOT NULL
                       AND eo.expiry_epoch_millis <= $nowMillis
-                      AND $suppressionPredicateSql
+                      AND $offerNotSuppressedSql
                     ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
-                    LIMIT 500
-                )
-                UNION ALL
-                SELECT * FROM (
-                    SELECT eo.* FROM extracted_offers eo
-                    WHERE eo.status != 'DISMISSED'
-                      AND eo.expiry_epoch_millis IS NULL
-                      AND $suppressionPredicateSql
-                    ORDER BY eo.received_at_epoch_millis DESC
                     LIMIT 500
                 )
                 LIMIT 500

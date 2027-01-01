@@ -5,8 +5,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -141,6 +146,68 @@ class VaultAndRecycleBinHeadingSemanticsTest {
         val activity = composeRule.activity
         composeRule
             .onNodeWithText(activity.getString(R.string.recycle_bin_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun recycleBinRetentionSheet_exposesHeadingSemanticsWhenOpened() {
+        composeRule.setContent {
+            MySmsTheme {
+                VaultAndRecycleBinScreen(
+                    inventory = sampleInventory,
+                    onSelectRecycleBinRetention = {},
+                    onNavigateBack = {},
+                    onManageVaultClick = {},
+                    onReviewRecycleBinClick = {},
+                    onEmptyRecycleBinClick = {},
+                    onRestoreOrBackupBeforeSwitchingClick = {},
+                    onCheckDefaultSmsStatusClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recycle_bin_retention_trigger").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val activity = composeRule.activity
+        composeRule.onNodeWithTag("recycle_bin_retention_sheet").assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("recycle_bin_retention_sheet")) and
+                    hasText(activity.getString(R.string.recycle_bin_retention_label)),
+            ).assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun privateVaultSettingsSheet_exposesHeadingSemanticsWhenRealUnlocked() {
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = emptyList(),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        val activity = composeRule.activity
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(activity.getString(R.string.private_vault_settings_sheet_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.vault_stealth_card_title))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }

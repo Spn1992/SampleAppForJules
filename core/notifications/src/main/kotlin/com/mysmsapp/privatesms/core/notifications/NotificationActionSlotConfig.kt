@@ -97,8 +97,6 @@ enum class NotificationShadeSnoozeDuration(
     companion object {
         private const val MILLIS_PER_MINUTE: Long = 60L * 1000L
         val DEFAULT: NotificationShadeSnoozeDuration = ONE_HOUR
-        val MIN_DURATION_MILLIS: Long = FIFTEEN_MINUTES.durationMillis
-        val MAX_DURATION_MILLIS: Long = EIGHT_HOURS.durationMillis
 
         fun fromStorageValue(raw: String?): NotificationShadeSnoozeDuration {
             val trimmed = raw?.trim().orEmpty()

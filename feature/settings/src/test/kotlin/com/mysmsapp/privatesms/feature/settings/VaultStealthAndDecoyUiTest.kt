@@ -191,11 +191,13 @@ class VaultStealthAndDecoyUiTest {
         }
         composeRule.waitForIdle()
 
-        // Decoy mode shows empty Private Vault, never queries VAULT_OWNED rows, and hides stealth/decoy controls.
+        // Decoy mode shows empty Private Vault, never queries VAULT_OWNED rows, and hides stealth/decoy controls & settings trigger.
         assertEquals(0, fixture.recordingDao.observeVaultCalls.get())
         assertFalse(fixture.authSession.isUnlocked.value)
         composeRule.onNodeWithTag("private_vault_empty_state").assertIsDisplayed()
         composeRule.onNodeWithText("Secret Contact").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertDoesNotExist()
         composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_AND_DECOY_CARD).assertDoesNotExist()
 
         // Backgrounding (ON_STOP) resets decoy session to LOCKED.
@@ -206,16 +208,21 @@ class VaultStealthAndDecoyUiTest {
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Authenticate to open Private Vault").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
 
-        // Real PIN ("1234") unlocks UNLOCKED_REAL and reveals both real message and Stealth/Decoy controls.
+        // Real PIN ("1234") unlocks UNLOCKED_REAL and reveals both real message and top-bar Vault Settings trigger.
         submitVaultPin("1234")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL &&
-                composeRule.onAllNodesWithTag(VaultStealthTestTags.STEALTH_AND_DECOY_CARD).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("private_vault_settings_btn").fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(fixture.authSession.isUnlocked.value)
         assertTrue(fixture.recordingDao.observeVaultCalls.get() > 0)
         composeRule.onNodeWithText("Secret Contact").assertIsDisplayed()
+        composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_AND_DECOY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_ENTRY_SWITCH).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(fixture.authSession.isHideVaultEntryPointsEnabled.value)
@@ -501,9 +508,11 @@ class VaultStealthAndDecoyUiTest {
         submitVaultPin("1234")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL &&
-                composeRule.onAllNodesWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("private_vault_settings_btn").fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(fixture.authSession.isDecoyPinConfigured.value)
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
 
         // Tapping Remove Decoy PIN opens DestructiveActionConfirmDialog without clearing the Decoy PIN.
         composeRule.onNodeWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).performScrollTo().performClick()
@@ -559,10 +568,12 @@ class VaultStealthAndDecoyUiTest {
         submitVaultPin("1234")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL &&
-                composeRule.onAllNodesWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("private_vault_settings_btn").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Open confirmation dialog, then lock the vault -> dialog dismisses and Decoy PIN stays configured.
+        // Open Vault Settings sheet and confirmation dialog, then lock the vault -> both dismiss and Decoy PIN stays configured.
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
@@ -570,17 +581,21 @@ class VaultStealthAndDecoyUiTest {
         fixture.authSession.lockVaultSession()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertDoesNotExist()
         assertTrue(fixture.authSession.isDecoyPinConfigured.value)
 
-        // Unlock again -> dialog must NOT reappear automatically until requested again.
+        // Unlock again -> dialog and sheet must NOT reappear automatically until requested again.
         submitVaultPin("1234")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL &&
-                composeRule.onAllNodesWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("private_vault_settings_btn").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_settings_sheet").assertDoesNotExist()
 
         // Open confirmation dialog, navigate back to Hub -> dialog dismisses and Decoy PIN stays configured.
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()

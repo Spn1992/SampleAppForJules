@@ -619,25 +619,11 @@ class InMemoryPassbookLocalMetadataStore(
         val normalizedOverride = billedInrOverridePaise?.takeIf { it > 0L }
         val now = clockMillis()
         _annotations.update { current ->
-            val existing = current[transactionId]
-            val candidate =
-                TransactionAnnotation(
-                    transactionId = transactionId,
-                    note = existing?.note.orEmpty(),
-                    tags = existing?.tags.orEmpty(),
+            current.updateAnnotationEntry(transactionId) {
+                copy(
                     updatedAtEpochMillis = now,
-                    excludedFromSpend = existing?.excludedFromSpend == true,
-                    personalSharePaise = existing?.personalSharePaise,
-                    categorySplits = existing?.categorySplits.orEmpty(),
                     billedInrOverridePaise = normalizedOverride,
-                    excludeFromSpendOverride = existing?.excludeFromSpendOverride,
-                    reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
-                    reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
                 )
-            if (candidate.isEmpty) {
-                current - transactionId
-            } else {
-                current + (transactionId to candidate)
             }
         }
     }
@@ -649,25 +635,11 @@ class InMemoryPassbookLocalMetadataStore(
         if (transactionId.isBlank()) return
         val now = clockMillis()
         _annotations.update { current ->
-            val existing = current[transactionId]
-            val candidate =
-                TransactionAnnotation(
-                    transactionId = transactionId,
-                    note = existing?.note.orEmpty(),
-                    tags = existing?.tags.orEmpty(),
+            current.updateAnnotationEntry(transactionId) {
+                copy(
                     updatedAtEpochMillis = now,
-                    excludedFromSpend = existing?.excludedFromSpend == true,
-                    personalSharePaise = existing?.personalSharePaise,
-                    categorySplits = existing?.categorySplits.orEmpty(),
-                    billedInrOverridePaise = existing?.billedInrOverridePaise,
                     excludeFromSpendOverride = excludeFromSpendOverride,
-                    reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
-                    reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
                 )
-            if (candidate.isEmpty) {
-                current - transactionId
-            } else {
-                current + (transactionId to candidate)
             }
         }
     }
@@ -1142,23 +1114,15 @@ class RoomPassbookLocalMetadataStore(
         billedInrOverridePaise: Long?,
     ) {
         if (transactionId.isBlank()) return
-        val existing = _annotations.value[transactionId]
         val normalizedOverride = billedInrOverridePaise?.takeIf { it > 0L }
-        dispatchMutation(
-            MutationCommand.SetAnnotation(
-                transactionId = transactionId,
-                note = existing?.note.orEmpty(),
-                tags = existing?.tags.orEmpty(),
-                excludedFromSpend = existing?.excludedFromSpend == true,
-                personalSharePaise = existing?.personalSharePaise,
-                categorySplits = existing?.categorySplits.orEmpty(),
-                billedInrOverridePaise = normalizedOverride,
-                excludeFromSpendOverride = existing?.excludeFromSpendOverride,
-                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
-                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
-                updatedAtEpochMillis = clockMillis(),
-            ),
-        )
+        val updated =
+            updateTransactionAnnotation(_annotations.value[transactionId], transactionId) {
+                copy(
+                    billedInrOverridePaise = normalizedOverride,
+                    updatedAtEpochMillis = clockMillis(),
+                )
+            }
+        dispatchMutation(updated.toSetAnnotationCommand())
     }
 
     override fun setExcludeFromSpendOverride(
@@ -1166,23 +1130,30 @@ class RoomPassbookLocalMetadataStore(
         excludeFromSpendOverride: Boolean?,
     ) {
         if (transactionId.isBlank()) return
-        val existing = _annotations.value[transactionId]
-        dispatchMutation(
-            MutationCommand.SetAnnotation(
-                transactionId = transactionId,
-                note = existing?.note.orEmpty(),
-                tags = existing?.tags.orEmpty(),
-                excludedFromSpend = existing?.excludedFromSpend == true,
-                personalSharePaise = existing?.personalSharePaise,
-                categorySplits = existing?.categorySplits.orEmpty(),
-                billedInrOverridePaise = existing?.billedInrOverridePaise,
-                excludeFromSpendOverride = excludeFromSpendOverride,
-                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
-                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
-                updatedAtEpochMillis = clockMillis(),
-            ),
-        )
+        val updated =
+            updateTransactionAnnotation(_annotations.value[transactionId], transactionId) {
+                copy(
+                    excludeFromSpendOverride = excludeFromSpendOverride,
+                    updatedAtEpochMillis = clockMillis(),
+                )
+            }
+        dispatchMutation(updated.toSetAnnotationCommand())
     }
+
+    private fun TransactionAnnotation.toSetAnnotationCommand(): MutationCommand.SetAnnotation =
+        MutationCommand.SetAnnotation(
+            transactionId = transactionId,
+            note = note,
+            tags = tags,
+            excludedFromSpend = excludedFromSpend,
+            personalSharePaise = personalSharePaise,
+            categorySplits = categorySplits,
+            billedInrOverridePaise = billedInrOverridePaise,
+            excludeFromSpendOverride = excludeFromSpendOverride,
+            reconciliationStatus = reconciliationStatus,
+            reconciledAtEpochMillis = reconciledAtEpochMillis,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        )
 
     override fun setExcludeFromSpendOverrides(
         transactionIds: Collection<String>,
@@ -2361,6 +2332,42 @@ private fun computeSetAnnotation(
     return nextAnnotations to nextExpenses
 }
 
+private inline fun updateTransactionAnnotation(
+    existing: TransactionAnnotation?,
+    transactionId: String,
+    transform: TransactionAnnotation.() -> TransactionAnnotation,
+): TransactionAnnotation = (existing ?: TransactionAnnotation(transactionId = transactionId)).transform()
+
+private fun Map<String, TransactionAnnotation>.withUpdatedAnnotation(
+    transactionId: String,
+    candidate: TransactionAnnotation,
+): Map<String, TransactionAnnotation> =
+    if (candidate.isEmpty) {
+        this - transactionId
+    } else {
+        this + (transactionId to candidate)
+    }
+
+private inline fun Map<String, TransactionAnnotation>.updateAnnotationEntry(
+    transactionId: String,
+    transform: TransactionAnnotation.() -> TransactionAnnotation,
+): Map<String, TransactionAnnotation> {
+    val candidate = updateTransactionAnnotation(this[transactionId], transactionId, transform)
+    return withUpdatedAnnotation(transactionId, candidate)
+}
+
+private fun MutableMap<String, TransactionAnnotation>.putOrRemoveAnnotation(
+    transactionId: String,
+    candidate: TransactionAnnotation,
+): TransactionAnnotation? =
+    if (candidate.isEmpty) {
+        remove(transactionId)
+        null
+    } else {
+        this[transactionId] = candidate
+        candidate
+    }
+
 private fun computeAnnotationsSyncedFromExpenses(
     currentAnnotations: Map<String, TransactionAnnotation>,
     expenses: Collection<ManualCashExpense>,
@@ -2368,26 +2375,15 @@ private fun computeAnnotationsSyncedFromExpenses(
     if (expenses.isEmpty()) return currentAnnotations
     val nextAnnotations = LinkedHashMap(currentAnnotations)
     expenses.forEach { expense ->
-        val existing = nextAnnotations[expense.id]
         val candidate =
-            TransactionAnnotation(
-                transactionId = expense.id,
-                note = expense.note,
-                tags = expense.tags,
-                updatedAtEpochMillis = expense.updatedAtEpochMillis,
-                excludedFromSpend = existing?.excludedFromSpend ?: false,
-                personalSharePaise = existing?.personalSharePaise,
-                categorySplits = existing?.categorySplits.orEmpty(),
-                billedInrOverridePaise = existing?.billedInrOverridePaise,
-                excludeFromSpendOverride = existing?.excludeFromSpendOverride,
-                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
-                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
-            )
-        if (candidate.isEmpty) {
-            nextAnnotations.remove(expense.id)
-        } else {
-            nextAnnotations[expense.id] = candidate
-        }
+            updateTransactionAnnotation(nextAnnotations[expense.id], expense.id) {
+                copy(
+                    note = expense.note,
+                    tags = expense.tags,
+                    updatedAtEpochMillis = expense.updatedAtEpochMillis,
+                )
+            }
+        nextAnnotations.putOrRemoveAnnotation(expense.id, candidate)
     }
     return nextAnnotations
 }
@@ -2413,26 +2409,17 @@ private fun computeBatchUpdatedAnnotations(
             }
         val nextExcluded = excludedFromSpend ?: (existing?.excludedFromSpend ?: false)
         val candidate =
-            TransactionAnnotation(
-                transactionId = txnId,
-                note = existing?.note.orEmpty(),
-                tags = mergedTags,
-                updatedAtEpochMillis = updatedAtEpochMillis,
-                excludedFromSpend = nextExcluded,
-                personalSharePaise = if (nextExcluded) null else existing?.personalSharePaise?.takeIf { it > 0L },
-                categorySplits = if (nextExcluded) emptyList() else existing?.categorySplits.orEmpty(),
-                billedInrOverridePaise = existing?.billedInrOverridePaise?.takeIf { it > 0L },
-                excludeFromSpendOverride = existing?.excludeFromSpendOverride,
-                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
-                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
-            )
-        if (candidate.isEmpty) {
-            nextAnnotations.remove(txnId)
-            updatedById[txnId] = null
-        } else {
-            nextAnnotations[txnId] = candidate
-            updatedById[txnId] = candidate
-        }
+            updateTransactionAnnotation(existing, txnId) {
+                copy(
+                    tags = mergedTags,
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                    excludedFromSpend = nextExcluded,
+                    personalSharePaise = if (nextExcluded) null else personalSharePaise?.takeIf { it > 0L },
+                    categorySplits = if (nextExcluded) emptyList() else categorySplits,
+                    billedInrOverridePaise = billedInrOverridePaise?.takeIf { it > 0L },
+                )
+            }
+        updatedById[txnId] = nextAnnotations.putOrRemoveAnnotation(txnId, candidate)
     }
     val nextExpenses = syncManualExpensesWithAnnotationMap(currentExpenses, updatedById, updatedAtEpochMillis)
     return nextAnnotations to nextExpenses
@@ -2527,24 +2514,13 @@ private fun computeSetExcludeFromSpendOverrides(
         if (existing?.excludeFromSpendOverride == excludeFromSpendOverride) return@forEach
         val mutable = nextAnnotations ?: LinkedHashMap(currentAnnotations).also { nextAnnotations = it }
         val candidate =
-            TransactionAnnotation(
-                transactionId = txnId,
-                note = existing?.note.orEmpty(),
-                tags = existing?.tags.orEmpty(),
-                updatedAtEpochMillis = updatedAtEpochMillis,
-                excludedFromSpend = existing?.excludedFromSpend == true,
-                personalSharePaise = existing?.personalSharePaise,
-                categorySplits = existing?.categorySplits.orEmpty(),
-                billedInrOverridePaise = existing?.billedInrOverridePaise,
-                excludeFromSpendOverride = excludeFromSpendOverride,
-                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
-                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
-            )
-        if (candidate.isEmpty) {
-            mutable.remove(txnId)
-        } else {
-            mutable[txnId] = candidate
-        }
+            updateTransactionAnnotation(existing, txnId) {
+                copy(
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                    excludeFromSpendOverride = excludeFromSpendOverride,
+                )
+            }
+        mutable.putOrRemoveAnnotation(txnId, candidate)
     }
     return nextAnnotations ?: currentAnnotations
 }
@@ -2573,24 +2549,14 @@ private fun computeSetReconciliationStatus(
         }
         val mutable = nextAnnotations ?: LinkedHashMap(currentAnnotations).also { nextAnnotations = it }
         val candidate =
-            TransactionAnnotation(
-                transactionId = txnId,
-                note = existing?.note.orEmpty(),
-                tags = existing?.tags.orEmpty(),
-                updatedAtEpochMillis = updatedAtEpochMillis,
-                excludedFromSpend = existing?.excludedFromSpend == true,
-                personalSharePaise = existing?.personalSharePaise,
-                categorySplits = existing?.categorySplits.orEmpty(),
-                billedInrOverridePaise = existing?.billedInrOverridePaise,
-                excludeFromSpendOverride = existing?.excludeFromSpendOverride,
-                reconciliationStatus = status,
-                reconciledAtEpochMillis = normalizedReconciledAt,
-            )
-        if (candidate.isEmpty) {
-            mutable.remove(txnId)
-        } else {
-            mutable[txnId] = candidate
-        }
+            updateTransactionAnnotation(existing, txnId) {
+                copy(
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                    reconciliationStatus = status,
+                    reconciledAtEpochMillis = normalizedReconciledAt,
+                )
+            }
+        mutable.putOrRemoveAnnotation(txnId, candidate)
     }
     return nextAnnotations ?: currentAnnotations
 }

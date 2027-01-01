@@ -12,7 +12,6 @@ import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeMetadataKeys
 
 internal object SettingsAndRulesTransferMerger {
     private const val DB_BATCH_SIZE: Int = 100
@@ -82,31 +81,21 @@ internal object SettingsAndRulesTransferMerger {
         when (visibility) {
             TransferVaultVisibility.Unrestricted -> value
             TransferVaultVisibility.FailClosed ->
-                if (key.startsWith(BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX) ||
-                    key == AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS
-                ) {
-                    null
-                } else {
-                    value
-                }
+                BackupVaultIsolationPolicy.resolveMetadataEntryForVault(
+                    key = key,
+                    value = value,
+                    existingValue = existingValue,
+                    failClosed = true,
+                    isVaultedAddress = { true },
+                )
             is TransferVaultVisibility.Filtered ->
-                when {
-                    key.startsWith(BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX) ->
-                        value.takeUnless {
-                            SettingsAndRulesTransferVaultPolicy.isPromoOptOutVaulted(
-                                key = key,
-                                value = it,
-                                snapshot = visibility.snapshot,
-                            )
-                        }
-                    key == AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS ->
-                        SettingsAndRulesTransferVaultPolicy.mergeAwayModeExclusionsForImport(
-                            existingValue = existingValue,
-                            incomingValue = value,
-                            snapshot = visibility.snapshot,
-                        )
-                    else -> value
-                }
+                BackupVaultIsolationPolicy.resolveMetadataEntryForVault(
+                    key = key,
+                    value = value,
+                    existingValue = existingValue,
+                    failClosed = false,
+                    isVaultedAddress = visibility.snapshot.asVaultedAddressPredicate(),
+                )
         }
 
     suspend fun mergeCustomFolders(

@@ -163,11 +163,8 @@ class WaveN193PassbookAnalyticsBgCacheTest {
                     lookbackMonths = listOf(priorMonth),
                     selectedAccountId = state.selectedAccountId,
                     categorizer = categorizer,
-                    customCategories = state.customCategories,
-                    financialMonthStartDay = state.financialMonthStartDay,
                     zoneId = ZoneId.of("Asia/Kolkata"),
                     includeZeroSpendMonths = true,
-                    offlineFxRates = state.offlineFxRates,
                 )[priorMonth.toString()]
                 ?.categoryTotalsByKeyPaise
                 ?: emptyMap()
@@ -181,6 +178,11 @@ class WaveN193PassbookAnalyticsBgCacheTest {
                     priorCategoryTotalsByKeyPaise = priorCategoryTotals,
                 ).breakdown
         assertEquals(expectedBreakdown, breakdown)
+
+        val subscriptions = breakdown.first { it.category == PassbookExpenseCategory.SUBSCRIPTIONS }
+        assertEquals(64_900L, subscriptions.priorPeriodAmountPaise)
+        assertEquals(0L, subscriptions.momDeltaPaise)
+        assertEquals(0, subscriptions.momDeltaPercent)
     }
 
     @Test

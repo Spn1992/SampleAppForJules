@@ -190,6 +190,62 @@ class SettingsAndRulesTransferVaultIsolationTest {
             assertTrue(exclusions.contains(VAULT_THREAD_NUMBER))
         }
 
+    @Test
+    fun lockedExport_omitsEmptyExclusions_promoRawSenderMatch_andDisplayOrPatternFallbackMatches() =
+        runBlocking {
+            val now = 2_000L
+            val vaultAuth = createConfiguredVaultAuth()
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(threadId = 42L, normalizedAddressKey = VAULT_THREAD_NUMBER, lockedAtMillis = now),
+            )
+            database.appMetadataDao().upsertAll(
+                listOf(
+                    AppMetadataEntity(
+                        AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS,
+                        VAULT_THREAD_NUMBER,
+                        now,
+                        now,
+                    ),
+                    AppMetadataEntity(
+                        "${BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX}alias_sender",
+                        """{"rawSender":"$VAULT_THREAD_NUMBER","mode":"LOCAL_PROMO_MUTE","optedOutAtEpochMillis":$now}""",
+                        now,
+                        now,
+                    ),
+                ),
+            )
+            database.scopedMoveRuleDao().upsertRulesInTransaction(
+                listOf(
+                    senderRuleEntity("sr_display_match", "alias_sender", VAULT_THREAD_NUMBER, now),
+                ),
+            )
+            database.blockRuleDao().upsertRulesInTransaction(
+                listOf(
+                    BlockRuleEntity("br_pattern_match", "SENDER", VAULT_THREAD_NUMBER, "alias_pattern", now, now, true),
+                ),
+            )
+            database.trustedSenderDao().upsertAll(
+                listOf(
+                    TrustedSenderEntity("ts_display_match", VAULT_THREAD_NUMBER, "alias_addr", "Hidden Note", now, now),
+                ),
+            )
+
+            val gateway = createGateway(vaultAuth, createVaultMembershipResolver())
+            val exportedJson = exportJsonOrFail(gateway)
+            val parsed = SettingsAndRulesTransferCodec.parseText(exportedJson) as StandaloneSettingsParseOutcome.Success
+
+            assertNull(parsed.bundle.settings[AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS])
+            assertTrue(
+                parsed.bundle.settings.keys
+                    .none { it.startsWith(BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX) },
+            )
+            assertTrue(parsed.bundle.senderRules.isEmpty())
+            assertTrue(parsed.bundle.blockRules.isEmpty())
+            assertTrue(parsed.bundle.trustedSenders.isEmpty())
+            assertFalse(exportedJson.contains(VAULT_THREAD_NUMBER))
+            assertFalse(exportedJson.contains("Hidden Note"))
+        }
+
     private fun createGateway(
         vaultAuth: VaultAuthSessionManager,
         resolver: VaultMembershipResolver?,

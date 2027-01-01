@@ -239,34 +239,15 @@ internal data class CurrencyAmountMatch(
     val currencyCode: String,
 )
 
-private fun normalizeMatchedCurrencyToken(token: String): String? =
-    when (token.trim().lowercase(Locale.ROOT).removeSuffix(".")) {
-        "₹", "rs", "inr", "rupees" -> "INR"
-        "$", "usd" -> "USD"
-        "€", "eur" -> "EUR"
-        "£", "gbp" -> "GBP"
-        else -> null
-    }
+internal fun extractCurrencyAmountEntries(
+    text: String,
+    locale: Locale = Locale.getDefault(),
+): List<CurrencyAmountMatch> = SearchAmountParser.extractCurrencyAmountEntries(text, locale)
 
-internal fun extractCurrencyAmountEntries(text: String): List<CurrencyAmountMatch> {
-    if (text.isBlank()) return emptyList()
-    return MessageSearchRepository.AMOUNT_REGEX
-        .findAll(text)
-        .mapNotNull { match ->
-            val rawCurrency = match.groupValues[1].ifEmpty { match.groupValues[4] }
-            val rawNumber = match.groupValues[2].ifEmpty { match.groupValues[3] }
-            val currencyCode = normalizeMatchedCurrencyToken(rawCurrency) ?: return@mapNotNull null
-            val parsedValue =
-                rawNumber.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
-                    ?: return@mapNotNull null
-            CurrencyAmountMatch(
-                value = if (parsedValue == 0.0) 0.0 else parsedValue,
-                currencyCode = currencyCode,
-            )
-        }.toList()
-}
-
-internal fun extractCurrencyAmounts(text: String): List<Double> = extractCurrencyAmountEntries(text).map { it.value }
+internal fun extractCurrencyAmounts(
+    text: String,
+    locale: Locale = Locale.getDefault(),
+): List<Double> = extractCurrencyAmountEntries(text, locale).map { it.value }
 
 data class SearchContactSuggestion(
     val threadId: Long,
@@ -4657,11 +4638,8 @@ class MessageSearchRepository private constructor(
         private val FTS_WHITESPACE_REGEX = Regex("\\s+")
         private val FTS_DISALLOWED_TOKEN_CHARS_REGEX = Regex("[^\\p{L}\\p{N}_+-]")
         private val VIDEO_FILE_EXTENSION_REGEX = Regex("""(?i)\b\S+\.(?:mp4|mov|mkv|webm|3gp|m4v)\b""")
-        internal val AMOUNT_REGEX =
-            Regex(
-                pattern =
-                    """(?i)(?:(\b(?:rs\.?|inr|usd|eur|gbp)|₹|\$|€|£)\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*((?:inr|rs|rupees|usd|eur|gbp)\b|rs\.(?!\w)))""",
-            )
+        internal val AMOUNT_REGEX: Regex
+            get() = SearchAmountParser.AMOUNT_REGEX
         private val LINK_REGEX =
             Regex(
                 pattern =
