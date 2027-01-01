@@ -2238,6 +2238,47 @@ private object NonTextContrastDetectors {
                 source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
             }.toList()
 
+    private fun extractCallBlocksWithTrailingLambda(
+        source: String,
+        callRegex: Regex,
+    ): List<Pair<String, String>> =
+        callRegex
+            .findAll(source)
+            .map { match ->
+                val openParenIndex = match.range.last
+                var depth = 1
+                var index = openParenIndex + 1
+                while (index < source.length && depth > 0) {
+                    when (source[index]) {
+                        '(' -> depth++
+                        ')' -> depth--
+                    }
+                    index++
+                }
+                val args = source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
+                var cursor = index
+                while (cursor < source.length && source[cursor].isWhitespace()) {
+                    cursor++
+                }
+                val body =
+                    if (cursor < source.length && source[cursor] == '{') {
+                        val openBraceIndex = cursor
+                        var braceDepth = 1
+                        cursor++
+                        while (cursor < source.length && braceDepth > 0) {
+                            when (source[cursor]) {
+                                '{' -> braceDepth++
+                                '}' -> braceDepth--
+                            }
+                            cursor++
+                        }
+                        source.substring(openBraceIndex + 1, (cursor - 1).coerceAtLeast(openBraceIndex + 1))
+                    } else {
+                        ""
+                    }
+                args to body
+            }.toList()
+
     private fun stripCallBlocks(
         source: String,
         callRegex: Regex,

@@ -149,19 +149,7 @@ class WaveN1297StarterSpamPacksUiTest {
             repository.addRule(BlockingRuleKind.SENDER, "+15559990000")
             val viewModel = createViewModel()
             advanceUntilIdle()
-            composeRule.setContent {
-                MySmsTheme {
-                    val state by viewModel.uiState.collectAsState()
-                    BlockingScreen(
-                        state = state,
-                        onOpenStarterSpamPacks = viewModel::openStarterSpamPacks,
-                        onDismissStarterSpamPacks = viewModel::dismissStarterSpamPacks,
-                        onApplyStarterPack = viewModel::applyStarterSpamPack,
-                        onUndoStarterPackApply = viewModel::undoLastStarterPackApply,
-                        onDismissStatusBanner = viewModel::dismissStatusBanner,
-                    )
-                }
-            }
+            setBlockingScreenContent(viewModel)
 
             composeRule.onNodeWithTag("blocking_more_options_button").assertIsDisplayed().performClick()
             composeRule.onNodeWithTag("blocking_starter_packs_menu_item").assertIsDisplayed().performClick()
@@ -358,5 +346,21 @@ class WaveN1297StarterSpamPacksUiTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+    }
+
+    private fun setBlockingScreenContent(viewModel: BlockingViewModel) {
+        composeRule.setContent {
+            MySmsTheme {
+                val state by viewModel.uiState.collectAsState()
+                BlockingScreen(
+                    state = state,
+                    onOpenStarterSpamPacks = viewModel::openStarterSpamPacks,
+                    onDismissStarterSpamPacks = viewModel::dismissStarterSpamPacks,
+                    onApplyStarterPack = viewModel::applyStarterSpamPack,
+                    onUndoStarterPackApply = viewModel::undoLastStarterPackApply,
+                    onDismissStatusBanner = viewModel::dismissStatusBanner,
+                )
+            }
+        }
     }
 }
