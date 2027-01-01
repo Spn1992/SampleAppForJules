@@ -20,7 +20,6 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +53,7 @@ import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -197,7 +197,7 @@ internal fun PassbookOverviewEmptyAnalyticsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             AdaptiveActionRow(modifier = Modifier.fillMaxWidth()) {
-                FilledTonalButton(
+                PrivateSmsTonalButton(
                     onClick = {
                         if (!isFinanceLocked) {
                             actions.onAddCashClick()
