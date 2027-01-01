@@ -3166,6 +3166,19 @@ class MainActivity : FragmentActivity() {
                                         onMessageSent = exitComposeWithConfirmation,
                                         onMessageScheduled = exitComposeWithConfirmation,
                                         onMessageSentWithConfirmation = exitComposeWithConfirmation,
+                                        onMessageSentCompletion = { completion ->
+                                            handleComposeSendCompletion(
+                                                navController = navController,
+                                                completion = completion,
+                                            )
+                                        },
+                                        onOpenExistingConversation = { target ->
+                                            openExistingConversationFromCompose(
+                                                navController = navController,
+                                                senderAddress = target.senderAddress,
+                                                threadId = target.threadId,
+                                            )
+                                        },
                                     )
                                 }
 
