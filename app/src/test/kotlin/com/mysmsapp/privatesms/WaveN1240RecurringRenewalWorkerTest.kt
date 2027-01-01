@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms
 
 import android.Manifest
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationManager
 import android.os.Build
 import androidx.room.Room
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -208,27 +210,12 @@ class WaveN1240RecurringRenewalWorkerTest {
         merchantName: String,
         amountPaise: Long,
     ) {
-        db.passbookManualRecurringTemplateDao().upsertTemplate(
-            PassbookManualRecurringTemplateEntity(
-                id = id,
-                direction = "DEBIT",
-                merchantName = merchantName,
-                amountPaise = amountPaise,
-                categoryKey = "BILLS_AND_UTILITIES",
-                cadence = "MONTHLY",
-                startDateIso = today.plusDays(1).toString(),
-                endDateIso = null,
-                remainingCount = null,
-                postingMode = "CONFIRM_ON_DUE",
-                lifecycleState = "ACTIVE",
-                note = "",
-                tagsJson = "[]",
-                lastProcessedDueDateIso = null,
-                createdAtEpochMillis = nowMillis,
-                updatedAtEpochMillis = nowMillis,
-                reminderEnabled = true,
-                reminderLeadDays = 3,
-            ),
+        db.seedManualTemplateDueOnDate(
+            id = id,
+            merchantName = merchantName,
+            amountPaise = amountPaise,
+            dueDate = today.plusDays(1),
+            nowMillis = nowMillis,
         )
     }
 
@@ -236,107 +223,17 @@ class WaveN1240RecurringRenewalWorkerTest {
         merchantKey: String,
         merchantName: String,
         amountPaise: Long,
+        paymentRail: PaymentRail = PaymentRail.UPI_AUTOPAY,
     ) {
-        val twoMonthsAgo =
-            today
-                .plusDays(2)
-                .minusMonths(2)
-                .atTime(10, 0)
-                .atZone(zoneId)
-                .toInstant()
-                .toEpochMilli()
-        val oneMonthAgo =
-            today
-                .plusDays(2)
-                .minusMonths(1)
-                .atTime(10, 0)
-                .atZone(zoneId)
-                .toInstant()
-                .toEpochMilli()
-
-        repository.upsertSmsMessages(
-            listOf(
-                PassbookSmsRecord(
-                    smsId = "sms-$merchantKey-1",
-                    senderAddress = "AD-HDFCBK",
-                    body = "AutoPay debit Rs 649 for $merchantName",
-                    timestampEpochMillis = twoMonthsAgo,
-                ),
-                PassbookSmsRecord(
-                    smsId = "sms-$merchantKey-2",
-                    senderAddress = "AD-HDFCBK",
-                    body = "AutoPay debit Rs 649 for $merchantName",
-                    timestampEpochMillis = oneMonthAgo,
-                ),
-            ),
-        )
-        val txns =
-            listOf(
-                FinancialTransaction(
-                    id = "txn-$merchantKey-1",
-                    sourceSmsId = "sms-$merchantKey-1",
-                    accountId = "acct-hdfc-4321",
-                    institution = "HDFC Bank",
-                    accountKind = AccountKind.BANK_ACCOUNT,
-                    last4 = "4321",
-                    state = FinancialTransactionState.POSTED_EXPENSE,
-                    mandateStatus = MandateLifecycleStatus.NONE,
-                    direction = TransactionDirection.DEBIT,
-                    amountPaise = amountPaise,
-                    merchantRaw = merchantName,
-                    merchantNormalized = merchantKey,
-                    merchantDisplayName = merchantName,
-                    paymentRail = PaymentRail.UPI_AUTOPAY,
-                    occurredAtEpochMillis = twoMonthsAgo,
-                ),
-                FinancialTransaction(
-                    id = "txn-$merchantKey-2",
-                    sourceSmsId = "sms-$merchantKey-2",
-                    accountId = "acct-hdfc-4321",
-                    institution = "HDFC Bank",
-                    accountKind = AccountKind.BANK_ACCOUNT,
-                    last4 = "4321",
-                    state = FinancialTransactionState.POSTED_EXPENSE,
-                    mandateStatus = MandateLifecycleStatus.NONE,
-                    direction = TransactionDirection.DEBIT,
-                    amountPaise = amountPaise,
-                    merchantRaw = merchantName,
-                    merchantNormalized = merchantKey,
-                    merchantDisplayName = merchantName,
-                    paymentRail = PaymentRail.UPI_AUTOPAY,
-                    occurredAtEpochMillis = oneMonthAgo,
-                ),
-            )
-        val account =
-            FinancialAccountRef(
-                accountId = "acct-hdfc-4321",
-                institution = "HDFC Bank",
-                displayName = "HDFC Bank ••4321",
-                accountKind = AccountKind.BANK_ACCOUNT,
-                last4 = "4321",
-                reportedBalancePaise = 5_000_000L,
-                availableCreditLimitPaise = null,
-                lastSmsTimestampMillis = oneMonthAgo,
-                lastSmsId = "sms-$merchantKey-2",
-            )
-        repository.persistDerivedLedgerOnly(
-            summary =
-                MonthlyPassbookSummary(
-                    monthLabel = "2026-12",
-                    netSpendPaise = amountPaise * 2,
-                    settledExpenseCount = txns.size,
-                    excludedInternalTransferPaise = 0L,
-                    excludedMandateCapPaise = 0L,
-                    accounts = listOf(account),
-                    openUpcomingMandates = emptyList(),
-                    expiredMandates = emptyList(),
-                    mandateRegistrations = emptyList(),
-                    settledActivity = txns,
-                    allTransactions = txns,
-                    syncedReminders = emptyList(),
-                    spendChartBuckets = emptyList(),
-                ),
+        seedDetectedMonthlyDebitsDueIn2Days(
+            repository = repository,
+            today = today,
+            zoneId = zoneId,
             nowMillis = nowMillis,
+            merchantKey = merchantKey,
+            merchantName = merchantName,
+            amountPaise = amountPaise,
+            paymentRail = paymentRail,
         )
     }
 
@@ -598,4 +495,302 @@ class WaveN1240RecurringRenewalWorkerTest {
                 java.util.TimeZone.setDefault(previousTz)
             }
         }
+
+    @Test
+    fun `state overrides to internal transfer or mandate registration produce zero renewal alerts`() =
+        runTest {
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "selftransfer",
+                merchantName = "Self Transfer",
+                amountPaise = 50_000L,
+            )
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "mandatecap",
+                merchantName = "Mandate Cap",
+                amountPaise = 150_000L,
+            )
+
+            repository.saveUserOverride(
+                transactionId = "txn-selftransfer-1",
+                newState = FinancialTransactionState.INTERNAL_TRANSFER,
+                newMerchantName = null,
+                nowMillis = nowMillis,
+            )
+            repository.saveUserOverride(
+                transactionId = "txn-selftransfer-2",
+                newState = FinancialTransactionState.INTERNAL_TRANSFER,
+                newMerchantName = null,
+                nowMillis = nowMillis,
+            )
+            repository.saveUserOverride(
+                transactionId = "txn-mandatecap-1",
+                newState = FinancialTransactionState.MANDATE_REGISTRATION,
+                newMerchantName = null,
+                nowMillis = nowMillis,
+            )
+            repository.saveUserOverride(
+                transactionId = "txn-mandatecap-2",
+                newState = FinancialTransactionState.MANDATE_REGISTRATION,
+                newMerchantName = null,
+                nowMillis = nowMillis,
+            )
+
+            val report = newCoordinator().runCheck()
+            assertEquals(0, report.evaluatedDetectedCount)
+            assertEquals(0, report.postedCount)
+            assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+        }
+
+    @Test
+    fun `merchant rename override matches override-aware cadence history and reports renamed merchant`() =
+        runTest {
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "rzp-raw-8812",
+                merchantName = "RZP RAW 8812",
+                amountPaise = 49_900L,
+                paymentRail = PaymentRail.UPI,
+            )
+
+            repository.saveUserOverride(
+                transactionId = "txn-rzp-raw-8812-1",
+                newState = null,
+                newMerchantName = "Cloud Backup Pro",
+                nowMillis = nowMillis,
+            )
+            repository.saveUserOverride(
+                transactionId = "txn-rzp-raw-8812-2",
+                newState = null,
+                newMerchantName = "Cloud Backup Pro",
+                nowMillis = nowMillis,
+            )
+
+            val report = newCoordinator().runCheck()
+            assertEquals(1, report.evaluatedDetectedCount)
+            assertEquals(1, report.postedCount)
+            val posted = shadowOf(notificationManager).allNotifications
+            assertEquals(1, posted.size)
+            val title =
+                posted
+                    .single()
+                    .extras
+                    .getCharSequence(Notification.EXTRA_TITLE)
+                    ?.toString()
+                    .orEmpty()
+            assertTrue("Expected renamed merchant in title, got: $title", title.contains("Cloud Backup Pro"))
+            assertFalse("Expected raw merchant replaced in title, got: $title", title.contains("RZP RAW 8812"))
+        }
+
+    @Test
+    fun `amount override reports overridden amount in renewal notification payload`() =
+        runTest {
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "netflix",
+                merchantName = "Netflix",
+                amountPaise = 64_900L,
+            )
+
+            repository.saveUserOverride(
+                transactionId = "txn-netflix-2",
+                newState = null,
+                newMerchantName = null,
+                nowMillis = nowMillis,
+                overriddenAmountPaise = 89_900L,
+            )
+
+            val report = newCoordinator().runCheck()
+            assertEquals(1, report.postedCount)
+            val posted = shadowOf(notificationManager).allNotifications
+            assertEquals(1, posted.size)
+            val text =
+                posted
+                    .single()
+                    .extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    ?.toString()
+                    .orEmpty()
+            assertTrue("Expected overridden amount 899 in body, got: $text", text.contains("899"))
+            assertFalse("Expected raw amount 649 not in body, got: $text", text.contains("649"))
+        }
+
+    @Test
+    fun `merged duplicate dropped transaction is excluded from both visible transactions and cadence history`() =
+        runTest {
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "merchantalpha42",
+                merchantName = "Merchant Alpha 42",
+                amountPaise = 120_000L,
+                paymentRail = PaymentRail.UPI,
+            )
+
+            // Drop the earlier debit as a merged duplicate so only one non-AutoPay debit remains.
+            val mergedLinksJson =
+                com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.encodeMergedDuplicateLinks(
+                    listOf(
+                        com.mysmsapp.privatesms.core.model.PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn-merchantalpha42-2",
+                            droppedTransactionId = "txn-merchantalpha42-1",
+                            mergedAtEpochMillis = nowMillis,
+                        ),
+                    ),
+                )
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS,
+                    metadataValue = mergedLinksJson,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+
+            val rawCadence =
+                repository.getRecurringCadenceHistoryInWindowSnapshot(
+                    startInclusiveMillis = 0L,
+                    endExclusiveMillis = nowMillis + 86_400_000L,
+                )
+            assertEquals(
+                listOf("txn-merchantalpha42-1", "txn-merchantalpha42-2"),
+                rawCadence.map { it.transactionId },
+            )
+
+            val report = newCoordinator().runCheck()
+            assertEquals(0, report.evaluatedDetectedCount)
+            assertEquals(0, report.postedCount)
+            assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+        }
 }
+
+private suspend fun PrivateSmsDatabase.seedManualTemplateDueOnDate(
+    id: String,
+    merchantName: String,
+    amountPaise: Long,
+    dueDate: LocalDate,
+    nowMillis: Long,
+) {
+    passbookManualRecurringTemplateDao().upsertTemplate(
+        PassbookManualRecurringTemplateEntity(
+            id = id,
+            direction = "DEBIT",
+            merchantName = merchantName,
+            amountPaise = amountPaise,
+            categoryKey = "BILLS_AND_UTILITIES",
+            cadence = "MONTHLY",
+            startDateIso = dueDate.toString(),
+            endDateIso = null,
+            remainingCount = null,
+            postingMode = "CONFIRM_ON_DUE",
+            lifecycleState = "ACTIVE",
+            note = "",
+            tagsJson = "[]",
+            lastProcessedDueDateIso = null,
+            createdAtEpochMillis = nowMillis,
+            updatedAtEpochMillis = nowMillis,
+            reminderEnabled = true,
+            reminderLeadDays = 3,
+        ),
+    )
+}
+
+@Suppress("LongParameterList")
+private suspend fun seedDetectedMonthlyDebitsDueIn2Days(
+    repository: OfflinePassbookRepository,
+    today: LocalDate,
+    zoneId: java.time.ZoneId,
+    nowMillis: Long,
+    merchantKey: String,
+    merchantName: String,
+    amountPaise: Long,
+    paymentRail: PaymentRail,
+) {
+    val twoMonthsAgo =
+        today
+            .plusDays(2)
+            .minusMonths(2)
+            .atTime(10, 0)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+    val oneMonthAgo =
+        today
+            .plusDays(2)
+            .minusMonths(1)
+            .atTime(10, 0)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+
+    repository.upsertSmsMessages(
+        listOf(
+            PassbookSmsRecord("sms-$merchantKey-1", "AD-HDFCBK", "AutoPay debit Rs 649 for $merchantName", twoMonthsAgo),
+            PassbookSmsRecord("sms-$merchantKey-2", "AD-HDFCBK", "AutoPay debit Rs 649 for $merchantName", oneMonthAgo),
+        ),
+    )
+    val txns =
+        listOf(
+            buildDetectedMonthlyDebitTransaction(1, merchantKey, merchantName, amountPaise, paymentRail, twoMonthsAgo),
+            buildDetectedMonthlyDebitTransaction(2, merchantKey, merchantName, amountPaise, paymentRail, oneMonthAgo),
+        )
+    val account =
+        FinancialAccountRef(
+            accountId = "acct-hdfc-4321",
+            institution = "HDFC Bank",
+            displayName = "HDFC Bank ••4321",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4321",
+            reportedBalancePaise = 5_000_000L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = oneMonthAgo,
+            lastSmsId = "sms-$merchantKey-2",
+        )
+    repository.persistDerivedLedgerOnly(
+        summary = buildDetectedMonthlySummary(txns, account, amountPaise),
+        nowMillis = nowMillis,
+    )
+}
+
+private fun buildDetectedMonthlySummary(
+    txns: List<FinancialTransaction>,
+    account: FinancialAccountRef,
+    amountPaise: Long,
+): MonthlyPassbookSummary =
+    MonthlyPassbookSummary(
+        monthLabel = "2026-12",
+        netSpendPaise = amountPaise * 2,
+        settledExpenseCount = txns.size,
+        excludedInternalTransferPaise = 0L,
+        excludedMandateCapPaise = 0L,
+        accounts = listOf(account),
+        openUpcomingMandates = emptyList(),
+        expiredMandates = emptyList(),
+        mandateRegistrations = emptyList(),
+        settledActivity = txns,
+        allTransactions = txns,
+        syncedReminders = emptyList(),
+        spendChartBuckets = emptyList(),
+    )
+
+@Suppress("LongParameterList")
+private fun buildDetectedMonthlyDebitTransaction(
+    index: Int,
+    merchantKey: String,
+    merchantName: String,
+    amountPaise: Long,
+    paymentRail: PaymentRail,
+    occurredAtEpochMillis: Long,
+): FinancialTransaction =
+    FinancialTransaction(
+        id = "txn-$merchantKey-$index",
+        sourceSmsId = "sms-$merchantKey-$index",
+        accountId = "acct-hdfc-4321",
+        institution = "HDFC Bank",
+        accountKind = AccountKind.BANK_ACCOUNT,
+        last4 = "4321",
+        state = FinancialTransactionState.POSTED_EXPENSE,
+        mandateStatus = MandateLifecycleStatus.NONE,
+        direction = TransactionDirection.DEBIT,
+        amountPaise = amountPaise,
+        merchantRaw = merchantName,
+        merchantNormalized = merchantKey,
+        merchantDisplayName = merchantName,
+        paymentRail = paymentRail,
+        occurredAtEpochMillis = occurredAtEpochMillis,
+    )
