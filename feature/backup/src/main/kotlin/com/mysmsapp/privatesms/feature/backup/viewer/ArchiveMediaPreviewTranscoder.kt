@@ -60,13 +60,13 @@ internal class ArchiveMediaPreviewSessionBudget(
 ) {
     private val lock = Any()
     private var usedBytes: Long = 0L
-    private val cachedKeys = HashSet<String>()
+    private val reservedBytesByKey = HashMap<String, Long>()
     private val failedKeys = HashSet<String>()
 
     val remainingBytes: Long
         get() = synchronized(lock) { (config.maxSessionTotalBytes - usedBytes).coerceAtLeast(0L) }
 
-    fun isCached(mediaKey: String): Boolean = synchronized(lock) { mediaKey in cachedKeys }
+    fun isCached(mediaKey: String): Boolean = synchronized(lock) { mediaKey in reservedBytesByKey }
 
     fun isFailed(mediaKey: String): Boolean = synchronized(lock) { mediaKey in failedKeys }
 
@@ -81,18 +81,36 @@ internal class ArchiveMediaPreviewSessionBudget(
         byteSize: Long,
     ): Boolean =
         synchronized(lock) {
-            if (mediaKey in cachedKeys) return true
+            if (mediaKey in reservedBytesByKey) return true
             val remaining = (config.maxSessionTotalBytes - usedBytes).coerceAtLeast(0L)
             if (byteSize <= 0L || byteSize > config.maxCompressedBytesPerImage || byteSize > remaining) {
                 failedKeys += mediaKey
                 return false
             }
             usedBytes += byteSize
-            cachedKeys += mediaKey
+            reservedBytesByKey[mediaKey] = byteSize
             failedKeys -= mediaKey
             true
         }
 
+    fun release(mediaKey: String) {
+        synchronized(lock) {
+            val reserved = reservedBytesByKey.remove(mediaKey) ?: return
+            usedBytes = (usedBytes - reserved).coerceAtLeast(0L)
+        }
+    }
+
+    fun releaseAll(mediaKeys: Collection<String>) {
+        if (mediaKeys.isEmpty()) return
+        synchronized(lock) {
+            for (mediaKey in mediaKeys) {
+                val reserved = reservedBytesByKey.remove(mediaKey) ?: continue
+                usedBytes = (usedBytes - reserved).coerceAtLeast(0L)
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
     fun tryStore(
         store: EphemeralArchiveViewerStore,
         mediaKey: String,
@@ -101,12 +119,17 @@ internal class ArchiveMediaPreviewSessionBudget(
         if (!tryReserve(mediaKey, preview.bytes.size.toLong())) {
             return false
         }
-        store.putMediaPreviewBlob(
-            mediaKey = mediaKey,
-            contentType = preview.contentType,
-            previewBytes = preview.bytes,
-        )
-        return true
+        return try {
+            store.putMediaPreviewBlob(
+                mediaKey = mediaKey,
+                contentType = preview.contentType,
+                previewBytes = preview.bytes,
+            )
+            true
+        } catch (e: Exception) {
+            release(mediaKey)
+            throw e
+        }
     }
 }
 
@@ -435,15 +458,31 @@ internal suspend fun cachePendingSidecarImagePreviewsForViewer(
         )
     val workerCount = resolvePreviewWorkerCount(request.blobSource, options.maxConcurrentDownloads, pendingShas.size)
 
-    if (workerCount <= 1) {
-        runSequentialSidecarPreviewLoop(pendingShas, context)
-    } else {
-        runConcurrentSidecarPreviewWorkers(pendingShas, workerCount, context)
-    }
-
-    val remaining = writeBuffer.drainAll()
-    if (options.shouldContinue()) {
-        flushBufferedPreviewBatch(store, remaining, options.onKeysReady, options.shouldContinue)
+    var interrupted = false
+    try {
+        if (workerCount <= 1) {
+            runSequentialSidecarPreviewLoop(pendingShas, context)
+        } else {
+            runConcurrentSidecarPreviewWorkers(pendingShas, workerCount, context)
+        }
+    } catch (e: CancellationException) {
+        interrupted = true
+        throw e
+    } finally {
+        val remaining = writeBuffer.drainAll()
+        if (remaining.isNotEmpty()) {
+            if (!interrupted && options.shouldContinue()) {
+                flushBufferedPreviewBatch(
+                    store = store,
+                    batch = remaining,
+                    budget = budget,
+                    onKeysReady = options.onKeysReady,
+                    shouldFlush = options.shouldContinue,
+                )
+            } else {
+                budget.releaseAll(remaining.map { it.mediaKey })
+            }
+        }
     }
     stripUncachedPreviewKeysBestEffort(store, context.uncachedKeys)
 }
@@ -570,7 +609,13 @@ private suspend fun processSingleSidecarPreview(
             forceFlush = context.options.hasActiveWaiter(sha256Hex),
         )
     if (batchToFlush.isNotEmpty()) {
-        flushBufferedPreviewBatch(context.store, batchToFlush, context.options.onKeysReady, context.options.shouldContinue)
+        flushBufferedPreviewBatch(
+            store = context.store,
+            batch = batchToFlush,
+            budget = context.budget,
+            onKeysReady = context.options.onKeysReady,
+            shouldFlush = context.options.shouldContinue,
+        )
     }
 }
 
@@ -615,6 +660,7 @@ internal suspend fun retrySingleSidecarImagePreviewForViewer(
                     previewBytes = transcoded.bytes,
                 ),
             ),
+        budget = budget,
         onKeysReady = {},
         shouldFlush = shouldContinue,
     )
@@ -623,15 +669,21 @@ internal suspend fun retrySingleSidecarImagePreviewForViewer(
 internal fun flushBufferedPreviewBatch(
     store: EphemeralArchiveViewerStore,
     batch: List<ArchiveMediaBlob>,
+    budget: ArchiveMediaPreviewSessionBudget,
     onKeysReady: (Collection<String>) -> Unit,
     shouldFlush: () -> Boolean = { true },
 ): Boolean {
-    if (batch.isEmpty() || store.isClosed || !shouldFlush()) return false
+    if (batch.isEmpty()) return false
+    if (store.isClosed || !shouldFlush()) {
+        budget.releaseAll(batch.map { it.mediaKey })
+        return false
+    }
     return try {
         store.putMediaPreviewBlobBatch(batch)
         onKeysReady(batch.map { it.mediaKey })
         true
     } catch (_: IllegalStateException) {
+        budget.releaseAll(batch.map { it.mediaKey })
         false
     }
 }

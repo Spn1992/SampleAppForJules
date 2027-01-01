@@ -379,6 +379,123 @@ class WaveN1327ArchiveViewerSplitPreviewQueuesTest {
             assertNull(env.viewModel.loadArchiveViewerPreviewBitmap(env.vaultSha))
             assertNotNull(env.viewModel.loadArchiveViewerPreviewBitmap(env.publicSha))
         }
+
+    @Test
+    fun lockingVaultWithBufferedProtectedPreviews_releasesBudget_andRefetchesAndDecodesAfterUnlock() =
+        runBlocking {
+            val fixture = buildBufferedVaultLockFixture()
+            val initialBudgetBytes = fixture.work.previewBudget.maxSessionTotalBytes
+            EphemeralArchiveViewerStore.open(context, tempFolder.newFolder("buffered_vault_lock_cache"), testFactoryProvider).use { store ->
+                store.insertMessageBatch(fixture.rows)
+                val coordinator =
+                    DeferredSidecarPreviewCoordinator(store, fixture.work, Dispatchers.IO, initialVaultUnlocked = true)
+                val cache =
+                    ArchiveMediaPreviewCache(
+                        store = store,
+                        ioDispatcher = Dispatchers.IO,
+                        awaitPendingMediaKey = { key -> coordinator.awaitOrRetryMediaKey(key) },
+                        onCacheCleared = coordinator::onVaultLocked,
+                    )
+                try {
+                    withTimeout(5_000L) { fixture.stalledVaultEntered.await() }
+                    assertNull(
+                        "Buffered Vault preview must not be flushed to SQLite before batch threshold",
+                        store.getMediaPreviewBlob(fixture.bufferedVaultSha, includeProtected = true),
+                    )
+                    assertTrue(
+                        "Buffered Vault preview must reserve session budget before flush",
+                        coordinator.remainingBudgetBytesForTesting < initialBudgetBytes,
+                    )
+
+                    coordinator.onVaultLocked()
+                    cache.clear()
+                    assertEquals(
+                        "Locking Vault must release reserved bytes for unpersisted buffered previews",
+                        initialBudgetBytes,
+                        coordinator.remainingBudgetBytesForTesting,
+                    )
+                    assertNull(store.getMediaPreviewBlob(fixture.bufferedVaultSha, includeProtected = true))
+
+                    fixture.gatedShas.remove(fixture.stalledVaultSha)
+                    coordinator.onVaultUnlocked()
+                    withTimeout(5_000L) { coordinator.awaitCompletion() }
+
+                    assertNotNull(
+                        "Previously buffered Vault preview must re-fetch and decode after Vault unlock",
+                        withTimeout(5_000L) { cache.loadPreviewBitmap(fixture.bufferedVaultSha, includeProtected = true) },
+                    )
+                    assertNotNull(
+                        withTimeout(5_000L) { cache.loadPreviewBitmap(fixture.stalledVaultSha, includeProtected = true) },
+                    )
+                    val bufferedBlob = store.getMediaPreviewBlob(fixture.bufferedVaultSha, includeProtected = true)
+                    val stalledBlob = store.getMediaPreviewBlob(fixture.stalledVaultSha, includeProtected = true)
+                    assertNotNull(bufferedBlob)
+                    assertNotNull(stalledBlob)
+                    val expectedRemaining =
+                        initialBudgetBytes -
+                            requireNotNull(bufferedBlob).previewBytes.size.toLong() -
+                            requireNotNull(stalledBlob).previewBytes.size.toLong()
+                    assertEquals(expectedRemaining, coordinator.remainingBudgetBytesForTesting)
+                } finally {
+                    coordinator.cancel()
+                }
+            }
+        }
+
+    @Test
+    fun sessionBudgetRelease_isIdempotent_preventsUnderflow_andRollsBackFailedStoreAndAbortedFlush() {
+        val maxBytes = 10_000L
+        val budget = ArchiveMediaPreviewSessionBudget(ArchiveMediaPreviewBudget(maxSessionTotalBytes = maxBytes))
+
+        assertTrue(budget.tryReserve("k1", 1_000L))
+        assertTrue(budget.tryReserve("k2", 2_500L))
+        assertEquals(6_500L, budget.remainingBytes)
+
+        budget.release("k1")
+        budget.release("k1")
+        assertFalse(budget.isCached("k1"))
+        assertEquals(7_500L, budget.remainingBytes)
+
+        budget.releaseAll(listOf("k1", "k2", "k2", "unknown"))
+        budget.release("k2")
+        assertFalse(budget.isCached("k2"))
+        assertEquals(maxBytes, budget.remainingBytes)
+
+        EphemeralArchiveViewerStore.open(context, tempFolder.newFolder("budget_rollback_cache"), testFactoryProvider).use { store ->
+            assertTrue(budget.tryReserve("b1", 1_000L))
+            assertTrue(budget.tryReserve("b2", 1_500L))
+            val batch =
+                listOf(
+                    ArchiveMediaBlob("b1", "image/jpeg", ByteArray(1_000)),
+                    ArchiveMediaBlob("b2", "image/jpeg", ByteArray(1_500)),
+                )
+            assertFalse(
+                flushBufferedPreviewBatch(
+                    store = store,
+                    batch = batch,
+                    budget = budget,
+                    onKeysReady = {},
+                    shouldFlush = { false },
+                ),
+            )
+            assertFalse(budget.isCached("b1"))
+            assertFalse(budget.isCached("b2"))
+            assertEquals(maxBytes, budget.remainingBytes)
+
+            store.markClosed()
+            val preview = TranscodedArchivePreview("image/jpeg", ByteArray(512))
+            val threw =
+                try {
+                    budget.tryStore(store, "closed-key", preview)
+                    false
+                } catch (_: IllegalStateException) {
+                    true
+                }
+            assertTrue("tryStore must propagate IllegalStateException from closed store", threw)
+            assertFalse(budget.isCached("closed-key"))
+            assertEquals(maxBytes, budget.remainingBytes)
+        }
+    }
 }
 
 private const val TEST_SAF_TREE_URI = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
@@ -572,6 +689,54 @@ private fun buildLockCancellationFixture(): LockCancellationFixture {
         stalledVaultSha = stalledVaultRef.sha256Hex,
         publicEntered = publicEntered,
         publicRelease = publicRelease,
+        stalledVaultEntered = stalledVaultEntered,
+        gatedShas = gatedShas,
+    )
+}
+
+private data class BufferedVaultLockFixture(
+    val rows: List<ArchiveMessageInsertRow>,
+    val work: DeferredSidecarPreviewWork,
+    val bufferedVaultSha: String,
+    val stalledVaultSha: String,
+    val stalledVaultEntered: CompletableDeferred<Unit>,
+    val gatedShas: ConcurrentHashMap<String, Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>>,
+)
+
+private fun buildBufferedVaultLockFixture(): BufferedVaultLockFixture {
+    val backupId = UUID.randomUUID()
+    val encryptedBlobs = LinkedHashMap<String, ByteArray>()
+    val bufferedVaultRef = encryptSidecarBlob(createSolidJpeg(Color.BLUE), backupId, encryptedBlobs)
+    val stalledVaultRef = encryptSidecarBlob(createSolidJpeg(Color.RED), backupId, encryptedBlobs)
+    val stalledVaultEntered = CompletableDeferred<Unit>()
+    val gatedShas = ConcurrentHashMap<String, Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>>()
+    gatedShas[stalledVaultRef.sha256Hex] = stalledVaultEntered to CompletableDeferred()
+    val source = buildGatedSource(encryptedBlobs, gatedShas)
+    val rows =
+        listOf(
+            sampleMmsRow("+15559990006", ArchiveMessageScope.VAULT, bufferedVaultRef.sha256Hex),
+            sampleMmsRow("+15559990006", ArchiveMessageScope.VAULT, stalledVaultRef.sha256Hex),
+        )
+    val work =
+        DeferredSidecarPreviewWork(
+            publicPendingBlobImages = emptyMap(),
+            protectedPendingBlobImages =
+                linkedMapOf(
+                    bufferedVaultRef.sha256Hex to "image/jpeg",
+                    stalledVaultRef.sha256Hex to "image/jpeg",
+                ),
+            blobTable =
+                mapOf(
+                    bufferedVaultRef.sha256Hex to bufferedVaultRef,
+                    stalledVaultRef.sha256Hex to stalledVaultRef,
+                ),
+            blobSource = source,
+        )
+    return BufferedVaultLockFixture(
+        rows = rows,
+        work = work,
+        bufferedVaultSha = bufferedVaultRef.sha256Hex,
+        stalledVaultSha = stalledVaultRef.sha256Hex,
         stalledVaultEntered = stalledVaultEntered,
         gatedShas = gatedShas,
     )
