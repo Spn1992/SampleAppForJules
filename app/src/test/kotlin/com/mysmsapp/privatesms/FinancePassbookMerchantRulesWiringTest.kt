@@ -4,12 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ApplicationProvider
@@ -24,6 +22,7 @@ import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookBudgetStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCategoryOverrideStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCustomCategoryStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookLocalMetadataStore
+import com.mysmsapp.privatesms.feature.finance.PassbookActivityFilterTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookTab
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -147,9 +146,11 @@ class FinancePassbookMerchantRulesWiringTest {
 
         // 1. Open Merchant Rules sheet from FinancePassbookSection
         composeRule
-            .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_open_merchant_rules_button"))
-        composeRule.onNodeWithTag("passbook_open_merchant_rules_button").performClick()
+            .onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_open_merchant_rules_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         // 2. Create a Keep-current multi-action exact rule via the sheet

@@ -222,6 +222,8 @@ class PassbookMerchantRulesUiTest {
 
         locked = false
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.OPEN_BUTTON).assertIsDisplayed().performClick()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SHEET).assertIsDisplayed()
 
