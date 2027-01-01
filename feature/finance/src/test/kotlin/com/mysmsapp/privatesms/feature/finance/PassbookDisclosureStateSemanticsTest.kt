@@ -174,6 +174,85 @@ class PassbookDisclosureStateSemanticsTest {
         )
     }
 
+    @Test
+    fun categoryBreakdownExpandAllToggle_exposesDisclosureStateTransitionsAndDefaultsCollapsed() {
+        val items = sampleCategoryBreakdownItems()
+        val foodTag = PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING)
+        val shoppingTag = PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.SHOPPING)
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookCategorySpendBreakdownCard(
+                        items = items,
+                        hideBalances = false,
+                        onSelectCategory = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertDisclosureToggleTransitions(
+            toggleTag = PassbookAnalyticsTestTags.CATEGORY_BREAKDOWN_EXPAND_ALL_TOGGLE,
+            assertCollapsedContent = {
+                composeRule.onNodeWithTag(foodTag).assertDoesNotExist()
+                composeRule.onNodeWithTag(shoppingTag).assertDoesNotExist()
+            },
+            assertExpandedContent = {
+                composeRule.onNodeWithTag(foodTag).performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag(shoppingTag).performScrollTo().assertIsDisplayed()
+            },
+        )
+    }
+
+    @Test
+    fun categoryBreakdown_keepsSelectedCategoryGroupExpandedByDefault() {
+        val items = sampleCategoryBreakdownItems()
+        val selectedKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val foodTag = PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING)
+        val shoppingTag = PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.SHOPPING)
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookCategorySpendBreakdownCard(
+                        items = items,
+                        hideBalances = false,
+                        selectedCategoryKey = selectedKey,
+                        onSelectCategory = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(foodTag).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(shoppingTag).assertDoesNotExist()
+    }
+
+    private fun sampleCategoryBreakdownItems(): List<PassbookCategorySpendBreakdownItem> =
+        listOf(
+            PassbookCategorySpendBreakdownItem(
+                category = PassbookExpenseCategory.FOOD_AND_DINING,
+                categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+                categoryLabel = "Food & Dining",
+                amountPaise = 200_000L,
+                shareFraction = 0.6f,
+                sharePercent = 60,
+                transactionCount = 4,
+            ),
+            PassbookCategorySpendBreakdownItem(
+                category = PassbookExpenseCategory.SHOPPING,
+                categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING),
+                categoryLabel = "Shopping",
+                amountPaise = 133_000L,
+                shareFraction = 0.4f,
+                sharePercent = 40,
+                transactionCount = 2,
+            ),
+        )
+
     private fun assertDisclosureToggleTransitions(
         toggleTag: String,
         assertCollapsedContent: () -> Unit,

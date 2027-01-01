@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -154,6 +155,10 @@ class PassbookMomDeltaBadgesTest {
         }
         composeRule.waitForIdle()
         composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.categoryGroupRow(PassbookDefaultCategoryGroups.ESSENTIALS_ID))
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag(PassbookAnalyticsTestTags.categoryMomBadge(foodKey), useUnmergedTree = true)
             .assertIsDisplayed()
     }
@@ -260,6 +265,10 @@ class PassbookMomDeltaBadgesTest {
                 }
             }
         }
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.categoryGroupRow(PassbookDefaultCategoryGroups.ESSENTIALS_ID))
+            .performClick()
         composeRule.waitForIdle()
 
         val groupBadgeTag = PassbookAnalyticsTestTags.categoryGroupMomBadge(PassbookDefaultCategoryGroups.ESSENTIALS_ID)
