@@ -171,7 +171,7 @@ internal fun ReminderAlertOffsetsSection(
             Modifier
                 .fillMaxWidth()
                 .testTag("new_reminder_alerts_section"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             text = stringResource(R.string.reminder_alerts_label),
@@ -180,6 +180,7 @@ internal fun ReminderAlertOffsetsSection(
         )
         PrivateSmsChipFlowRow(
             selectableGroup = false,
+            verticalSpacing = 4.dp,
         ) {
             ReminderAlertOffsetPreset.entries.forEach { preset ->
                 val isSelected = preset.offsetMillis in normalizedSelected

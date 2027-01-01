@@ -168,6 +168,102 @@ class NotificationInlineReplyFailureDispatcherTest {
             assertTrue(manager.activeNotifications.none { it.id == 9030 })
         }
 
+    @Test
+    fun `unlocked failed inline reply and failed SMS notifications attach Retry action when messageUri is present`() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            registerLauncherActivity(context)
+
+            val dispatcher = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val replyUri = Uri.parse("content://sms/failed/911")
+
+            dispatcher.notifyInlineReplyFailedSuspend(
+                notificationId = 9110,
+                sender = "+15550109111",
+                threadId = 911L,
+                senderDisplayName = "Jordan",
+                failureReason = "Radio unavailable",
+                failedMessageUri = replyUri,
+            )
+
+            val inlineNotif = manager.activeNotifications.single { it.id == 9110 }.notification
+            val inlineActions = inlineNotif.actions?.toList().orEmpty()
+            assertEquals(1, inlineActions.size)
+            assertEquals(context.getString(R.string.notification_action_retry), inlineActions.single().title.toString())
+            val inlineRetryIntent = shadowOf(inlineActions.single().actionIntent).savedIntent
+            assertEquals(NotificationActionContract.ACTION_RETRY_FAILED_SMS, inlineRetryIntent.action)
+            assertEquals(replyUri.toString(), inlineRetryIntent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI))
+            assertEquals(9110, inlineRetryIntent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1))
+            assertEquals("+15550109111", inlineRetryIntent.getStringExtra(NotificationActionContract.EXTRA_SENDER))
+            assertEquals(911L, inlineRetryIntent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L))
+            assertTrue(inlineNotif.publicVersion?.actions.isNullOrEmpty())
+
+            val smsUri = Uri.parse("content://sms/failed/912")
+            dispatcher.notifyFailedMessageSuspend(
+                messageUri = smsUri,
+                recipient = "+15550109112",
+                threadId = 912L,
+                recipientDisplayName = "Taylor",
+            )
+            val failedSmsNotif =
+                manager.activeNotifications
+                    .first { it.id != 9110 && it.notification.channelId == NotificationChannelRouter.CHANNEL_FAILED }
+                    .notification
+            val smsActions = failedSmsNotif.actions?.toList().orEmpty()
+            assertEquals(1, smsActions.size)
+            val smsRetryIntent = shadowOf(smsActions.single().actionIntent).savedIntent
+            assertEquals(NotificationActionContract.ACTION_RETRY_FAILED_SMS, smsRetryIntent.action)
+            assertEquals(smsUri.toString(), smsRetryIntent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI))
+            assertTrue(failedSmsNotif.publicVersion?.actions.isNullOrEmpty())
+        }
+
+    @Test
+    fun `failed notifications omit Retry action when messageUri is null or whole-app lock is active`() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            registerLauncherActivity(context)
+
+            val unlockedDispatcher = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+
+            unlockedDispatcher.notifyInlineReplyFailedSuspend(
+                notificationId = 9210,
+                sender = "+15550109211",
+                threadId = 921L,
+                senderDisplayName = "No Uri Contact",
+                failureReason = "Default SMS role required",
+                failedMessageUri = null,
+            )
+            val noUriNotif = manager.activeNotifications.single { it.id == 9210 }.notification
+            assertTrue(noUriNotif.actions.isNullOrEmpty())
+
+            val lockManager =
+                VaultAuthSessionManager().apply {
+                    setAppLockEnabled(true)
+                    lockSession()
+                }
+            val lockedDispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    vaultAuthSessionManager = lockManager,
+                )
+            lockedDispatcher.notifyInlineReplyFailedSuspend(
+                notificationId = 9220,
+                sender = "+15550109222",
+                threadId = 922L,
+                senderDisplayName = "Locked Contact",
+                failureReason = "Radio error",
+                failedMessageUri = Uri.parse("content://sms/failed/922"),
+            )
+            val lockedNotif = manager.activeNotifications.single { it.id == 9220 }.notification
+            assertTrue(lockedNotif.actions.isNullOrEmpty())
+            assertTrue(lockedNotif.publicVersion?.actions.isNullOrEmpty())
+        }
+
     private fun registerLauncherActivity(context: Context) {
         val pm = shadowOf(context.packageManager)
         val activityInfo =

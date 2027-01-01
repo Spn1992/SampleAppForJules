@@ -119,6 +119,44 @@ class WaveQ1AppStarredA11yMmsTest {
     }
 
     @Test
+    fun passbookPinGateOverlay_rendersFinanceLocalizedPinStringsFromComposeResources() {
+        val financeAuth = FinanceAuthSessionManager()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContentView(
+                    ComposeView(activity).apply {
+                        setContent {
+                            val scope = rememberCoroutineScope()
+                            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                                PassbookPinGateOverlay(
+                                    activeMode = PassbookAuthMode.UNLOCK,
+                                    isFinancePinConfigured = true,
+                                    passbookThrottleSeconds = 0L,
+                                    passbookPinError = null,
+                                    isVerifyingPassbookPin = false,
+                                    authScope = scope,
+                                    financeAuthSessionManager = financeAuth,
+                                    passbookViewModel = null,
+                                    onDismiss = {},
+                                    onLaunchBiometric = {},
+                                    onVerifyingChanged = {},
+                                    onAuthSucceeded = {},
+                                    onPinError = {},
+                                    onThrottleUpdated = {},
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText(context.getString(R.string.finance_pin_title_enter)).assertIsDisplayed()
+            composeRule.onNodeWithText(context.getString(R.string.finance_pin_forgot_cta)).assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun inboxHomeScreen_starredTabEmptyStateShowsCtaAndReturnsToAllMessages() {
         val unstarredOnly =
             listOf(

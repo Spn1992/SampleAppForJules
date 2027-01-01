@@ -45,6 +45,7 @@ import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadReadTarget
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.autoreply.AndroidAwayModeStatusNotifier
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeExpirationScheduler
@@ -337,6 +338,7 @@ class NotificationActionReceiver(
         when (action) {
             NotificationActionContract.ACTION_REPLY -> handleReply(context, intent)
             NotificationActionContract.ACTION_MARK_AS_READ -> handleMarkAsRead(context, intent)
+            NotificationActionContract.ACTION_MARK_ALL_AS_READ -> handleMarkAllAsRead(context, intent)
             NotificationActionContract.ACTION_COPY_OTP -> handleCopyOtp(context, intent)
             NotificationActionContract.ACTION_COPY_AND_DELETE_OTP -> handleCopyAndDeleteOtp(context, intent)
             ACTION_DELETE_MESSAGE -> handleDeleteMessage(context, intent)
@@ -345,6 +347,7 @@ class NotificationActionReceiver(
             NotificationActionContract.ACTION_MUTE_CONVERSATION -> handleMuteConversation(context, intent)
             NotificationActionContract.ACTION_SNOOZE_CONVERSATION -> handleSnoozeConversation(context, intent)
             NotificationActionContract.ACTION_ARCHIVE_CONVERSATION -> handleArchiveConversation(context, intent)
+            NotificationActionContract.ACTION_RETRY_FAILED_SMS -> handleRetryFailedSms(context, intent)
             else -> return false
         }
         return true
@@ -631,6 +634,124 @@ class NotificationActionReceiver(
         }
         if (notificationId > 0) {
             dispatcher.cancelThreadNotification(notificationId)
+        }
+    }
+
+    private fun handleMarkAllAsRead(
+        context: Context,
+        intent: Intent,
+    ) {
+        val targets = extractMarkAllReadTargets(intent)
+        val notificationIds = extractMarkAllNotificationIds(intent)
+        if (targets.isEmpty() && notificationIds.isEmpty()) return
+
+        launchUnlockedAsync(context) {
+            executeMarkAllAsRead(
+                context = context,
+                targets = targets,
+                notificationIds = notificationIds,
+            )
+        }
+    }
+
+    private suspend fun executeMarkAllAsRead(
+        context: Context,
+        targets: List<ThreadReadTarget>,
+        notificationIds: List<Int>,
+    ) {
+        val resolved =
+            if (hasAllMarkReadOverrides()) {
+                null
+            } else {
+                NotificationActionDependencyResolver.resolve(
+                    context = context,
+                    fallbackVaultTrashDao = vaultTrashDaoOverride,
+                    isUserUnlocked = { isUserUnlocked(context) },
+                )
+            }
+        val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
+        val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+        if (targets.isNotEmpty()) {
+            val updated = threadRepo.markThreadsAsRead(targets)
+            if (updated > 0 && isUserUnlocked(context)) {
+                syncNotificationMarkAllReadToMessageMeta(
+                    dao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao,
+                    targets = targets,
+                )
+            }
+        }
+        cancelMarkedNotifications(
+            dispatcher = dispatcher,
+            notificationIds = notificationIds,
+            targets = targets,
+        )
+    }
+
+    private fun cancelMarkedNotifications(
+        dispatcher: SmsNotificationDispatcher,
+        notificationIds: List<Int>,
+        targets: List<ThreadReadTarget>,
+    ) {
+        if (notificationIds.isNotEmpty()) {
+            for (id in notificationIds) {
+                dispatcher.cancelThreadNotification(id)
+            }
+        } else if (targets.isNotEmpty()) {
+            dispatcher.cancelConversationNotifications(
+                targets.map { target ->
+                    target.threadId.takeIf { it > 0L } to target.fallbackAddress
+                },
+            )
+        }
+    }
+
+    private fun handleRetryFailedSms(
+        context: Context,
+        intent: Intent,
+    ) {
+        val messageUriString =
+            intent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI)?.trim().orEmpty()
+        if (messageUriString.isEmpty()) return
+        val smsUri = runCatching { messageUriString.toUri() }.getOrNull() ?: return
+        if (VaultSmsUriContract.isVaultSmsUri(smsUri)) return
+
+        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
+        val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
+        val threadId =
+            intent
+                .getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
+                .takeIf { it > 0L }
+
+        launchUnlockedAsync(context) {
+            val resolved =
+                if (outboundSmsHandlerOverride != null && notificationDispatcherOverride != null) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(
+                        context = context,
+                        fallbackVaultTrashDao = vaultTrashDaoOverride,
+                        isUserUnlocked = { isUserUnlocked(context) },
+                    )
+                }
+            val outboundHandler = outboundSmsHandlerOverride ?: resolved!!.outboundSmsHandler
+            val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+            when (val result = outboundHandler.retryFailedSmsSuspend(smsUri = smsUri)) {
+                is OutboundSmsResult.Sent -> {
+                    if (notificationId > 0) {
+                        dispatcher.cancelThreadNotification(notificationId)
+                    }
+                }
+                is OutboundSmsResult.Failed -> {
+                    dispatcher.notifyInlineReplyFailedSuspend(
+                        notificationId = notificationId,
+                        sender = sender,
+                        threadId = threadId,
+                        senderDisplayName = null,
+                        failureReason = result.reason,
+                        failedMessageUri = smsUri,
+                    )
+                }
+            }
         }
     }
 
@@ -1463,6 +1584,54 @@ private suspend fun syncNotificationMarkReadToMessageMeta(
             dao.markProviderBackedThreadsAsRead(listOf(threadId), now)
         } else {
             dao.markProviderBackedAddressesAsRead(listOf(normalizedFallback), now)
+        }
+    }.onFailure { throwable ->
+        if (throwable is CancellationException) throw throwable
+    }
+}
+
+private fun extractMarkAllNotificationIds(intent: Intent): List<Int> =
+    (intent.getIntArrayExtra(NotificationActionContract.EXTRA_MARK_ALL_NOTIFICATION_IDS) ?: IntArray(0))
+        .filter { id ->
+            id > 0 &&
+                id != NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID &&
+                id != NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID
+        }.distinct()
+
+private fun extractMarkAllReadTargets(intent: Intent): List<ThreadReadTarget> {
+    val threadIds = intent.getLongArrayExtra(NotificationActionContract.EXTRA_MARK_ALL_THREAD_IDS) ?: LongArray(0)
+    val senders = intent.getStringArrayExtra(NotificationActionContract.EXTRA_MARK_ALL_SENDERS) ?: emptyArray()
+    val count = maxOf(threadIds.size, senders.size)
+    if (count == 0) return emptyList()
+    val targets = ArrayList<ThreadReadTarget>(count)
+    for (index in 0 until count) {
+        val threadId = threadIds.getOrElse(index) { -1L }
+        val sender = senders.getOrNull(index)?.trim().orEmpty()
+        if (threadId <= 0L && sender.isEmpty()) continue
+        targets += ThreadReadTarget(threadId = threadId, fallbackAddress = sender.ifBlank { null })
+    }
+    return targets
+}
+
+private suspend fun syncNotificationMarkAllReadToMessageMeta(
+    dao: VaultTrashDao?,
+    targets: List<ThreadReadTarget>,
+) {
+    if (dao == null || targets.isEmpty()) return
+    val validThreadIds = targets.map { it.threadId }.filter { it > 0L }.distinct()
+    val fallbackOnlyAddresses =
+        targets
+            .filter { it.threadId <= 0L }
+            .mapNotNull { it.fallbackAddress?.trim()?.takeIf(String::isNotEmpty) }
+            .distinct()
+    if (validThreadIds.isEmpty() && fallbackOnlyAddresses.isEmpty()) return
+    val now = System.currentTimeMillis()
+    runCatching {
+        if (validThreadIds.isNotEmpty()) {
+            dao.markProviderBackedThreadsAsRead(validThreadIds, now)
+        }
+        if (fallbackOnlyAddresses.isNotEmpty()) {
+            dao.markProviderBackedAddressesAsRead(fallbackOnlyAddresses, now)
         }
     }.onFailure { throwable ->
         if (throwable is CancellationException) throw throwable

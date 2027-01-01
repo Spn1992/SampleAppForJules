@@ -2715,6 +2715,69 @@ class DirectBootScheduleCoordinator(
         )
     }
 
+    /**
+     * Updates a reminder's title, type, event/trigger timestamp, recurrence rule (clearing it when
+     * [recurrenceRule] is `null`), and optional bill metadata ([providerName] and [amountPaise])
+     * while preserving existing relative alert offsets, then reconciles its Direct Boot alarms.
+     */
+    @Suppress("LongParameterList")
+    suspend fun updateReminder(
+        reminderId: String,
+        title: String,
+        reminderType: ReminderType,
+        eventEpochMillis: Long,
+        recurrenceRule: String?,
+        providerName: String?,
+        amountPaise: Long?,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        updateReminderInternal(
+            reminderId = reminderId,
+            title = title,
+            reminderType = reminderType,
+            eventEpochMillis = eventEpochMillis,
+            triggerEpochMillisList = null,
+            updateRecurrenceRule = true,
+            recurrenceRule = recurrenceRule,
+            updateBillMetadata = true,
+            providerName = providerName,
+            amountPaise = amountPaise,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
+    /**
+     * Updates a reminder's title, type, event timestamp, explicit alert trigger timestamps,
+     * recurrence rule (clearing it when [recurrenceRule] is `null`), and optional bill metadata
+     * ([providerName] and [amountPaise]), then reconciles its Direct Boot alarms.
+     */
+    @Suppress("LongParameterList")
+    suspend fun updateReminder(
+        reminderId: String,
+        title: String,
+        reminderType: ReminderType,
+        eventEpochMillis: Long,
+        triggerEpochMillisList: List<Long>,
+        recurrenceRule: String?,
+        providerName: String?,
+        amountPaise: Long?,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        updateReminderInternal(
+            reminderId = reminderId,
+            title = title,
+            reminderType = reminderType,
+            eventEpochMillis = eventEpochMillis,
+            triggerEpochMillisList = triggerEpochMillisList,
+            updateRecurrenceRule = true,
+            recurrenceRule = recurrenceRule,
+            updateBillMetadata = true,
+            providerName = providerName,
+            amountPaise = amountPaise,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
     @Suppress("LongParameterList")
     private suspend fun updateReminderInternal(
         reminderId: String,
@@ -2724,6 +2787,9 @@ class DirectBootScheduleCoordinator(
         triggerEpochMillisList: List<Long>?,
         updateRecurrenceRule: Boolean,
         recurrenceRule: String?,
+        updateBillMetadata: Boolean = false,
+        providerName: String? = null,
+        amountPaise: Long? = null,
         nowEpochMillis: Long,
     ) {
         val trimmedTitle = title.trim()
@@ -2759,6 +2825,9 @@ class DirectBootScheduleCoordinator(
                 eventEpochMillis = eventEpochMillis,
                 updateRecurrenceRule = updateRecurrenceRule,
                 recurrenceRule = recurrenceRule,
+                updateBillMetadata = updateBillMetadata,
+                providerName = providerName,
+                amountPaise = amountPaise,
                 nowEpochMillis = nowEpochMillis,
             )
             if (existingBundle != null && existingBundle.reminder.eventEpochMillis != eventEpochMillis) {
@@ -2768,20 +2837,36 @@ class DirectBootScheduleCoordinator(
                     newCycleEventEpochMillis = eventEpochMillis,
                 )
             }
-            reminderDao.deleteSchedulesForReminder(reminderId)
-            val canonicalReminderId =
-                runCatching { UUID.fromString(reminderId).toString().lowercase() }
-                    .getOrElse { reminderId.lowercase() }
-            val updatedSchedules =
-                buildDeterministicReminderSchedules(
-                    canonicalReminderId = canonicalReminderId,
-                    triggers = resolvedTriggers,
-                    exactAllowed = exactAllowed,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            reminderDao.upsertSchedules(updatedSchedules)
+            replaceReminderSchedules(
+                reminderDao = reminderDao,
+                reminderId = reminderId,
+                resolvedTriggers = resolvedTriggers,
+                exactAllowed = exactAllowed,
+                nowEpochMillis = nowEpochMillis,
+            )
         }
         reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    private suspend fun replaceReminderSchedules(
+        reminderDao: ReminderScheduleDao,
+        reminderId: String,
+        resolvedTriggers: List<Long>,
+        exactAllowed: Boolean,
+        nowEpochMillis: Long,
+    ) {
+        reminderDao.deleteSchedulesForReminder(reminderId)
+        val canonicalReminderId =
+            runCatching { UUID.fromString(reminderId).toString().lowercase() }
+                .getOrElse { reminderId.lowercase() }
+        val updatedSchedules =
+            buildDeterministicReminderSchedules(
+                canonicalReminderId = canonicalReminderId,
+                triggers = resolvedTriggers,
+                exactAllowed = exactAllowed,
+                nowEpochMillis = nowEpochMillis,
+            )
+        reminderDao.upsertSchedules(updatedSchedules)
     }
 
     @Suppress("LongParameterList")
@@ -2794,6 +2879,9 @@ class DirectBootScheduleCoordinator(
         eventEpochMillis: Long,
         updateRecurrenceRule: Boolean,
         recurrenceRule: String?,
+        updateBillMetadata: Boolean,
+        providerName: String?,
+        amountPaise: Long?,
         nowEpochMillis: Long,
     ) {
         if (existingBundle != null) {
@@ -2803,10 +2891,27 @@ class DirectBootScheduleCoordinator(
                 } else {
                     existingBundle.reminder.recurrenceRule
                 }
+            val switchedAwayFromBill =
+                existingBundle.reminder.reminderType == ReminderType.BILL.name &&
+                    reminderType != ReminderType.BILL
+            val effectiveProviderName =
+                when {
+                    switchedAwayFromBill -> null
+                    updateBillMetadata -> providerName?.trim()?.takeIf { it.isNotBlank() }
+                    else -> existingBundle.reminder.providerName
+                }
+            val effectiveAmountPaise =
+                when {
+                    switchedAwayFromBill -> null
+                    updateBillMetadata -> amountPaise?.takeIf { it > 0L }
+                    else -> existingBundle.reminder.amountPaise
+                }
             reminderDao.upsertReminder(
                 existingBundle.reminder.copy(
                     title = trimmedTitle,
                     reminderType = reminderType.name,
+                    providerName = effectiveProviderName,
+                    amountPaise = effectiveAmountPaise,
                     eventEpochMillis = eventEpochMillis,
                     recurrenceRule = effectiveRecurrenceRule,
                     updatedAtEpochMillis = nowEpochMillis,

@@ -180,7 +180,6 @@ class SettingsAndRulesTransferUiTest {
     @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h640dp-xxhdpi")
     fun importPreviewSheet_stacksButtonsAtNarrowFontScaleAndHandlesEscapeAndStatus() {
         var dismissCount = 0
-        val applyError = "Couldn't read or apply settings & rules. Please try again."
 
         composeRule.setContent {
             val baseDensity = LocalDensity.current
@@ -191,7 +190,7 @@ class SettingsAndRulesTransferUiTest {
                         isApplying = false,
                         onConfirm = {},
                         onDismiss = { dismissCount++ },
-                        applyError = applyError,
+                        applyError = "Couldn't read or apply settings & rules. Please try again.",
                     )
                 }
             }

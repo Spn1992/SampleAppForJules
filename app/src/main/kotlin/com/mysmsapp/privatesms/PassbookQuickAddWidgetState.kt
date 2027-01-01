@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import java.time.Instant
 import java.time.YearMonth
@@ -84,7 +83,7 @@ internal suspend fun loadPassbookQuickAddWidgetState(
     vaultAuth.awaitHydration()
     financeAuth.awaitHydration()
 
-    if (shouldRedactPassbookQuickAddWidget(vaultAuth, financeAuth)) {
+    if (shouldRedactFinanceWidget(vaultAuth, financeAuth)) {
         return PassbookQuickAddWidgetState.Locked
     }
 
@@ -96,7 +95,7 @@ internal suspend fun loadPassbookQuickAddWidgetState(
     }
 
     val hideBalances =
-        resolvePassbookQuickAddHideBalancesPreference(
+        resolveFinanceWidgetHideBalancesPreference(
             store = dependencies.passbookPrivacyPreferencesStore,
             override = dependencies.hideBalancesOverride,
         ) ?: return PassbookQuickAddWidgetState.LoadError
@@ -127,47 +126,12 @@ internal suspend fun loadPassbookQuickAddWidgetState(
     )
 }
 
-private fun shouldRedactPassbookQuickAddWidget(
-    vaultAuth: VaultAuthSessionManager,
-    financeAuth: FinanceAuthSessionManager,
-): Boolean {
-    val vaultLockedOrError =
-        !vaultAuth.isAuthStateHydrated.value ||
-            vaultAuth.isAppLockEnabled.value ||
-            vaultAuth.hasPinStorageReadError.value
-    val financeLockedOrError =
-        !financeAuth.isAuthStateHydrated.value ||
-            financeAuth.isFinanceLockEnabled.value ||
-            financeAuth.hasPinStorageReadError.value
-    return vaultLockedOrError || financeLockedOrError
-}
-
 private suspend fun resolvePassbookQuickAddPreviewPrivacyMode(
     previewPreferencesStore: NotificationPreviewPreferencesStore?,
 ): NotificationPreviewPrivacyMode? {
     val store = previewPreferencesStore ?: return NotificationPreviewPrivacyMode.DEFAULT
     return runCatching {
         store.getMode()
-    }.getOrElse { throwable ->
-        if (throwable is CancellationException) throw throwable
-        null
-    }
-}
-
-private suspend fun resolvePassbookQuickAddHideBalancesPreference(
-    store: PassbookPrivacyPreferencesStore?,
-    override: (suspend () -> Boolean)?,
-): Boolean? {
-    val loader: suspend () -> Boolean =
-        when {
-            override != null -> override
-            store != null -> {
-                { store.observeHideBalancesDefault().first() }
-            }
-            else -> return false
-        }
-    return runCatching {
-        loader()
     }.getOrElse { throwable ->
         if (throwable is CancellationException) throw throwable
         null
