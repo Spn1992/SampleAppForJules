@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -41,6 +42,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -80,15 +84,22 @@ class WaveAp1AppOnboardingWiringTest {
             }
         }
 
-    private fun samplePassbookRecords(now: Long): List<PassbookSmsRecord> =
-        listOf(
+    private fun samplePassbookRecords(now: Long): List<PassbookSmsRecord> {
+        val previousMonthTimestamp =
+            Instant
+                .ofEpochMilli(now)
+                .atZone(ZoneId.of("Asia/Kolkata"))
+                .minusMonths(1)
+                .toInstant()
+                .toEpochMilli()
+        return listOf(
             PassbookSmsRecord(
                 smsId = "sms-debit-prev-month",
                 senderAddress = "AX-HDFCBK-S",
                 body =
                     "Rs 300.00 debited from A/c XX4821 on 06-11-25 to VPA zomato@okaxis " +
                         "(UPI Ref No 501512345600). Avl Bal Rs 18,250.00.",
-                timestampEpochMillis = now - 35L * 86_400_000L,
+                timestampEpochMillis = previousMonthTimestamp,
             ),
             PassbookSmsRecord(
                 smsId = "sms-debit-1",
@@ -107,6 +118,7 @@ class WaveAp1AppOnboardingWiringTest {
                 timestampEpochMillis = now - 30_000L,
             ),
         )
+    }
 
     private fun sampleOtpThreads(now: Long): List<InboxThreadSummary> =
         listOf(
@@ -142,10 +154,14 @@ class WaveAp1AppOnboardingWiringTest {
 
     @Test
     fun financePassbookSection_wiresMonthNavigationSearchDirectionAndExportCallbacksToViewModel() {
-        val now = System.currentTimeMillis()
+        val now =
+            ZonedDateTime
+                .of(2026, 12, 15, 12, 0, 0, 0, ZoneId.of("Asia/Kolkata"))
+                .toInstant()
+                .toEpochMilli()
         val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
         val viewModel = PassbookViewModel(financeAuthSessionManager = financeAuth)
-        runBlocking { viewModel.ingestMessages(samplePassbookRecords(now)) }
+        runBlocking { viewModel.ingestMessages(samplePassbookRecords(now), referenceTimeMillis = now) }
         val initialMonth = requireNotNull(viewModel.uiState.value.selectedYearMonth)
 
         composeRule.setContent {
@@ -164,12 +180,14 @@ class WaveAp1AppOnboardingWiringTest {
         // Month navigation callbacks
         composeRule.onNodeWithTag("passbook_prev_month_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             viewModel.uiState.value.selectedYearMonth == initialMonth.minusMonths(1)
         }
         assertEquals(initialMonth.minusMonths(1), viewModel.uiState.value.selectedYearMonth)
 
         composeRule.onNodeWithTag("passbook_next_month_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             viewModel.uiState.value.selectedYearMonth == initialMonth
         }
         assertEquals(initialMonth, viewModel.uiState.value.selectedYearMonth)

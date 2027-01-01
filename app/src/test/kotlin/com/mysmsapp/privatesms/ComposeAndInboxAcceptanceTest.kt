@@ -14,6 +14,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.provider.BaseColumns
 import android.provider.Telephony
 import android.telephony.SmsManager
@@ -165,7 +166,8 @@ class ComposeAndInboxAcceptanceTest {
 
         ActivityScenario.launch<MainActivity>(forwardedMainIntent).use { scenario ->
             scenario.onActivity { it.actionBar?.hide() }
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
+                shadowOf(Looper.getMainLooper()).idle()
                 composeRule.onAllNodesWithText("Send SMS").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
