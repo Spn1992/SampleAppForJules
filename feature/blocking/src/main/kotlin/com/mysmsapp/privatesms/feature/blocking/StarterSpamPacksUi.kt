@@ -39,8 +39,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -186,11 +188,7 @@ internal fun StarterSpamPacksSheet(
                     onApplyClick = { onApplyStarterPack(pack.id) },
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            AdaptiveActionRow {
                 if (showViewRulesAction) {
                     TextButton(
                         onClick = onDismiss,
@@ -315,6 +313,7 @@ private fun StarterSpamPackCard(
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
+                                .disclosureState(expanded = isRulesExpanded)
                                 .accessibleLabelWithContext(
                                     visibleLabel = toggleRulesLabel,
                                     supplementalContext = packTitle,

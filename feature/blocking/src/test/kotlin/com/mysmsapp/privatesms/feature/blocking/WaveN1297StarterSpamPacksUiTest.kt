@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -34,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -327,6 +329,113 @@ class WaveN1297StarterSpamPacksUiTest {
         composeRule
             .onNodeWithTag("blocking_starter_pack_apply_loan_offers")
             .assertContentDescriptionEquals("Apply pack, Loan offers")
+        composeRule
+            .onNodeWithTag("blocking_starter_packs_sheet")
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
+    }
+
+    @Test
+    fun starterPackPreviewToggle_exposesCollapsedAndExpandedStateDescriptionAndVoiceSemantics() {
+        composeRule.setContent {
+            MySmsTheme {
+                StarterSpamPacksSection(
+                    applyingPackId = null,
+                    onApplyStarterPack = {},
+                )
+            }
+        }
+
+        StarterSpamPacks.allPacks.forEach { pack ->
+            composeRule
+                .onNodeWithTag("blocking_starter_pack_preview_toggle_${pack.id.tagKey}")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        }
+
+        val toggleTag = "blocking_starter_pack_preview_toggle_promotional_texts"
+        composeRule
+            .onNodeWithTag(toggleTag)
+            .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Show rules, Promotional texts")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+
+        composeRule.onNodeWithTag(toggleTag).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(toggleTag)
+            .assertContentDescriptionEquals("Hide rules, Promotional texts")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+
+        composeRule.onNodeWithTag(toggleTag).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(toggleTag)
+            .assertContentDescriptionEquals("Show rules, Promotional texts")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h844dp-xxhdpi", fontScale = 2.0f)
+    fun starterPackSheet_reflowsFooterActionsWithin320dpAt200PercentFontScale() {
+        composeRule.setContent {
+            MySmsTheme {
+                StarterSpamPacksSheet(
+                    applyingPackId = null,
+                    onApplyStarterPack = {},
+                    onDismiss = {},
+                    sheetFeedbackMessage = "Applied Loan offers: added 5 block rules.",
+                    showViewRulesAction = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val viewRulesNode =
+            composeRule
+                .onNodeWithTag("blocking_starter_packs_sheet_view_rules")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertIsEnabled()
+                .assertHeightIsAtLeast(48.dp)
+        val viewRulesBounds = viewRulesNode.getUnclippedBoundsInRoot()
+
+        val doneNode =
+            composeRule
+                .onNodeWithTag("blocking_starter_packs_sheet_dismiss")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertIsEnabled()
+                .assertHeightIsAtLeast(48.dp)
+        val doneBounds = doneNode.getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Expected View rules within 320dp horizontal bounds (bounds=$viewRulesBounds)",
+            viewRulesBounds.left >= 0.dp && viewRulesBounds.right <= 321.dp,
+        )
+        assertTrue(
+            "Expected Done within 320dp horizontal bounds (bounds=$doneBounds)",
+            doneBounds.left >= 0.dp && doneBounds.right <= 321.dp,
+        )
+        val doesNotOverlap =
+            viewRulesBounds.right <= doneBounds.left + 1.dp ||
+                viewRulesBounds.bottom <= doneBounds.top + 1.dp
+        assertTrue(
+            "Expected View rules ($viewRulesBounds) and Done ($doneBounds) to reflow without overlapping",
+            doesNotOverlap,
+        )
+
+        val previewToggle = composeRule.onNodeWithTag("blocking_starter_pack_preview_toggle_loan_offers")
+        previewToggle
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .performClick()
+        composeRule.waitForIdle()
+        previewToggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+
         composeRule
             .onNodeWithTag("blocking_starter_packs_sheet")
             .fetchSemanticsNode()
