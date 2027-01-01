@@ -56,6 +56,7 @@ import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookNetWorthStore
 import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
 import com.mysmsapp.privatesms.feature.finance.PassbookAccountCardsTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookActiveFiltersTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookActivityFilterTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookAnalyticsTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportFeedback
 import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportScope
@@ -65,6 +66,7 @@ import com.mysmsapp.privatesms.feature.finance.PassbookExportFormat
 import com.mysmsapp.privatesms.feature.finance.PassbookManualAccountCategory
 import com.mysmsapp.privatesms.feature.finance.PassbookManualAccountSide
 import com.mysmsapp.privatesms.feature.finance.PassbookManualCashTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookPeriodHeaderTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookPeriodScope
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachResult
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentRepository
@@ -225,22 +227,26 @@ class FinancePassbookSectionCallbackWiringTest {
         composeRule.waitForIdle()
 
         // 1. onSelectPeriodScope -> Quarter
-        composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookPeriodScope.Quarter(2026, 4), viewModel.uiState.value.periodScope)
 
         // 2. onPreviousPeriodClick -> Q3 2026
-        composeRule.onNodeWithTag("passbook_prev_month_btn").performScrollTo().performClick()
+        composeRule.onNodeWithTag("passbook_prev_month_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookPeriodScope.Quarter(2026, 3), viewModel.uiState.value.periodScope)
 
         // 3. onNextPeriodClick -> Q4 2026
-        composeRule.onNodeWithTag("passbook_next_month_btn").performScrollTo().performClick()
+        composeRule.onNodeWithTag("passbook_next_month_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookPeriodScope.Quarter(2026, 4), viewModel.uiState.value.periodScope)
 
         // Switch to Year 2026
-        composeRule.onNodeWithTag("passbook_period_scope_YEAR").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_period_scope_YEAR").performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookPeriodScope.Year(2026), viewModel.uiState.value.periodScope)
 
@@ -249,23 +255,24 @@ class FinancePassbookSectionCallbackWiringTest {
         composeRule.waitForIdle()
         assertEquals("USD", viewModel.uiState.value.selectedCurrencyCode)
 
-        // 5. onToggleCategoryKeyFilter -> custom "Pets" category
+        // 5. onToggleCategoryKeyFilter -> custom "Pets" category via filter sheet
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_category_${pets.key.rawKey}"))
-        composeRule.onNodeWithTag("passbook_category_${pets.key.rawKey}").performClick()
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.FILTERS_BUTTON))
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_category_${pets.key.rawKey}").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(pets.key, viewModel.uiState.value.selectedCategoryKey)
 
         // 6. onSetAmountRangeFilter -> [₹500, ₹1500]
-        composeRule
-            .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_amount_filter_chip"))
-        composeRule.onNodeWithTag("passbook_amount_filter_chip").performClick()
+        composeRule.onNodeWithTag("passbook_amount_filter_chip").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_amount_min_input").performScrollTo().performTextInput("500")
         composeRule.onNodeWithTag("passbook_amount_max_input").performScrollTo().performTextInput("1500")
         composeRule.onNodeWithTag("passbook_amount_filter_apply_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(50_000L, viewModel.uiState.value.minAmountPaise)
         assertEquals(150_000L, viewModel.uiState.value.maxAmountPaise)
@@ -394,13 +401,15 @@ class FinancePassbookSectionCallbackWiringTest {
             composeRule.waitForIdle()
 
             // Select Quarter -> step back to Q1 2025 (> 6 months before Nov 2025)
-            composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performScrollTo().performClick()
+            composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performClick()
             composeRule.waitForIdle()
             ShadowLooper.idleMainLooper()
             assertEquals(PassbookPeriodScope.Quarter(2025, 4), viewModel.uiState.value.periodScope)
 
             repeat(3) {
-                composeRule.onNodeWithTag("passbook_prev_month_btn").performScrollTo().performClick()
+                composeRule.onNodeWithTag("passbook_prev_month_btn").performClick()
                 composeRule.waitForIdle()
                 ShadowLooper.idleMainLooper()
             }
@@ -412,7 +421,9 @@ class FinancePassbookSectionCallbackWiringTest {
             )
 
             // Select Year 2025 -> loads all 11 months of 2025 including Jan 2025
-            composeRule.onNodeWithTag("passbook_period_scope_YEAR").performScrollTo().performClick()
+            composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("passbook_period_scope_YEAR").performClick()
             composeRule.waitForIdle()
             ShadowLooper.idleMainLooper()
             assertEquals(PassbookPeriodScope.Year(2025), viewModel.uiState.value.periodScope)
@@ -477,7 +488,9 @@ class FinancePassbookSectionCallbackWiringTest {
             // 1. Export FULL_SETTLED as PDF through FinancePassbookSection -> PassbookViewModel.exportStatementToStream
             composeRule
                 .onNodeWithTag("passbook_lazy_list")
-                .performScrollToNode(hasTestTag("passbook_export_csv_btn"))
+                .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON))
+            composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("passbook_export_csv_btn").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("passbook_export_format_pdf").performClick()
@@ -513,7 +526,9 @@ class FinancePassbookSectionCallbackWiringTest {
             // 2. Export FULL_SETTLED as CSV through FinancePassbookSection -> PassbookViewModel.exportStatementToStream
             composeRule
                 .onNodeWithTag("passbook_lazy_list")
-                .performScrollToNode(hasTestTag("passbook_export_csv_btn"))
+                .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON))
+            composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("passbook_export_csv_btn").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("passbook_export_scope_full_settled").performClick()
@@ -592,17 +607,18 @@ class FinancePassbookSectionCallbackWiringTest {
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_category_${pets.key.rawKey}"))
-        composeRule.onNodeWithTag("passbook_category_${pets.key.rawKey}").performClick()
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.FILTERS_BUTTON))
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_category_${pets.key.rawKey}").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_amount_filter_chip"))
-        composeRule.onNodeWithTag("passbook_amount_filter_chip").performClick()
+        composeRule.onNodeWithTag("passbook_amount_filter_chip").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_amount_max_input").performScrollTo().performTextInput("1000")
         composeRule.onNodeWithTag("passbook_amount_filter_apply_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
         composeRule.waitForIdle()
 
         assertEquals(1, viewModel.uiState.value.filteredSettledActivity.size)
@@ -610,7 +626,9 @@ class FinancePassbookSectionCallbackWiringTest {
         // Open CSV export dialog and verify dialog filtered count matches ViewModel
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_export_csv_btn"))
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON))
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_export_csv_btn").performClick()
         composeRule.waitForIdle()
 
@@ -1168,7 +1186,9 @@ class FinancePassbookSectionCallbackWiringTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("passbook_cycle_start_day_chip").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_cycle_start_day_chip").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_cycle_day_15").performScrollTo().performClick()
         composeRule.onNodeWithTag("passbook_cycle_start_day_apply_btn").performClick()

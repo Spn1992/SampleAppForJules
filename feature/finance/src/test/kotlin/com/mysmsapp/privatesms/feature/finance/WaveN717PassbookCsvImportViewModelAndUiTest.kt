@@ -347,10 +347,15 @@ class WaveN717PassbookCsvImportViewModelAndUiTest {
             }
         }
 
-        // Scroll to settled activity header and click Import CSV button
+        // Scroll to settled activity header, open overflow menu, and click Import CSV item
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToKey("settled_activity_header")
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_import_csv_btn")
             .assertIsDisplayed()

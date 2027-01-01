@@ -43,10 +43,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -64,6 +66,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -151,6 +155,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -2326,6 +2331,7 @@ fun PassbookScreen(
                                 maxAmountPaise = effectiveState.maxAmountPaise,
                                 hasActiveFilters = effectiveState.hasActiveActivityFilters,
                                 hasNonCalendarFilters = effectiveState.hasNonCalendarActivityFilters,
+                                activeFilterCount = effectiveState.activeActivityFilterCount,
                                 onSearchQueryChange = onSearchQueryChange,
                                 onSelectDirectionFilter = onSelectDirectionFilter,
                                 onSelectReconciliationFilter =
@@ -4478,6 +4484,11 @@ private fun activePeriodLabel(
             PassbookDateFormatters.formatDateRange(periodScope.startDate, periodScope.endDate)
     }
 
+object PassbookPeriodHeaderTestTags {
+    const val SCOPE_MENU_BUTTON = "passbook_period_scope_menu_btn"
+    const val SCOPE_MENU = "passbook_period_scope_menu"
+}
+
 @Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun PassbookPeriodHeaderCard(
@@ -4502,6 +4513,7 @@ private fun PassbookPeriodHeaderCard(
         )
     val prevCdRes = periodNavigationCdRes(periodScope, isNext = false)
     val nextCdRes = periodNavigationCdRes(periodScope, isNext = true)
+    val isReflowScale = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -4512,132 +4524,238 @@ private fun PassbookPeriodHeaderCard(
                 .fillMaxWidth()
                 .testTag("passbook_period_header_card"),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (periodLabel.isNotBlank() || periodScope is PassbookPeriodScope.CustomRange) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+        if (isReflowScale) {
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (periodLabel.isNotBlank()) {
                     Text(
                         text = periodLabel,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .testTag("passbook_period_header_label"),
+                        modifier = Modifier.testTag("passbook_period_header_label"),
                     )
-                    if (periodScope is PassbookPeriodScope.CustomRange) {
-                        IconButton(
-                            onClick = onEditCustomRangeClick,
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("passbook_edit_custom_range_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DateRange,
-                                contentDescription = stringResource(R.string.passbook_custom_range_edit_cd),
-                            )
-                        }
-                    } else if (periodLabel.isNotBlank()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = onPreviousPeriodClick,
-                                enabled = canNavigatePreviousPeriod,
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("passbook_prev_month_btn"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                                    contentDescription = stringResource(prevCdRes),
-                                )
-                            }
-                            IconButton(
-                                onClick = onNextPeriodClick,
-                                enabled = canNavigateNextPeriod,
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("passbook_next_month_btn"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                    contentDescription = stringResource(nextCdRes),
-                                )
-                            }
-                        }
-                    }
                 }
+                PassbookPeriodHeaderControls(
+                    periodLabel = periodLabel,
+                    financialMonthStartDay = financialMonthStartDay,
+                    periodScope = periodScope,
+                    canNavigatePreviousPeriod = canNavigatePreviousPeriod,
+                    canNavigateNextPeriod = canNavigateNextPeriod,
+                    prevCdRes = prevCdRes,
+                    nextCdRes = nextCdRes,
+                    onPreviousPeriodClick = onPreviousPeriodClick,
+                    onNextPeriodClick = onNextPeriodClick,
+                    onSelectPeriodScopeKind = onSelectPeriodScopeKind,
+                    onEditCustomRangeClick = onEditCustomRangeClick,
+                    onOpenCycleStartDayPicker = onOpenCycleStartDayPicker,
+                )
             }
-
-            PrivateSmsSingleSelectChipGroup(
-                layout = SingleSelectChipLayout.FlowWrap,
-                modifier = Modifier.testTag("passbook_period_scope_row"),
-                horizontalSpacing = 8.dp,
-                verticalSpacing = 6.dp,
-                trailingAccessory =
-                    if (periodScope is PassbookPeriodScope.Month) {
-                        {
-                            val normalizedStartDay =
-                                SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
-                            val cycleChipLabel =
-                                stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay)
-                            val cycleChipContext =
-                                stringResource(R.string.passbook_cycle_start_day_chip_cd)
-                            PrivateSmsFilterChip(
-                                selected = normalizedStartDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
-                                onClick = onOpenCycleStartDayPicker,
-                                role = Role.Button,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DateRange,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                                label = { Text(cycleChipLabel) },
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .accessibleLabelWithContext(
-                                            visibleLabel = cycleChipLabel,
-                                            supplementalContext = cycleChipContext,
-                                        ).testTag("passbook_cycle_start_day_chip"),
-                            )
-                        }
-                    } else {
-                        null
-                    },
+        } else {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                PassbookPeriodScopeKind.entries.forEach { kind ->
-                    val labelRes =
-                        when (kind) {
-                            PassbookPeriodScopeKind.MONTH -> R.string.passbook_period_scope_month
-                            PassbookPeriodScopeKind.QUARTER -> R.string.passbook_period_scope_quarter
-                            PassbookPeriodScopeKind.YEAR -> R.string.passbook_period_scope_year
-                            PassbookPeriodScopeKind.CUSTOM -> R.string.passbook_period_scope_custom
-                        }
-                    RadioChip(
-                        selected = periodScope.kind == kind,
-                        onClick = { onSelectPeriodScopeKind(kind) },
-                        label = { Text(stringResource(labelRes)) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("passbook_period_scope_${kind.name}"),
-                    )
-                }
+                Text(
+                    text = periodLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag("passbook_period_header_label"),
+                )
+                PassbookPeriodHeaderControls(
+                    periodLabel = periodLabel,
+                    financialMonthStartDay = financialMonthStartDay,
+                    periodScope = periodScope,
+                    canNavigatePreviousPeriod = canNavigatePreviousPeriod,
+                    canNavigateNextPeriod = canNavigateNextPeriod,
+                    prevCdRes = prevCdRes,
+                    nextCdRes = nextCdRes,
+                    onPreviousPeriodClick = onPreviousPeriodClick,
+                    onNextPeriodClick = onNextPeriodClick,
+                    onSelectPeriodScopeKind = onSelectPeriodScopeKind,
+                    onEditCustomRangeClick = onEditCustomRangeClick,
+                    onOpenCycleStartDayPicker = onOpenCycleStartDayPicker,
+                )
             }
         }
     }
 }
+
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+private fun PassbookPeriodHeaderControls(
+    periodLabel: String,
+    financialMonthStartDay: Int,
+    periodScope: PassbookPeriodScope,
+    canNavigatePreviousPeriod: Boolean,
+    canNavigateNextPeriod: Boolean,
+    prevCdRes: Int,
+    nextCdRes: Int,
+    onPreviousPeriodClick: () -> Unit,
+    onNextPeriodClick: () -> Unit,
+    onSelectPeriodScopeKind: (PassbookPeriodScopeKind) -> Unit,
+    onEditCustomRangeClick: () -> Unit,
+    onOpenCycleStartDayPicker: () -> Unit,
+) {
+    val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
+    var scopeMenuExpanded by remember { mutableStateOf(false) }
+    val currentScopeLabel = stringResource(periodScopeKindLabelRes(periodScope.kind))
+    val hasCustomCycle =
+        periodScope is PassbookPeriodScope.Month &&
+            normalizedStartDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            PrivateSmsFilterChip(
+                selected = periodScope.kind != PassbookPeriodScopeKind.MONTH || hasCustomCycle,
+                onClick = { scopeMenuExpanded = true },
+                role = Role.Button,
+                label = { Text(currentScopeLabel) },
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                    )
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .accessibleLabelWithContext(
+                            visibleLabel = currentScopeLabel,
+                            supplementalContext = "period scope and cycle",
+                        ).disclosureState(scopeMenuExpanded)
+                        .testTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON),
+            )
+            DropdownMenu(
+                expanded = scopeMenuExpanded,
+                onDismissRequest = { scopeMenuExpanded = false },
+                modifier = Modifier.testTag(PassbookPeriodHeaderTestTags.SCOPE_MENU),
+            ) {
+                PassbookPeriodScopeKind.entries.forEach { kind ->
+                    val isSelected = periodScope.kind == kind
+                    DropdownMenuItem(
+                        text = { Text(stringResource(periodScopeKindLabelRes(kind))) },
+                        leadingIcon =
+                            if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        onClick = {
+                            scopeMenuExpanded = false
+                            onSelectPeriodScopeKind(kind)
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    role = Role.RadioButton
+                                    selected = isSelected
+                                }.testTag("passbook_period_scope_${kind.name}"),
+                    )
+                }
+                if (periodScope is PassbookPeriodScope.Month) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    val cycleChipLabel = stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay)
+                    val cycleChipContext = stringResource(R.string.passbook_cycle_start_day_chip_cd)
+                    DropdownMenuItem(
+                        text = { Text(cycleChipLabel) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.DateRange,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        onClick = {
+                            scopeMenuExpanded = false
+                            onOpenCycleStartDayPicker()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics { role = Role.Button }
+                                .accessibleLabelWithContext(
+                                    visibleLabel = cycleChipLabel,
+                                    supplementalContext = cycleChipContext,
+                                ).testTag("passbook_cycle_start_day_chip"),
+                    )
+                }
+            }
+        }
+        if (periodScope is PassbookPeriodScope.CustomRange) {
+            IconButton(
+                onClick = onEditCustomRangeClick,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("passbook_edit_custom_range_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DateRange,
+                    contentDescription = stringResource(R.string.passbook_custom_range_edit_cd),
+                )
+            }
+        } else if (periodLabel.isNotBlank()) {
+            IconButton(
+                onClick = onPreviousPeriodClick,
+                enabled = canNavigatePreviousPeriod,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("passbook_prev_month_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                    contentDescription = stringResource(prevCdRes),
+                )
+            }
+            IconButton(
+                onClick = onNextPeriodClick,
+                enabled = canNavigateNextPeriod,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("passbook_next_month_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = stringResource(nextCdRes),
+                )
+            }
+        }
+    }
+}
+
+private fun periodScopeKindLabelRes(kind: PassbookPeriodScopeKind): Int =
+    when (kind) {
+        PassbookPeriodScopeKind.MONTH -> R.string.passbook_period_scope_month
+        PassbookPeriodScopeKind.QUARTER -> R.string.passbook_period_scope_quarter
+        PassbookPeriodScopeKind.YEAR -> R.string.passbook_period_scope_year
+        PassbookPeriodScopeKind.CUSTOM -> R.string.passbook_period_scope_custom
+    }
 
 private fun periodNavigationCdRes(
     periodScope: PassbookPeriodScope,

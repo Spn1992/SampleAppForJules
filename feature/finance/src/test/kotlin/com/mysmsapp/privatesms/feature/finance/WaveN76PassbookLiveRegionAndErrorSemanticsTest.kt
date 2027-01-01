@@ -233,6 +233,8 @@ class WaveN76PassbookLiveRegionAndErrorSemanticsTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_cycle_start_day_chip").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 

@@ -85,11 +85,6 @@ class PassbookActivitySortUiTest {
         renderPassbookScreen(vm)
         openActivityTab()
 
-        val sortChip = composeRule.onNodeWithTag("passbook_activity_sort_chip")
-        sortChip.assertIsDisplayed()
-        sortChip.assertHeightIsAtLeast(48.dp)
-        sortChip.assertContentDescriptionContains("Newest first", substring = true)
-
         // Default NEWEST_FIRST order: Zeta Mart (Nov 18) above Alpha Cafe (Nov 12).
         val zetaTopInitial =
             composeRule
@@ -102,6 +97,13 @@ class PassbookActivitySortUiTest {
                 .fetchSemanticsNode()
                 .boundsInRoot.top
         assertTrue("Expected Zeta Mart above Alpha Cafe initially", zetaTopInitial < alphaTopInitial)
+
+        openFiltersSheet()
+
+        val sortChip = composeRule.onNodeWithTag("passbook_activity_sort_chip")
+        sortChip.performScrollTo().assertIsDisplayed()
+        sortChip.assertHeightIsAtLeast(48.dp)
+        sortChip.assertContentDescriptionContains("Newest first", substring = true)
 
         sortChip.performClick()
         composeRule.waitForIdle()
@@ -125,6 +127,14 @@ class PassbookActivitySortUiTest {
         )
         sortChip.assertContentDescriptionContains("Merchant: A to Z", substring = true)
 
+        closeFiltersSheet()
+
+        // Non-default sort is surfaced as a dismissible summary chip below the search bar
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.ACTIVE_SORT_CHIP)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+
         val alphaTopSorted =
             composeRule
                 .onNodeWithText("Alpha Cafe", substring = true)
@@ -146,15 +156,19 @@ class PassbookActivitySortUiTest {
 
         composeRule.onNodeWithTag("passbook_sort_multi_currency_note").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("passbook_activity_sort_chip").performClick()
+        openFiltersSheet()
+        composeRule.onNodeWithTag("passbook_activity_sort_chip").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_sort_option_AMOUNT_HIGH_TO_LOW").performClick()
         composeRule.waitForIdle()
+        closeFiltersSheet()
 
         composeRule.onNodeWithTag("passbook_sort_multi_currency_note").assertIsDisplayed()
 
+        openFiltersSheet()
         composeRule.onNodeWithTag("passbook_currency_filter_INR").performScrollTo().performClick()
         composeRule.waitForIdle()
+        closeFiltersSheet()
         composeRule.onNodeWithTag("passbook_sort_multi_currency_note").assertDoesNotExist()
     }
 
@@ -164,10 +178,12 @@ class PassbookActivitySortUiTest {
         renderPassbookScreen(vm)
         openActivityTab()
 
-        composeRule.onNodeWithTag("passbook_activity_sort_chip").performClick()
+        openFiltersSheet()
+        composeRule.onNodeWithTag("passbook_activity_sort_chip").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_sort_option_AMOUNT_HIGH_TO_LOW").performClick()
         composeRule.waitForIdle()
+        closeFiltersSheet()
 
         // Without FX rate: INR rows (Alpha Cafe ₹1,250, Zeta Mart ₹420) appear above unconverted USD (Cloud Host $25).
         composeRule.onNodeWithTag("passbook_sort_multi_currency_note").assertIsDisplayed()
@@ -225,10 +241,12 @@ class PassbookActivitySortUiTest {
         assertTrue("Expected Beta Power mandate between Zeta Mart and Alpha Cafe", zetaTop < mandateTop && mandateTop < alphaTop)
 
         // Amount high to low: Beta Power mandate cap (₹15,000) sorts above Alpha Cafe (₹1,250) and Zeta Mart (₹420).
-        composeRule.onNodeWithTag("passbook_activity_sort_chip").performClick()
+        openFiltersSheet()
+        composeRule.onNodeWithTag("passbook_activity_sort_chip").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_sort_option_AMOUNT_HIGH_TO_LOW").performClick()
         composeRule.waitForIdle()
+        closeFiltersSheet()
 
         assertEquals(
             listOf("Beta Power", "Alpha Cafe", "Zeta Mart"),
@@ -256,8 +274,9 @@ class PassbookActivitySortUiTest {
 
         renderPassbookScreen(vm)
         openActivityTab()
+        openFiltersSheet()
 
-        val sortChipNode = composeRule.onNodeWithTag("passbook_activity_sort_chip").fetchSemanticsNode()
+        val sortChipNode = composeRule.onNodeWithTag("passbook_activity_sort_chip").performScrollTo().fetchSemanticsNode()
         val chipCd = sortChipNode.config[SemanticsProperties.ContentDescription].joinToString(" ")
         assertFalse(chipCd.contains("420"))
         assertFalse(chipCd.contains("1,250"))
@@ -305,6 +324,24 @@ class PassbookActivitySortUiTest {
 
     private fun openActivityTab() {
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
+    }
+
+    private fun openFiltersSheet() {
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET).assertIsDisplayed()
+    }
+
+    private fun closeFiltersSheet() {
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON)
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         composeRule.waitForIdle()
     }
 

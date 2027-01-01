@@ -9,10 +9,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -31,8 +31,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
-import com.mysmsapp.privatesms.core.designsystem.component.assertSelectableGroupChildrenAreSelectable
-import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -328,24 +326,19 @@ class WaveU6PassbookPeriodsAndAmountFilterTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("passbook_period_scope_row").assertIsDisplayed()
-        val periodScopeRowNode = composeRule.onNodeWithTag("passbook_period_scope_row").fetchSemanticsNode()
-        periodScopeRowNode.assertSubtreeVoiceLabelAndToggleSemantics()
-        periodScopeRowNode.assertSelectableGroupChildrenAreSelectable()
-        val selectableGroupNode =
-            periodScopeRowNode.children.single { SemanticsProperties.SelectableGroup in it.config }
-        assertEquals(
-            4,
-            selectableGroupNode.children.count {
-                it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton
-            },
-        )
-        assertTrue(
-            "Cycle start day chip must sit outside selectableGroup",
-            selectableGroupNode.children.none {
-                it.config.getOrNull(SemanticsProperties.TestTag) == "passbook_cycle_start_day_chip"
-            },
-        )
+        composeRule
+            .onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU).assertIsDisplayed()
+        PassbookPeriodScopeKind.entries.forEach { kind ->
+            composeRule
+                .onNodeWithTag("passbook_period_scope_${kind.name}")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        }
         composeRule
             .onNodeWithTag("passbook_cycle_start_day_chip")
             .assertIsDisplayed()
@@ -361,11 +354,16 @@ class WaveU6PassbookPeriodsAndAmountFilterTest {
         composeRule.onNodeWithTag("passbook_prev_month_btn").assertIsEnabled()
         composeRule.onNodeWithTag("passbook_next_month_btn").assertIsNotEnabled()
 
-        // Switch to Activity tab, open Amount filter dialog, verify min > max inline error, then apply valid range
+        // Switch to Activity tab, open Filter sheet & Amount filter dialog, verify min > max inline error, then apply valid range
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_filters")
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_amount_filter_chip")
             .performScrollTo()

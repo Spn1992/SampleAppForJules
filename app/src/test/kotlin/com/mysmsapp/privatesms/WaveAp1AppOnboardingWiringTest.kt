@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.feature.finance.PassbookActivityFilterTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookDirectionFilter
 import com.mysmsapp.privatesms.feature.finance.PassbookTabTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
@@ -197,6 +198,7 @@ class WaveAp1AppOnboardingWiringTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun financePassbookSection_wiresMonthNavigationSearchDirectionAndExportCallbacksToViewModel() {
         val now = istEpochMillis(year = 2026, month = 6, day = 15, hour = 12)
         val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
@@ -244,20 +246,28 @@ class WaveAp1AppOnboardingWiringTest {
         composeRule.waitForIdle()
         assertEquals("swiggy", viewModel.uiState.value.searchQuery)
 
-        // Direction filter callback
+        // Direction filter callback via PassbookActivityFilterSheet
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_filter_chips_row"))
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.FILTERS_BUTTON))
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_direction_DEBIT").performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookDirectionFilter.DEBIT, viewModel.uiState.value.directionFilter)
 
-        // Clear all filters callback (via direction reset)
+        // Clear all filters callback (via direction reset) and dismiss filter sheet
         composeRule.onNodeWithTag("passbook_direction_ALL").performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookDirectionFilter.ALL, viewModel.uiState.value.directionFilter)
 
-        // Export CSV dialog callback
+        // Export CSV dialog callback via header overflow menu
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON))
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_export_csv_btn", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.showExportCsvDialog)

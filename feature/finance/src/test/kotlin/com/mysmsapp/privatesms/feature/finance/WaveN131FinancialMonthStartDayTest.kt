@@ -288,6 +288,8 @@ class WaveN131FinancialMonthStartDayTest {
 
         // Default start day = 1 shows calendar month header
         composeRule.onNodeWithTag("net_spend_title").assertTextContains("Dec 2026", substring = true)
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_cycle_start_day_chip").assertIsDisplayed().performClick()
 
         // Picker dialog opens; choose day 25 and apply

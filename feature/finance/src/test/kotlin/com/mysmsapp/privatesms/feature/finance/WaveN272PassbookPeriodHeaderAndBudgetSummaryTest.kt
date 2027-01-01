@@ -168,6 +168,7 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun sharedPeriodHeader_visibleAndInteractiveAcrossAllThreeTabs_withoutLeavingActiveTab() {
         val vm = createSeededViewModel()
         renderPassbook(vm)
@@ -186,6 +187,12 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
             .assertIsNotEnabled()
             .assertHeightIsAtLeast(48.dp)
         composeRule
+            .onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag("passbook_period_scope_MONTH")
             .assertIsDisplayed()
             .assertIsSelected()
@@ -194,6 +201,9 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
         composeRule.onNodeWithTag("passbook_period_scope_YEAR").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithTag("passbook_period_scope_CUSTOM").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithTag("passbook_cycle_start_day_chip").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        // Dismiss scope menu by selecting current Month item
+        composeRule.onNodeWithTag("passbook_period_scope_MONTH").performClick()
+        composeRule.waitForIdle()
 
         // Switch to Activity: shared period header remains visible and stepping to previous month stays on Activity
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
@@ -209,17 +219,25 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
         composeRule.onNodeWithTag("passbook_period_header_label").assertTextContains("Oct 2026", substring = true)
 
-        // Switch to Year directly from Activity: cycle chip hides and active tab remains Activity
+        // Switch to Year directly from Activity: cycle item hides and active tab remains Activity
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_period_scope_YEAR").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
         composeRule.onNodeWithTag("passbook_period_header_label").assertTextContains("2026", substring = true)
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_cycle_start_day_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("passbook_period_scope_YEAR").performClick()
+        composeRule.waitForIdle()
 
         // Switch to Budgets & Bills: shared period header stays visible with Year scope
         composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_period_header_card").assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_period_scope_YEAR").assertIsSelected()
     }
 
@@ -280,7 +298,9 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS).assertIsDisplayed()
 
-        // Select Quarter from the shared period header while on Budgets & Bills
+        // Select Quarter from the shared period header menu while on Budgets & Bills
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS).assertDoesNotExist()
@@ -297,7 +317,11 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
         assertTrue(vm.uiState.value.isMonthlyBudgetScope)
         composeRule.onNodeWithTag(PassbookBudgetTestTags.NON_MONTHLY_BUDGET_SCOPE_NOTICE).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_cycle_start_day_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_period_scope_MONTH").performClick()
+        composeRule.waitForIdle()
 
         // Custom range also triggers the non-monthly scope notice and preserves ActiveFiltersSummaryRow dismissal on Activity
         vm.setPeriodScope(PassbookPeriodScope.CustomRange(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 11, 20)))

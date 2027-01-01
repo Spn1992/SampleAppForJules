@@ -59,7 +59,13 @@ class PassbookPdfExportUiTest {
 
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_export_csv_btn"))
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON))
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_export_csv_btn")
             .assertIsDisplayed()
