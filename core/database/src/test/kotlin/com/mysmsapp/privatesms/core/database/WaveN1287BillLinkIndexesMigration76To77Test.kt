@@ -132,6 +132,136 @@ class WaveN1287BillLinkIndexesMigration76To77Test {
         }
 
     @Test
+    @Suppress("LongMethod")
+    fun `observeRecentUnlinkedDebitTransactions applies user overrides for ignored state, merchant name, and amount`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val now = 1_800_000_000_000L
+                val passbookDao = db.passbookDao()
+                val smsIds =
+                    listOf(
+                        "sms-ignored",
+                        "sms-renamed",
+                        "sms-blank-merchant",
+                        "sms-zero-amount",
+                        "sms-promoted",
+                        "sms-demoted",
+                    )
+                passbookDao.upsertSmsMessages(
+                    smsIds.mapIndexed { index, smsId ->
+                        SmsMessageMetaEntity(
+                            smsId = smsId,
+                            senderAddress = "AX-HDFCBK",
+                            previewBody = "Debit $smsId",
+                            timestampEpochMillis = now - index * 1_000L,
+                            simSlot = 0,
+                            category = "FINANCE",
+                            createdAt = now,
+                            updatedAt = now,
+                        )
+                    },
+                )
+                passbookDao.upsertAccounts(
+                    listOf(
+                        FinancialAccountEntity(
+                            accountId = "acct-1",
+                            institution = "HDFC Bank",
+                            displayName = "HDFC XX1234",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "1234",
+                            reportedBalancePaise = 500_000L,
+                            availableCreditLimitPaise = null,
+                            cycleUpiSpendPaise = 0L,
+                            lastSmsTimestampMillis = now,
+                            lastSmsId = "sms-ignored",
+                            createdAt = now,
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+                passbookDao.upsertTransactions(
+                    listOf(
+                        buildDebitTxn("txn-ignored", "sms-ignored", "INR", now - 1_000L),
+                        buildDebitTxn("txn-renamed", "sms-renamed", "INR", now - 2_000L),
+                        buildDebitTxn("txn-blank-merchant", "sms-blank-merchant", "INR", now - 3_000L),
+                        buildDebitTxn("txn-zero-amount", "sms-zero-amount", "INR", now - 4_000L),
+                        buildDebitTxn("txn-promoted", "sms-promoted", "INR", now - 5_000L)
+                            .copy(state = FinancialTransactionState.UPCOMING_MANDATE),
+                        buildDebitTxn("txn-demoted", "sms-demoted", "INR", now - 6_000L),
+                    ),
+                )
+                passbookDao.upsertUserOverrides(
+                    listOf(
+                        UserTransactionOverrideEntity(
+                            transactionId = "txn-renamed",
+                            overriddenState = null,
+                            overriddenMerchantName = "  BESCOM Utility \t\n ",
+                            updatedAtEpochMillis = now,
+                            overriddenAmountPaise = 185_000L,
+                        ),
+                        UserTransactionOverrideEntity(
+                            transactionId = "txn-blank-merchant",
+                            overriddenState = null,
+                            overriddenMerchantName = "   \t\n  ",
+                            updatedAtEpochMillis = now,
+                            overriddenAmountPaise = -500L,
+                        ),
+                        UserTransactionOverrideEntity(
+                            transactionId = "txn-zero-amount",
+                            overriddenState = null,
+                            overriddenMerchantName = "",
+                            updatedAtEpochMillis = now,
+                            overriddenAmountPaise = 0L,
+                        ),
+                        UserTransactionOverrideEntity(
+                            transactionId = "txn-promoted",
+                            overriddenState = FinancialTransactionState.POSTED_EXPENSE,
+                            overriddenMerchantName = "ACT Fibernet",
+                            updatedAtEpochMillis = now,
+                            overriddenAmountPaise = 99_900L,
+                        ),
+                        UserTransactionOverrideEntity(
+                            transactionId = "txn-demoted",
+                            overriddenState = FinancialTransactionState.MANDATE_REGISTRATION,
+                            overriddenMerchantName = null,
+                            updatedAtEpochMillis = now,
+                            overriddenAmountPaise = null,
+                        ),
+                    ),
+                )
+                // Also verify a raw IGNORED state string in user_transaction_overrides is excluded by COALESCE(...) IN (...)
+                db.openHelper.writableDatabase.execSQL(
+                    "INSERT OR REPLACE INTO user_transaction_overrides " +
+                        "(transactionId, overriddenState, overriddenMerchantName, updatedAtEpochMillis, overriddenAmountPaise) " +
+                        "VALUES ('txn-ignored', 'IGNORED', NULL, $now, NULL)",
+                )
+
+                val candidates = passbookDao.observeRecentUnlinkedDebitTransactions(limit = 50).first()
+                assertEquals(
+                    listOf("txn-renamed", "txn-blank-merchant", "txn-zero-amount", "txn-promoted"),
+                    candidates.map { it.id },
+                )
+
+                val byId = candidates.associateBy { it.id }
+                assertEquals("BESCOM Utility", byId.getValue("txn-renamed").merchantDisplayName)
+                assertEquals(185_000L, byId.getValue("txn-renamed").amountPaise)
+                assertEquals("BESCOM", byId.getValue("txn-blank-merchant").merchantDisplayName)
+                assertEquals(120_000L, byId.getValue("txn-blank-merchant").amountPaise)
+                assertEquals("BESCOM", byId.getValue("txn-zero-amount").merchantDisplayName)
+                assertEquals(120_000L, byId.getValue("txn-zero-amount").amountPaise)
+                assertEquals("ACT Fibernet", byId.getValue("txn-promoted").merchantDisplayName)
+                assertEquals(99_900L, byId.getValue("txn-promoted").amountPaise)
+                assertEquals(FinancialTransactionState.POSTED_EXPENSE, byId.getValue("txn-promoted").state)
+
+                assertUnlinkedDebitQueryPlanOptimized(db.openHelper.writableDatabase)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
     fun `benchmark compares observeRecentUnlinkedDebitTransactions before and after v77 indexes`() =
         runTest {
             val context = ApplicationProvider.getApplicationContext<Context>()
@@ -175,11 +305,61 @@ private const val REMINDER_MATCHED_TXN_INDEX = "idx_rem_matched_txn"
 private const val REMINDER_PAYMENT_LINKED_TXN_INDEX = "idx_rem_pay_linked_txn"
 
 private const val UNLINKED_DEBIT_SQL = """
-    SELECT t.* FROM financial_transactions AS t
+    SELECT
+        t.id,
+        t.sourceSmsId,
+        t.pairedSourceSmsId,
+        t.accountId,
+        t.counterpartyAccountId,
+        t.institution,
+        t.accountKind,
+        t.last4,
+        t.counterpartyLast4,
+        COALESCE(o.overriddenState, t.state) AS state,
+        t.mandateStatus,
+        t.supersededByTransactionId,
+        t.matchedMandateId,
+        t.umnOrMandateRef,
+        t.rrn,
+        t.merchantRaw,
+        t.merchantNormalized,
+        CASE
+            WHEN o.overriddenMerchantName IS NOT NULL
+                AND TRIM(o.overriddenMerchantName, ' ' || char(9) || char(10) || char(13)) != ''
+                THEN TRIM(o.overriddenMerchantName, ' ' || char(9) || char(10) || char(13))
+            ELSE t.merchantDisplayName
+        END AS merchantDisplayName,
+        CASE
+            WHEN o.overriddenAmountPaise IS NOT NULL AND o.overriddenAmountPaise > 0
+                THEN o.overriddenAmountPaise
+            ELSE t.amountPaise
+        END AS amountPaise,
+        t.maxMandateCapPaise,
+        t.scheduledDebitEpochMillis,
+        t.occurredAtEpochMillis,
+        t.paymentRail,
+        t.direction,
+        t.reportedBalanceAfterPaise,
+        t.availableLimitAfterPaise,
+        t.confidence,
+        t.userOverridden,
+        t.createdAt,
+        t.updatedAt,
+        t.currencyCode,
+        t.parsedAmountPaise
+    FROM financial_transactions AS t
+    LEFT JOIN user_transaction_overrides AS o
+        ON o.transactionId = t.id
     WHERE t.direction = 'DEBIT'
-      AND t.amountPaise > 0
+      AND (
+          CASE
+              WHEN o.overriddenAmountPaise IS NOT NULL AND o.overriddenAmountPaise > 0
+                  THEN o.overriddenAmountPaise
+              ELSE t.amountPaise
+          END
+      ) > 0
       AND UPPER(COALESCE(t.currencyCode, 'INR')) = 'INR'
-      AND t.state IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND', 'INTERNAL_TRANSFER')
+      AND COALESCE(o.overriddenState, t.state) IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND', 'INTERNAL_TRANSFER')
       AND NOT EXISTS (
           SELECT 1 FROM reminder_payments AS rp
           WHERE rp.linked_transaction_id = t.id
@@ -244,6 +424,11 @@ private fun assertUnlinkedDebitQueryPlanOptimized(db: SupportSQLiteDatabase) {
     assertTrue(
         "Expected query plan to use $REMINDER_MATCHED_TXN_INDEX, got:\n$joined",
         joined.contains(REMINDER_MATCHED_TXN_INDEX, ignoreCase = true),
+    )
+    assertTrue(
+        "Expected query plan to look up user_transaction_overrides by primary key index, got:\n$joined",
+        joined.contains("SEARCH o USING INDEX", ignoreCase = true) ||
+            joined.contains("SEARCH TABLE user_transaction_overrides AS o USING INDEX", ignoreCase = true),
     )
     assertFalse(
         "Expected no USE TEMP B-TREE FOR ORDER BY, got:\n$joined",

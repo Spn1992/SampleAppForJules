@@ -534,11 +534,17 @@ class RemindersViewModel(
                                 if (throwable is CancellationException) throw throwable
                                 emit(emptySet())
                             },
+                        passbookMergedDuplicateObserver
+                            .observeHiddenAccountIds()
+                            .catch { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                                emit(emptySet())
+                            },
                         activeBillPaymentLedgerContextFlow,
-                    ) { rows, droppedIds, rankingContext ->
+                    ) { rows, droppedIds, hiddenAccountIds, rankingContext ->
                         val mapped =
                             rows.mapNotNull { entity ->
-                                if (entity.id in droppedIds) {
+                                if (entity.id in droppedIds || entity.accountId in hiddenAccountIds) {
                                     null
                                 } else {
                                     mapPassbookDebitCandidate(entity)

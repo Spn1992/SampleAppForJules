@@ -973,11 +973,61 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT t.* FROM financial_transactions AS t
+        SELECT
+            t.id,
+            t.sourceSmsId,
+            t.pairedSourceSmsId,
+            t.accountId,
+            t.counterpartyAccountId,
+            t.institution,
+            t.accountKind,
+            t.last4,
+            t.counterpartyLast4,
+            COALESCE(o.overriddenState, t.state) AS state,
+            t.mandateStatus,
+            t.supersededByTransactionId,
+            t.matchedMandateId,
+            t.umnOrMandateRef,
+            t.rrn,
+            t.merchantRaw,
+            t.merchantNormalized,
+            CASE
+                WHEN o.overriddenMerchantName IS NOT NULL
+                    AND TRIM(o.overriddenMerchantName, ' ' || char(9) || char(10) || char(13)) != ''
+                    THEN TRIM(o.overriddenMerchantName, ' ' || char(9) || char(10) || char(13))
+                ELSE t.merchantDisplayName
+            END AS merchantDisplayName,
+            CASE
+                WHEN o.overriddenAmountPaise IS NOT NULL AND o.overriddenAmountPaise > 0
+                    THEN o.overriddenAmountPaise
+                ELSE t.amountPaise
+            END AS amountPaise,
+            t.maxMandateCapPaise,
+            t.scheduledDebitEpochMillis,
+            t.occurredAtEpochMillis,
+            t.paymentRail,
+            t.direction,
+            t.reportedBalanceAfterPaise,
+            t.availableLimitAfterPaise,
+            t.confidence,
+            t.userOverridden,
+            t.createdAt,
+            t.updatedAt,
+            t.currencyCode,
+            t.parsedAmountPaise
+        FROM financial_transactions AS t
+        LEFT JOIN user_transaction_overrides AS o
+            ON o.transactionId = t.id
         WHERE t.direction = 'DEBIT'
-          AND t.amountPaise > 0
+          AND (
+              CASE
+                  WHEN o.overriddenAmountPaise IS NOT NULL AND o.overriddenAmountPaise > 0
+                      THEN o.overriddenAmountPaise
+                  ELSE t.amountPaise
+              END
+          ) > 0
           AND UPPER(COALESCE(t.currencyCode, 'INR')) = 'INR'
-          AND t.state IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND', 'INTERNAL_TRANSFER')
+          AND COALESCE(o.overriddenState, t.state) IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND', 'INTERNAL_TRANSFER')
           AND NOT EXISTS (
               SELECT 1 FROM reminder_payments AS rp
               WHERE rp.linked_transaction_id = t.id
