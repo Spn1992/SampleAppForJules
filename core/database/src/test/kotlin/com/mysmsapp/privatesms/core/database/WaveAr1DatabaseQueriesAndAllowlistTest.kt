@@ -191,8 +191,8 @@ class WaveAr1DatabaseQueriesAndAllowlistTest {
             )
 
             // Before allowlisting, sender + keyword match deny rules
-            assertNotNull(matcher.findMatchingRule("+91 98201 44120", "Get instant loan now"))
-            assertNotNull(matcher.findMatchingRule("AD-HDFCBK-S", "Get instant loan now"))
+            assertNotNull(matcher.findMatchingRule("+91 98201 44120", "Get instant loan now", isSavedContact = false))
+            assertNotNull(matcher.findMatchingRule("AD-HDFCBK-S", "Get instant loan now", isSavedContact = false))
             assertFalse(matcher.isTrustedSender("+91 98201 44120"))
 
             // Trust both phone number (via 10-digit/E.164 normalization) and DLT header
@@ -223,14 +223,14 @@ class WaveAr1DatabaseQueriesAndAllowlistTest {
             assertTrue(matcher.isTrustedSender("9820144120"))
             assertTrue(matcher.isTrustedSender("+91 98201 44120"))
             assertTrue(matcher.isTrustedSender("AD-HDFCBK-S"))
-            assertNull(matcher.findMatchingRule("9820144120", "Get instant loan now"))
-            assertNull(matcher.findMatchingRule("+91 98201 44120", "Get instant loan now"))
-            assertNull(matcher.findMatchingRule("AD-HDFCBK-S", "Get instant loan now"))
+            assertNull(matcher.findMatchingRule("9820144120", "Get instant loan now", isSavedContact = false))
+            assertNull(matcher.findMatchingRule("+91 98201 44120", "Get instant loan now", isSavedContact = false))
+            assertNull(matcher.findMatchingRule("AD-HDFCBK-S", "Get instant loan now", isSavedContact = false))
 
             // Removing from trusted_senders restores deny rule matching
             trustedSenderDao.deleteById("ts-phone")
             assertFalse(matcher.isTrustedSender("+91 98201 44120"))
-            assertNotNull(matcher.findMatchingRule("+91 98201 44120", "Hello"))
+            assertNotNull(matcher.findMatchingRule("+91 98201 44120", "Hello", isSavedContact = false))
         }
 
     @Test

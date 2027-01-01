@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -16,6 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -157,6 +159,94 @@ class BlockRuleValidatorAndPurgerTest {
             assertEquals(listOf(101L), purgedMessageIds)
             assertEquals(listOf("sms:102"), database.extractedOfferDao().getAllOffersSnapshot().map { it.sourceSmsId })
             assertEquals(listOf(102L), database.reminderScheduleDao().getDistinctReminderSourceMessageIds())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun purger_exemptsSavedContactsFromBodyRules_enforcesExplicitSenderRules_andSkipsBatchLookupWithoutBodyRules() =
+        runBlocking {
+            val now = 1_765_000_000_000L
+            val batchCalls = AtomicInteger(0)
+            val savedSenders = setOf("+919876543210", "+919876543299")
+            val checker =
+                object : SavedContactMembershipChecker {
+                    override fun isSavedContact(senderAddress: String): Boolean = senderAddress in savedSenders
+
+                    override fun isSavedContactBatch(addresses: Collection<String>): Map<String, Boolean> {
+                        batchCalls.incrementAndGet()
+                        return addresses.distinct().associateWith { it in savedSenders }
+                    }
+                }
+
+            // Phase 1: sender-only rule -> must skip batch contact lookup completely
+            database.blockRuleDao().upsertRulesInTransaction(
+                listOf(
+                    BlockRuleEntity(
+                        ruleId = "blk_sender_saved",
+                        ruleType = "SENDER",
+                        pattern = "+919876543299",
+                        normalizedPattern = "+919876543299",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                        isEnabled = true,
+                    ),
+                ),
+            )
+            seedSmsOfferAndReminder(smsRowId = 201L, sender = "+919876543299", body = "Use code SAVE201", now = now)
+            seedSmsOfferAndReminder(smsRowId = 202L, sender = "+919876543210", body = "Instant loan promo", now = now)
+
+            val senderOnlyPurged = mutableListOf<Long>()
+            BlockedDerivedArtifactPurger.purgeForActiveBlockRules(
+                blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao(), database.trustedSenderDao()),
+                extractedOfferDao = database.extractedOfferDao(),
+                reminderScheduleDao = database.reminderScheduleDao(),
+                passbookDao = database.passbookDao(),
+                purgeRemindersForSourceMessageIds = { ids, _ ->
+                    senderOnlyPurged += ids
+                    database.reminderScheduleDao().deleteRemindersBySourceMessageIds(ids.toList())
+                },
+                purgeRemindersForNormalizedSenderKeys = { _, _ -> 0 },
+                savedContactMembershipChecker = checker,
+                nowEpochMillis = now,
+            )
+
+            assertEquals("Sender-only rules must not query ContactsResolver", 0, batchCalls.get())
+            assertEquals(listOf(201L), senderOnlyPurged)
+            assertEquals(listOf("sms:202"), database.extractedOfferDao().getAllOffersSnapshot().map { it.sourceSmsId })
+
+            // Phase 2: add KEYWORD rule -> saved contact (+919876543210) is preserved; unsaved sender (+919800000001) is purged
+            database.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "blk_kw_loan",
+                    ruleType = "KEYWORD",
+                    pattern = "instant loan",
+                    normalizedPattern = "instant loan",
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                    isEnabled = true,
+                ),
+            )
+            seedSmsOfferAndReminder(smsRowId = 203L, sender = "+919800000001", body = "Instant loan promo", now = now)
+
+            val bodyRulePurged = mutableListOf<Long>()
+            BlockedDerivedArtifactPurger.purgeForActiveBlockRules(
+                blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao(), database.trustedSenderDao()),
+                extractedOfferDao = database.extractedOfferDao(),
+                reminderScheduleDao = database.reminderScheduleDao(),
+                passbookDao = database.passbookDao(),
+                purgeRemindersForSourceMessageIds = { ids, _ ->
+                    bodyRulePurged += ids
+                    database.reminderScheduleDao().deleteRemindersBySourceMessageIds(ids.toList())
+                },
+                purgeRemindersForNormalizedSenderKeys = { _, _ -> 0 },
+                savedContactMembershipChecker = checker,
+                nowEpochMillis = now,
+            )
+
+            assertEquals(listOf(203L), bodyRulePurged)
+            assertEquals(listOf("sms:202"), database.extractedOfferDao().getAllOffersSnapshot().map { it.sourceSmsId })
+            assertEquals(listOf(202L), database.reminderScheduleDao().getDistinctReminderSourceMessageIds())
+            assertEquals(2, batchCalls.get())
         }
 
     private suspend fun seedSmsOfferAndReminder(

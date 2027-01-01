@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
@@ -12,6 +15,7 @@ import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
@@ -21,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -29,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.atomic.AtomicInteger
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class SqlCipherTelephonySmsBatchIngestorTest {
@@ -245,6 +251,85 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                 chunk.toSet()
             }
             assertEquals(listOf(listOf("sms:01", "sms:03")), pass4Chunks)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `isEligibleForSmartCardExtraction exempts saved contacts from KEYWORD rules while blocking unsaved and explicit SENDER matches`() =
+        runTest {
+            val nowMs = 1_763_100_000_000L
+            passbookDb.blockRuleDao().upsertRulesInTransaction(
+                listOf(
+                    BlockRuleEntity(
+                        ruleId = "blk-kw-loan",
+                        ruleType = BlockRuleType.KEYWORD.name,
+                        pattern = "instant loan",
+                        normalizedPattern = "instant loan",
+                        createdAtEpochMillis = nowMs,
+                        updatedAtEpochMillis = nowMs,
+                    ),
+                    BlockRuleEntity(
+                        ruleId = "blk-sender-saved",
+                        ruleType = BlockRuleType.SENDER.name,
+                        pattern = "+919876543299",
+                        normalizedPattern = "+919876543299",
+                        createdAtEpochMillis = nowMs,
+                        updatedAtEpochMillis = nowMs,
+                    ),
+                ),
+            )
+            val matcher = BlockRuleMatcher(passbookDb.blockRuleDao(), passbookDb.trustedSenderDao())
+            val snapshot = matcher.loadCompiledSnapshot()
+            val scopedInbox =
+                ScopedInboxRepository(
+                    database = passbookDb,
+                    passbookRepository = offlinePassbookRepository,
+                )
+            val testIngestor =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository = scopedInbox,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    ledgerEngine = spyLedgerEngine,
+                    blockRuleMatcher = matcher,
+                )
+
+            val evaluated =
+                scopedInbox.evaluateAndPersistBatch(
+                    messages =
+                        listOf(
+                            IncomingSms(
+                                messageId = "sms:saved-exempt",
+                                sender = "+919876543210",
+                                body = "Reminder: instant loan EMI due tomorrow.",
+                                timestampEpochMs = nowMs - 3_000L,
+                                formattedTime = "Now",
+                                isSavedContact = true,
+                            ),
+                            IncomingSms(
+                                messageId = "sms:unsaved-blocked",
+                                sender = "+919800000001",
+                                body = "Reminder: instant loan EMI due tomorrow.",
+                                timestampEpochMs = nowMs - 2_000L,
+                                formattedTime = "Now",
+                                isSavedContact = false,
+                            ),
+                            IncomingSms(
+                                messageId = "sms:saved-explicit-sender",
+                                sender = "+919876543299",
+                                body = "Reminder: bill due tomorrow.",
+                                timestampEpochMs = nowMs - 1_000L,
+                                formattedTime = "Now",
+                                isSavedContact = true,
+                            ),
+                        ),
+                    nowEpochMs = nowMs,
+                    persistDerivedLedger = false,
+                )
+            val byId = evaluated.associateBy { it.sms.messageId }
+
+            assertTrue(testIngestor.isEligibleForSmartCardExtraction(byId.getValue("sms:saved-exempt"), snapshot))
+            assertFalse(testIngestor.isEligibleForSmartCardExtraction(byId.getValue("sms:unsaved-blocked"), snapshot))
+            assertFalse(testIngestor.isEligibleForSmartCardExtraction(byId.getValue("sms:saved-explicit-sender"), snapshot))
         }
 
     @Test

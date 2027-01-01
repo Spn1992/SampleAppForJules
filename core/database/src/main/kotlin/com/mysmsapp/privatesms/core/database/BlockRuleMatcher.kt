@@ -42,6 +42,9 @@ class CompiledBlockRuleSet internal constructor(
     val size: Int
         get() = rules.size
 
+    val hasBodyRules: Boolean
+        get() = hasKeywordRules || hasRegexRules
+
     internal val needsCompactSender: Boolean
         get() = hasSenderRules || hasHeaderRules || hasPrefixRules
 
@@ -125,6 +128,9 @@ class CompiledBlockRuleSnapshot internal constructor(
 
     val hasTrustedSenders: Boolean
         get() = trustedSenderKeys.isNotEmpty()
+
+    val hasBodyRules: Boolean
+        get() = compiledRules.hasBodyRules
 
     companion object {
         val EMPTY =
@@ -235,16 +241,25 @@ class BlockRuleMatcher private constructor(
         return matchesTrustedKeys(senderAddress, trustedKeys)
     }
 
+    suspend fun isBlocked(senderAddress: String?): Boolean = findMatchingRule(senderAddress) != null
+
     suspend fun isBlocked(
         senderAddress: String?,
-        messageBody: String? = null,
-        isSavedContact: Boolean = false,
+        messageBody: String?,
+        isSavedContact: Boolean,
     ): Boolean = findMatchingRule(senderAddress, messageBody, isSavedContact = isSavedContact) != null
+
+    suspend fun findMatchingRule(senderAddress: String?): BlockRuleEntity? =
+        findMatchingRule(
+            senderAddress = senderAddress,
+            messageBody = null,
+            isSavedContact = false,
+        )
 
     suspend fun findMatchingRule(
         senderAddress: String?,
-        messageBody: String? = null,
-        isSavedContact: Boolean = false,
+        messageBody: String?,
+        isSavedContact: Boolean,
     ): BlockRuleEntity? {
         val compiled = loadCompiledRules()
         if (compiled.isEmpty) return null
@@ -260,45 +275,83 @@ class BlockRuleMatcher private constructor(
     fun isBlocked(
         rules: List<BlockRuleEntity>,
         senderAddress: String?,
-        messageBody: String? = null,
-        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(rules, senderAddress) != null
+
+    fun isBlocked(
+        rules: List<BlockRuleEntity>,
+        senderAddress: String?,
+        messageBody: String?,
+        isSavedContact: Boolean,
     ): Boolean = findMatchingRule(rules, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun isBlocked(
         rules: List<BlockRuleEntity>,
         trustedSenders: List<TrustedSenderEntity>,
         senderAddress: String?,
+    ): Boolean = findMatchingRule(rules, trustedSenders, senderAddress) != null
+
+    fun isBlocked(
+        rules: List<BlockRuleEntity>,
+        trustedSenders: List<TrustedSenderEntity>,
+        senderAddress: String?,
         messageBody: String?,
-        isSavedContact: Boolean = false,
+        isSavedContact: Boolean,
     ): Boolean = findMatchingRule(rules, trustedSenders, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun isBlocked(
         compiledRules: CompiledBlockRuleSet,
         senderAddress: String?,
-        messageBody: String? = null,
-        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(compiledRules, senderAddress) != null
+
+    fun isBlocked(
+        compiledRules: CompiledBlockRuleSet,
+        senderAddress: String?,
+        messageBody: String?,
+        isSavedContact: Boolean,
     ): Boolean = findMatchingRule(compiledRules, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun isBlocked(
         compiledRules: CompiledBlockRuleSet,
         trustedSenders: List<TrustedSenderEntity>,
         senderAddress: String?,
+    ): Boolean = findMatchingRule(compiledRules, trustedSenders, senderAddress) != null
+
+    fun isBlocked(
+        compiledRules: CompiledBlockRuleSet,
+        trustedSenders: List<TrustedSenderEntity>,
+        senderAddress: String?,
         messageBody: String?,
-        isSavedContact: Boolean = false,
+        isSavedContact: Boolean,
     ): Boolean = findMatchingRule(compiledRules, trustedSenders, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun isBlocked(
         snapshot: CompiledBlockRuleSnapshot,
         senderAddress: String?,
-        messageBody: String? = null,
-        isSavedContact: Boolean = false,
+    ): Boolean = findMatchingRule(snapshot, senderAddress) != null
+
+    fun isBlocked(
+        snapshot: CompiledBlockRuleSnapshot,
+        senderAddress: String?,
+        messageBody: String?,
+        isSavedContact: Boolean,
     ): Boolean = findMatchingRule(snapshot, senderAddress, messageBody, isSavedContact = isSavedContact) != null
 
     fun findMatchingRule(
         rules: List<BlockRuleEntity>,
         senderAddress: String?,
-        messageBody: String? = null,
-        isSavedContact: Boolean = false,
+    ): BlockRuleEntity? =
+        findMatchingRule(
+            rules = rules,
+            senderAddress = senderAddress,
+            messageBody = null,
+            isSavedContact = false,
+        )
+
+    fun findMatchingRule(
+        rules: List<BlockRuleEntity>,
+        senderAddress: String?,
+        messageBody: String?,
+        isSavedContact: Boolean,
     ): BlockRuleEntity? {
         if (rules.isEmpty()) return null
         return findMatchingRule(
@@ -313,8 +366,21 @@ class BlockRuleMatcher private constructor(
         rules: List<BlockRuleEntity>,
         trustedSenders: List<TrustedSenderEntity>,
         senderAddress: String?,
+    ): BlockRuleEntity? =
+        findMatchingRule(
+            rules = rules,
+            trustedSenders = trustedSenders,
+            senderAddress = senderAddress,
+            messageBody = null,
+            isSavedContact = false,
+        )
+
+    fun findMatchingRule(
+        rules: List<BlockRuleEntity>,
+        trustedSenders: List<TrustedSenderEntity>,
+        senderAddress: String?,
         messageBody: String?,
-        isSavedContact: Boolean = false,
+        isSavedContact: Boolean,
     ): BlockRuleEntity? {
         if (rules.isEmpty() || isTrustedSender(trustedSenders, senderAddress)) return null
         return findMatchingRule(
@@ -329,8 +395,21 @@ class BlockRuleMatcher private constructor(
         compiledRules: CompiledBlockRuleSet,
         trustedSenders: List<TrustedSenderEntity>,
         senderAddress: String?,
+    ): BlockRuleEntity? =
+        findMatchingRule(
+            compiledRules = compiledRules,
+            trustedSenders = trustedSenders,
+            senderAddress = senderAddress,
+            messageBody = null,
+            isSavedContact = false,
+        )
+
+    fun findMatchingRule(
+        compiledRules: CompiledBlockRuleSet,
+        trustedSenders: List<TrustedSenderEntity>,
+        senderAddress: String?,
         messageBody: String?,
-        isSavedContact: Boolean = false,
+        isSavedContact: Boolean,
     ): BlockRuleEntity? {
         if (compiledRules.isEmpty || isTrustedSender(trustedSenders, senderAddress)) return null
         return findMatchingRule(
@@ -344,8 +423,19 @@ class BlockRuleMatcher private constructor(
     fun findMatchingRule(
         snapshot: CompiledBlockRuleSnapshot,
         senderAddress: String?,
-        messageBody: String? = null,
-        isSavedContact: Boolean = false,
+    ): BlockRuleEntity? =
+        findMatchingRule(
+            snapshot = snapshot,
+            senderAddress = senderAddress,
+            messageBody = null,
+            isSavedContact = false,
+        )
+
+    fun findMatchingRule(
+        snapshot: CompiledBlockRuleSnapshot,
+        senderAddress: String?,
+        messageBody: String?,
+        isSavedContact: Boolean,
     ): BlockRuleEntity? {
         if (snapshot.isEmpty) return null
         if (matchesTrustedKeys(senderAddress, snapshot.trustedSenderKeys)) return null
@@ -360,8 +450,13 @@ class BlockRuleMatcher private constructor(
     fun findMatchingRule(
         compiledRules: CompiledBlockRuleSet,
         senderAddress: String?,
-        messageBody: String? = null,
-        isSavedContact: Boolean = false,
+    ): BlockRuleEntity? = Companion.findMatchingRule(compiledRules, senderAddress)
+
+    fun findMatchingRule(
+        compiledRules: CompiledBlockRuleSet,
+        senderAddress: String?,
+        messageBody: String?,
+        isSavedContact: Boolean,
     ): BlockRuleEntity? = Companion.findMatchingRule(compiledRules, senderAddress, messageBody, isSavedContact = isSavedContact)
 
     private fun getOrCompileTrustedKeys(trustedSenders: List<TrustedSenderEntity>): Set<String> {
@@ -504,8 +599,19 @@ class BlockRuleMatcher private constructor(
         fun findMatchingRule(
             compiledRules: CompiledBlockRuleSet,
             senderAddress: String?,
-            messageBody: String? = null,
-            isSavedContact: Boolean = false,
+        ): BlockRuleEntity? =
+            findMatchingRule(
+                compiledRules = compiledRules,
+                senderAddress = senderAddress,
+                messageBody = null,
+                isSavedContact = false,
+            )
+
+        fun findMatchingRule(
+            compiledRules: CompiledBlockRuleSet,
+            senderAddress: String?,
+            messageBody: String?,
+            isSavedContact: Boolean,
         ): BlockRuleEntity? {
             if (compiledRules.isEmpty) return null
             val context = buildEvaluationContext(compiledRules, senderAddress, messageBody, isSavedContact)

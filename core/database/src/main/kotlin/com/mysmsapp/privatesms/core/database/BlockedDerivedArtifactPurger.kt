@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.database
 
+import com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -22,6 +23,7 @@ object BlockedDerivedArtifactPurger {
         purgeRemindersForSourceMessageIds: (suspend (Collection<Long>, Long) -> Int)? = null,
         purgeRemindersForNormalizedSenderKeys: (suspend (Collection<String>, Long) -> Int)? = null,
         nowEpochMillis: Long = System.currentTimeMillis(),
+        savedContactMembershipChecker: SavedContactMembershipChecker = SavedContactMembershipChecker.EMPTY,
     ) {
         val hasWork =
             extractedOfferDao != null ||
@@ -40,6 +42,7 @@ object BlockedDerivedArtifactPurger {
                     passbookDao = passbookDao,
                     snapshot = snapshot,
                     nowEpochMillis = nowEpochMillis,
+                    savedContactMembershipChecker = savedContactMembershipChecker,
                 )
             }
         }
@@ -52,6 +55,7 @@ object BlockedDerivedArtifactPurger {
                     purger = purgeRemindersForSourceMessageIds,
                     snapshot = snapshot,
                     nowEpochMillis = nowEpochMillis,
+                    savedContactMembershipChecker = savedContactMembershipChecker,
                 )
             }
         }
@@ -79,12 +83,36 @@ object BlockedDerivedArtifactPurger {
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
+    private fun resolveSavedContactStatusForBodyRules(
+        snapshot: CompiledBlockRuleSnapshot,
+        senderAddresses: Sequence<String>,
+        savedContactMembershipChecker: SavedContactMembershipChecker,
+    ): Map<String, Boolean> {
+        if (!snapshot.hasBodyRules) return emptyMap()
+        val uniqueSenders =
+            senderAddresses
+                .filter { it.isNotBlank() }
+                .distinct()
+                .toList()
+        if (uniqueSenders.isEmpty()) return emptyMap()
+        return try {
+            savedContactMembershipChecker.isSavedContactBatch(uniqueSenders)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    @Suppress("LongParameterList")
     private suspend fun pruneBlockedOffers(
         blockRuleMatcher: BlockRuleMatcher,
         offerDao: ExtractedOfferDao,
         passbookDao: PassbookDao?,
         snapshot: CompiledBlockRuleSnapshot,
         nowEpochMillis: Long,
+        savedContactMembershipChecker: SavedContactMembershipChecker,
     ) {
         val candidates = offerDao.getOfferMatchCandidates(nowEpochMillis)
         if (candidates.isEmpty()) return
@@ -93,12 +121,23 @@ object BlockedDerivedArtifactPurger {
                 ?.getSmsByIds(candidates.map { it.sourceSmsId })
                 ?.associate { it.smsId to it.previewBody }
                 .orEmpty()
+        val savedStatusBySender =
+            resolveSavedContactStatusForBodyRules(
+                snapshot = snapshot,
+                senderAddresses = candidates.asSequence().map { it.senderAddress },
+                savedContactMembershipChecker = savedContactMembershipChecker,
+            )
         val matchingSmsIds =
             candidates
                 .asSequence()
                 .filter { candidate ->
                     val body = smsBodyById[candidate.sourceSmsId] ?: candidate.sourceBodyPreview
-                    blockRuleMatcher.isBlocked(snapshot, candidate.senderAddress, body)
+                    blockRuleMatcher.isBlocked(
+                        snapshot = snapshot,
+                        senderAddress = candidate.senderAddress,
+                        messageBody = body,
+                        isSavedContact = savedStatusBySender[candidate.senderAddress] == true,
+                    )
                 }.map { it.sourceSmsId }
                 .distinct()
                 .toList()
@@ -115,6 +154,7 @@ object BlockedDerivedArtifactPurger {
         purger: suspend (Collection<Long>, Long) -> Int,
         snapshot: CompiledBlockRuleSnapshot,
         nowEpochMillis: Long,
+        savedContactMembershipChecker: SavedContactMembershipChecker,
     ) {
         val reminderSourceIds = reminderDao.getDistinctReminderSourceMessageIds()
         if (reminderSourceIds.isEmpty()) return
@@ -124,10 +164,21 @@ object BlockedDerivedArtifactPurger {
             }
         val smsById = messageDao.getSmsByIds(candidateSmsIds).associateBy { it.smsId }
         if (smsById.isEmpty()) return
+        val savedStatusBySender =
+            resolveSavedContactStatusForBodyRules(
+                snapshot = snapshot,
+                senderAddresses = smsById.values.asSequence().map { it.senderAddress },
+                savedContactMembershipChecker = savedContactMembershipChecker,
+            )
         val matchingSourceIds =
             reminderSourceIds.filter { sourceId ->
                 val sms = smsById["sms:$sourceId"] ?: smsById[sourceId.toString()] ?: return@filter false
-                blockRuleMatcher.isBlocked(snapshot, sms.senderAddress, sms.previewBody)
+                blockRuleMatcher.isBlocked(
+                    snapshot = snapshot,
+                    senderAddress = sms.senderAddress,
+                    messageBody = sms.previewBody,
+                    isSavedContact = savedStatusBySender[sms.senderAddress] == true,
+                )
             }
         if (matchingSourceIds.isNotEmpty()) {
             purger.invoke(matchingSourceIds, nowEpochMillis)
@@ -145,7 +196,7 @@ object BlockedDerivedArtifactPurger {
         if (senderKeys.isEmpty()) return
         val matchingSenderKeys =
             senderKeys.filter { senderKey ->
-                blockRuleMatcher.isBlocked(snapshot, senderKey, "")
+                blockRuleMatcher.isBlocked(snapshot, senderKey)
             }
         if (matchingSenderKeys.isNotEmpty()) {
             purger.invoke(matchingSenderKeys, nowEpochMillis)

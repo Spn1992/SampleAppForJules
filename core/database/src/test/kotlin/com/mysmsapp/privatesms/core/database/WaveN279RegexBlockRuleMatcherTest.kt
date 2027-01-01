@@ -105,6 +105,7 @@ class WaveN279RegexBlockRuleMatcherTest {
                     compiledRules = compiled,
                     senderAddress = "+919876543210",
                     messageBody = "Claim your CRYPTO https://scam.example/win now",
+                    isSavedContact = false,
                 )?.ruleId,
         )
         assertEquals(
@@ -114,6 +115,7 @@ class WaveN279RegexBlockRuleMatcherTest {
                     compiledRules = compiled,
                     senderAddress = "+19001234",
                     messageBody = "Regular text",
+                    isSavedContact = false,
                 )?.ruleId,
         )
         assertNull(
@@ -121,6 +123,7 @@ class WaveN279RegexBlockRuleMatcherTest {
                 compiledRules = compiled,
                 senderAddress = "+919876543210",
                 messageBody = "Dinner at 8pm?",
+                isSavedContact = false,
             ),
         )
     }
@@ -147,6 +150,7 @@ class WaveN279RegexBlockRuleMatcherTest {
                 trustedSenders = trustedEntities,
                 senderAddress = "+919876543210",
                 messageBody = "Claim your CRYPTO https://scam.example/win now",
+                isSavedContact = false,
             ),
         )
         assertNull(
@@ -155,6 +159,7 @@ class WaveN279RegexBlockRuleMatcherTest {
                 trustedSenders = trustedEntities,
                 senderAddress = "+19001234",
                 messageBody = "Regular text",
+                isSavedContact = false,
             ),
         )
     }
@@ -216,8 +221,10 @@ class WaveN279RegexBlockRuleMatcherTest {
             )
 
         val compiled = BlockRuleMatcher.compileRules(listOf(malformedRule, unsafeRule, validRule))
-        assertNull(matcher.findMatchingRule(compiled, "+919999999999", "aaaaaaaaaaaaaa!"))
-        assertNotNull(matcher.findMatchingRule(compiled, "+919999999999", "You are a lottery winner"))
+        assertNull(matcher.findMatchingRule(compiled, "+919999999999", "aaaaaaaaaaaaaa!", isSavedContact = false))
+        assertNotNull(
+            matcher.findMatchingRule(compiled, "+919999999999", "You are a lottery winner", isSavedContact = false),
+        )
     }
 
     private class FakeBlockRuleDao : BlockRuleDao {

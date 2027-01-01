@@ -100,6 +100,7 @@ import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -217,6 +218,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val passbookDaoProvider: () -> PassbookDao
     private val receiptVaultCryptoProvider: () -> PassbookReceiptVaultCrypto
     private val scopedInboxRepositoryProvider: Provider<ScopedInboxRepository>?
+    private val savedContactMembershipChecker: SavedContactMembershipChecker
     private val cachedReceiptVaultCrypto: PassbookReceiptVaultCrypto by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         receiptVaultCryptoProvider()
     }
@@ -265,6 +267,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             PassbookReceiptVaultCrypto(context)
         },
         scopedInboxRepositoryProvider: Provider<ScopedInboxRepository>? = null,
+        savedContactMembershipChecker: SavedContactMembershipChecker = SavedContactMembershipChecker.EMPTY,
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -278,6 +281,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.passbookDaoProvider = passbookDaoProvider
         this.receiptVaultCryptoProvider = receiptVaultCryptoProvider
         this.scopedInboxRepositoryProvider = scopedInboxRepositoryProvider
+        this.savedContactMembershipChecker = savedContactMembershipChecker
         this.mmsAndVaultHelper =
             PersistentMmsAndVaultRestoreHelper(
                 databaseProvider = databaseProvider,
@@ -750,6 +754,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         }
                     },
                 nowEpochMillis = clockMillis(),
+                savedContactMembershipChecker = savedContactMembershipChecker,
             )
         }
     }

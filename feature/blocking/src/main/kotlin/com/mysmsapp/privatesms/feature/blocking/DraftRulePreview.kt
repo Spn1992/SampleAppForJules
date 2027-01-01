@@ -179,12 +179,14 @@ internal object DraftRulePreviewEvaluator {
         )
     }
 
+    @Suppress("LongParameterList")
     fun evaluate(
         kind: BlockingRuleKind,
         rawPattern: String,
         messages: List<QuarantineCandidateMessageProjection>,
         matcher: BlockRuleMatcher,
         trustedSenders: List<String> = emptyList(),
+        savedContactStatusBySender: Map<String, Boolean> = emptyMap(),
     ): DraftRulePreviewState =
         evaluate(
             kind = kind,
@@ -192,14 +194,17 @@ internal object DraftRulePreviewEvaluator {
             messages = messages,
             matcher = matcher,
             compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders),
+            savedContactStatusBySender = savedContactStatusBySender,
         )
 
+    @Suppress("LongParameterList")
     fun evaluate(
         kind: BlockingRuleKind,
         rawPattern: String,
         messages: List<QuarantineCandidateMessageProjection>,
         matcher: BlockRuleMatcher,
         compiledTrustedSenders: CompiledTrustedSenders,
+        savedContactStatusBySender: Map<String, Boolean> = emptyMap(),
     ): DraftRulePreviewState {
         val draftEntity =
             when (val validation = validateDraft(kind, rawPattern)) {
@@ -223,6 +228,7 @@ internal object DraftRulePreviewEvaluator {
                     compiledRules = compiledDraft,
                     senderAddress = message.senderAddress,
                     messageBody = message.previewBody,
+                    isSavedContact = savedContactStatusBySender[message.senderAddress] == true,
                 ) != null
             if (isMatch) {
                 matched.add(

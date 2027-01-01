@@ -6,6 +6,9 @@ import android.app.Application
 import android.content.Intent
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
@@ -419,6 +422,75 @@ class ShipmentDeliveryIngestorReconciliationTest {
                     .single()
                     .reminder
             assertEquals(ReminderStatus.ACTIVE.name, reminder.status)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `toDeliverySmsCandidates exempts saved contacts from KEYWORD rules while excluding unsaved and explicit SENDER matches`() =
+        runTest {
+            val nowMs = currentTimeMillis
+            database.blockRuleDao().upsertRulesInTransaction(
+                listOf(
+                    BlockRuleEntity(
+                        ruleId = "blk-kw",
+                        ruleType = BlockRuleType.KEYWORD.name,
+                        pattern = "package",
+                        normalizedPattern = "package",
+                        createdAtEpochMillis = nowMs,
+                        updatedAtEpochMillis = nowMs,
+                    ),
+                    BlockRuleEntity(
+                        ruleId = "blk-sender",
+                        ruleType = BlockRuleType.SENDER.name,
+                        pattern = "+919876543299",
+                        normalizedPattern = "+919876543299",
+                        createdAtEpochMillis = nowMs,
+                        updatedAtEpochMillis = nowMs,
+                    ),
+                ),
+            )
+            val matcher = BlockRuleMatcher(database.blockRuleDao(), database.trustedSenderDao())
+            val snapshot = matcher.loadCompiledSnapshot()
+            val evaluated =
+                scopedInboxRepo.evaluateAndPersistBatch(
+                    messages =
+                        listOf(
+                            IncomingSms(
+                                messageId = "sms:saved-exempt",
+                                sender = "+919876543210",
+                                body = "Your package AWB999 has been delivered.",
+                                timestampEpochMs = nowMs,
+                                formattedTime = "10 Dec",
+                                isSavedContact = true,
+                            ),
+                            IncomingSms(
+                                messageId = "sms:unsaved-blocked",
+                                sender = "+919800000001",
+                                body = "Your package AWB888 has been delivered.",
+                                timestampEpochMs = nowMs + 1_000L,
+                                formattedTime = "10 Dec",
+                                isSavedContact = false,
+                            ),
+                            IncomingSms(
+                                messageId = "sms:saved-explicit-sender",
+                                sender = "+919876543299",
+                                body = "Your order AWB777 has been delivered.",
+                                timestampEpochMs = nowMs + 2_000L,
+                                formattedTime = "10 Dec",
+                                isSavedContact = true,
+                            ),
+                        ),
+                    nowEpochMs = nowMs + 3_000L,
+                    persistDerivedLedger = false,
+                )
+
+            val candidates =
+                toDeliverySmsCandidates(
+                    evaluated = evaluated,
+                    blockRuleMatcher = matcher,
+                    blockRuleSnapshot = snapshot,
+                )
+            assertEquals(listOf("sms:saved-exempt"), candidates.map { it.smsId })
         }
 
     private class CountingDeliveryReminderReconciler : DeliveryReminderReconciler() {

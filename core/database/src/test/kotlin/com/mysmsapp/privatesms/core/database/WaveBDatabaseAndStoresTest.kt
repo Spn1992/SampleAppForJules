@@ -190,11 +190,11 @@ class WaveBDatabaseAndStoresTest {
                 )
 
                 val matcher = BlockRuleMatcher(dao)
-                assertTrue(matcher.isBlocked("+91 98000 01234", "Hello"))
-                assertTrue(matcher.isBlocked("VM-LOANBK-P", "Offer"))
-                assertTrue(matcher.isBlocked("1409876543", "Telemarketing"))
-                assertTrue(matcher.isBlocked("+919999999999", "Claim your GUARANTEED JACKPOT today"))
-                assertFalse(matcher.isBlocked("AD-HDFCBK-S", "Your A/c XX1234 debited by Rs 500"))
+                assertTrue(matcher.isBlocked("+91 98000 01234", "Hello", isSavedContact = false))
+                assertTrue(matcher.isBlocked("VM-LOANBK-P", "Offer", isSavedContact = false))
+                assertTrue(matcher.isBlocked("1409876543", "Telemarketing", isSavedContact = false))
+                assertTrue(matcher.isBlocked("+919999999999", "Claim your GUARANTEED JACKPOT today", isSavedContact = false))
+                assertFalse(matcher.isBlocked("AD-HDFCBK-S", "Your A/c XX1234 debited by Rs 500", isSavedContact = false))
             } finally {
                 db.close()
             }

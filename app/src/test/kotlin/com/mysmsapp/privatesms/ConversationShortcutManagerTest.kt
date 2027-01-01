@@ -28,6 +28,8 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.ConversationBubbleSupport
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -427,6 +429,96 @@ class ConversationShortcutManagerTest {
                 assertFalse(synced)
                 assertEquals(1, clearCalls.get())
                 assertTrue(ShortcutManagerCompat.getDynamicShortcuts(context).isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun syncLauncherShortcutsExemptsSavedContactsFromBodyRulesAndSkipsContactLookupForSenderOnlyRules() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                val savedSender = "+15550081"
+                val unsavedSender = "+15550082"
+                val batchCalls = AtomicInteger(0)
+                val fakeContacts =
+                    object : ContactsResolver {
+                        override fun hasReadContactsPermission(): Boolean = true
+
+                        override fun lookupByPhoneNumber(address: String): ContactSummary? =
+                            if (address == savedSender) ContactSummary(displayName = "Alice", phoneNumber = address) else null
+
+                        override fun searchContacts(
+                            query: String,
+                            limit: Int,
+                        ): List<ContactSummary> = emptyList()
+
+                        override fun resolveContactFromPickedUri(contactUri: android.net.Uri): List<ContactSummary> = emptyList()
+
+                        override fun resolveSavedContactStatus(addresses: Collection<String>): Map<String, Boolean> {
+                            batchCalls.incrementAndGet()
+                            return addresses.distinct().associateWith { it == savedSender }
+                        }
+                    }
+
+                // Phase 1: sender-only rule -> must skip ContactsResolver
+                db.blockRuleDao().upsertRule(
+                    BlockRuleEntity(
+                        ruleId = "blk-sender",
+                        ruleType = BlockRuleType.SENDER.name,
+                        pattern = "SPAM-ONLY",
+                        normalizedPattern = "spam-only",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+                val threads =
+                    listOf(
+                        sampleThread(threadId = 81L, sender = savedSender, title = "Alice", ts = now + 2_000L)
+                            .copy(snippet = "Instant loan question"),
+                        sampleThread(threadId = 82L, sender = unsavedSender, title = "Spammer", ts = now + 1_000L)
+                            .copy(snippet = "Instant loan offer"),
+                    )
+                syncLauncherShortcuts(
+                    context = context,
+                    threads = threads,
+                    isAppLockEnabled = false,
+                    isAuthStateHydrated = true,
+                    vaultTrashDaoProvider = { db.vaultTrashDao() },
+                    blockRuleMatcherProvider = { BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()) },
+                    lastSyncedSignature = AtomicReference(null),
+                    contactsResolverProvider = { fakeContacts },
+                )
+                assertEquals("Sender-only rules must not query ContactsResolver", 0, batchCalls.get())
+                assertEquals(2, ShortcutManagerCompat.getDynamicShortcuts(context).size)
+
+                // Phase 2: add KEYWORD rule -> saved contact stays published, unsaved sender is excluded
+                db.blockRuleDao().upsertRule(
+                    BlockRuleEntity(
+                        ruleId = "blk-kw",
+                        ruleType = BlockRuleType.KEYWORD.name,
+                        pattern = "instant loan",
+                        normalizedPattern = "instant loan",
+                        createdAtEpochMillis = now + 1L,
+                        updatedAtEpochMillis = now + 1L,
+                    ),
+                )
+                syncLauncherShortcuts(
+                    context = context,
+                    threads = threads,
+                    isAppLockEnabled = false,
+                    isAuthStateHydrated = true,
+                    vaultTrashDaoProvider = { db.vaultTrashDao() },
+                    blockRuleMatcherProvider = { BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()) },
+                    lastSyncedSignature = AtomicReference(null),
+                    contactsResolverProvider = { fakeContacts },
+                )
+                assertEquals(1, batchCalls.get())
+                val published = ShortcutManagerCompat.getDynamicShortcuts(context)
+                assertEquals(listOf("Alice"), published.map { it.shortLabel.toString() })
             } finally {
                 db.close()
             }

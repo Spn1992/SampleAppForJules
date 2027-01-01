@@ -7,6 +7,8 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -444,5 +446,80 @@ class DraftRulePreviewDebounceAndCacheTest {
                 advanceUntilIdle()
                 Dispatchers.resetMain()
             }
+        }
+
+    @Test
+    fun draftRulePreview_exemptsSavedContactsForBodyRules_keepsExplicitSenderMatches_andSkipsLookupForNonBodyDrafts() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val batchCalls = AtomicInteger(0)
+            val savedSenders = setOf("+919876543210")
+            val fakeContacts =
+                object : ContactsResolver {
+                    override fun hasReadContactsPermission(): Boolean = true
+
+                    override fun lookupByPhoneNumber(address: String): ContactSummary? =
+                        if (address in savedSenders) ContactSummary(displayName = "Saved", phoneNumber = address) else null
+
+                    override fun searchContacts(
+                        query: String,
+                        limit: Int,
+                    ): List<ContactSummary> = emptyList()
+
+                    override fun resolveContactFromPickedUri(contactUri: android.net.Uri): List<ContactSummary> = emptyList()
+
+                    override fun resolveSavedContactStatus(addresses: Collection<String>): Map<String, Boolean> {
+                        batchCalls.incrementAndGet()
+                        return addresses.distinct().associateWith { it in savedSenders }
+                    }
+                }
+            val messages =
+                listOf(
+                    QuarantineCandidateMessageProjection(
+                        smsId = "saved-1",
+                        senderAddress = "+919876543210",
+                        previewBody = "Did you hear about that instant loan?",
+                        timestampEpochMillis = 2_000L,
+                        category = SmsCategory.PERSONAL.name,
+                    ),
+                    QuarantineCandidateMessageProjection(
+                        smsId = "unsaved-1",
+                        senderAddress = "+18005550199",
+                        previewBody = "Instant loan offer expires tonight",
+                        timestampEpochMillis = 1_000L,
+                        category = SmsCategory.PROMOTIONS.name,
+                    ),
+                )
+            val dao = InMemoryBlockRuleDao()
+            val queryCount = AtomicInteger(0)
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = dao,
+                    passbookDao = countingPassbookDao(queryCount) { MutableStateFlow(messages) },
+                    singleMessageOverrideDao = null,
+                    blockRuleMatcher = BlockRuleMatcher(dao),
+                    contactsResolver = fakeContacts,
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = dispatcher),
+                )
+
+            // 1. KEYWORD draft -> batch resolves saved contacts and excludes saved-1
+            val keywordPreview =
+                repository.previewDraftRuleMatches(
+                    kind = BlockingRuleKind.KEYWORD,
+                    rawPattern = "instant loan",
+                ) as DraftRulePreviewState.Matches
+            assertEquals(1, keywordPreview.totalMatchCount)
+            assertEquals(listOf("unsaved-1"), keywordPreview.sampleMessages.map { it.smsId })
+            assertEquals(1, batchCalls.get())
+
+            // 2. SENDER draft -> explicit sender match still includes saved-1, and skips contact lookup
+            val senderPreview =
+                repository.previewDraftRuleMatches(
+                    kind = BlockingRuleKind.SENDER,
+                    rawPattern = "+919876543210",
+                ) as DraftRulePreviewState.Matches
+            assertEquals(1, senderPreview.totalMatchCount)
+            assertEquals(listOf("saved-1"), senderPreview.sampleMessages.map { it.smsId })
+            assertEquals("Non-body draft rule preview must not query ContactsResolver", 1, batchCalls.get())
         }
 }

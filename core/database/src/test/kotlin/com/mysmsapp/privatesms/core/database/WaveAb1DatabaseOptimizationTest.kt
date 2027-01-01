@@ -50,24 +50,27 @@ class WaveAb1DatabaseOptimizationTest {
             assertEquals(4, compiled.size)
             assertFalse(compiled.isEmpty)
 
-            assertEquals("r-sender", matcher.findMatchingRule(compiled, "9820144120", "hello")?.ruleId)
-            assertTrue(matcher.isBlocked(rules, "+91-98201 44120", "hello"))
+            assertEquals("r-sender", matcher.findMatchingRule(compiled, "9820144120", "hello", isSavedContact = false)?.ruleId)
+            assertTrue(matcher.isBlocked(rules, "+91-98201 44120", "hello", isSavedContact = false))
 
-            assertEquals("r-header", matcher.findMatchingRule(compiled, "VM-HDFCBK-S", "offer")?.ruleId)
-            assertTrue(matcher.isBlocked(rules, "HDFCBK", "offer"))
+            assertEquals("r-header", matcher.findMatchingRule(compiled, "VM-HDFCBK-S", "offer", isSavedContact = false)?.ruleId)
+            assertTrue(matcher.isBlocked(rules, "HDFCBK", "offer", isSavedContact = false))
 
-            assertEquals("r-prefix", matcher.findMatchingRule(compiled, "+911408889999", "promo")?.ruleId)
-            assertTrue(matcher.isBlocked(rules, "1409988776", "promo"))
+            assertEquals("r-prefix", matcher.findMatchingRule(compiled, "+911408889999", "promo", isSavedContact = false)?.ruleId)
+            assertTrue(matcher.isBlocked(rules, "1409988776", "promo", isSavedContact = false))
 
-            assertEquals("r-keyword", matcher.findMatchingRule(compiled, "+919999900000", "Click to Win Free Loan!")?.ruleId)
-            assertTrue(matcher.isBlocked(rules, "+919999900000", "win free loan"))
+            assertEquals(
+                "r-keyword",
+                matcher.findMatchingRule(compiled, "+919999900000", "Click to Win Free Loan!", isSavedContact = false)?.ruleId,
+            )
+            assertTrue(matcher.isBlocked(rules, "+919999900000", "win free loan", isSavedContact = false))
 
-            assertNull(matcher.findMatchingRule(compiled, "+919999900000", "Normal personal message"))
-            assertFalse(matcher.isBlocked(rules, "+919999900000", "Normal personal message"))
+            assertNull(matcher.findMatchingRule(compiled, "+919999900000", "Normal personal message", isSavedContact = false))
+            assertFalse(matcher.isBlocked(rules, "+919999900000", "Normal personal message", isSavedContact = false))
 
             val updatedRules = rules.filterNot { it.ruleId == "r-keyword" }
-            assertFalse(matcher.isBlocked(updatedRules, "+919999900000", "win free loan"))
-            assertTrue(matcher.isBlocked(updatedRules, "1409988776", "promo"))
+            assertFalse(matcher.isBlocked(updatedRules, "+919999900000", "win free loan", isSavedContact = false))
+            assertTrue(matcher.isBlocked(updatedRules, "1409988776", "promo", isSavedContact = false))
         }
 
     @Test

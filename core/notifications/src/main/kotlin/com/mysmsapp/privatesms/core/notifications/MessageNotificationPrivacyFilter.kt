@@ -21,19 +21,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Lightweight offline callback for checking whether an incoming sender belongs to the user's
- * saved phonebook contacts without coupling `:core:notifications` or `:core:database` to
- * Android `ContactsContract` / `:core:telephony`.
+ * Backward-compatible alias for [com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker].
  */
-fun interface SavedContactMembershipChecker {
-    fun isSavedContact(senderAddress: String): Boolean
-
-    fun isSavedContactBatch(addresses: Collection<String>): Map<String, Boolean> = addresses.associateWith { isSavedContact(it) }
-
-    companion object {
-        val EMPTY: SavedContactMembershipChecker = SavedContactMembershipChecker { false }
-    }
-}
+typealias SavedContactMembershipChecker =
+    com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker
 
 /**
  * Input candidate for batched incoming notification / widget privacy evaluation via

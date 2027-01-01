@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -887,6 +888,7 @@ class BlockingRepository internal constructor(
                                 rules = rules,
                                 matcher = blockRuleMatcher,
                                 isUnknownSenderMessage = isUnknownSenderMessage,
+                                savedContactStatusBySender = resolveSavedContactStatusForQuarantine(rules, messages),
                             )
                         scanConfig.onCandidatesEvaluated()
                         if (matched.isEmpty()) return@combine emptyList()
@@ -901,6 +903,25 @@ class BlockingRepository internal constructor(
                 latestPreviewSnapshot = null
             }
         }.flowOn(scanConfig.computeDispatcher)
+    }
+
+    private fun resolveSavedContactStatusForQuarantine(
+        rules: List<BlockRuleEntity>,
+        messages: List<QuarantineCandidateMessageProjection>,
+    ): Map<String, Boolean> {
+        val hasBodyRules =
+            rules.any { rule ->
+                rule.isEnabled &&
+                    (
+                        rule.ruleType == BlockRuleType.KEYWORD.name ||
+                            rule.ruleType == BlockingRuleKind.REGEX.storageType
+                    )
+            }
+        return if (hasBodyRules) {
+            resolveSavedContactStatusForCandidates(messages)
+        } else {
+            emptyMap()
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -1707,6 +1728,13 @@ class BlockingRepository internal constructor(
     }
 
     internal suspend fun purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis: Long = System.currentTimeMillis()) {
+        val savedContactChecker =
+            object : SavedContactMembershipChecker {
+                override fun isSavedContact(senderAddress: String): Boolean = contactsResolver.isSavedContact(senderAddress)
+
+                override fun isSavedContactBatch(addresses: Collection<String>): Map<String, Boolean> =
+                    contactsResolver.resolveSavedContactStatus(addresses)
+            }
         BlockedDerivedArtifactPurger.purgeForActiveBlockRules(
             blockRuleMatcher = blockRuleMatcher,
             extractedOfferDao = resolvedExtractedOfferDao,
@@ -1715,6 +1743,7 @@ class BlockingRepository internal constructor(
             purgeRemindersForSourceMessageIds = purgeRemindersForSourceMessageIds,
             purgeRemindersForNormalizedSenderKeys = purgeRemindersForNormalizedSenderKeys,
             nowEpochMillis = nowEpochMillis,
+            savedContactMembershipChecker = savedContactChecker,
         )
     }
 
@@ -2046,13 +2075,41 @@ class BlockingRepository internal constructor(
             is DraftPreviewValidation.Ready -> Unit
         }
         val resolvedSnapshot = snapshot ?: loadDraftRulePreviewSnapshot()
+        val savedContactStatusBySender =
+            if (kind == BlockingRuleKind.KEYWORD || kind == BlockingRuleKind.REGEX) {
+                resolveSavedContactStatusForCandidates(resolvedSnapshot.candidates)
+            } else {
+                emptyMap()
+            }
         return DraftRulePreviewEvaluator.evaluate(
             kind = kind,
             rawPattern = rawPattern,
             messages = resolvedSnapshot.candidates,
             matcher = blockRuleMatcher,
             compiledTrustedSenders = resolvedSnapshot.compiledTrustedSenders,
+            savedContactStatusBySender = savedContactStatusBySender,
         )
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun resolveSavedContactStatusForCandidates(messages: List<QuarantineCandidateMessageProjection>): Map<String, Boolean> {
+        if (messages.isEmpty()) return emptyMap()
+        val candidateSenders =
+            messages
+                .asSequence()
+                .take(scanConfig.maxMessagesToScan)
+                .map { it.senderAddress }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .toList()
+        if (candidateSenders.isEmpty()) return emptyMap()
+        return try {
+            contactsResolver.resolveSavedContactStatus(candidateSenders)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyMap()
+        }
     }
 
     companion object {

@@ -329,14 +329,19 @@ class SqlCipherTelephonySmsBatchIngestor(
         }
     }
 
-    private fun isEligibleForSmartCardExtraction(
+    internal fun isEligibleForSmartCardExtraction(
         record: com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage,
         blockRuleSnapshot: CompiledBlockRuleSnapshot,
     ): Boolean =
         record.decision.phishingBanner == null &&
             record.decision.category != SmsCategory.SPAM &&
             record.decision.traiHeader.suffix != TraiSuffix.P &&
-            !blockRuleMatcher.isBlocked(blockRuleSnapshot, record.sms.sender, record.sms.body)
+            !blockRuleMatcher.isBlocked(
+                snapshot = blockRuleSnapshot,
+                senderAddress = record.sms.sender,
+                messageBody = record.sms.body,
+                isSavedContact = record.sms.isSavedContact,
+            )
 
     override suspend fun reconcileDeletedTelephonyIds(
         pageSize: Int,

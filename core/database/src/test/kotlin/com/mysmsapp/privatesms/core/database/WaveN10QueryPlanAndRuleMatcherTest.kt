@@ -619,10 +619,10 @@ class WaveN10QueryPlanAndRuleMatcherTest {
         assertEquals("h-dash", BlockRuleMatcher.findMatchingRule(compiled, "my alert")?.ruleId)
 
         // Non-matching sender returns null
-        assertNull(BlockRuleMatcher.findMatchingRule(compiled, "+919999999999", "Hello"))
-        assertNull(BlockRuleMatcher.findMatchingRule(compiled, "VM-OTHERB-S", "Hello"))
-        assertNull(BlockRuleMatcher.findMatchingRule(compiled, "", "Hello"))
-        assertNull(BlockRuleMatcher.findMatchingRule(compiled, null, "Hello"))
+        assertNull(BlockRuleMatcher.findMatchingRule(compiled, "+919999999999", "Hello", isSavedContact = false))
+        assertNull(BlockRuleMatcher.findMatchingRule(compiled, "VM-OTHERB-S", "Hello", isSavedContact = false))
+        assertNull(BlockRuleMatcher.findMatchingRule(compiled, "", "Hello", isSavedContact = false))
+        assertNull(BlockRuleMatcher.findMatchingRule(compiled, null, "Hello", isSavedContact = false))
     }
 
     @Test
@@ -666,7 +666,8 @@ class WaveN10QueryPlanAndRuleMatcherTest {
         for (rules in rulePermutations) {
             val compiled = BlockRuleMatcher.compileRules(rules)
             for ((sender, body) in testMessages) {
-                val indexedWinner = BlockRuleMatcher.findMatchingRule(compiled, sender, body)?.ruleId
+                val indexedWinner =
+                    BlockRuleMatcher.findMatchingRule(compiled, sender, body, isSavedContact = false)?.ruleId
                 val linearWinner = findMatchingRuleLinearReference(rules, sender, body)?.ruleId
                 assertEquals(
                     "Mismatch for sender=$sender, body=$body, order=${rules.map { it.ruleId }}",
@@ -710,26 +711,26 @@ class WaveN10QueryPlanAndRuleMatcherTest {
         mutableRules[1] = r4
         val afterSet = matcher.getOrCompile(mutableRules)
         assertNotSame(compiledMutable1, afterSet)
-        assertNull(matcher.findMatchingRule(mutableRules, "VM-HDFCBK-S", "Hello"))
-        assertEquals("r4", matcher.findMatchingRule(mutableRules, "+919820999999", "Hello")?.ruleId)
+        assertNull(matcher.findMatchingRule(mutableRules, "VM-HDFCBK-S", "Hello", isSavedContact = false))
+        assertEquals("r4", matcher.findMatchingRule(mutableRules, "+919820999999", "Hello", isSavedContact = false)?.ruleId)
 
         // 4. In-place MutableList.add MUST invalidate cache.
         mutableRules.add(r2)
         val afterAdd = matcher.getOrCompile(mutableRules)
         assertNotSame(afterSet, afterAdd)
-        assertEquals("r2", matcher.findMatchingRule(mutableRules, "VM-HDFCBK-S", "Hello")?.ruleId)
+        assertEquals("r2", matcher.findMatchingRule(mutableRules, "VM-HDFCBK-S", "Hello", isSavedContact = false)?.ruleId)
 
         // 5. In-place MutableList.removeAt MUST invalidate cache.
         mutableRules.removeAt(0)
         val afterRemove = matcher.getOrCompile(mutableRules)
         assertNotSame(afterAdd, afterRemove)
-        assertNull(matcher.findMatchingRule(mutableRules, "+919820144120", "Hello"))
+        assertNull(matcher.findMatchingRule(mutableRules, "+919820144120", "Hello", isSavedContact = false))
 
         // 6. In-place MutableList.clear returns EMPTY.
         mutableRules.clear()
         val afterClear = matcher.getOrCompile(mutableRules)
         assertSame(CompiledBlockRuleSet.EMPTY, afterClear)
-        assertNull(matcher.findMatchingRule(mutableRules, "+919820999999", "jackpot"))
+        assertNull(matcher.findMatchingRule(mutableRules, "+919820999999", "jackpot", isSavedContact = false))
     }
 
     private fun findMatchingRuleLinearReference(
@@ -739,7 +740,8 @@ class WaveN10QueryPlanAndRuleMatcherTest {
     ): BlockRuleEntity? {
         for (candidate in rules) {
             val singleCompiled = BlockRuleMatcher.compileRules(listOf(candidate))
-            val matched = BlockRuleMatcher.findMatchingRule(singleCompiled, senderAddress, messageBody)
+            val matched =
+                BlockRuleMatcher.findMatchingRule(singleCompiled, senderAddress, messageBody, isSavedContact = false)
             if (matched != null) return matched
         }
         return null
