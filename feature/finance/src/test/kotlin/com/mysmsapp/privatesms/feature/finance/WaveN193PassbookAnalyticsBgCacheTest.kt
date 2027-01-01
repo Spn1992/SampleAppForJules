@@ -159,6 +159,10 @@ class WaveN193PassbookAnalyticsBgCacheTest {
                             txn = txn,
                         )
                     },
+                    priorCategoryTotalsByKeyPaise =
+                        mapOf(
+                            PassbookCategoryKey(PassbookExpenseCategory.SUBSCRIPTIONS.name) to 64_900L,
+                        ),
                 ).breakdown
         assertEquals(expectedBreakdown, breakdown)
     }
