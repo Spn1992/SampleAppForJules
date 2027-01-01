@@ -25,6 +25,11 @@
     <string name="offers_filter_brand_chip">Brand</string>
     <string name="offers_filter_brand_selected">Brand: %1$s</string>
     <string name="offers_filter_brand_sheet_title">Filter by brand</string>
+    <string name="offers_sort_chip">Sort: %1$s</string>
+    <string name="offers_sort_sheet_title">Sort offers</string>
+    <string name="offers_sort_expiring_soonest">Expiring soonest</string>
+    <string name="offers_sort_newest_received">Newest received</string>
+    <string name="offers_sort_merchant_az">Merchant A–Z</string>
     <string name="offers_view_mode_grid">Grid</string>
     <string name="offers_view_mode_by_merchant">By merchant</string>
     <string name="offers_view_mode_toggle_cd">View offers as %1$s</string>

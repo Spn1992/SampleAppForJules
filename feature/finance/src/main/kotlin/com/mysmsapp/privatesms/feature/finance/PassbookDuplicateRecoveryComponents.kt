@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
@@ -591,41 +592,49 @@ internal fun PassbookMergedDuplicatesChipBanner(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
-        Row(
+        AdaptiveHeaderRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.History,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text =
-                    pluralStringResource(
-                        R.plurals.passbook_duplicate_merged_entry_button,
-                        mergedCount,
-                        mergedCount,
-                    ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = onOpenMergedDuplicates,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookBulkSelectionTestTags.MERGED_DUPLICATES_ENTRY_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.passbook_duplicate_merged_entry_review_cta))
-            }
-        }
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            titleContent = { titleModifier ->
+                Row(
+                    modifier = titleModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text =
+                            pluralStringResource(
+                                R.plurals.passbook_duplicate_merged_entry_button,
+                                mergedCount,
+                                mergedCount,
+                            ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            trailingContent = {
+                TextButton(
+                    onClick = onOpenMergedDuplicates,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBulkSelectionTestTags.MERGED_DUPLICATES_ENTRY_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.passbook_duplicate_merged_entry_review_cta))
+                }
+            },
+        )
     }
 }
 
@@ -691,8 +700,8 @@ internal fun TransactionDetailMergedDuplicatesCard(
                     .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = stringResource(R.string.passbook_duplicate_merged_section_title),
+            SectionHeader(
+                title = stringResource(R.string.passbook_duplicate_merged_section_title),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )

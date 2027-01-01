@@ -110,7 +110,6 @@ import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
-import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.ContactAvatar
@@ -347,6 +346,8 @@ object ComposeTestTags {
     const val CONTACT_PICKER_ADD_BUTTON = "compose_contact_picker_add_button"
     const val CONTACT_PICKER_CANCEL_BUTTON = "compose_contact_picker_cancel_button"
     const val CONTACT_PICKER_EMPTY_STATE = "compose_contact_picker_empty_state"
+    const val EXISTING_CONVERSATION_BANNER = "compose_existing_conversation_banner"
+    const val OPEN_EXISTING_CONVERSATION_BUTTON = "compose_open_existing_conversation_button"
 
     fun contactPickerRow(contactKey: String): String = "compose_contact_picker_row_$contactKey"
 
@@ -458,6 +459,8 @@ data class ComposeUiState(
     val sentSuccessfully: Boolean = false,
     val sentConfirmationMessage: String? = null,
     val sentConfirmationText: ComposeUiText? = null,
+    val sentCompletion: ComposeSendCompletion? = null,
+    val existingConversationTarget: ComposeExistingConversationTarget? = null,
     val scheduledSuccessfully: Boolean = false,
     val scheduledConfirmationMessage: String? = null,
     val scheduledConfirmationText: ComposeUiText? = null,
@@ -537,6 +540,13 @@ data class ComposeUiState(
 ) {
     val canSaveRecipientList: Boolean
         get() = !isEditingScheduledSms && !isSendCountdownActive && parsedRecipients.size >= 2
+
+    val canShowExistingConversationBanner: Boolean
+        get() =
+            existingConversationTarget != null &&
+                !isEditingScheduledSms &&
+                !isSendCountdownActive &&
+                !isSending
 
     val isSendCountdownActive: Boolean
         get() = (pendingSmsSendCountdownSeconds ?: 0) > 0
@@ -902,6 +912,7 @@ class ComposeViewModel(
     private var cachedContactPickerGroups: List<MultiSelectContactGroup> = emptyList()
     private var multiNumberGroupIdsByPhoneKey: Map<String, Set<String>> = emptyMap()
     private var cachedRecentCandidateAddresses: List<String>? = null
+    private var cachedFallbackInboxSummaries: List<InboxThreadSummaryEntity>? = null
     private var hasLoadedRecentContacts: Boolean = false
 
     private val initialRoute = savedStateHandle.toRoute<ComposeDestination>()
@@ -936,6 +947,14 @@ class ComposeViewModel(
         ComposeSavedListsStorage(
             appMetadataDao = appMetadataDao,
             ioDispatcher = ioDispatcher,
+        )
+    private val existingConversationResolver =
+        ComposeExistingConversationResolver(
+            vaultMembershipResolver = vaultMembershipResolver,
+            appMetadataDao = appMetadataDao,
+            boundedMessageQueryDao = boundedMessageQueryDao,
+            inboxThreadSummaryDao = inboxThreadSummaryDao,
+            telephonyThreadRepository = telephonyThreadRepository,
         )
     private var draftPersistJob: Job? = null
     private var accessibilityRecommendedSendDelayMillis: Long? = null
@@ -994,7 +1013,7 @@ class ComposeViewModel(
     init {
         refreshRoleState()
         loadSignatureSettings()
-        observeRecipientSignatureOverride()
+        observeSingleRecipientContext()
         loadRecentContacts()
         loadSavedRecipientLists()
         observeOutgoingSendModePreferences()
@@ -1348,23 +1367,8 @@ class ComposeViewModel(
             }
     }
 
-    @Suppress("TooGenericExceptionCaught")
     private suspend fun loadVaultSnapshotForRecentsOrNull(): VaultMembershipSnapshot? =
-        try {
-            when {
-                vaultMembershipResolver != null -> vaultMembershipResolver.loadSnapshot()
-                appMetadataDao != null -> {
-                    val preRegistered = VaultPreRegisteredContactsStore(appMetadataDao).getNormalizedAddressesStrict()
-                    VaultMembershipSnapshot(vaultedNormalizedAddresses = preRegistered)
-                }
-                else -> VaultMembershipSnapshot.EMPTY
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // Fail closed on database or JSON decode errors so Vault contacts never surface in recents.
-            null
-        }
+        existingConversationResolver.loadVaultSnapshotOrNull()
 
     private suspend fun extractRecentCandidateAddresses(): List<String> {
         val vaultSnapshot = loadVaultSnapshotForRecentsOrNull() ?: return emptyList()
@@ -1374,9 +1378,11 @@ class ComposeViewModel(
         }
         val fallbackDao = inboxThreadSummaryDao ?: return emptyList()
         val threads =
-            runCatching { fallbackDao.getAll() }
-                .onFailure { if (it is CancellationException) throw it }
-                .getOrDefault(emptyList())
+            cachedFallbackInboxSummaries
+                ?: runCatching { fallbackDao.getAll() }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
+                    .also { cachedFallbackInboxSummaries = it }
         val extracted = ArrayList<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
         val seenKeys = HashSet<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
         appendRecentCandidateAddresses(threads, extracted, seenKeys, vaultSnapshot)
@@ -1457,80 +1463,192 @@ class ComposeViewModel(
         }
     }
 
-    private data class RecipientSignatureLookupTarget(
+    private data class SingleRecipientLookupTarget(
         val recipient: String?,
+        val displayName: String?,
+        val allowExistingConversationJump: Boolean,
         val debounceRequired: Boolean,
     )
 
-    private fun ComposeUiState.toRecipientSignatureLookupTarget(): RecipientSignatureLookupTarget {
+    private fun ComposeUiState.toSingleRecipientLookupTarget(): SingleRecipientLookupTarget {
         if (isEditingScheduledSms) {
-            return RecipientSignatureLookupTarget(recipient = null, debounceRequired = false)
+            return SingleRecipientLookupTarget(
+                recipient = null,
+                displayName = null,
+                allowExistingConversationJump = false,
+                debounceRequired = false,
+            )
         }
         val recipients = parsedRecipients
         if (recipients.size != 1) {
-            return RecipientSignatureLookupTarget(recipient = null, debounceRequired = false)
+            return SingleRecipientLookupTarget(
+                recipient = null,
+                displayName = null,
+                allowExistingConversationJump = false,
+                debounceRequired = false,
+            )
         }
         val candidate = recipients.single().trim()
         if (!ComposeRecipientValidator.isValidRecipient(candidate)) {
-            return RecipientSignatureLookupTarget(recipient = null, debounceRequired = false)
+            return SingleRecipientLookupTarget(
+                recipient = null,
+                displayName = null,
+                allowExistingConversationJump = false,
+                debounceRequired = false,
+            )
         }
-        val isConfirmedChip =
-            selectedRecipients.size == 1 &&
-                selectedRecipients.single().phoneNumber.trim() == candidate
-        return RecipientSignatureLookupTarget(
+        val singleChip = selectedRecipients.singleOrNull()
+        val isConfirmedChip = singleChip != null && singleChip.phoneNumber.trim() == candidate
+        val allowJump =
+            !isSendCountdownActive &&
+                !sentSuccessfully &&
+                (
+                    (isConfirmedChip && recipientQuery.isBlank()) ||
+                        selectedRecipients.isEmpty()
+                )
+        return SingleRecipientLookupTarget(
             recipient = candidate,
+            displayName = if (isConfirmedChip) singleChip.displayName else null,
+            allowExistingConversationJump = allowJump,
             debounceRequired = !isConfirmedChip,
         )
     }
 
-    private fun observeRecipientSignatureOverride() {
-        val dao = appMetadataDao ?: return
+    private fun observeSingleRecipientContext() {
+        val dao = appMetadataDao
+        val canResolveExistingConversation = hasExistingConversationSource()
+        if (dao == null && !canResolveExistingConversation) return
         viewModelScope.launch {
             _uiState
-                .map { state -> state.toRecipientSignatureLookupTarget() }
+                .map { state -> state.toSingleRecipientLookupTarget() }
                 .distinctUntilChanged()
                 .collectLatest { target ->
-                    val resolved =
-                        if (target.recipient == null) {
-                            ConversationSignatureOverride.Inherit
-                        } else {
-                            if (target.debounceRequired && recipientSignatureDebounceMs > 0L) {
-                                delay(recipientSignatureDebounceMs)
-                            }
-                            withContext(ioDispatcher) {
-                                resolveConversationSignatureOverrideForRecipient(
-                                    recipient = target.recipient,
-                                    dao = dao,
-                                )
-                            }
-                        }
-                    var updated = false
-                    _uiState.update { current ->
-                        if (current.conversationSignatureOverride == resolved) {
-                            current
-                        } else {
-                            updated = true
-                            current.copy(conversationSignatureOverride = resolved)
-                        }
-                    }
-                    if (updated) {
-                        recalculateMmsBudget()
-                    }
+                    val (resolvedOverride, resolvedConversation) =
+                        resolveSingleRecipientContext(
+                            target = target,
+                            dao = dao,
+                            canResolveExistingConversation = canResolveExistingConversation,
+                        )
+                    applySingleRecipientContext(
+                        hasMetadataDao = dao != null,
+                        canResolveExistingConversation = canResolveExistingConversation,
+                        resolvedOverride = resolvedOverride,
+                        resolvedConversation = resolvedConversation,
+                    )
                 }
+        }
+    }
+
+    private fun hasExistingConversationSource(): Boolean =
+        boundedMessageQueryDao != null ||
+            inboxThreadSummaryDao != null ||
+            telephonyThreadRepository != null
+
+    private suspend fun resolveSingleRecipientContext(
+        target: SingleRecipientLookupTarget,
+        dao: AppMetadataDao?,
+        canResolveExistingConversation: Boolean,
+    ): Pair<ConversationSignatureOverride, ComposeExistingConversationTarget?> {
+        val recipient = target.recipient ?: return ConversationSignatureOverride.Inherit to null
+        if (target.debounceRequired && recipientSignatureDebounceMs > 0L) {
+            delay(recipientSignatureDebounceMs)
+        }
+        return withContext(ioDispatcher) {
+            val needsTelephonyThreadId =
+                dao != null ||
+                    (
+                        target.allowExistingConversationJump &&
+                            boundedMessageQueryDao == null &&
+                            inboxThreadSummaryDao == null
+                    )
+            val providerThreadId =
+                if (needsTelephonyThreadId) {
+                    findExistingProviderThreadIdOrNull(recipient)
+                } else {
+                    null
+                }
+            val signatureOverride =
+                if (dao != null) {
+                    resolveConversationSignatureOverrideForRecipient(
+                        recipient = recipient,
+                        dao = dao,
+                        preResolvedThreadId = providerThreadId,
+                        hasPreResolvedThreadId = true,
+                    )
+                } else {
+                    ConversationSignatureOverride.Inherit
+                }
+            val existingConversation =
+                if (canResolveExistingConversation && target.allowExistingConversationJump) {
+                    existingConversationResolver.resolveExistingConversation(
+                        recipient = recipient,
+                        displayName = target.displayName,
+                        preResolvedThreadId = providerThreadId,
+                        hasPreResolvedThreadId = needsTelephonyThreadId,
+                        cachedInboxSummaries = cachedFallbackInboxSummaries,
+                    )
+                } else {
+                    null
+                }
+            signatureOverride to existingConversation
+        }
+    }
+
+    private suspend fun findExistingProviderThreadIdOrNull(recipient: String): Long? =
+        runCatching { telephonyThreadRepository?.findExistingThreadId(recipient) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull()
+            ?.takeIf { it > 0L }
+
+    private fun applySingleRecipientContext(
+        hasMetadataDao: Boolean,
+        canResolveExistingConversation: Boolean,
+        resolvedOverride: ConversationSignatureOverride,
+        resolvedConversation: ComposeExistingConversationTarget?,
+    ) {
+        var signatureUpdated = false
+        _uiState.update { current ->
+            val nextOverride = if (hasMetadataDao) resolvedOverride else current.conversationSignatureOverride
+            val nextConversation =
+                if (canResolveExistingConversation) {
+                    resolvedConversation
+                } else {
+                    current.existingConversationTarget
+                }
+            if (current.conversationSignatureOverride == nextOverride &&
+                current.existingConversationTarget == nextConversation
+            ) {
+                current
+            } else {
+                signatureUpdated = current.conversationSignatureOverride != nextOverride
+                current.copy(
+                    conversationSignatureOverride = nextOverride,
+                    existingConversationTarget = nextConversation,
+                )
+            }
+        }
+        if (signatureUpdated) {
+            recalculateMmsBudget()
         }
     }
 
     private suspend fun resolveConversationSignatureOverrideForRecipient(
         recipient: String,
         dao: AppMetadataDao,
+        preResolvedThreadId: Long? = null,
+        hasPreResolvedThreadId: Boolean = false,
     ): ConversationSignatureOverride {
         val trimmed = recipient.trim()
         if (trimmed.isEmpty()) return ConversationSignatureOverride.Inherit
         val threadId =
-            runCatching { telephonyThreadRepository?.findExistingThreadId(trimmed) }
-                .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
-                .getOrNull()
-                ?.takeIf { it > 0L }
+            if (hasPreResolvedThreadId) {
+                preResolvedThreadId?.takeIf { it > 0L }
+            } else {
+                runCatching { telephonyThreadRepository?.findExistingThreadId(trimmed) }
+                    .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+                    .getOrNull()
+                    ?.takeIf { it > 0L }
+            }
         val candidateKeys = buildRecipientSignatureCandidateKeys(threadId = threadId, recipient = trimmed)
         if (candidateKeys.isEmpty()) return ConversationSignatureOverride.Inherit
         val metadataKeys = candidateKeys.map(SmsSignatureResolver::threadSignatureKey)
@@ -3957,10 +4075,25 @@ class ComposeViewModel(
             withContext(ioDispatcher) {
                 dispatchOutboundSmsPayload(payload)
             }
-        if (result is OutboundSmsResult.Sent) {
-            clearPersistedDraft(payload.recipients)
+        val sentCompletion =
+            if (result is OutboundSmsResult.Sent) {
+                clearPersistedDraft(payload.recipients)
+                withContext(ioDispatcher) {
+                    existingConversationResolver.resolveSendCompletion(
+                        recipientList = payload.recipients,
+                        cachedExistingTarget = _uiState.value.existingConversationTarget,
+                    )
+                }
+            } else {
+                null
+            }
+        _uiState.update {
+            ComposeViewModelHelpers.applySmsSubmissionResult(
+                current = it,
+                result = result,
+                sentCompletion = sentCompletion,
+            )
         }
-        _uiState.update { ComposeViewModelHelpers.applySmsSubmissionResult(it, result) }
     }
 
     private suspend fun dispatchOutboundSmsPayload(payload: PendingSmsSendSnapshot): OutboundSmsResult {
@@ -4025,10 +4158,25 @@ class ComposeViewModel(
                 withContext(ioDispatcher) {
                     ComposeViewModelHelpers.dispatchComposeMms(coordinator, mmsAttachmentUriLoader, snapshot, recipientList)
                 }
-            if (outcome is ComposeMmsDispatchOutcome.Submitted && outcome.result is MmsSubmissionResult.InFlight) {
-                clearPersistedDraft(recipientList)
+            val sentCompletion =
+                if (outcome is ComposeMmsDispatchOutcome.Submitted && outcome.result is MmsSubmissionResult.InFlight) {
+                    clearPersistedDraft(recipientList)
+                    withContext(ioDispatcher) {
+                        existingConversationResolver.resolveSendCompletion(
+                            recipientList = recipientList,
+                            cachedExistingTarget = _uiState.value.existingConversationTarget,
+                        )
+                    }
+                } else {
+                    null
+                }
+            _uiState.update {
+                ComposeViewModelHelpers.applyMmsDispatchOutcome(
+                    current = it,
+                    outcome = outcome,
+                    sentCompletion = sentCompletion,
+                )
             }
-            _uiState.update { ComposeViewModelHelpers.applyMmsDispatchOutcome(it, outcome) }
         }
     }
 }
@@ -4369,6 +4517,7 @@ internal object ComposeViewModelHelpers {
     fun applySmsSubmissionResult(
         current: ComposeUiState,
         result: OutboundSmsResult,
+        sentCompletion: ComposeSendCompletion? = null,
     ): ComposeUiState =
         when (result) {
             is OutboundSmsResult.Sent -> {
@@ -4378,6 +4527,7 @@ internal object ComposeViewModelHelpers {
                     sentSuccessfully = true,
                     sentConfirmationMessage = null,
                     sentConfirmationText = confirmation,
+                    sentCompletion = sentCompletion,
                     isDraftSaved = false,
                     forceSmsForLongDraft = false,
                     statusMessage = null,
@@ -4392,6 +4542,7 @@ internal object ComposeViewModelHelpers {
                     sentSuccessfully = false,
                     sentConfirmationMessage = null,
                     sentConfirmationText = null,
+                    sentCompletion = null,
                     statusMessage = null,
                     statusText = ComposeUiText.Resource(R.string.compose_sms_send_failed_error),
                     isStatusError = true,
@@ -4594,6 +4745,7 @@ internal object ComposeViewModelHelpers {
     fun applyMmsDispatchOutcome(
         current: ComposeUiState,
         outcome: ComposeMmsDispatchOutcome,
+        sentCompletion: ComposeSendCompletion? = null,
     ): ComposeUiState =
         when (outcome) {
             is ComposeMmsDispatchOutcome.UnreadableAttachments ->
@@ -4602,6 +4754,7 @@ internal object ComposeViewModelHelpers {
                     sentSuccessfully = false,
                     sentConfirmationMessage = null,
                     sentConfirmationText = null,
+                    sentCompletion = null,
                     statusMessage = null,
                     statusText = outcome.errorText,
                     isStatusError = true,
@@ -4616,6 +4769,7 @@ internal object ComposeViewModelHelpers {
                             sentSuccessfully = true,
                             sentConfirmationMessage = null,
                             sentConfirmationText = confirmation,
+                            sentCompletion = sentCompletion,
                             isDraftSaved = false,
                             subject = "",
                             isSubjectFieldVisible = false,
@@ -4635,6 +4789,7 @@ internal object ComposeViewModelHelpers {
                             sentSuccessfully = false,
                             sentConfirmationMessage = null,
                             sentConfirmationText = null,
+                            sentCompletion = null,
                             statusMessage = null,
                             statusText = ComposeMmsErrorMapper.toUiText(result.error.code),
                             isStatusError = true,
@@ -4697,6 +4852,8 @@ fun ComposeRoute(
     onMessageScheduled: (String) -> Unit = { onMessageSent(it) },
     initialAttachmentUris: List<String> = emptyList(),
     onMessageSentWithConfirmation: ((String) -> Unit)? = null,
+    onMessageSentCompletion: ((ComposeSendCompletion) -> Unit)? = null,
+    onOpenExistingConversation: ((ComposeExistingConversationTarget) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val defaultSentConfirmation = stringResource(R.string.compose_default_sent_confirmation)
@@ -4726,6 +4883,7 @@ fun ComposeRoute(
         onMessageSent = onMessageSent,
         onMessageSentWithConfirmation = onMessageSentWithConfirmation,
         onMessageScheduled = onMessageScheduled,
+        onMessageSentCompletion = onMessageSentCompletion,
     )
 
     var showDiscardScheduledEditsDialog by rememberSaveable(uiState.editingScheduleUuid) { mutableStateOf(false) }
@@ -4971,6 +5129,7 @@ fun ComposeRoute(
         },
         onRetryStatusActionClick = viewModel::onRetryStatusAction,
         onBackClick = requestExitCompose,
+        onOpenExistingConversation = onOpenExistingConversation,
         onDismissAttachmentValidationError = viewModel::dismissAttachmentValidationError,
         onToggleSignatureEnabled = viewModel::setSignatureEnabled,
         onToggleSimpleCharacters = viewModel::setSimpleCharactersEnabled,
@@ -5224,6 +5383,7 @@ fun ComposeScreen(
     onConsumeSavedRecipientListSheetFeedback: (Long) -> Unit = {},
     onConfirmSaveRecipientList: (String) -> Unit = {},
     onDismissSaveListDialog: () -> Unit = {},
+    onOpenExistingConversation: ((ComposeExistingConversationTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -5547,6 +5707,17 @@ fun ComposeScreen(
                                 Modifier
                                     .testTag(ComposeTestTags.RECIPIENT_ERROR_TEXT)
                                     .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+
+                    val existingTarget = uiState.existingConversationTarget
+                    if (uiState.canShowExistingConversationBanner &&
+                        existingTarget != null &&
+                        onOpenExistingConversation != null
+                    ) {
+                        ExistingConversationJumpBanner(
+                            target = existingTarget,
+                            onOpenConversation = onOpenExistingConversation,
                         )
                     }
 
