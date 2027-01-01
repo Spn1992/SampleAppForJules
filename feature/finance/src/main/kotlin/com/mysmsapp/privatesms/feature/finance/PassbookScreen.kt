@@ -3110,6 +3110,18 @@ fun PassbookScreen(
 
         val editingDueTarget = editingDueManualOccurrence
         if (editingDueTarget != null && !state.isFinanceLocked) {
+            val knownMerchantNames =
+                remember(
+                    summary.allTransactions,
+                    state.exactMerchantRuleActions,
+                    state.merchantPatternRules,
+                ) {
+                    collectKnownMerchantNames(
+                        allTransactions = summary.allTransactions,
+                        exactRuleActions = state.exactMerchantRuleActions,
+                        patternRules = state.merchantPatternRules,
+                    )
+                }
             val prefilledExpense =
                 remember(editingDueTarget) {
                     PassbookManualRecurringScheduleEngine.buildManualCashExpenseForOccurrence(
@@ -3128,6 +3140,7 @@ fun PassbookScreen(
                 availableAccounts = summary.accounts,
                 manualAccounts = state.manualAccounts,
                 accountNicknames = state.accountNicknames,
+                knownMerchantNames = knownMerchantNames,
                 onDismiss = { editingDueManualOccurrence = null },
                 onSave = { editedExpense ->
                     effectiveOnConfirmEditedDueManualRecurringOccurrence(

@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -28,6 +29,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import java.time.LocalDate
@@ -187,6 +189,7 @@ internal fun PassbookManualEntryFormShell(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookManualEntryAmountAndMerchantFields(
     amountState: PassbookPrivacyAmountState,
@@ -201,7 +204,18 @@ internal fun PassbookManualEntryAmountAndMerchantFields(
     showMerchantError: Boolean,
     merchantInputTestTag: String,
     merchantErrorTestTag: String,
+    knownMerchantNames: List<String> = emptyList(),
+    merchantSuggestionChipTestTag: (String) -> String = { suggestion -> "${merchantInputTestTag}_suggestion_$suggestion" },
 ) {
+    val merchantSuggestions =
+        remember(merchantText, knownMerchantNames) {
+            filterKnownMerchantSuggestions(
+                query = merchantText,
+                knownMerchantNames = knownMerchantNames,
+            )
+        }
+    val suggestionActionContext = stringResource(R.string.passbook_cash_merchant_suggestion_cd)
+
     PassbookPrivacyAmountField(
         state = amountState,
         label = stringResource(R.string.passbook_cash_amount_label),
@@ -241,6 +255,29 @@ internal fun PassbookManualEntryAmountAndMerchantFields(
                 .fillMaxWidth()
                 .testTag(merchantInputTestTag),
     )
+
+    if (merchantSuggestions.isNotEmpty()) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            merchantSuggestions.forEach { suggestion ->
+                PrivateSmsOutlinedButton(
+                    onClick = { onMerchantChange(suggestion) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .accessibleLabelWithContext(
+                                visibleLabel = suggestion,
+                                supplementalContext = suggestionActionContext,
+                            ).testTag(merchantSuggestionChipTestTag(suggestion)),
+                ) {
+                    Text(suggestion, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
 }
 
 @Composable

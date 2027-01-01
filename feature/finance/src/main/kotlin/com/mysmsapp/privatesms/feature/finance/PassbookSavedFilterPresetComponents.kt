@@ -761,39 +761,56 @@ internal fun PassbookManualEntryAndPresetDialogsHost(
         hideBalances = hideBalances,
     )
 
-    if (showManualCashEditor && !state.isFinanceLocked) {
-        val editingInitialCategoryKey =
-            editingManualCashExpense?.let { expense ->
-                state.effectiveCategoryKeyOverrides[expense.id]
-                    ?: expense.category?.let(PassbookCategoryKey::of)
+    if ((showManualCashEditor || showManualRecurringSheet) && !state.isFinanceLocked) {
+        val knownMerchantNames =
+            remember(
+                summary.allTransactions,
+                state.exactMerchantRuleActions,
+                state.merchantPatternRules,
+            ) {
+                collectKnownMerchantNames(
+                    allTransactions = summary.allTransactions,
+                    exactRuleActions = state.exactMerchantRuleActions,
+                    patternRules = state.merchantPatternRules,
+                )
             }
-        PassbookManualCashEditorSheet(
-            existingExpense = editingManualCashExpense,
-            prefillDraft = if (editingManualCashExpense == null) duplicateManualCashDraft else null,
-            defaultEpochMillis = state.referenceTimeMillis,
-            hideBalances = hideBalances,
-            customCategories = state.customCategories,
-            initialCategoryKey = editingInitialCategoryKey ?: duplicateManualCashCategoryKey,
-            availableAccounts = summary.accounts,
-            manualAccounts = state.manualAccounts,
-            accountNicknames = state.accountNicknames,
-            onDismiss = onDismissManualCashEditor,
-            onSave = onSaveManualCashExpense,
-            onSaveWithCategoryKey = onSaveManualCashWithCategoryKey,
-            onSaveRecurringTemplate = onSaveManualRecurringTemplate,
-            onDelete = editingManualCashExpense?.let { onDeleteManualCashExpense },
-        )
-    }
 
-    if (showManualRecurringSheet && !state.isFinanceLocked) {
-        PassbookManualRecurringTemplateSheet(
-            existingTemplate = editingManualRecurringTemplate,
-            defaultEpochMillis = state.referenceTimeMillis,
-            hideBalances = hideBalances,
-            customCategories = state.customCategories,
-            onDismiss = onDismissManualRecurringSheet,
-            onSave = onSaveManualRecurringTemplate,
-            onDelete = editingManualRecurringTemplate?.let { onDeleteManualRecurringTemplate },
-        )
+        if (showManualCashEditor) {
+            val editingInitialCategoryKey =
+                editingManualCashExpense?.let { expense ->
+                    state.effectiveCategoryKeyOverrides[expense.id]
+                        ?: expense.category?.let(PassbookCategoryKey::of)
+                }
+            PassbookManualCashEditorSheet(
+                existingExpense = editingManualCashExpense,
+                prefillDraft = if (editingManualCashExpense == null) duplicateManualCashDraft else null,
+                defaultEpochMillis = state.referenceTimeMillis,
+                hideBalances = hideBalances,
+                customCategories = state.customCategories,
+                initialCategoryKey = editingInitialCategoryKey ?: duplicateManualCashCategoryKey,
+                availableAccounts = summary.accounts,
+                manualAccounts = state.manualAccounts,
+                accountNicknames = state.accountNicknames,
+                knownMerchantNames = knownMerchantNames,
+                onDismiss = onDismissManualCashEditor,
+                onSave = onSaveManualCashExpense,
+                onSaveWithCategoryKey = onSaveManualCashWithCategoryKey,
+                onSaveRecurringTemplate = onSaveManualRecurringTemplate,
+                onDelete = editingManualCashExpense?.let { onDeleteManualCashExpense },
+            )
+        }
+
+        if (showManualRecurringSheet) {
+            PassbookManualRecurringTemplateSheet(
+                existingTemplate = editingManualRecurringTemplate,
+                defaultEpochMillis = state.referenceTimeMillis,
+                hideBalances = hideBalances,
+                customCategories = state.customCategories,
+                knownMerchantNames = knownMerchantNames,
+                onDismiss = onDismissManualRecurringSheet,
+                onSave = onSaveManualRecurringTemplate,
+                onDelete = editingManualRecurringTemplate?.let { onDeleteManualRecurringTemplate },
+            )
+        }
     }
 }

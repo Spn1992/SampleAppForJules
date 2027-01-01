@@ -90,6 +90,8 @@ object PassbookManualCashTestTags {
     fun categoryChipByKey(categoryKey: PassbookCategoryKey): String = "passbook_cash_category_${categoryKey.rawKey}"
 
     fun accountPickerOption(accountId: String): String = "passbook_cash_account_option_$accountId"
+
+    fun merchantSuggestionChip(merchantName: String): String = "passbook_cash_merchant_suggestion_$merchantName"
 }
 
 enum class ManualEntryAccountSource {
@@ -228,6 +230,7 @@ internal fun PassbookManualCashEditorSheet(
     accountNicknames: Map<String, String> = emptyMap(),
     prefillDraft: ManualCashExpense? = null,
     allowSaveAndAddAnother: Boolean = existingExpense == null,
+    knownMerchantNames: List<String> = emptyList(),
 ) {
     val isEditing = existingExpense != null
     val seedExpense = existingExpense ?: prefillDraft
@@ -580,6 +583,8 @@ internal fun PassbookManualCashEditorSheet(
             showMerchantError = showMerchantError,
             merchantInputTestTag = PassbookManualCashTestTags.MERCHANT_INPUT,
             merchantErrorTestTag = PassbookManualCashTestTags.MERCHANT_ERROR,
+            knownMerchantNames = if (isTransfer) emptyList() else knownMerchantNames,
+            merchantSuggestionChipTestTag = PassbookManualCashTestTags::merchantSuggestionChip,
         )
 
         if (!isTransfer) {
