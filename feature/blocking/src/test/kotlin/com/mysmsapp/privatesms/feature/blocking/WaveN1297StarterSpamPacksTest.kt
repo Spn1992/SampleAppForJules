@@ -113,13 +113,13 @@ class WaveN1297StarterSpamPacksTest {
             val matcher = BlockRuleMatcher(database.blockRuleDao(), database.trustedSenderDao())
             val snapshot = matcher.loadCompiledSnapshot()
 
-            assertTrue(matcher.isBlocked(snapshot, "VK-SPAM", "Your instant loan of 50000 is ready"))
-            assertTrue(matcher.isBlocked(snapshot, "AD-LOAN", "Hello customer"))
-            assertTrue(matcher.isBlocked(snapshot, "JM-CASINO", "Claim your casino bonus now"))
-            assertTrue(matcher.isBlocked(snapshot, "1409988776", "Special offer for you"))
-            assertTrue(matcher.isBlocked(snapshot, "TX-SHOP", "Flat 50% off today only"))
-            assertTrue(matcher.isBlocked(snapshot, "VM-VOTE", "Join the election rally tomorrow"))
-            assertFalse(matcher.isBlocked(snapshot, "HDFCBK", "Your instant loan statement is ready"))
+            assertTrue(matcher.isBlocked(snapshot, "VK-SPAM", "Your instant loan of 50000 is ready", isSavedContact = false))
+            assertTrue(matcher.isBlocked(snapshot, "AD-LOAN", "Hello customer", isSavedContact = false))
+            assertTrue(matcher.isBlocked(snapshot, "JM-CASINO", "Claim your casino bonus now", isSavedContact = false))
+            assertTrue(matcher.isBlocked(snapshot, "1409988776", "Special offer for you", isSavedContact = false))
+            assertTrue(matcher.isBlocked(snapshot, "TX-SHOP", "Flat 50% off today only", isSavedContact = false))
+            assertTrue(matcher.isBlocked(snapshot, "VM-VOTE", "Join the election rally tomorrow", isSavedContact = false))
+            assertFalse(matcher.isBlocked(snapshot, "HDFCBK", "Your instant loan statement is ready", isSavedContact = false))
         }
 
     @Test
@@ -213,13 +213,18 @@ class WaveN1297StarterSpamPacksTest {
 
             // Legitimate bank & EMI alerts must not be blocked by narrowed LOAN_OFFERS regex or TRAI -S/-T exemption
             assertFalse(
-                matcher.isBlocked(snapshot, "AX-HDFCBK-S", "Your loan EMI of Rs 15,000 is due on 5th."),
+                matcher.isBlocked(snapshot, "AX-HDFCBK-S", "Your loan EMI of Rs 15,000 is due on 5th.", isSavedContact = false),
             )
             assertFalse(
-                matcher.isBlocked(snapshot, "VM-SBIINB-T", "Your instant loan disbursement of Rs 2,00,000 is credited."),
+                matcher.isBlocked(
+                    snapshot,
+                    "VM-SBIINB-T",
+                    "Your instant loan disbursement of Rs 2,00,000 is credited.",
+                    isSavedContact = false,
+                ),
             )
             assertFalse(
-                matcher.isBlocked(snapshot, "1600123456", "Your pre-approved loan OTP is 849201."),
+                matcher.isBlocked(snapshot, "1600123456", "Your pre-approved loan OTP is 849201.", isSavedContact = false),
             )
             // Personal "vote for" text from a saved contact must not be blocked
             assertFalse(
@@ -232,10 +237,15 @@ class WaveN1297StarterSpamPacksTest {
             )
             // Unverified spam still matches narrowed patterns
             assertTrue(
-                matcher.isBlocked(snapshot, "VM-SPAMLO-P", "Avail instant loan in 2 mins!"),
+                matcher.isBlocked(snapshot, "VM-SPAMLO-P", "Avail instant loan in 2 mins!", isSavedContact = false),
             )
             assertTrue(
-                matcher.isBlocked(snapshot, "VM-POLSP-P", "Join the election campaign and cast your vote!"),
+                matcher.isBlocked(
+                    snapshot,
+                    "VM-POLSP-P",
+                    "Join the election campaign and cast your vote!",
+                    isSavedContact = false,
+                ),
             )
         }
 

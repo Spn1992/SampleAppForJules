@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupHealthProvider
+import com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferGateway
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
@@ -143,6 +144,7 @@ object BackupModule {
         vaultAuthSessionManager: VaultAuthSessionManager,
         vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
+        savedContactMembershipChecker: SavedContactMembershipChecker,
     ): SettingsAndRulesTransferGateway =
         DeviceSettingsAndRulesTransferGateway(
             databaseProvider = databaseProvider,
@@ -152,6 +154,7 @@ object BackupModule {
             vaultAuthSessionManager = vaultAuthSessionManager,
             vaultMembershipResolverProvider = vaultMembershipResolverProvider,
             scheduleCoordinatorProvider = scheduleCoordinatorProvider,
+            savedContactMembershipChecker = savedContactMembershipChecker,
         )
 
     @Provides
@@ -243,6 +246,7 @@ object BackupModule {
         attachmentCrypto: TinkStreamingAttachmentCrypto,
         externalPreferencesContributors: Set<@JvmSuppressWildcards BackupExternalPreferencesContributor>,
         scopedInboxRepositoryProvider: Provider<ScopedInboxRepository>,
+        savedContactMembershipChecker: SavedContactMembershipChecker,
     ): SmsRestoreStore =
         PersistentSmsRestoreStore(
             context = context,
@@ -255,6 +259,7 @@ object BackupModule {
             attachmentCrypto = attachmentCrypto,
             externalPreferencesContributors = externalPreferencesContributors,
             scopedInboxRepositoryProvider = scopedInboxRepositoryProvider,
+            savedContactMembershipChecker = savedContactMembershipChecker,
         )
 
     @Provides

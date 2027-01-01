@@ -126,17 +126,23 @@ class BlockRulePauseMigration48To49Test {
                 // Active rule matches; paused rule does not match
                 assertEquals(
                     "rule-active",
-                    matcher.findMatchingRule(rules, "+18005550111", "Hello")?.ruleId,
+                    matcher.findMatchingRule(rules, "+18005550111", "Hello", isSavedContact = false)?.ruleId,
                 )
                 assertNull(
-                    matcher.findMatchingRule(rules, "+18005550222", "You won an urgent lottery prize"),
+                    matcher.findMatchingRule(rules, "+18005550222", "You won an urgent lottery prize", isSavedContact = false),
                 )
 
                 // Resuming the paused rule updates compiled cache immediately
                 val resumedRules = listOf(activeRule, pausedRule.copy(isEnabled = true))
                 assertEquals(
                     "rule-paused",
-                    matcher.findMatchingRule(resumedRules, "+18005550222", "You won an urgent lottery prize")?.ruleId,
+                    matcher
+                        .findMatchingRule(
+                            resumedRules,
+                            "+18005550222",
+                            "You won an urgent lottery prize",
+                            isSavedContact = false,
+                        )?.ruleId,
                 )
             } finally {
                 db.close()

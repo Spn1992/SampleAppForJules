@@ -41,6 +41,9 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.InsertedProviderMessage
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsPartDescriptor
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
@@ -514,7 +517,10 @@ class RetentionCleanupWorkerTest {
         return metaId
     }
 
-    private fun buildCoordinator(roleHeld: () -> Boolean): RetentionCleanupCoordinator =
+    private fun buildCoordinator(
+        roleHeld: () -> Boolean,
+        contactsResolver: ContactsResolver = EmptyContactsResolver,
+    ): RetentionCleanupCoordinator =
         RetentionCleanupCoordinator(
             isSmsRoleHeld = roleHeld,
             retentionPreferencesStore = retentionStore,
@@ -530,8 +536,113 @@ class RetentionCleanupWorkerTest {
             telephonyProviderGateway = provider,
             pinnedMessageDao = db.pinnedMessageDao(),
             threadAutoDeleteDao = db.threadAutoDeleteDao(),
+            contactsResolver = contactsResolver,
             clockMillis = { nowMillis },
         )
+
+    @Test
+    @Suppress("LongMethod")
+    fun `blocked retention spares saved contacts from body rules while enforcing SENDER rules and skipping lookups`() =
+        runTest {
+            retentionStore.setBlockedRetention(FolderRetentionWindow.DAYS_7)
+            val savedAddress = "+919876543210"
+            val explicitlyBlockedSavedAddress = "+919876543299"
+            val unsavedAddress = "+919800000001"
+            val batchCalls = AtomicInteger(0)
+            val fakeContactsResolver =
+                object : ContactsResolver {
+                    override fun hasReadContactsPermission(): Boolean = true
+
+                    override fun lookupByPhoneNumber(address: String): ContactSummary? =
+                        if (address == savedAddress || address == explicitlyBlockedSavedAddress) {
+                            ContactSummary(displayName = "Saved Contact", phoneNumber = address)
+                        } else {
+                            null
+                        }
+
+                    override fun searchContacts(
+                        query: String,
+                        limit: Int,
+                    ): List<ContactSummary> = emptyList()
+
+                    override fun resolveContactFromPickedUri(contactUri: android.net.Uri): List<ContactSummary> = emptyList()
+
+                    override fun resolveSavedContactStatus(addresses: Collection<String>): Map<String, Boolean> {
+                        batchCalls.incrementAndGet()
+                        return addresses.distinct().associateWith { addr ->
+                            addr == savedAddress || addr == explicitlyBlockedSavedAddress
+                        }
+                    }
+                }
+
+            // Phase 1: sender-only rule -> must skip contact batch resolution and trash explicitly blocked saved contact
+            db.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "blk-sender-saved",
+                    ruleType = BlockRuleType.SENDER.name,
+                    pattern = explicitlyBlockedSavedAddress,
+                    normalizedPattern = explicitlyBlockedSavedAddress,
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+            val explicitBlockedId =
+                seedSms(
+                    providerId = 9001L,
+                    address = explicitlyBlockedSavedAddress,
+                    body = "Hello there",
+                    ageDays = 10,
+                    category = SmsCategory.PERSONAL,
+                )
+            val savedKeywordId =
+                seedSms(
+                    providerId = 9002L,
+                    address = savedAddress,
+                    body = "Did you get an instant loan?",
+                    ageDays = 10,
+                    category = SmsCategory.PERSONAL,
+                )
+            val unsavedKeywordId =
+                seedSms(
+                    providerId = 9003L,
+                    address = unsavedAddress,
+                    body = "Avail instant loan today",
+                    ageDays = 10,
+                    category = SmsCategory.PERSONAL,
+                )
+
+            val senderOnlyCoordinator = buildCoordinator(roleHeld = { true }, contactsResolver = fakeContactsResolver)
+            senderOnlyCoordinator.runCleanup()
+            assertEquals("Sender-only rules must not query ContactsResolver", 0, batchCalls.get())
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(explicitBlockedId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(savedKeywordId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(unsavedKeywordId)!!.storageState)
+
+            // Phase 2: add KEYWORD rule -> saved contact is spared, unsaved sender is moved to trash
+            db.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "blk-kw-loan",
+                    ruleType = BlockRuleType.KEYWORD.name,
+                    pattern = "instant loan",
+                    normalizedPattern = "instant loan",
+                    createdAtEpochMillis = 2L,
+                    updatedAtEpochMillis = 2L,
+                ),
+            )
+            val bodyRuleCoordinator = buildCoordinator(roleHeld = { true }, contactsResolver = fakeContactsResolver)
+            bodyRuleCoordinator.runCleanup()
+            assertEquals(1, batchCalls.get())
+            assertEquals(
+                "Saved contact matching KEYWORD rule must be spared from blocked retention",
+                MessageStorageState.PROVIDER_BACKED,
+                db.vaultTrashDao().getMessageMetaById(savedKeywordId)!!.storageState,
+            )
+            assertEquals(
+                "Unsaved sender matching KEYWORD rule must move to Trash",
+                MessageStorageState.TRASH_OWNED,
+                db.vaultTrashDao().getMessageMetaById(unsavedKeywordId)!!.storageState,
+            )
+        }
 
     @Test
     fun `spares pinned OTP and promotional messages while moving unpinned expired messages to Trash`() =

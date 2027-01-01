@@ -331,8 +331,8 @@ abstract class TelephonyModule {
         @Singleton
         fun provideSavedContactMembershipChecker(
             contactsResolver: ContactsResolver,
-        ): com.mysmsapp.privatesms.core.notifications.SavedContactMembershipChecker =
-            object : com.mysmsapp.privatesms.core.notifications.SavedContactMembershipChecker {
+        ): com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker =
+            object : com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker {
                 override fun isSavedContact(senderAddress: String): Boolean = contactsResolver.isSavedContact(senderAddress)
 
                 override fun isSavedContactBatch(addresses: Collection<String>): Map<String, Boolean> =

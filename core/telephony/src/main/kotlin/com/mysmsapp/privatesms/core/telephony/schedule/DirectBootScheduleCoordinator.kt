@@ -825,13 +825,13 @@ class DirectBootScheduleCoordinator(
         val candidateSender = senderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: normalizedSenderKey ?: return false
         val matcher = blockRuleMatcherProvider?.get()
         if (matcher != null) {
-            return matcher.isBlocked(senderAddress = candidateSender, messageBody = "")
+            return matcher.isBlocked(senderAddress = candidateSender)
         }
         val blockRuleDao = blockRuleDaoProvider?.get() ?: return false
         val rules = blockRuleDao.getAllRules().filter { it.isEnabled }
         if (rules.isEmpty()) return false
         val fallbackMatcher = BlockRuleMatcher(blockRuleDao = blockRuleDao)
-        return fallbackMatcher.isBlocked(senderAddress = candidateSender, messageBody = "")
+        return fallbackMatcher.isBlocked(senderAddress = candidateSender)
     }
 
     /**

@@ -191,7 +191,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         if (!candidate.vaultPreVerified && isVaultedThreadInDbSuspend(candidate.threadId, normalizedSender)) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.VAULTED_THREAD)
         }
-        if (!candidate.blocklistPreVerified && isBlockedSenderSuspend(rawSender, candidate.body)) {
+        if (!candidate.blocklistPreVerified && isBlockedSenderSuspend(rawSender, candidate.body, candidate.isSavedContact)) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.BLOCKED_SENDER)
         }
         if (settings.isSenderExcluded(rawSender, normalizedSender)) {
@@ -354,10 +354,15 @@ class AwayModeAutoReplyEvaluator private constructor(
     private suspend fun isBlockedSenderSuspend(
         rawSender: String,
         messageBody: String,
+        isSavedContact: Boolean,
     ): Boolean {
         val matcher = blockRuleMatcherProvider?.let { runCatchingNonCancellation { it() }.getOrNull() } ?: return false
         return runCatchingNonCancellation {
-            matcher.isBlocked(senderAddress = rawSender, messageBody = messageBody)
+            matcher.isBlocked(
+                senderAddress = rawSender,
+                messageBody = messageBody,
+                isSavedContact = isSavedContact,
+            )
         }.getOrDefault(true)
     }
 
