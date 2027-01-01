@@ -162,6 +162,7 @@ internal object SchedulerSheetSavedStateCodec {
     }
 }
 
+@Suppress("TooManyFunctions")
 internal class SchedulerSheetStateController(
     private val savedStateHandle: SavedStateHandle,
 ) {
@@ -253,5 +254,13 @@ internal class SchedulerSheetStateController(
     fun updateDraft(draft: SchedulerActionSheetDraftState?) {
         draftStateInternal.value = draft
         SchedulerSheetSavedStateCodec.saveDraft(savedStateHandle, draft)
+    }
+
+    fun clearAllSheets() {
+        hostStateInternal.value =
+            SchedulerSheetHostState().also {
+                SchedulerSheetSavedStateCodec.saveHostState(savedStateHandle, it)
+            }
+        updateDraft(null)
     }
 }

@@ -10,6 +10,7 @@ android {
 dependencies {
     api(project(":core:telephony"))
     implementation(project(":core:database"))
+    implementation(project(":core:security"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.kotlinx.serialization.json)

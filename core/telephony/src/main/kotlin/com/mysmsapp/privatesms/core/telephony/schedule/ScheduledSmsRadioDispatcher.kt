@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolution
@@ -426,6 +427,7 @@ class ScheduledSmsRadioDispatcher(
     private val vaultTrashDaoProvider: Provider<VaultTrashDao>? = null,
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val vaultMembershipResolverProvider: Provider<VaultMembershipResolver>? = null,
+    private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
 ) {
     @Inject
     constructor(
@@ -446,6 +448,7 @@ class ScheduledSmsRadioDispatcher(
         vaultTrashDaoProvider: Provider<VaultTrashDao>,
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
         vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
+        vaultAuthSessionManager: VaultAuthSessionManager,
     ) : this(
         context = context,
         ledgerDaoProvider = ledgerDaoProvider,
@@ -465,6 +468,7 @@ class ScheduledSmsRadioDispatcher(
         vaultTrashDaoProvider = vaultTrashDaoProvider,
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
         vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+        vaultAuthSessionManager = vaultAuthSessionManager,
     )
 
     private class RefCountedMutex {
@@ -897,6 +901,10 @@ class ScheduledSmsRadioDispatcher(
             withMessageDispatchLock(canonicalUuid) {
                 val dao = ledgerDaoProvider.get()
                 val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                if (isVaultLockedForMutation() && isMessageVaulted(dao, existing.message)) {
+                    suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                    return@withMessageDispatchLock null
+                }
                 val existingState =
                     runCatching { ScheduledMessageState.valueOf(existing.message.state) }
                         .getOrDefault(ScheduledMessageState.SCHEDULED)
@@ -2756,6 +2764,8 @@ class ScheduledSmsRadioDispatcher(
             )
         }
     }
+
+    private fun isVaultLockedForMutation(): Boolean = vaultAuthSessionManager?.isUnlocked?.value != true
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun isMessageVaulted(
