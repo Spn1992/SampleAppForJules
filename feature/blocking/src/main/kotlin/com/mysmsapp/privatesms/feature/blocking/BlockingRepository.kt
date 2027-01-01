@@ -523,11 +523,22 @@ class BlockingRepository internal constructor(
         }.distinctUntilChanged()
     }
 
-    fun observeReport1909History(): Flow<List<Trai1909ReportItem>> =
-        resolvedTrai1909ReportDao
-            ?.observeAll()
-            ?.map { entities -> entities.map(Trai1909ReportEntity::toDomain) }
-            ?: fallbackReport1909History.asStateFlow()
+    fun observeReport1909History(): Flow<List<Trai1909ReportItem>> {
+        val rawHistory =
+            resolvedTrai1909ReportDao
+                ?.observeAll()
+                ?.map { entities -> entities.map(Trai1909ReportEntity::toDomain) }
+                ?: fallbackReport1909History.asStateFlow()
+        if (!isVaultIsolationConfigured) return rawHistory
+        return combine(
+            rawHistory,
+            observeVaultVisibility(),
+        ) { items, visibility ->
+            items.filter { item ->
+                BlockingVaultPolicy.isTrai1909ReportVisible(item, visibility)
+            }
+        }.distinctUntilChanged()
+    }
 
     suspend fun recordReport1909Attempt(
         senderAddress: String,
@@ -575,11 +586,23 @@ class BlockingRepository internal constructor(
      * Removes only the local `trai_1909_reports` ledger row. Never touches provider-backed SMS rows.
      */
     suspend fun deleteReport1909Entry(reportId: String): Boolean {
+        val visibility = resolveVaultVisibility()
+        if (visibility == BlockingVaultVisibility.FailClosed) return false
         val dao = resolvedTrai1909ReportDao
         return if (dao != null) {
+            if (visibility != BlockingVaultVisibility.Unrestricted) {
+                val target = dao.getById(reportId) ?: return false
+                if (!BlockingVaultPolicy.isTrai1909ReportVisible(target, visibility)) {
+                    return false
+                }
+            }
             dao.deleteById(reportId) > 0
         } else {
             val previous = fallbackReport1909History.value
+            val target = previous.firstOrNull { it.reportId == reportId } ?: return false
+            if (!BlockingVaultPolicy.isTrai1909ReportVisible(target, visibility)) {
+                return false
+            }
             val updated = previous.filterNot { it.reportId == reportId }
             fallbackReport1909History.value = updated
             updated.size < previous.size
@@ -598,23 +621,37 @@ class BlockingRepository internal constructor(
     suspend fun addTrustedSender(
         rawSender: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): TrustedSenderMutationResult =
-        trustedSenderStore.addTrustedSender(rawSender, nowEpochMillis).also { result ->
+    ): TrustedSenderMutationResult {
+        val normalizedDisplay = TrustedSenderMatcher.normalizeForStorage(rawSender)
+        if (normalizedDisplay.isEmpty()) {
+            return TrustedSenderMutationResult.Invalid
+        }
+        val visibility = resolveVaultVisibility()
+        if (!BlockingVaultPolicy.isTrustedSenderDisplayVisible(normalizedDisplay, visibility)) {
+            return TrustedSenderMutationResult.StorageError()
+        }
+        return trustedSenderStore.addTrustedSender(rawSender, nowEpochMillis).also { result ->
             if (result is TrustedSenderMutationResult.Success) {
                 latestPreviewSnapshot = null
             }
         }
+    }
 
     suspend fun removeTrustedSender(
         rawSender: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): TrustedSenderMutationResult =
-        trustedSenderStore.removeTrustedSender(rawSender, nowEpochMillis).also { result ->
+    ): TrustedSenderMutationResult {
+        val visibility = resolveVaultVisibility()
+        if (!BlockingVaultPolicy.isTrustedSenderDisplayVisible(rawSender, visibility)) {
+            return TrustedSenderMutationResult.NotFound
+        }
+        return trustedSenderStore.removeTrustedSender(rawSender, nowEpochMillis).also { result ->
             if (result is TrustedSenderMutationResult.Success) {
                 latestPreviewSnapshot = null
                 purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
             }
         }
+    }
 
     fun observeUnknownSenderQuarantineMode(): Flow<UnknownSenderQuarantineMode> =
         appMetadataDao
@@ -690,14 +727,26 @@ class BlockingRepository internal constructor(
         if (readResult !is SystemBlocklistReadResult.Success) {
             return false to 0
         }
-        val trustedSenders = getTrustedSenders()
+        val visibility = resolveVaultVisibility()
+        if (visibility == BlockingVaultVisibility.FailClosed) {
+            return true to 0
+        }
+        val visibleEntries =
+            readResult.entries.filter { entry ->
+                BlockingVaultPolicy.isSystemBlockedNumberEntryVisible(entry, visibility)
+            }
+        val trustedSenders =
+            BlockingVaultPolicy.filterVisibleTrustedSenders(
+                senders = trustedSenderStore.getTrustedSenders(),
+                visibility = visibility,
+            )
         val compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
         val trustedDedupKeys = buildTrustedSenderDedupKeys(trustedSenders)
         val nonTrustedEntries =
-            readResult.entries.filterNot { entry ->
+            visibleEntries.filterNot { entry ->
                 isSystemEntryTrusted(entry, compiledTrustedSenders, trustedDedupKeys)
             }
-        val existingDedupKeys = loadExistingSenderDedupKeys()
+        val existingDedupKeys = loadExistingSenderDedupKeys(visibility)
         val (newCandidates, _, _) =
             SystemBlocklistSyncHelper.filterNewImportCandidates(
                 entries = nonTrustedEntries,
@@ -711,27 +760,52 @@ class BlockingRepository internal constructor(
         if (readResult is SystemBlocklistReadResult.Unavailable) {
             return SystemBlocklistReconcileResult.Unavailable(readResult.reason)
         }
-        val entries = (readResult as SystemBlocklistReadResult.Success).entries
-        val trustedSenders = getTrustedSenders()
+        val visibility = resolveVaultVisibility()
+        if (visibility == BlockingVaultVisibility.FailClosed) {
+            return SystemBlocklistReconcileResult.Success(
+                importedCount = 0,
+                duplicateCount = 0,
+                skippedInvalidCount = 0,
+            )
+        }
+        val visibleEntries =
+            (readResult as SystemBlocklistReadResult.Success).entries.filter { entry ->
+                BlockingVaultPolicy.isSystemBlockedNumberEntryVisible(entry, visibility)
+            }
+        return reconcileVisibleSystemBlockedNumbers(
+            visibleEntries = visibleEntries,
+            visibility = visibility,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
+    private suspend fun reconcileVisibleSystemBlockedNumbers(
+        visibleEntries: List<SystemBlockedNumberEntry>,
+        visibility: BlockingVaultVisibility,
+        nowEpochMillis: Long,
+    ): SystemBlocklistReconcileResult.Success {
+        val trustedSenders =
+            BlockingVaultPolicy.filterVisibleTrustedSenders(
+                senders = trustedSenderStore.getTrustedSenders(),
+                visibility = visibility,
+            )
         val compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
         val trustedDedupKeys = buildTrustedSenderDedupKeys(trustedSenders)
         val (trustedEntries, nonTrustedEntries) =
-            entries.partition { entry ->
+            visibleEntries.partition { entry ->
                 isSystemEntryTrusted(entry, compiledTrustedSenders, trustedDedupKeys)
             }
-        val existingSenders = blockRuleDao.getRulesByTypeUnordered(BlockingRuleKind.SENDER.storageType)
-        val existingDedupKeys = buildSenderDedupKeys(existingSenders)
+        val existingSenders = loadVisibleSenderRules(visibility)
         val (newCandidates, duplicateCount, skippedInvalidCount) =
             SystemBlocklistSyncHelper.filterNewImportCandidates(
                 entries = nonTrustedEntries,
-                existingSenderDedupKeys = existingDedupKeys,
+                existingSenderDedupKeys = buildSenderDedupKeys(existingSenders),
             )
         if (newCandidates.isNotEmpty()) {
             persistPulledSystemBlockRules(newCandidates, nowEpochMillis)
             latestPreviewSnapshot = null
         }
-        val trustedUnblockOutcome =
-            unblockLingeringTrustedSystemEntries(trustedEntries)
+        val trustedUnblockOutcome = unblockLingeringTrustedSystemEntries(trustedEntries)
         val localEnabledNumericPatterns =
             existingSenders
                 .filter { rule ->
@@ -1873,8 +1947,13 @@ class BlockingRepository internal constructor(
         return RestoreDeletedRulesResult(restoredCount = uniqueRules.size)
     }
 
-    private suspend fun loadExistingSenderDedupKeys(): Set<String> =
-        buildSenderDedupKeys(blockRuleDao.getRulesByTypeUnordered(BlockingRuleKind.SENDER.storageType))
+    private suspend fun loadVisibleSenderRules(visibility: BlockingVaultVisibility): List<BlockRuleEntity> =
+        blockRuleDao
+            .getRulesByTypeUnordered(BlockingRuleKind.SENDER.storageType)
+            .filter { entity -> BlockingVaultPolicy.isBlockRuleEntityVisible(entity, visibility) }
+
+    private suspend fun loadExistingSenderDedupKeys(visibility: BlockingVaultVisibility): Set<String> =
+        buildSenderDedupKeys(loadVisibleSenderRules(visibility))
 
     private suspend fun loadEnabledNumericSenderRules(): List<BlockRuleEntity> =
         blockRuleDao
