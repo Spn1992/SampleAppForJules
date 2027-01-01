@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -185,7 +186,7 @@ internal fun SettingsMmsAutoDownloadCard(
 }
 
 @Composable
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 internal fun KeywordRuleEditorSheet(
     editingRule: SavedKeywordRuleSummary?,
     customFolders: List<CustomFolderSummary>,
@@ -197,17 +198,64 @@ internal fun KeywordRuleEditorSheet(
         destinationCategory: SmsCategory,
         customFolderName: String?,
     ) -> Unit,
+    draft: KeywordRuleEditorDraft? = null,
+    onDraftChange: ((KeywordRuleEditorDraft) -> Unit)? = null,
 ) {
+    val resetKey = editingRule?.ruleId ?: "new_keyword_rule"
     val initialKeyword = editingRule?.keyword.orEmpty()
     val initialStrategy = editingRule?.matchStrategy ?: KeywordRuleMatchStrategy.CONTAINS
     val initialCategory = editingRule?.destinationCategory ?: SmsCategory.PROMOTIONS
     val initialCustomFolder = editingRule?.customFolderName
 
-    var keywordInput by remember(editingRule) { mutableStateOf(initialKeyword) }
-    var selectedStrategy by remember(editingRule) { mutableStateOf(initialStrategy) }
-    var selectedCategory by remember(editingRule) { mutableStateOf(initialCategory) }
-    var selectedCustomFolder by remember(editingRule) { mutableStateOf(initialCustomFolder) }
-    var showValidationError by remember(editingRule) { mutableStateOf(false) }
+    var localKeywordInput by rememberSaveable(resetKey) { mutableStateOf(initialKeyword) }
+    var localSelectedStrategyName by rememberSaveable(resetKey) { mutableStateOf(initialStrategy.name) }
+    var localSelectedCategoryName by rememberSaveable(resetKey) { mutableStateOf(initialCategory.name) }
+    var localSelectedCustomFolder by rememberSaveable(resetKey) { mutableStateOf(initialCustomFolder) }
+    var localShowValidationError by rememberSaveable(resetKey) { mutableStateOf(false) }
+    var localShowDiscardConfirm by rememberSaveable(resetKey) { mutableStateOf(false) }
+
+    val keywordInput = draft?.keywordInput ?: localKeywordInput
+    val selectedStrategy =
+        draft?.selectedStrategy
+            ?: KeywordRuleMatchStrategy.entries.firstOrNull { it.name == localSelectedStrategyName }
+            ?: initialStrategy
+    val selectedCategory =
+        draft?.selectedCategory
+            ?: SmsCategory.entries.firstOrNull { it.name == localSelectedCategoryName }
+            ?: initialCategory
+    val selectedCustomFolder = if (draft != null) draft.selectedCustomFolder else localSelectedCustomFolder
+    val showValidationError = draft?.showValidationError ?: localShowValidationError
+    val showDiscardConfirm = draft?.showDiscardConfirm ?: localShowDiscardConfirm
+
+    fun updateDraft(
+        nextKeywordInput: String = keywordInput,
+        nextStrategy: KeywordRuleMatchStrategy = selectedStrategy,
+        nextCategory: SmsCategory = selectedCategory,
+        nextCustomFolder: String? = selectedCustomFolder,
+        nextShowValidationError: Boolean = showValidationError,
+        nextShowDiscardConfirm: Boolean = showDiscardConfirm,
+    ) {
+        if (draft != null && onDraftChange != null) {
+            onDraftChange(
+                KeywordRuleEditorDraft(
+                    ruleId = draft.ruleId,
+                    keywordInput = nextKeywordInput,
+                    selectedStrategy = nextStrategy,
+                    selectedCategory = nextCategory,
+                    selectedCustomFolder = nextCustomFolder,
+                    showValidationError = nextShowValidationError,
+                    showDiscardConfirm = nextShowDiscardConfirm,
+                ),
+            )
+        } else {
+            localKeywordInput = nextKeywordInput
+            localSelectedStrategyName = nextStrategy.name
+            localSelectedCategoryName = nextCategory.name
+            localSelectedCustomFolder = nextCustomFolder
+            localShowValidationError = nextShowValidationError
+            localShowDiscardConfirm = nextShowDiscardConfirm
+        }
+    }
 
     val hasUnsavedChanges =
         keywordInput != initialKeyword ||
@@ -216,7 +264,7 @@ internal fun KeywordRuleEditorSheet(
             selectedCustomFolder != initialCustomFolder
 
     DiscardGuardedRuleEditorSheet(
-        resetKey = editingRule,
+        resetKey = resetKey,
         title =
             if (editingRule == null) {
                 stringResource(R.string.settings_keyword_rule_create_title)
@@ -236,7 +284,7 @@ internal fun KeywordRuleEditorSheet(
         onDismiss = onDismiss,
         onSaveClick = {
             if (!KeywordSortingRulesStore.isValidKeyword(keywordInput)) {
-                showValidationError = true
+                updateDraft(nextShowValidationError = true)
                 return@DiscardGuardedRuleEditorSheet
             }
             onSave(
@@ -247,14 +295,21 @@ internal fun KeywordRuleEditorSheet(
                 selectedCustomFolder,
             )
         },
+        showDiscardConfirmDialog = showDiscardConfirm,
+        onShowDiscardConfirmDialogChange = { updateDraft(nextShowDiscardConfirm = it) },
     ) {
         PrivateSmsLabeledTextField(
             value = keywordInput,
             onValueChange = {
-                keywordInput = it
-                if (showValidationError && KeywordSortingRulesStore.isValidKeyword(it)) {
-                    showValidationError = false
-                }
+                updateDraft(
+                    nextKeywordInput = it,
+                    nextShowValidationError =
+                        if (showValidationError && KeywordSortingRulesStore.isValidKeyword(it)) {
+                            false
+                        } else {
+                            showValidationError
+                        },
+                )
             },
             label = stringResource(R.string.settings_keyword_rule_input_label),
             placeholder = stringResource(R.string.settings_keyword_rule_input_placeholder),
@@ -274,7 +329,7 @@ internal fun KeywordRuleEditorSheet(
 
         KeywordMatchModeSelector(
             selectedStrategy = selectedStrategy,
-            onSelectStrategy = { selectedStrategy = it },
+            onSelectStrategy = { updateDraft(nextStrategy = it) },
         )
 
         RuleDestinationSelector(
@@ -282,11 +337,10 @@ internal fun KeywordRuleEditorSheet(
             selectedCustomFolder = selectedCustomFolder,
             customFolders = customFolders,
             onSelectCategory = { category ->
-                selectedCategory = category
-                selectedCustomFolder = null
+                updateDraft(nextCategory = category, nextCustomFolder = null)
             },
             onSelectCustomFolder = { folderName ->
-                selectedCustomFolder = folderName
+                updateDraft(nextCustomFolder = folderName)
             },
         )
     }
@@ -328,6 +382,7 @@ private fun KeywordMatchModeSelector(
     }
 }
 
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun EditMoveRuleSheet(
     rule: SavedMoveRuleSummary,
@@ -339,10 +394,49 @@ internal fun EditMoveRuleSheet(
         scope: RuleScope,
         customFolderName: String?,
     ) -> Unit,
+    draft: MoveRuleEditorDraft? = null,
+    onDraftChange: ((MoveRuleEditorDraft) -> Unit)? = null,
 ) {
-    var selectedCategory by remember(rule) { mutableStateOf(rule.destinationCategory) }
-    var selectedScope by remember(rule) { mutableStateOf(rule.scope) }
-    var selectedCustomFolder by remember(rule) { mutableStateOf(rule.customFolderName) }
+    val resetKey = rule.ruleId
+    var localSelectedCategoryName by rememberSaveable(resetKey) { mutableStateOf(rule.destinationCategory.name) }
+    var localSelectedScopeName by rememberSaveable(resetKey) { mutableStateOf(rule.scope.name) }
+    var localSelectedCustomFolder by rememberSaveable(resetKey) { mutableStateOf(rule.customFolderName) }
+    var localShowDiscardConfirm by rememberSaveable(resetKey) { mutableStateOf(false) }
+
+    val selectedCategory =
+        draft?.selectedCategory
+            ?: SmsCategory.entries.firstOrNull { it.name == localSelectedCategoryName }
+            ?: rule.destinationCategory
+    val selectedScope =
+        draft?.selectedScope
+            ?: RuleScope.entries.firstOrNull { it.name == localSelectedScopeName }
+            ?: rule.scope
+    val selectedCustomFolder = if (draft != null) draft.selectedCustomFolder else localSelectedCustomFolder
+    val showDiscardConfirm = draft?.showDiscardConfirm ?: localShowDiscardConfirm
+
+    fun updateDraft(
+        nextCategory: SmsCategory = selectedCategory,
+        nextScope: RuleScope = selectedScope,
+        nextCustomFolder: String? = selectedCustomFolder,
+        nextShowDiscardConfirm: Boolean = showDiscardConfirm,
+    ) {
+        if (draft != null && onDraftChange != null) {
+            onDraftChange(
+                MoveRuleEditorDraft(
+                    ruleId = rule.ruleId,
+                    selectedCategory = nextCategory,
+                    selectedScope = nextScope,
+                    selectedCustomFolder = nextCustomFolder,
+                    showDiscardConfirm = nextShowDiscardConfirm,
+                ),
+            )
+        } else {
+            localSelectedCategoryName = nextCategory.name
+            localSelectedScopeName = nextScope.name
+            localSelectedCustomFolder = nextCustomFolder
+            localShowDiscardConfirm = nextShowDiscardConfirm
+        }
+    }
 
     val hasUnsavedChanges =
         selectedCategory != rule.destinationCategory ||
@@ -350,7 +444,7 @@ internal fun EditMoveRuleSheet(
             selectedCustomFolder != rule.customFolderName
 
     DiscardGuardedRuleEditorSheet(
-        resetKey = rule,
+        resetKey = resetKey,
         title = stringResource(R.string.settings_move_rule_edit_title, rule.sender),
         hasUnsavedChanges = hasUnsavedChanges,
         testTags =
@@ -366,17 +460,18 @@ internal fun EditMoveRuleSheet(
         onSaveClick = {
             onSave(rule.ruleId, selectedCategory, selectedScope, selectedCustomFolder)
         },
+        showDiscardConfirmDialog = showDiscardConfirm,
+        onShowDiscardConfirmDialogChange = { updateDraft(nextShowDiscardConfirm = it) },
     ) {
         RuleDestinationSelector(
             selectedCategory = selectedCategory,
             selectedCustomFolder = selectedCustomFolder,
             customFolders = customFolders,
             onSelectCategory = { category ->
-                selectedCategory = category
-                selectedCustomFolder = null
+                updateDraft(nextCategory = category, nextCustomFolder = null)
             },
             onSelectCustomFolder = { folderName ->
-                selectedCustomFolder = folderName
+                updateDraft(nextCustomFolder = folderName)
             },
         )
 
@@ -403,7 +498,7 @@ internal fun EditMoveRuleSheet(
                 RuleEditorPill(
                     label = label,
                     isSelected = selectedScope == scope,
-                    onClick = { selectedScope = scope },
+                    onClick = { updateDraft(nextScope = scope) },
                     testTag = SettingsWaveAm1TestTags.ruleScopeOption(scope),
                 )
             }
@@ -423,19 +518,29 @@ private data class RuleEditorSheetTestTags(
 @Composable
 @Suppress("LongParameterList")
 private fun DiscardGuardedRuleEditorSheet(
-    resetKey: Any?,
+    resetKey: String,
     title: String,
     hasUnsavedChanges: Boolean,
     testTags: RuleEditorSheetTestTags,
     onDismiss: () -> Unit,
     onSaveClick: () -> Unit,
+    showDiscardConfirmDialog: Boolean? = null,
+    onShowDiscardConfirmDialogChange: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    var showDiscardConfirmDialog by remember(resetKey) { mutableStateOf(false) }
+    var localShowDiscardConfirmDialog by rememberSaveable(resetKey) { mutableStateOf(false) }
+    val effectiveShowDiscardConfirmDialog = showDiscardConfirmDialog ?: localShowDiscardConfirmDialog
+    val setShowDiscardConfirmDialog: (Boolean) -> Unit = { next ->
+        if (onShowDiscardConfirmDialogChange != null) {
+            onShowDiscardConfirmDialogChange(next)
+        } else {
+            localShowDiscardConfirmDialog = next
+        }
+    }
 
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
-            showDiscardConfirmDialog = true
+            setShowDiscardConfirmDialog(true)
         } else {
             onDismiss()
         }
@@ -444,7 +549,7 @@ private fun DiscardGuardedRuleEditorSheet(
         onDismissRequest = requestDismiss,
         confirmDismiss = {
             if (hasUnsavedChanges) {
-                showDiscardConfirmDialog = true
+                setShowDiscardConfirmDialog(true)
                 false
             } else {
                 true
@@ -502,16 +607,16 @@ private fun DiscardGuardedRuleEditorSheet(
         }
     }
 
-    if (showDiscardConfirmDialog) {
+    if (effectiveShowDiscardConfirmDialog) {
         RuleEditorDiscardDialog(
             dialogTestTag = testTags.discardDialog,
             confirmTestTag = testTags.discardConfirmButton,
             dismissTestTag = testTags.discardKeepButton,
             onConfirmDiscard = {
-                showDiscardConfirmDialog = false
+                setShowDiscardConfirmDialog(false)
                 onDismiss()
             },
-            onKeepEditing = { showDiscardConfirmDialog = false },
+            onKeepEditing = { setShowDiscardConfirmDialog(false) },
         )
     }
 }

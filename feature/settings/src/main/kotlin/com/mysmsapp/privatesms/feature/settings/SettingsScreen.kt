@@ -758,6 +758,47 @@ fun SettingsRoute(
         authSessionManager?.isHideVaultEntryPointsEnabled?.collectAsStateWithLifecycle()?.value ?: false
     val effectiveOnOpenVaultAndRecycleBinClick =
         if (hideVaultEntryPoints) null else onOpenVaultAndRecycleBinClick
+    val smartSortingEditorActions =
+        remember(viewModel) {
+            SmartSortingEditorActions(
+                onToggleExpanded = viewModel::onToggleSmartSortingExpanded,
+                onOpenCreateFolder = viewModel::onOpenCreateCustomFolderDialog,
+                onOpenEditFolder = viewModel::onOpenEditCustomFolderDialog,
+                onUpdateCustomFolderDraft = viewModel::onUpdateCustomFolderDraft,
+                onDismissCustomFolderDialog = viewModel::onDismissCustomFolderDialog,
+                onClearCustomFolderError = viewModel::onClearCustomFolderEditorError,
+                onOpenEditMoveRule = viewModel::onOpenEditMoveRule,
+                onUpdateMoveRuleDraft = viewModel::onUpdateMoveRuleDraft,
+                onDismissMoveRuleEditor = viewModel::onDismissMoveRuleEditor,
+                onOpenCreateKeywordRule = viewModel::onOpenCreateKeywordRule,
+                onOpenEditKeywordRule = viewModel::onOpenEditKeywordRule,
+                onUpdateKeywordRuleDraft = viewModel::onUpdateKeywordRuleDraft,
+                onDismissKeywordRuleEditor = viewModel::onDismissKeywordRuleEditor,
+                onRequestDeleteMoveRule = viewModel::onRequestDeleteMoveRule,
+                onDismissDeleteMoveRule = viewModel::onDismissDeleteMoveRule,
+                onRequestDeleteKeywordRule = viewModel::onRequestDeleteKeywordRule,
+                onDismissDeleteKeywordRule = viewModel::onDismissDeleteKeywordRule,
+                onRequestDeleteFolder = viewModel::onRequestDeleteFolder,
+                onDismissDeleteFolder = viewModel::onDismissDeleteFolder,
+            )
+        }
+    val smsParserTesterActions =
+        remember(viewModel) {
+            SmsParserTesterActions(
+                onOpen = viewModel::onOpenSmsParserTester,
+                onDismiss = viewModel::onDismissSmsParserTester,
+                onLoadRecentLocalSms = viewModel::onLoadSmsParserTesterData,
+                onSelectRecentSms = viewModel::onSelectRecentSmsForParserTester,
+                onSenderChange = viewModel::onSmsParserTesterSenderChanged,
+                onBodyChange = viewModel::onSmsParserTesterBodyChanged,
+                onRunDiagnosis = viewModel::onRunSmsParserTesterDiagnosis,
+                onToggleAmountIndex = viewModel::onToggleSmsParserTesterAmountIndex,
+                onOpenInlineRuleForm = viewModel::onOpenSmsParserTesterInlineRuleForm,
+                onDebitKeywordsChange = viewModel::onSmsParserTesterDebitKeywordsChanged,
+                onCreditKeywordsChange = viewModel::onSmsParserTesterCreditKeywordsChanged,
+                onSaveCustomRule = viewModel::onSaveSmsParserTesterCustomRule,
+            )
+        }
 
     Box(modifier = Modifier.fillMaxSize()) {
         SettingsScreen(
@@ -921,9 +962,8 @@ fun SettingsRoute(
             onSelectAwayModeMultiNumberContact = viewModel::onSelectAwayModeMultiNumberContact,
             onDismissAwayModeMultiNumberContactDialog = viewModel::onDismissAwayModeMultiNumberContactDialog,
             onAwayModePickedExclusionEventConsumed = viewModel::onAwayModePickedExclusionEventConsumed,
-            onLoadSmsParserTesterData = viewModel::onLoadSmsParserTesterData,
-            onDiagnoseSmsOffline = viewModel::diagnoseSmsOffline,
-            onSaveCustomSmsRuleFromTester = viewModel::onSaveCustomSmsRuleFromTester,
+            smartSortingEditorActions = smartSortingEditorActions,
+            smsParserTesterActions = smsParserTesterActions,
             onClearPromoOptOut = viewModel::clearPromoOptOut,
             onSnackbarEventConsumed = viewModel::onSnackbarEventConsumed,
         )
@@ -1123,19 +1163,12 @@ fun SettingsScreen(
     onSelectAwayModeMultiNumberContact: (ContactSummary) -> Unit = {},
     onDismissAwayModeMultiNumberContactDialog: () -> Unit = {},
     onAwayModePickedExclusionEventConsumed: (Long) -> Unit = {},
-    onLoadSmsParserTesterData: (() -> Unit)? = null,
-    onDiagnoseSmsOffline: (suspend (String, String) -> com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic)? = null,
-    onSaveCustomSmsRuleFromTester: (
-        (
-            com.mysmsapp.privatesms.core.model.CustomSmsParserRule,
-            (com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult) -> Unit,
-        ) -> Unit
-    )? = null,
+    smartSortingEditorActions: SmartSortingEditorActions? = null,
+    smsParserTesterActions: SmsParserTesterActions? = null,
     onClearPromoOptOut: (String) -> Unit = {},
     onSnackbarEventConsumed: (Long) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    var showSmsParserTesterSheet by remember { mutableStateOf(false) }
     val accessibilityManager = LocalAccessibilityManager.current
     val latestOnSnackbarEventConsumed by rememberUpdatedState(onSnackbarEventConsumed)
     LaunchedEffect(uiState.snackbarEvent?.id) {
@@ -1769,12 +1802,7 @@ fun SettingsScreen(
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,
                         onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
                         onOpenBackupClick = onOpenBackupClick,
-                        onOpenSmsParserTesterClick =
-                            if (onDiagnoseSmsOffline != null && onSaveCustomSmsRuleFromTester != null) {
-                                { showSmsParserTesterSheet = true }
-                            } else {
-                                null
-                            },
+                        onOpenSmsParserTesterClick = smsParserTesterActions?.onOpen,
                     )
                 }
 
@@ -1897,6 +1925,9 @@ fun SettingsScreen(
                             onOpenEditCustomFolderDialog = onOpenEditCustomFolderDialog,
                             onDismissCustomFolderDialog = onDismissCustomFolderDialog,
                             onClearCustomFolderEditorError = onClearCustomFolderEditorError,
+                            smartSortingEditorState =
+                                uiState.smartSortingEditorState.takeIf { smartSortingEditorActions != null },
+                            smartSortingEditorActions = smartSortingEditorActions,
                             initialExpanded = true,
                             showTitle = false,
                         )
@@ -2050,14 +2081,22 @@ fun SettingsScreen(
         )
     }
 
-    if (showSmsParserTesterSheet && onDiagnoseSmsOffline != null && onSaveCustomSmsRuleFromTester != null) {
+    if (uiState.smsParserTester.isOpen && smsParserTesterActions != null) {
         SettingsSmsParserTesterSheet(
+            state = uiState.smsParserTester,
             isFinanceLocked = uiState.isFinanceLockedForParserTester,
             recentLocalSms = uiState.recentLocalSmsForParserTester,
-            onLoadRecentLocalSms = onLoadSmsParserTesterData ?: {},
-            onDiagnoseSms = onDiagnoseSmsOffline,
-            onSaveCustomRule = onSaveCustomSmsRuleFromTester,
-            onDismiss = { showSmsParserTesterSheet = false },
+            onLoadRecentLocalSms = smsParserTesterActions.onLoadRecentLocalSms,
+            onSelectRecentSms = smsParserTesterActions.onSelectRecentSms,
+            onSenderChange = smsParserTesterActions.onSenderChange,
+            onBodyChange = smsParserTesterActions.onBodyChange,
+            onRunDiagnosis = smsParserTesterActions.onRunDiagnosis,
+            onToggleAmountIndex = smsParserTesterActions.onToggleAmountIndex,
+            onOpenInlineRuleForm = smsParserTesterActions.onOpenInlineRuleForm,
+            onDebitKeywordsChange = smsParserTesterActions.onDebitKeywordsChange,
+            onCreditKeywordsChange = smsParserTesterActions.onCreditKeywordsChange,
+            onSaveCustomRule = smsParserTesterActions.onSaveCustomRule,
+            onDismiss = smsParserTesterActions.onDismiss,
         )
     }
 }
