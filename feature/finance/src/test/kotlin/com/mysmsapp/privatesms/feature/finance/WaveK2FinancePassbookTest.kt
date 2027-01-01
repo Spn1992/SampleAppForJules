@@ -385,9 +385,9 @@ class WaveK2FinancePassbookTest {
                     ioDispatcher = Dispatchers.Unconfined,
                 )
             val originalRunner = vm.localAdjustmentRunner
-            vm.localAdjustmentRunner = { base, expenses, hiddenIds, refTime, monthLabel ->
+            vm.localAdjustmentRunner = { base, expenses, hiddenIds, refTime, monthLabel, annotations, fxRates ->
                 adjustmentCalls.incrementAndGet()
-                originalRunner(base, expenses, hiddenIds, refTime, monthLabel)
+                originalRunner(base, expenses, hiddenIds, refTime, monthLabel, annotations, fxRates)
             }
             ShadowLooper.idleMainLooper()
 
