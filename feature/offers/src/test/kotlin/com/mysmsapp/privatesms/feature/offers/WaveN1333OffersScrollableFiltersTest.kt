@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -232,6 +233,66 @@ class WaveN1333OffersScrollableFiltersTest {
 
         composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
         composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun secondaryFilters_countNonDefaultSortInBadgeAndKeepCollapsedToggleSelected() {
+        var selectedSort by mutableStateOf(OfferSortOption.EXPIRING_SOONEST)
+        var selectedBrand by mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            selectedSort = selectedSort,
+                            selectedBrand = selectedBrand,
+                            visibleOffers = listOf(sampleOffer("offer-1", "Swiggy")),
+                            availableBrands = listOf(OfferBrandOption("swiggy", "Swiggy", 1)),
+                            availableCategories = listOf(OfferCategory.FOOD_AND_DINING),
+                            activeCount = 1,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onOpenSourceSms = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertDoesNotExist()
+
+        selectedSort = OfferSortOption.NEWEST_RECEIVED
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+
+        selectedBrand = "swiggy"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertIsSelected()
+        composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+
+        selectedBrand = null
+        selectedSort = OfferSortOption.MERCHANT_AZ
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertIsSelected()
+        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

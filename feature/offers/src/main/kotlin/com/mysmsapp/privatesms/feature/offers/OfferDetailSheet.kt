@@ -30,6 +30,8 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Unsubscribe
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -395,14 +397,18 @@ internal fun OfferDetailSheet(
                 )
             }
 
-            OfferDetailSecondaryActionsRow(
+            OfferDetailUtilityActionsRow(
+                offer = offer,
+                onShareOffer = onShareOffer,
+                onToggleUsed = onToggleUsed,
+            )
+
+            OfferDetailDestructiveActionsSection(
                 offer = offer,
                 isSenderOptedOut = optOutRecord != null,
                 isUnsubscribing = isUnsubscribing,
-                onShareOffer = onShareOffer,
-                onToggleUsed = onToggleUsed,
-                onDismissOffer = onDismissOffer,
                 onRequestUnsubscribe = onRequestUnsubscribe,
+                onDismissOffer = onDismissOffer,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -462,20 +468,14 @@ private fun RemindBeforeExpiryButton(
     }
 }
 
-@Suppress("LongParameterList")
 @Composable
-private fun OfferDetailSecondaryActionsRow(
+private fun OfferDetailUtilityActionsRow(
     offer: OfferCardItem,
-    isSenderOptedOut: Boolean,
-    isUnsubscribing: Boolean,
     onShareOffer: () -> Unit,
     onToggleUsed: () -> Unit,
-    onDismissOffer: () -> Unit,
-    onRequestUnsubscribe: () -> Unit,
 ) {
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     val shareCd = stringResource(R.string.offers_share_cd, offer.merchantDisplayName)
-    val unsubscribeCd = stringResource(R.string.offers_detail_unsubscribe_cd, offer.senderAddress)
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -499,27 +499,6 @@ private fun OfferDetailSecondaryActionsRow(
             Spacer(modifier = Modifier.width(6.dp))
             Text(text = stringResource(R.string.offers_detail_share))
         }
-        if (offer.senderAddress.isNotBlank() && !isSenderOptedOut) {
-            OutlinedButton(
-                onClick = onRequestUnsubscribe,
-                enabled = !isUnsubscribing,
-                border = BorderStroke(1.dp, controlBorder),
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            contentDescription = unsubscribeCd
-                        }.testTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Unsubscribe,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(text = stringResource(R.string.offers_detail_unsubscribe))
-            }
-        }
         if (!offer.isUsed || offer.canRestoreToActive) {
             OutlinedButton(
                 onClick = onToggleUsed,
@@ -539,9 +518,57 @@ private fun OfferDetailSecondaryActionsRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun OfferDetailDestructiveActionsSection(
+    offer: OfferCardItem,
+    isSenderOptedOut: Boolean,
+    isUnsubscribing: Boolean,
+    onRequestUnsubscribe: () -> Unit,
+    onDismissOffer: () -> Unit,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val errorColor = MaterialTheme.colorScheme.error
+    val destructiveButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = errorColor)
+    val unsubscribeCd = stringResource(R.string.offers_detail_unsubscribe_cd, offer.senderAddress)
+
+    HorizontalDivider(
+        color = extendedColors.controlBorder,
+        modifier = Modifier.testTag(OffersTestTags.SHEET_DESTRUCTIVE_DIVIDER),
+    )
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (offer.senderAddress.isNotBlank() && !isSenderOptedOut) {
+            OutlinedButton(
+                onClick = onRequestUnsubscribe,
+                enabled = !isUnsubscribing,
+                colors = destructiveButtonColors,
+                border = BorderStroke(1.dp, errorColor),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = unsubscribeCd
+                        }.testTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Unsubscribe,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = stringResource(R.string.offers_detail_unsubscribe))
+            }
+        }
         OutlinedButton(
             onClick = onDismissOffer,
-            border = BorderStroke(1.dp, controlBorder),
+            colors = destructiveButtonColors,
+            border = BorderStroke(1.dp, errorColor),
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)

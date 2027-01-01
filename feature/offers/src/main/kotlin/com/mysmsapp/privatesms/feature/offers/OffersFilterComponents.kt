@@ -142,7 +142,9 @@ internal fun OffersSecondaryFiltersSection(
     onOpenSortPicker: () -> Unit = {},
 ) {
     val activeFilterCount =
-        (if (selectedBrand != null) 1 else 0) + (if (selectedCategory != null) 1 else 0)
+        (if (selectedBrand != null) 1 else 0) +
+            (if (selectedCategory != null) 1 else 0) +
+            (if (selectedSort != OfferSortOption.EXPIRING_SOONEST) 1 else 0)
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
