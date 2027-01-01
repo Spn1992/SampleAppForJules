@@ -613,8 +613,19 @@
     <string name="passbook_insights_cashflow_row_cd">%1$s: Income %2$s, Spend %3$s, Net cashflow %4$s</string>
     <string name="passbook_cashflow_mode_history">History</string>
     <string name="passbook_cashflow_mode_forecast">Forecast</string>
+    <string name="passbook_cashflow_mode_sources">Sources</string>
     <string name="passbook_cashflow_mode_history_cd">Show historical monthly cashflow</string>
     <string name="passbook_cashflow_mode_forecast_cd">Show forward cashflow projection</string>
+    <string name="passbook_cashflow_mode_sources_cd">Show income breakdown by source</string>
+    <string name="passbook_cashflow_income_sources_empty">No qualifying income credits for this period.</string>
+    <string name="passbook_cashflow_income_source_share_short">%1$d%%</string>
+    <plurals name="passbook_cashflow_income_source_count">
+        <item quantity="one">%1$d credit</item>
+        <item quantity="other">%1$d credits</item>
+    </plurals>
+    <string name="passbook_cashflow_income_source_row_label_cd">%1$s, %2$s</string>
+    <string name="passbook_cashflow_income_source_row_cd">%1$s, %2$d%% of income, %3$s</string>
+    <string name="passbook_cashflow_income_source_row_masked_cd">%1$s, %2$s</string>
     <string name="passbook_cashflow_forecast_horizon_30d">30d</string>
     <string name="passbook_cashflow_forecast_horizon_60d">60d</string>
     <string name="passbook_cashflow_forecast_horizon_90d">90d</string>

@@ -2254,13 +2254,26 @@ fun PassbookScreen(
                                             )
                                         },
                                         cashflowTrendCard = {
+                                            val cashflowTrend =
+                                                activePrecomputedAnalytics?.cashflowTrendSummary
+                                                    ?: effectiveState.cashflowTrendSummary
                                             PassbookCashflowTrendCard(
-                                                trend =
-                                                    activePrecomputedAnalytics?.cashflowTrendSummary ?: effectiveState.cashflowTrendSummary,
+                                                trend = cashflowTrend,
                                                 forecast =
                                                     activePrecomputedAnalytics?.forwardCashflowSummary
                                                         ?: effectiveState.forwardCashflowSummary,
                                                 hideBalances = hideBalances,
+                                                onIncomeSourceClick = { merchantKey ->
+                                                    val displayName =
+                                                        cashflowTrend.incomeSources
+                                                            .firstOrNull { it.merchantKey == merchantKey }
+                                                            ?.merchantDisplayName
+                                                    if (effectiveState.selectedMerchantKey != merchantKey) {
+                                                        effectiveOnToggleMerchantFilter(merchantKey, displayName)
+                                                    }
+                                                    onSelectDirectionFilter(PassbookDirectionFilter.CREDIT)
+                                                    navigateToActivityTab()
+                                                },
                                                 modifier =
                                                     Modifier
                                                         .padding(horizontal = 16.dp)
