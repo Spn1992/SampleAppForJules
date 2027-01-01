@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.offers
 import android.Manifest
 import android.app.Application
 import android.content.Intent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -205,6 +208,7 @@ class OfferShareAndExpiryReminderTest {
         val shadowApp = Shadows.shadowOf(app)
         shadowApp.clearNextStartedActivities()
 
+        var selectedOffer by mutableStateOf<OfferCardItem?>(offer)
         composeRule.setContent {
             MySmsTheme {
                 OffersScreen(
@@ -213,7 +217,7 @@ class OfferShareAndExpiryReminderTest {
                             isLoading = false,
                             visibleOffers = listOf(offer),
                             activeCount = 1,
-                            selectedOffer = offer,
+                            selectedOffer = selectedOffer,
                         ),
                     onBackClick = {},
                     onQueryChange = {},
@@ -241,15 +245,35 @@ class OfferShareAndExpiryReminderTest {
         assertNotNull("Expected chooser intent from detail sheet share button", startedFromSheet)
         assertEquals(Intent.ACTION_CHOOSER, startedFromSheet.action)
 
-        val cardShareNode = composeRule.onNodeWithTag(OffersTestTags.shareButton(offer.offerId))
-        cardShareNode
+        selectedOffer = null
+        composeRule.waitForIdle()
+
+        assertCardOverflowShareLaunchesChooser(offerId = offer.offerId, merchant = "Swiggy", shadowApp = shadowApp)
+    }
+
+    private fun assertCardOverflowShareLaunchesChooser(
+        offerId: String,
+        merchant: String,
+        shadowApp: org.robolectric.shadows.ShadowApplication,
+    ) {
+        composeRule
+            .onNodeWithTag(OffersTestTags.moreActionsButton(offerId))
+            .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
-            .assertContentDescriptionEquals("Share Swiggy offer")
-        cardShareNode.performClick()
+            .assertContentDescriptionEquals("More actions for $merchant offer")
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(OffersTestTags.shareButton(offerId))
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Share, $merchant")
+            .performClick()
 
         val startedFromCard = shadowApp.nextStartedActivity
-        assertNotNull("Expected chooser intent from coupon card share button", startedFromCard)
+        assertNotNull("Expected chooser intent from coupon card overflow share action", startedFromCard)
         assertEquals(Intent.ACTION_CHOOSER, startedFromCard.action)
     }
 

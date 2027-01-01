@@ -6,9 +6,12 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -60,12 +63,9 @@ class WaveN944OfferCardAccessibilityTest {
             .assertHeightIsAtLeast(48.dp)
             .assertTextEquals("Mark Used")
             .assertContentDescriptionEquals("Mark Used, Myntra")
-        composeRule
-            .onNodeWithTag(OffersTestTags.viewSmsButton("offer-active"))
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .assertTextEquals("View SMS")
-            .assertContentDescriptionEquals("View SMS, Myntra")
+        composeRule.onNodeWithTag(OffersTestTags.viewSmsButton("offer-active")).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.shareButton("offer-active")).assertDoesNotExist()
+        assertCardOverflowActions(offerId = "offer-active", merchant = "Myntra")
 
         composeRule
             .onNodeWithTag(OffersTestTags.markUsedButton("offer-used"))
@@ -73,14 +73,37 @@ class WaveN944OfferCardAccessibilityTest {
             .assertHeightIsAtLeast(48.dp)
             .assertTextEquals("Restore")
             .assertContentDescriptionEquals("Restore, Zomato")
+        assertCardOverflowActions(offerId = "offer-used", merchant = "Zomato")
+
+        composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+    }
+
+    private fun assertCardOverflowActions(
+        offerId: String,
+        merchant: String,
+    ) {
         composeRule
-            .onNodeWithTag(OffersTestTags.viewSmsButton("offer-used"))
+            .onNodeWithTag(OffersTestTags.moreActionsButton(offerId))
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("More actions for $merchant offer")
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(OffersTestTags.viewSmsButton(offerId))
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertTextEquals("View SMS")
-            .assertContentDescriptionEquals("View SMS, Zomato")
-
-        composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+            .assertContentDescriptionEquals("View SMS, $merchant")
+        composeRule
+            .onNodeWithTag(OffersTestTags.shareButton(offerId))
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextEquals("Share")
+            .assertContentDescriptionEquals("Share, $merchant")
+            .performClick()
+        composeRule.waitForIdle()
     }
 
     @Test
@@ -111,11 +134,23 @@ class WaveN944OfferCardAccessibilityTest {
         composeRule.waitForIdle()
 
         val markUsedNode = composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-blank")).fetchSemanticsNode()
-        val viewSmsNode = composeRule.onNodeWithTag(OffersTestTags.viewSmsButton("offer-blank")).fetchSemanticsNode()
         assertNull(markUsedNode.config.getOrNull(SemanticsProperties.ContentDescription))
-        assertNull(viewSmsNode.config.getOrNull(SemanticsProperties.ContentDescription))
+        composeRule
+            .onNodeWithTag(OffersTestTags.moreActionsButton("offer-blank"))
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("More actions")
+            .performClick()
+        composeRule.waitForIdle()
 
-        composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+        val viewSmsNode = composeRule.onNodeWithTag(OffersTestTags.viewSmsButton("offer-blank")).fetchSemanticsNode()
+        val shareNode = composeRule.onNodeWithTag(OffersTestTags.shareButton("offer-blank")).fetchSemanticsNode()
+        assertNull(viewSmsNode.config.getOrNull(SemanticsProperties.ContentDescription))
+        assertNull(shareNode.config.getOrNull(SemanticsProperties.ContentDescription))
+
+        composeRule
+            .onAllNodes(isRoot())
+            .fetchSemanticsNodes()
+            .forEach { it.assertSubtreeVoiceLabelAndToggleSemantics() }
     }
 
     private fun sampleOffer(

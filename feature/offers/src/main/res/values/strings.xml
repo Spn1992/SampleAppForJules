@@ -83,6 +83,8 @@
     <string name="offers_mark_used">Mark Used</string>
     <string name="offers_restore">Restore</string>
     <string name="offers_view_sms">View SMS</string>
+    <string name="offers_more_actions">More actions</string>
+    <string name="offers_more_actions_cd">More actions for %1$s offer</string>
     <string name="offers_clipboard_label">Coupon code</string>
     <string name="offers_detail_close_cd">Close offer details</string>
     <string name="offers_detail_original_sms">Original SMS</string>
