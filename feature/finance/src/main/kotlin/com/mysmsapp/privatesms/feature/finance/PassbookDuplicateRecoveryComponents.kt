@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -29,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -48,6 +52,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
@@ -59,6 +65,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveL
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Suppress("LongParameterList")
 internal class PassbookDuplicateMergeController(
@@ -638,6 +645,81 @@ internal fun PassbookMergedDuplicatesChipBanner(
     }
 }
 
+@Immutable
+internal data class MergedDuplicateRowLayout(
+    val reflow: Boolean,
+    val merchantMaxLines: Int,
+    val textOverflow: TextOverflow,
+)
+
+internal fun computeMergedDuplicateRowLayout(
+    availableWidth: Dp,
+    fontScale: Float,
+): MergedDuplicateRowLayout =
+    MergedDuplicateRowLayout(
+        reflow = shouldReflowAdaptiveLayout(maxWidth = availableWidth, fontScale = fontScale),
+        merchantMaxLines =
+            adaptiveMaxLines(
+                fontScale = fontScale,
+                availableWidth = availableWidth,
+                standardMaxLines = 1,
+            ),
+        textOverflow =
+            adaptiveTextOverflow(
+                fontScale = fontScale,
+                availableWidth = availableWidth,
+            ),
+    )
+
+internal fun LazyListScope.mergedDuplicatesRecoveryItems(
+    entries: List<PassbookMergedDuplicateEntry>,
+    hideBalances: Boolean,
+    rowLayout: MergedDuplicateRowLayout,
+    locale: Locale,
+    onUnmergeDuplicateLink: (String) -> Unit,
+) {
+    if (entries.isEmpty()) return
+    item(
+        key = "merged_duplicates_section_header",
+        contentType = "merged_duplicates_section_header",
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(PassbookBulkSelectionTestTags.MERGED_DUPLICATES_SECTION),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_duplicate_merged_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.passbook_duplicate_merged_section_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    items(
+        items = entries,
+        key = { entry -> "merged_duplicate_entry_${entry.link.droppedTransactionId}" },
+        contentType = { "merged_duplicate_entry_card" },
+    ) { entry ->
+        MergedDuplicateEntryCard(
+            entry = entry,
+            hideBalances = hideBalances,
+            showKeptLabel = true,
+            rowLayout = rowLayout,
+            locale = locale,
+            unmergeButtonTag =
+                PassbookBulkSelectionTestTags.reviewUnmergeButtonTag(entry.link.droppedTransactionId),
+            onUnmergeClick = { onUnmergeDuplicateLink(entry.link.droppedTransactionId) },
+        )
+    }
+}
+
 @Composable
 internal fun MergedDuplicatesRecoverySection(
     entries: List<PassbookMergedDuplicateEntry>,
@@ -646,32 +728,45 @@ internal fun MergedDuplicatesRecoverySection(
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) return
-    Column(
+    val fontScale = LocalDensity.current.fontScale
+    val locale = LocalLocale.current.platformLocale
+    BoxWithConstraints(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(PassbookBulkSelectionTestTags.MERGED_DUPLICATES_SECTION),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SectionHeader(
-            title = stringResource(R.string.passbook_duplicate_merged_section_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(R.string.passbook_duplicate_merged_section_subtitle),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        entries.forEach { entry ->
-            MergedDuplicateEntryCard(
-                entry = entry,
-                hideBalances = hideBalances,
-                showKeptLabel = true,
-                unmergeButtonTag =
-                    PassbookBulkSelectionTestTags.reviewUnmergeButtonTag(entry.link.droppedTransactionId),
-                onUnmergeClick = { onUnmergeDuplicateLink(entry.link.droppedTransactionId) },
+        val rowLayout =
+            computeMergedDuplicateRowLayout(
+                availableWidth = (maxWidth - 24.dp).coerceAtLeast(0.dp),
+                fontScale = fontScale,
             )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_duplicate_merged_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.passbook_duplicate_merged_section_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            entries.forEach { entry ->
+                MergedDuplicateEntryCard(
+                    entry = entry,
+                    hideBalances = hideBalances,
+                    showKeptLabel = true,
+                    rowLayout = rowLayout,
+                    locale = locale,
+                    unmergeButtonTag =
+                        PassbookBulkSelectionTestTags.reviewUnmergeButtonTag(entry.link.droppedTransactionId),
+                    onUnmergeClick = { onUnmergeDuplicateLink(entry.link.droppedTransactionId) },
+                )
+            }
         }
     }
 }
@@ -684,6 +779,8 @@ internal fun TransactionDetailMergedDuplicatesCard(
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) return
+    val fontScale = LocalDensity.current.fontScale
+    val locale = LocalLocale.current.platformLocale
     Surface(
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -693,45 +790,59 @@ internal fun TransactionDetailMergedDuplicatesCard(
                 .fillMaxWidth()
                 .testTag(PassbookBulkSelectionTestTags.DETAIL_MERGED_DUPLICATES_CARD),
     ) {
-        Column(
+        BoxWithConstraints(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SectionHeader(
-                title = stringResource(R.string.passbook_duplicate_merged_section_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.passbook_duplicate_golden_safety_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            entries.forEachIndexed { index, entry ->
-                MergedDuplicateEntryRow(
-                    entry = entry,
-                    hideBalances = hideBalances,
-                    showKeptLabel = false,
-                    unmergeButtonTag =
-                        PassbookBulkSelectionTestTags.detailUnmergeButtonTag(entry.link.droppedTransactionId),
-                    onUnmergeClick = { onUnmergeDuplicateLink(entry.link.droppedTransactionId) },
+            val rowLayout =
+                computeMergedDuplicateRowLayout(
+                    availableWidth = maxWidth,
+                    fontScale = fontScale,
                 )
-                if (index < entries.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SectionHeader(
+                    title = stringResource(R.string.passbook_duplicate_merged_section_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.passbook_duplicate_golden_safety_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                entries.forEachIndexed { index, entry ->
+                    MergedDuplicateEntryRow(
+                        entry = entry,
+                        hideBalances = hideBalances,
+                        showKeptLabel = false,
+                        rowLayout = rowLayout,
+                        locale = locale,
+                        unmergeButtonTag =
+                            PassbookBulkSelectionTestTags.detailUnmergeButtonTag(entry.link.droppedTransactionId),
+                        onUnmergeClick = { onUnmergeDuplicateLink(entry.link.droppedTransactionId) },
+                    )
+                    if (index < entries.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    }
                 }
             }
         }
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun MergedDuplicateEntryCard(
     entry: PassbookMergedDuplicateEntry,
     hideBalances: Boolean,
     showKeptLabel: Boolean,
+    rowLayout: MergedDuplicateRowLayout,
+    locale: Locale,
     unmergeButtonTag: String,
     onUnmergeClick: () -> Unit,
 ) {
@@ -745,6 +856,8 @@ private fun MergedDuplicateEntryCard(
             entry = entry,
             hideBalances = hideBalances,
             showKeptLabel = showKeptLabel,
+            rowLayout = rowLayout,
+            locale = locale,
             unmergeButtonTag = unmergeButtonTag,
             onUnmergeClick = onUnmergeClick,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -752,100 +865,98 @@ private fun MergedDuplicateEntryCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun MergedDuplicateEntryRow(
     entry: PassbookMergedDuplicateEntry,
     hideBalances: Boolean,
     showKeptLabel: Boolean,
+    rowLayout: MergedDuplicateRowLayout,
+    locale: Locale,
     unmergeButtonTag: String,
     onUnmergeClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val fontScale = LocalDensity.current.fontScale
     val droppedTxn = entry.droppedTransaction
     val keptTxn = entry.keptTransaction
     val merchant =
         droppedTxn?.merchantDisplayName?.ifBlank { droppedTxn.merchantRaw }
             ?: stringResource(R.string.passbook_duplicate_merged_hidden_fallback)
+    val dateEpochMillis = droppedTxn?.occurredAtEpochMillis ?: entry.link.mergedAtEpochMillis
     val formattedDate =
-        PassbookDateFormatters.formatDayMonth(
-            droppedTxn?.occurredAtEpochMillis ?: entry.link.mergedAtEpochMillis,
-        )
+        remember(dateEpochMillis, locale) {
+            PassbookDateFormatters.formatDayMonth(dateEpochMillis, locale = locale)
+        }
     val sourceLabel = droppedTxn?.let { resolveRecoverySourceLabel(it) }.orEmpty()
     val keptMerchant = keptTxn?.merchantDisplayName?.ifBlank { keptTxn.merchantRaw }.orEmpty()
     val unmergeCtaLabel = stringResource(R.string.passbook_duplicate_unmerge_cta)
     val actionContext =
-        listOf(merchant, formattedDate, sourceLabel)
-            .filter { it.isNotBlank() }
-            .joinToString(", ")
+        remember(merchant, formattedDate, sourceLabel) {
+            listOf(merchant, formattedDate, sourceLabel)
+                .filter { it.isNotBlank() }
+                .joinToString(", ")
+        }
 
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val reflow = shouldReflowAdaptiveLayout(maxWidth = maxWidth, fontScale = fontScale)
-        val merchantMaxLines =
-            adaptiveMaxLines(fontScale = fontScale, availableWidth = maxWidth, standardMaxLines = 1)
-        val textOverflow = adaptiveTextOverflow(fontScale = fontScale, availableWidth = maxWidth)
-
-        if (reflow) {
-            Column(
+    if (rowLayout.reflow) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MergedDuplicateEntryDetails(
+                merchant = merchant,
+                droppedTxn = droppedTxn,
+                formattedDate = formattedDate,
+                sourceLabel = sourceLabel,
+                keptMerchant = keptMerchant.takeIf { showKeptLabel && it.isNotBlank() },
+                hideBalances = hideBalances,
+                merchantMaxLines = rowLayout.merchantMaxLines,
+                textOverflow = rowLayout.textOverflow,
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            )
+            OutlinedButton(
+                onClick = onUnmergeClick,
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .contextualActionSemantics(
+                            visibleLabel = unmergeCtaLabel,
+                            context = actionContext,
+                        ).testTag(unmergeButtonTag),
             ) {
-                MergedDuplicateEntryDetails(
-                    merchant = merchant,
-                    droppedTxn = droppedTxn,
-                    formattedDate = formattedDate,
-                    sourceLabel = sourceLabel,
-                    keptMerchant = keptMerchant.takeIf { showKeptLabel && it.isNotBlank() },
-                    hideBalances = hideBalances,
-                    merchantMaxLines = merchantMaxLines,
-                    textOverflow = textOverflow,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedButton(
-                    onClick = onUnmergeClick,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .contextualActionSemantics(
-                                visibleLabel = unmergeCtaLabel,
-                                context = actionContext,
-                            ).testTag(unmergeButtonTag),
-                ) {
-                    Text(unmergeCtaLabel)
-                }
+                Text(unmergeCtaLabel)
             }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        }
+    } else {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MergedDuplicateEntryDetails(
+                merchant = merchant,
+                droppedTxn = droppedTxn,
+                formattedDate = formattedDate,
+                sourceLabel = sourceLabel,
+                keptMerchant = keptMerchant.takeIf { showKeptLabel && it.isNotBlank() },
+                hideBalances = hideBalances,
+                merchantMaxLines = rowLayout.merchantMaxLines,
+                textOverflow = rowLayout.textOverflow,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+                onClick = onUnmergeClick,
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .contextualActionSemantics(
+                            visibleLabel = unmergeCtaLabel,
+                            context = actionContext,
+                        ).testTag(unmergeButtonTag),
             ) {
-                MergedDuplicateEntryDetails(
-                    merchant = merchant,
-                    droppedTxn = droppedTxn,
-                    formattedDate = formattedDate,
-                    sourceLabel = sourceLabel,
-                    keptMerchant = keptMerchant.takeIf { showKeptLabel && it.isNotBlank() },
-                    hideBalances = hideBalances,
-                    merchantMaxLines = merchantMaxLines,
-                    textOverflow = textOverflow,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(
-                    onClick = onUnmergeClick,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .contextualActionSemantics(
-                                visibleLabel = unmergeCtaLabel,
-                                context = actionContext,
-                            ).testTag(unmergeButtonTag),
-                ) {
-                    Text(unmergeCtaLabel)
-                }
+                Text(unmergeCtaLabel)
             }
         }
     }
