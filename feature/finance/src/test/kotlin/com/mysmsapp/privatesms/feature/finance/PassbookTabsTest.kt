@@ -326,6 +326,11 @@ class PassbookTabsTest {
         // 1. Category drill-down from Overview -> switches to Activity with category chip
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("category_spend_breakdown")
         composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.categoryGroupRow(PassbookDefaultCategoryGroups.ESSENTIALS_ID))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag(PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING))
             .performScrollTo()
             .performClick()

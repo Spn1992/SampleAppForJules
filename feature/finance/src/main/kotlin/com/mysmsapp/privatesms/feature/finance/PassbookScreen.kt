@@ -2077,9 +2077,31 @@ fun PassbookScreen(
                         PassbookTab.OVERVIEW -> {
                             val budgetSummary = activePrecomputedAnalytics?.budgetSummary ?: effectiveState.budgetSummary
                             val liquidPositionSummary = effectiveState.liquidPositionSummary
+                            val overviewCategoryBreakdown =
+                                activePrecomputedAnalytics?.categorySpendBreakdown ?: effectiveState.categorySpendBreakdown
+                            val overviewTopMerchants =
+                                activePrecomputedAnalytics?.topMerchantSpends ?: effectiveState.topMerchantSpends
+                            val overviewTagBreakdown =
+                                activePrecomputedAnalytics?.tagSpendBreakdown ?: effectiveState.tagSpendBreakdown
+                            val overviewSpendTrend =
+                                activePrecomputedAnalytics?.spendTrendComparison ?: effectiveState.spendTrendComparison
+                            val overviewCashflowTrend =
+                                activePrecomputedAnalytics?.cashflowTrendSummary ?: effectiveState.cashflowTrendSummary
+                            val overviewForwardCashflow =
+                                activePrecomputedAnalytics?.forwardCashflowSummary ?: effectiveState.forwardCashflowSummary
+                            val isOverviewAnalyticsEmpty =
+                                PassbookOverviewAnalyticsData(
+                                    categorySpendBreakdown = overviewCategoryBreakdown,
+                                    topMerchantSpends = overviewTopMerchants,
+                                    tagSpendBreakdown = overviewTagBreakdown,
+                                    spendTrendComparison = overviewSpendTrend,
+                                    cashflowTrendSummary = overviewCashflowTrend,
+                                    forwardCashflowSummary = overviewForwardCashflow,
+                                ).isAllEmpty
                             passbookOverviewTabItems(
                                 showLiquidPositionSummary = liquidPositionSummary.shouldDisplay,
                                 showAccountAndCardGrid = summary.accounts.isNotEmpty() || state.hiddenAccounts.isNotEmpty(),
+                                showEmptyAnalyticsState = isOverviewAnalyticsEmpty,
                                 slots =
                                     PassbookOverviewTabSlots(
                                         netSpendHero = {
@@ -2174,9 +2196,7 @@ fun PassbookScreen(
                                         },
                                         categorySpendBreakdown = {
                                             PassbookCategorySpendBreakdownCard(
-                                                items =
-                                                    activePrecomputedAnalytics?.categorySpendBreakdown
-                                                        ?: effectiveState.categorySpendBreakdown,
+                                                items = overviewCategoryBreakdown,
                                                 hideBalances = hideBalances,
                                                 selectedCategoryKey = state.effectiveSelectedCategoryKey,
                                                 onSelectCategory = { category ->
@@ -2202,7 +2222,7 @@ fun PassbookScreen(
                                                         .toSet()
                                                 }
                                             PassbookTopMerchantsCard(
-                                                items = activePrecomputedAnalytics?.topMerchantSpends ?: effectiveState.topMerchantSpends,
+                                                items = overviewTopMerchants,
                                                 hideBalances = hideBalances,
                                                 selectedMerchantKey = effectiveState.selectedMerchantKey,
                                                 onSelectMerchant = { item ->
@@ -2224,7 +2244,7 @@ fun PassbookScreen(
                                         },
                                         tagSpendBreakdown = {
                                             PassbookTagSpendBreakdownCard(
-                                                items = activePrecomputedAnalytics?.tagSpendBreakdown ?: effectiveState.tagSpendBreakdown,
+                                                items = overviewTagBreakdown,
                                                 hideBalances = hideBalances,
                                                 selectedTag = effectiveState.selectedTag,
                                                 onSelectTag = { item ->
@@ -2239,8 +2259,7 @@ fun PassbookScreen(
                                         },
                                         spendTrendsCard = {
                                             PassbookSpendTrendsCard(
-                                                trend =
-                                                    activePrecomputedAnalytics?.spendTrendComparison ?: effectiveState.spendTrendComparison,
+                                                trend = overviewSpendTrend,
                                                 hideBalances = hideBalances,
                                                 selectedTrendYearMonth = effectiveState.selectedTrendYearMonth,
                                                 onSelectTrendMonth = { point ->
@@ -2255,16 +2274,47 @@ fun PassbookScreen(
                                         },
                                         cashflowTrendCard = {
                                             PassbookCashflowTrendCard(
-                                                trend =
-                                                    activePrecomputedAnalytics?.cashflowTrendSummary ?: effectiveState.cashflowTrendSummary,
-                                                forecast =
-                                                    activePrecomputedAnalytics?.forwardCashflowSummary
-                                                        ?: effectiveState.forwardCashflowSummary,
+                                                trend = overviewCashflowTrend,
+                                                forecast = overviewForwardCashflow,
                                                 hideBalances = hideBalances,
                                                 modifier =
                                                     Modifier
                                                         .padding(horizontal = 16.dp)
                                                         .padding(top = 12.dp),
+                                            )
+                                        },
+                                        emptyAnalyticsCard = {
+                                            PassbookOverviewEmptyAnalyticsCard(
+                                                actions =
+                                                    PassbookOverviewEmptyActions(
+                                                        onAddCashClick = {
+                                                            if (!state.isFinanceLocked) {
+                                                                editingManualCashExpense = null
+                                                                duplicateManualCashDraft = null
+                                                                duplicateManualCashCategoryKey = null
+                                                                showManualCashEditor = true
+                                                            }
+                                                        },
+                                                        onImportCsvClick =
+                                                            onOpenCsvImportSheet?.let { openImport ->
+                                                                {
+                                                                    if (!state.isFinanceLocked) {
+                                                                        openImport()
+                                                                    }
+                                                                }
+                                                            },
+                                                        onPreviousPeriodClick = {
+                                                            if (!state.isFinanceLocked) {
+                                                                effectiveOnPreviousPeriodClick()
+                                                            }
+                                                        },
+                                                        canNavigatePreviousPeriod = effectiveState.canNavigatePreviousPeriod,
+                                                    ),
+                                                isFinanceLocked = state.isFinanceLocked,
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 16.dp),
                                             )
                                         },
                                     ),
@@ -5053,25 +5103,27 @@ private fun NetSpendHeroCard(
                     hideBalances = hideBalances,
                 )
             }
-            val excludedTransfersDisplay = passbookMaskedAmountDisplay(excludedTransfersPaise, hideBalances)
-            val excludedMandateCapsDisplay = passbookMaskedAmountDisplay(excludedMandateCapsPaise, hideBalances)
-            PassbookMaskedText(
-                visualText =
-                    stringResource(
-                        R.string.passbook_net_spend_excludes,
-                        excludedTransfersDisplay.visualText,
-                        excludedMandateCapsDisplay.visualText,
-                    ),
-                spokenText =
-                    stringResource(
-                        R.string.passbook_net_spend_excludes,
-                        excludedTransfersDisplay.spokenText,
-                        excludedMandateCapsDisplay.spokenText,
-                    ),
-                isMasked = hideBalances,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (excludedTransfersPaise > 0L || excludedMandateCapsPaise > 0L) {
+                val excludedTransfersDisplay = passbookMaskedAmountDisplay(excludedTransfersPaise, hideBalances)
+                val excludedMandateCapsDisplay = passbookMaskedAmountDisplay(excludedMandateCapsPaise, hideBalances)
+                PassbookMaskedText(
+                    visualText =
+                        stringResource(
+                            R.string.passbook_net_spend_excludes,
+                            excludedTransfersDisplay.visualText,
+                            excludedMandateCapsDisplay.visualText,
+                        ),
+                    spokenText =
+                        stringResource(
+                            R.string.passbook_net_spend_excludes,
+                            excludedTransfersDisplay.spokenText,
+                            excludedMandateCapsDisplay.spokenText,
+                        ),
+                    isMasked = hideBalances,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             if (netSpendPaise > 0L && !hideBalances) {
                 NetSpendBreakdownSection(buckets = buckets)

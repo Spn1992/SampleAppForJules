@@ -30,6 +30,8 @@ internal class PassbookTopBannerSlots(
     val accountFilterIndicator: @Composable LazyItemScope.() -> Unit,
 )
 
+internal data object PassbookOverviewEmptyAnalyticsContentType
+
 @Suppress("LongParameterList")
 internal class PassbookOverviewTabSlots(
     val netSpendHero: @Composable LazyItemScope.() -> Unit,
@@ -40,6 +42,7 @@ internal class PassbookOverviewTabSlots(
     val tagSpendBreakdown: @Composable LazyItemScope.() -> Unit,
     val spendTrendsCard: @Composable LazyItemScope.() -> Unit,
     val cashflowTrendCard: @Composable LazyItemScope.() -> Unit,
+    val emptyAnalyticsCard: (@Composable LazyItemScope.() -> Unit)? = null,
 )
 
 @Suppress("LongParameterList")
@@ -107,6 +110,7 @@ internal fun LazyListScope.passbookOverviewTabItems(
     showLiquidPositionSummary: Boolean,
     showAccountAndCardGrid: Boolean,
     slots: PassbookOverviewTabSlots,
+    showEmptyAnalyticsState: Boolean = false,
 ) {
     item(key = "net_spend_hero", contentType = PassbookListContentType.NET_SPEND_HERO, content = slots.netSpendHero)
     if (showLiquidPositionSummary) {
@@ -123,19 +127,27 @@ internal fun LazyListScope.passbookOverviewTabItems(
             content = slots.accountAndCardGrid,
         )
     }
-    item(
-        key = "category_spend_breakdown",
-        contentType = PassbookListContentType.CATEGORY_SPEND_BREAKDOWN,
-        content = slots.categorySpendBreakdown,
-    )
-    item(key = "top_merchants_card", contentType = PassbookListContentType.TOP_MERCHANTS_CARD, content = slots.topMerchantsCard)
-    item(
-        key = "tag_spend_breakdown",
-        contentType = PassbookListContentType.TAG_SPEND_BREAKDOWN,
-        content = slots.tagSpendBreakdown,
-    )
-    item(key = "spend_trends_card", contentType = PassbookListContentType.SPEND_TRENDS_CARD, content = slots.spendTrendsCard)
-    item(key = "cashflow_trend_card", contentType = PassbookListContentType.CASHFLOW_TREND_CARD, content = slots.cashflowTrendCard)
+    if (showEmptyAnalyticsState && slots.emptyAnalyticsCard != null) {
+        item(
+            key = "overview_empty_analytics_card",
+            contentType = PassbookOverviewEmptyAnalyticsContentType,
+            content = slots.emptyAnalyticsCard,
+        )
+    } else {
+        item(
+            key = "category_spend_breakdown",
+            contentType = PassbookListContentType.CATEGORY_SPEND_BREAKDOWN,
+            content = slots.categorySpendBreakdown,
+        )
+        item(key = "top_merchants_card", contentType = PassbookListContentType.TOP_MERCHANTS_CARD, content = slots.topMerchantsCard)
+        item(
+            key = "tag_spend_breakdown",
+            contentType = PassbookListContentType.TAG_SPEND_BREAKDOWN,
+            content = slots.tagSpendBreakdown,
+        )
+        item(key = "spend_trends_card", contentType = PassbookListContentType.SPEND_TRENDS_CARD, content = slots.spendTrendsCard)
+        item(key = "cashflow_trend_card", contentType = PassbookListContentType.CASHFLOW_TREND_CARD, content = slots.cashflowTrendCard)
+    }
 }
 
 internal fun LazyListScope.passbookTrackersTabItems(slots: PassbookTrackersTabSlots) {
