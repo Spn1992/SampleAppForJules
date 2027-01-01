@@ -7189,16 +7189,6 @@ class PassbookViewModel(
         return updated
     }
 
-    fun setSavingsGoalLinks(
-        goalId: String,
-        links: List<PassbookSavingsGoalLinkInput>,
-    ): Boolean {
-        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
-        val updated = savingsGoalStore.setGoalLinks(goalId = goalId, links = links)
-        syncSavingsGoalsState()
-        return updated
-    }
-
     fun setSavingsGoalArchived(
         goalId: String,
         archived: Boolean,
@@ -8829,16 +8819,6 @@ class PassbookViewModel(
         return financeAuthSessionManager.isAuthStateHydrated.value &&
             !financeAuthSessionManager.hasPinStorageReadError.value &&
             !financeAuthSessionManager.isFinanceLockEnabled.value
-    }
-
-    fun dismissUnavailableSelectedTransactionNotice() {
-        _uiState.update { current ->
-            if (current.unavailableSelectedTransactionId == null) {
-                current
-            } else {
-                current.copy(unavailableSelectedTransactionId = null)
-            }
-        }
     }
 
     private fun resolveCanonicalMergedTransactionId(
