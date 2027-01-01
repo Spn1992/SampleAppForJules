@@ -1038,6 +1038,37 @@ class PassbookDuplicateMergeUnitTest {
             assertFalse(pair.droppedTransaction.id in observer.observeDroppedDuplicateTransactionIds().first())
         }
 
+    @Test
+    fun providePassbookMergedDuplicateObserver_exposesHiddenAccountIdsLive() =
+        runBlocking {
+            val metadataStore =
+                RoomPassbookLocalMetadataStore(
+                    context = context,
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            metadataStore.awaitPendingWrites()
+            val observer = PassbookLocalMetadataModule.providePassbookMergedDuplicateObserver(metadataStore)
+
+            assertTrue(observer.observeHiddenAccountIds().first().isEmpty())
+
+            metadataStore.setAccountHidden("acct_hdfc_1234", hidden = true)
+            metadataStore.awaitPendingWrites()
+            assertEquals(setOf("acct_hdfc_1234"), observer.observeHiddenAccountIds().first())
+
+            metadataStore.setAccountHidden("acct_icici_5678", hidden = true)
+            metadataStore.awaitPendingWrites()
+            assertEquals(setOf("acct_hdfc_1234", "acct_icici_5678"), observer.observeHiddenAccountIds().first())
+
+            metadataStore.setAccountHidden("acct_hdfc_1234", hidden = false)
+            metadataStore.awaitPendingWrites()
+            assertEquals(setOf("acct_icici_5678"), observer.observeHiddenAccountIds().first())
+
+            metadataStore.restoreAllHiddenAccounts()
+            metadataStore.awaitPendingWrites()
+            assertTrue(observer.observeHiddenAccountIds().first().isEmpty())
+        }
+
     @Suppress("LongParameterList")
     private fun sampleTxn(
         id: String,

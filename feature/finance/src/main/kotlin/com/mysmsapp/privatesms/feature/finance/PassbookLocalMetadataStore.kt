@@ -2910,5 +2910,7 @@ object PassbookLocalMetadataModule {
                 store.mergedDuplicateLinks
                     .map(PassbookDuplicateMatcher::droppedTransactionIds)
                     .distinctUntilChanged()
+
+            override fun observeHiddenAccountIds(): Flow<Set<String>> = store.hiddenAccountIds
         }
 }

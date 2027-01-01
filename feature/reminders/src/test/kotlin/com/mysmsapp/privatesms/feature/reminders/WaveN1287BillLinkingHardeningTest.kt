@@ -38,6 +38,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -68,6 +69,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
@@ -91,6 +93,7 @@ import javax.crypto.SecretKey
 import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WaveN1287BillLinkingHardeningTest {
@@ -215,6 +218,220 @@ class WaveN1287BillLinkingHardeningTest {
                     viewModel.uiState.first { it.passbookDebitCandidates.isEmpty() }
                 assertTrue(afterCloseState.passbookDebitCandidates.isEmpty())
                 assertEquals(0, activeSubscriptions.get())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun remindersViewModel_filtersHiddenAccountsLiveWithoutRequery_excludesIgnoredOverrides_andRanksByOverriddenMerchant() =
+        runBlocking {
+            Dispatchers.setMain(testDispatcher)
+            try {
+                val now = 1_800_000_000_000L
+                val authSession =
+                    FinanceAuthSessionManager().apply {
+                        setFinanceLockEnabled(enabled = false)
+                    }
+                val privacyStore = PassbookPrivacyPreferencesStore(database.appMetadataDao())
+                val hiddenAccountIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+                val observer =
+                    object : PassbookMergedDuplicateObserver {
+                        override fun observeDroppedDuplicateTransactionIds(): Flow<Set<String>> = MutableStateFlow(emptySet())
+
+                        override fun observeHiddenAccountIds(): Flow<Set<String>> = hiddenAccountIdsFlow
+                    }
+                val subscriptionCount = AtomicInteger(0)
+                val realPassbookDao = database.passbookDao()
+                val countingPassbookDao =
+                    object : PassbookDao by realPassbookDao {
+                        override fun observeRecentUnlinkedDebitTransactions(limit: Int): Flow<List<FinancialTransactionEntity>> =
+                            realPassbookDao
+                                .observeRecentUnlinkedDebitTransactions(limit)
+                                .onStart { subscriptionCount.incrementAndGet() }
+                    }
+
+                seedRankingTestData(now)
+                // Add a second account + debit so hiding it while dialog is open removes only its debit
+                realPassbookDao.upsertSmsMessages(
+                    listOf(
+                        SmsMessageMetaEntity(
+                            smsId = "sms-hidden-acct",
+                            senderAddress = "AX-ICICIB",
+                            previewBody = "Debit ICICI",
+                            timestampEpochMillis = now - 200L,
+                            simSlot = 0,
+                            category = "FINANCE",
+                            createdAt = now,
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+                realPassbookDao.upsertAccounts(
+                    listOf(
+                        FinancialAccountEntity(
+                            accountId = "acct-icici-hidden",
+                            institution = "ICICI Bank",
+                            displayName = "ICICI XX9999",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "9999",
+                            reportedBalancePaise = 2_000_000L,
+                            availableCreditLimitPaise = null,
+                            cycleUpiSpendPaise = 0L,
+                            lastSmsTimestampMillis = now,
+                            lastSmsId = "sms-hidden-acct",
+                            createdAt = now,
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+                realPassbookDao.upsertTransactions(
+                    listOf(
+                        FinancialTransactionEntity(
+                            id = "txn-icici-secret",
+                            sourceSmsId = "sms-hidden-acct",
+                            pairedSourceSmsId = null,
+                            accountId = "acct-icici-hidden",
+                            counterpartyAccountId = null,
+                            institution = "ICICI Bank",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "9999",
+                            counterpartyLast4 = null,
+                            state = FinancialTransactionState.POSTED_EXPENSE,
+                            mandateStatus = MandateLifecycleStatus.NONE,
+                            supersededByTransactionId = null,
+                            matchedMandateId = null,
+                            umnOrMandateRef = null,
+                            rrn = null,
+                            merchantRaw = "BESCOM",
+                            merchantNormalized = "bescom",
+                            merchantDisplayName = "BESCOM",
+                            amountPaise = 150_000L,
+                            maxMandateCapPaise = null,
+                            scheduledDebitEpochMillis = null,
+                            occurredAtEpochMillis = now - 200L,
+                            paymentRail = PaymentRail.UPI,
+                            direction = TransactionDirection.DEBIT,
+                            reportedBalanceAfterPaise = null,
+                            availableLimitAfterPaise = null,
+                            confidence = 0.95f,
+                            userOverridden = false,
+                            createdAt = now - 200L,
+                            updatedAt = now - 200L,
+                            currencyCode = "INR",
+                        ),
+                    ),
+                )
+
+                val viewModel =
+                    buildViewModel(
+                        passbookDao = countingPassbookDao,
+                        financeAuthSessionManager = authSession,
+                        privacyStore = privacyStore,
+                        mergedDuplicateObserver = observer,
+                    )
+
+                viewModel.onBillPaymentLedgerDialogOpened("bill-rank-1")
+                val initialOpenState =
+                    viewModel.uiState.first { it.passbookDebitCandidates.size == 4 }
+                assertEquals(1, subscriptionCount.get())
+                assertEquals(
+                    listOf("txn-icici-secret", "txn-bescom-exact", "txn-bescom-other-amt", "txn-recent-unrelated"),
+                    initialOpenState.passbookDebitCandidates.map { it.transactionId },
+                )
+
+                // Hide acct-icici-hidden while dialog is open -> removes its debit immediately without re-querying Room
+                hiddenAccountIdsFlow.value = setOf("acct-icici-hidden")
+                val afterHideState =
+                    viewModel.uiState.first { state ->
+                        state.passbookDebitCandidates.none { it.transactionId == "txn-icici-secret" }
+                    }
+                assertEquals(1, subscriptionCount.get())
+                assertEquals(
+                    listOf("txn-bescom-exact", "txn-bescom-other-amt", "txn-recent-unrelated"),
+                    afterHideState.passbookDebitCandidates.map { it.transactionId },
+                )
+
+                // Demote txn-bescom-exact via user_transaction_overrides -> removed live from candidates
+                realPassbookDao.upsertUserOverride(
+                    UserTransactionOverrideEntity(
+                        transactionId = "txn-bescom-exact",
+                        overriddenState = FinancialTransactionState.MANDATE_REGISTRATION,
+                        overriddenMerchantName = null,
+                        updatedAtEpochMillis = now + 1_000L,
+                        overriddenAmountPaise = null,
+                    ),
+                )
+                val afterIgnoreState =
+                    viewModel.uiState.first { state ->
+                        state.passbookDebitCandidates.none { it.transactionId == "txn-bescom-exact" }
+                    }
+                assertEquals(
+                    listOf("txn-bescom-other-amt", "txn-recent-unrelated"),
+                    afterIgnoreState.passbookDebitCandidates.map { it.transactionId },
+                )
+
+                // Rename txn-recent-unrelated to BESCOM and override amount to ₹1,500 -> rises to rank #1
+                realPassbookDao.upsertUserOverride(
+                    UserTransactionOverrideEntity(
+                        transactionId = "txn-recent-unrelated",
+                        overriddenState = null,
+                        overriddenMerchantName = "  BESCOM  ",
+                        updatedAtEpochMillis = now + 2_000L,
+                        overriddenAmountPaise = 150_000L,
+                    ),
+                )
+                val afterRenameState =
+                    viewModel.uiState.first { state ->
+                        state.passbookDebitCandidates.firstOrNull()?.transactionId == "txn-recent-unrelated"
+                    }
+                val topCandidate = afterRenameState.passbookDebitCandidates.first()
+                assertEquals("txn-recent-unrelated", topCandidate.transactionId)
+                assertEquals("BESCOM", topCandidate.merchantDisplayName)
+                assertEquals(150_000L, topCandidate.amountPaise)
+                assertEquals(
+                    listOf("txn-recent-unrelated", "txn-bescom-other-amt"),
+                    afterRenameState.passbookDebitCandidates.map { it.transactionId },
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun remindersViewModel_fallsBackToEmptyHiddenAccountsWhenObserverErrors() =
+        runBlocking {
+            Dispatchers.setMain(testDispatcher)
+            try {
+                val now = 1_800_000_000_000L
+                val authSession =
+                    FinanceAuthSessionManager().apply {
+                        setFinanceLockEnabled(enabled = false)
+                    }
+                val privacyStore = PassbookPrivacyPreferencesStore(database.appMetadataDao())
+                val failingObserver =
+                    object : PassbookMergedDuplicateObserver {
+                        override fun observeDroppedDuplicateTransactionIds(): Flow<Set<String>> = MutableStateFlow(emptySet())
+
+                        override fun observeHiddenAccountIds(): Flow<Set<String>> =
+                            flow { error("Simulated hidden-account observer failure") }
+                    }
+                seedRankingTestData(now)
+                val viewModel =
+                    buildViewModel(
+                        passbookDao = database.passbookDao(),
+                        financeAuthSessionManager = authSession,
+                        privacyStore = privacyStore,
+                        mergedDuplicateObserver = failingObserver,
+                    )
+
+                viewModel.onBillPaymentLedgerDialogOpened("bill-rank-1")
+                val openState = viewModel.uiState.first { it.passbookDebitCandidates.size == 3 }
+                assertEquals(
+                    listOf("txn-bescom-exact", "txn-bescom-other-amt", "txn-recent-unrelated"),
+                    openState.passbookDebitCandidates.map { it.transactionId },
+                )
             } finally {
                 Dispatchers.resetMain()
             }
