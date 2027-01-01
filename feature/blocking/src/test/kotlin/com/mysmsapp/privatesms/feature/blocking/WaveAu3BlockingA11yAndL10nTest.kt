@@ -17,7 +17,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -49,7 +51,7 @@ class WaveAu3BlockingA11yAndL10nTest {
                         BlockingUiState(
                             selectedTab = BlockingTab.BLOCK_RULES,
                             selectedFilter = BlockRuleType.KEYWORD,
-                            contentState = BlockingContentState.Empty,
+                            contentState = BlockingContentState.Populated(emptyList()),
                         ),
                 )
             }
@@ -62,7 +64,7 @@ class WaveAu3BlockingA11yAndL10nTest {
                     hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
                 useUnmergedTree = true,
             ).assertCountEquals(1)
-        composeRule.onNodeWithTag("blocking_filter_KEYWORD").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_rule_kind_filter_chip").assertIsDisplayed()
     }
 
     @Test
@@ -108,8 +110,9 @@ class WaveAu3BlockingA11yAndL10nTest {
 
         composeRule
             .onNodeWithTag("blocking_rules_list")
-            .performScrollToNode(hasTestTag("blocking_trusted_senders_card"))
-        composeRule.onNodeWithTag("blocking_trusted_senders_card").assertIsDisplayed()
+            .performScrollToIndex(0)
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
+        composeRule.onNodeWithTag("blocking_trusted_senders_card").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -170,18 +173,22 @@ class WaveAu3BlockingA11yAndL10nTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
         composeRule.onNodeWithTag("blocking_trusted_senders_card").performScrollTo().assertIsDisplayed()
         val emptyBounds = composeRule.onNodeWithTag("blocking_trusted_senders_card").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("blocking_protection_sheet_close_btn").performScrollTo().performClick()
 
         contentState = BlockingContentState.FilteredEmpty(BlockingRuleKind.KEYWORD)
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performScrollTo().performClick()
         composeRule.onNodeWithTag("blocking_trusted_senders_card").performScrollTo().assertIsDisplayed()
         val filteredBounds = composeRule.onNodeWithTag("blocking_trusted_senders_card").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("blocking_protection_sheet_close_btn").performScrollTo().performClick()
 
         contentState = BlockingContentState.Populated(sampleRules)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("blocking_rules_list").performScrollToNode(hasTestTag("blocking_trusted_senders_card"))
-        composeRule.onNodeWithTag("blocking_trusted_senders_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
+        composeRule.onNodeWithTag("blocking_trusted_senders_card").performScrollTo().assertIsDisplayed()
         val populatedBounds = composeRule.onNodeWithTag("blocking_trusted_senders_card").fetchSemanticsNode().boundsInRoot
 
         assertEquals(expectedInsetPx, emptyBounds.left, 1f)

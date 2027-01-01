@@ -489,4 +489,20 @@
     <string name="blocking_status_starter_pack_undone_session_format">Undid starter packs: reverted %1$s.</string>
     <string name="blocking_error_starter_pack_apply">Could not apply starter spam pack. Please try again.</string>
     <string name="blocking_error_starter_pack_undo">Could not undo starter spam pack. Please try again.</string>
+    <string name="blocking_protection_bar_title">Protection &amp; settings</string>
+    <string name="blocking_protection_bar_open_cd">Open protection summary, quarantine mode, allowlist, and Android sync settings</string>
+    <plurals name="blocking_protection_bar_active_rules">
+        <item quantity="one">%1$d active rule</item>
+        <item quantity="other">%1$d active rules</item>
+    </plurals>
+    <plurals name="blocking_protection_bar_blocked_count">
+        <item quantity="one">%1$d blocked</item>
+        <item quantity="other">%1$d blocked</item>
+    </plurals>
+    <string name="blocking_protection_bar_unknown_status_format">Unknown senders: %1$s</string>
+    <string name="blocking_protection_bar_summary_format">%1$s · %2$s · %3$s</string>
+    <string name="blocking_protection_sheet_title">Protection &amp; settings</string>
+    <string name="blocking_rule_type_picker_chip_format">Type: %1$s</string>
+    <string name="blocking_rule_type_picker_open_cd">Filter block rules by type</string>
+    <string name="blocking_rule_type_picker_title">Filter by rule type</string>
 </resources>

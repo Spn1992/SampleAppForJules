@@ -76,12 +76,15 @@ class BlockRuleCardSemanticsAndEditUiTest {
             .assertIsOff()
         composeRule.onNodeWithTag("block_rule_paused_badge_rule-paused").assertIsDisplayed()
 
-        val editButton = composeRule.onNodeWithTag("edit_block_rule_rule-active")
-        editButton.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
-        composeRule.onNodeWithTag("remove_block_rule_rule-active").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag("edit_block_rule_rule-active").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("remove_block_rule_rule-active")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
 
         activeSwitch.performClick()
-        editButton.performClick()
+        composeRule.onNodeWithTag("block_rule_content_rule-active").performClick()
         assertEquals(listOf("rule-active" to false), toggledCalls)
         assertEquals(listOf("rule-active"), editedRuleIds)
     }

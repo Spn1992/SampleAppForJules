@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -326,13 +327,16 @@ class WaveT2UnknownSenderQuarantineTest {
             }
         }
 
-        composeRule.onNodeWithTag("blocking_unknown_sender_quarantine_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
+        composeRule.onNodeWithTag("blocking_unknown_sender_quarantine_card").performScrollTo().assertIsDisplayed()
         composeRule
             .onNodeWithTag("blocking_unknown_sender_mode_OFF")
+            .performScrollTo()
             .assertIsDisplayed()
             .assertIsSelected()
         composeRule
             .onNodeWithTag("blocking_unknown_sender_mode_ALL")
+            .performScrollTo()
             .assertIsDisplayed()
             .assertIsNotSelected()
             .performClick()
@@ -354,8 +358,10 @@ class WaveT2UnknownSenderQuarantineTest {
             }
         }
 
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
         composeRule
             .onNodeWithTag("blocking_unknown_sender_mode_ALL")
+            .performScrollTo()
             .assertIsDisplayed()
             .assertIsSelected()
     }

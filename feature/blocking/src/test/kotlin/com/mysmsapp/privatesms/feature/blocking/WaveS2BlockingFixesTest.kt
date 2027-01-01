@@ -566,6 +566,7 @@ class WaveS2BlockingFixesTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Spam & Blocked").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
         composeRule
             .onNodeWithText("Protection summary")
             .performScrollTo()

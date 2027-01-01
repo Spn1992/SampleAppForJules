@@ -15,14 +15,13 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
@@ -174,7 +173,9 @@ class BlockingScreenAndViewModelTest {
                 )
             }
         }
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("blocking_carrier_honesty_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_protection_sheet_close_btn").performScrollTo().performClick()
         composeRule.onNodeWithTag("blocking_error_state").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_retry_button").performScrollTo().assertIsDisplayed()
     }
@@ -191,8 +192,13 @@ class BlockingScreenAndViewModelTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("blocking_carrier_honesty_card").assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_loading_state").performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("blocking_protection_summary_bar")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithTag("blocking_carrier_honesty_card").assertIsDisplayed()
     }
 
     @Test
@@ -227,10 +233,7 @@ class BlockingScreenAndViewModelTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("blocking_rules_list").assertIsDisplayed()
-        composeRule
-            .onNodeWithTag("blocking_rules_list")
-            .performScrollToNode(hasText("VM-SPAMCO-P"))
+        composeRule.onNodeWithTag("blocking_rules_list").assertIsDisplayed().performScrollToIndex(1)
         composeRule.onNodeWithText("VM-SPAMCO-P").assertIsDisplayed()
         composeRule.onNodeWithTag("remove_block_rule_r1").performClick()
         composeRule.onNodeWithTag("blocking_confirm_delete_rule_dialog").assertIsDisplayed()
@@ -649,18 +652,16 @@ class BlockingScreenAndViewModelTest {
         assertEquals(1, pickSenderClicks)
 
         // Non-SENDER rule kinds hide the contact picker button
-        for (kind in BlockingRuleKind.entries.filter { it != BlockingRuleKind.SENDER }) {
-            uiState =
-                uiState.copy(
-                    activeOverlay = BlockingOverlayState.AddRule(draftRuleKind = kind),
-                )
+        BlockingRuleKind.entries.filter { it != BlockingRuleKind.SENDER }.forEach { kind ->
+            uiState = uiState.copy(activeOverlay = BlockingOverlayState.AddRule(draftRuleKind = kind))
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("add_block_rule_pick_contact_button").assertDoesNotExist()
         }
 
-        // Dismiss overlay and verify TrustedSendersAllowlistCard 48dp contact picker button
+        // Dismiss overlay, open protection sheet, and verify TrustedSendersAllowlistCard 48dp contact picker button
         uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
         composeRule.onNodeWithTag("blocking_trusted_senders_empty").performScrollTo()
         composeRule
             .onNodeWithTag("blocking_trusted_sender_pick_contact_button")
@@ -669,6 +670,7 @@ class BlockingScreenAndViewModelTest {
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         assertEquals(1, pickTrustedClicks)
+        composeRule.onNodeWithTag("blocking_protection_sheet_close_btn").performScrollTo().performClick()
 
         // MultiNumberContactPickerDialog renders choices and forwards selection
         val choices =
@@ -677,7 +679,6 @@ class BlockingScreenAndViewModelTest {
                 ContactSummary(displayName = "Priya", phoneNumber = "+919800022222", phoneTypeLabel = "Home"),
             )
         uiState = uiState.copy(multiNumberContactChoices = choices)
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("blocking_multi_number_picker_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_multi_number_option_1").assertIsDisplayed().performClick()
         assertEquals(choices[1], selectedMultiNumber)
@@ -822,6 +823,7 @@ class BlockingScreenAndViewModelTest {
                 advanceUntilIdle()
                 composeRule.waitForIdle()
 
+                composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
                 composeRule.onNodeWithTag("blocking_trusted_senders_empty").performScrollTo()
                 composeRule.onNodeWithTag("blocking_trusted_sender_pick_contact_button").performClick()
 
