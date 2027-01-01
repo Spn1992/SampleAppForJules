@@ -20,11 +20,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,15 +39,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -311,6 +318,12 @@ internal fun ReminderEditorBottomSheet(
         remember(normalizedInitialRecurrence) { ReminderRecurrencePreset.fromRecurrenceRule(normalizedInitialRecurrence) }
     val normalizedInitialAlertsKey =
         remember(initialAlertOffsetsMillis) { ReminderAlertOffsetMath.serializeOffsets(initialAlertOffsetsMillis) }
+    val hasNonDefaultRepeatOrAlerts =
+        remember(normalizedInitialRecurrence, initialAlertOffsetsMillis) {
+            normalizedInitialRecurrence != null ||
+                ReminderAlertOffsetMath.normalizeOffsets(initialAlertOffsetsMillis) !=
+                listOf(ReminderAlertOffsetPreset.AT_EVENT.offsetMillis)
+        }
     val initialNowMillis = remember { nowProvider() }
     var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
     val zone = remember(zoneId) { zoneId }
@@ -351,6 +364,13 @@ internal fun ReminderEditorBottomSheet(
     }
     var serializedAlertOffsets by rememberSaveable(normalizedInitialAlertsKey, initialEventEpochMillis) {
         mutableStateOf(normalizedInitialAlertsKey)
+    }
+    var isRepeatAndAlertsExpanded by rememberSaveable(
+        normalizedInitialRecurrence,
+        normalizedInitialAlertsKey,
+        initialEventEpochMillis,
+    ) {
+        mutableStateOf(hasNonDefaultRepeatOrAlerts)
     }
     val customPickerState =
         rememberCustomDateTimePickerState(
@@ -488,14 +508,23 @@ internal fun ReminderEditorBottomSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = 8.dp),
         ) {
             SheetHeaderRow(title = sheetTitle, closeTestTag = "new_reminder_close_button", onDismiss = requestDismiss)
+        }
 
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = 12.dp)
+                    .testTag("new_reminder_form_body"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             if (notificationPermissionGuard != null && !notificationPermissionGuard.canPostNotifications) {
                 NotificationPermissionBlockedBanner(
                     message = stringResource(R.string.reminders_notification_permission_blocked),
@@ -566,14 +595,14 @@ internal fun ReminderEditorBottomSheet(
                 )
             }
 
-            ReminderRecurrenceChipRow(
-                selectedPreset = selectedRecurrencePreset,
-                onSelectPreset = { selectedRecurrenceName = it.name },
-            )
-
-            ReminderAlertOffsetsSection(
-                selectedOffsetsMillis = selectedAlertOffsetsMillis,
-                onToggleOffset = { offsetMillis ->
+            ReminderRepeatAndAlertsDisclosureSection(
+                expanded = isRepeatAndAlertsExpanded,
+                onToggleExpanded = { isRepeatAndAlertsExpanded = !isRepeatAndAlertsExpanded },
+                selectedRecurrencePreset = selectedRecurrencePreset,
+                resolvedRecurrenceRule = resolvedRecurrenceRule,
+                onSelectRecurrencePreset = { selectedRecurrenceName = it.name },
+                selectedAlertOffsetsMillis = selectedAlertOffsetsMillis,
+                onToggleAlertOffset = { offsetMillis ->
                     val current = ReminderAlertOffsetMath.deserializeOffsets(serializedAlertOffsets)
                     val updated =
                         if (offsetMillis in current) {
@@ -583,133 +612,152 @@ internal fun ReminderEditorBottomSheet(
                         }
                     serializedAlertOffsets = ReminderAlertOffsetMath.serializeOffsets(updated)
                 },
-                onAddCustomOffset = { customOffsetMillis ->
+                onAddCustomAlertOffset = { customOffsetMillis ->
                     val current = ReminderAlertOffsetMath.deserializeOffsets(serializedAlertOffsets)
                     serializedAlertOffsets =
                         ReminderAlertOffsetMath.serializeOffsets(current + customOffsetMillis)
                 },
             )
+        }
 
-            val nextUpcomingAlertFormatted =
-                remember(upcomingAlertTriggers, zone, locale) {
-                    upcomingAlertTriggers.firstOrNull()?.let { formatReminderTriggerTimestamp(it, zone, locale) }
-                }
-            val previewText =
-                when {
-                    nextUpcomingAlertFormatted == null ->
-                        stringResource(R.string.reminder_sheet_all_alerts_past_preview)
-                    upcomingAlertTriggers.size > 1 && pastAlertCount > 0 ->
-                        stringResource(
-                            R.string.reminder_sheet_multi_upcoming_with_past_format,
-                            upcomingAlertTriggers.size,
-                            nextUpcomingAlertFormatted,
-                            pastAlertCount,
-                        )
-                    upcomingAlertTriggers.size > 1 ->
-                        stringResource(
-                            R.string.reminder_sheet_multi_alerts_format,
-                            upcomingAlertTriggers.size,
-                            nextUpcomingAlertFormatted,
-                        )
-                    pastAlertCount > 0 ->
-                        stringResource(
-                            R.string.reminder_sheet_single_upcoming_with_past_format,
-                            nextUpcomingAlertFormatted,
-                            pastAlertCount,
-                        )
-                    else ->
-                        stringResource(R.string.reminder_sheet_rings_at_format, nextUpcomingAlertFormatted)
-                }
-            AccessibleInlineStatusText(
-                text = previewText,
-                tone = AccessibleInlineStatusTone.Neutral,
-                modifier = Modifier.testTag("new_reminder_trigger_preview"),
-            )
-
-            if (!isTimestampValid) {
-                Text(
-                    text = stringResource(R.string.reminder_sheet_past_time_error),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Assertive }
-                            .testTag("new_reminder_past_time_error"),
-                )
+        val nextUpcomingAlertFormatted =
+            remember(upcomingAlertTriggers, zone, locale) {
+                upcomingAlertTriggers.firstOrNull()?.let { formatReminderTriggerTimestamp(it, zone, locale) }
+            }
+        val previewText =
+            when {
+                nextUpcomingAlertFormatted == null ->
+                    stringResource(R.string.reminder_sheet_all_alerts_past_preview)
+                upcomingAlertTriggers.size > 1 && pastAlertCount > 0 ->
+                    stringResource(
+                        R.string.reminder_sheet_multi_upcoming_with_past_format,
+                        upcomingAlertTriggers.size,
+                        nextUpcomingAlertFormatted,
+                        pastAlertCount,
+                    )
+                upcomingAlertTriggers.size > 1 ->
+                    stringResource(
+                        R.string.reminder_sheet_multi_alerts_format,
+                        upcomingAlertTriggers.size,
+                        nextUpcomingAlertFormatted,
+                    )
+                pastAlertCount > 0 ->
+                    stringResource(
+                        R.string.reminder_sheet_single_upcoming_with_past_format,
+                        nextUpcomingAlertFormatted,
+                        pastAlertCount,
+                    )
+                else ->
+                    stringResource(R.string.reminder_sheet_rings_at_format, nextUpcomingAlertFormatted)
             }
 
-            Button(
-                onClick = {
-                    submitAttempted = true
-                    if (titleInput.isBlank() || !isBillAmountValid) return@Button
-                    val saveNowMillis = nowProvider()
-                    validationNowMillis = saveNowMillis
-                    val resolvedTriggerMillis =
-                        ReminderScheduleMath.computeEditorTriggerMillis(
-                            selectedPreset = selectedPreset,
-                            initialEventEpochMillis = initialEventEpochMillis,
-                            customEpochDay = customPickerState.epochDay,
-                            customHour = customPickerState.hour,
-                            customMinute = customPickerState.minute,
-                            nowMillis = saveNowMillis,
-                            zone = zone,
-                        )
-                    val preserveExisting = isPreservingExistingTimestamp && alertsUnchanged
-                    val saveAlertTriggers =
-                        ReminderAlertOffsetMath.computeTriggerEpochMillisList(
-                            eventEpochMillis = resolvedTriggerMillis,
-                            offsetsMillis = selectedAlertOffsetsMillis,
-                        )
-                    val hasFutureSaveTrigger =
-                        resolvedTriggerMillis > saveNowMillis && saveAlertTriggers.any { it > saveNowMillis }
-                    if (preserveExisting || hasFutureSaveTrigger) {
-                        val trimmedTitle = titleInput.trim()
-                        val resolvedProviderName =
-                            when {
-                                isBillTypeSelected -> billerInput.trim().takeIf { it.isNotBlank() }
-                                initialType == ReminderType.BILL -> null
-                                else -> normalizedInitialProvider.takeIf { it.isNotBlank() }
-                            }
-                        val resolvedAmountPaise =
-                            when {
-                                !isBillTypeSelected ->
-                                    if (initialType == ReminderType.BILL) null else normalizedInitialAmountPaise
-                                isExistingAmountLocked -> normalizedInitialAmountPaise
-                                billAmountParseResult is BillAmountParseResult.Valid ->
-                                    billAmountParseResult.amountPaise
-                                billAmountParseResult is BillAmountParseResult.Empty ->
-                                    if (isExistingAmountHidden) normalizedInitialAmountPaise else null
-                                else -> null
-                            }
-                        val performSave = {
-                            onSave(
-                                trimmedTitle,
-                                selectedType,
-                                resolvedTriggerMillis,
-                                resolvedRecurrenceRule,
-                                selectedAlertOffsetsMillis,
-                                resolvedProviderName,
-                                resolvedAmountPaise,
-                            )
-                        }
-                        if (notificationPermissionGuard != null) {
-                            notificationPermissionGuard.requestPermission { _ ->
-                                performSave()
-                            }
-                        } else {
-                            performSave()
-                        }
-                    }
-                },
-                enabled = isTimestampValid,
-                shape = CircleShape,
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .testTag("new_reminder_sticky_footer"),
+        ) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("new_reminder_save_button"),
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(stringResource(R.string.reminder_sheet_save_cta))
+                AccessibleInlineStatusText(
+                    text = previewText,
+                    tone = AccessibleInlineStatusTone.Neutral,
+                    modifier = Modifier.testTag("new_reminder_trigger_preview"),
+                )
+
+                if (!isTimestampValid) {
+                    Text(
+                        text = stringResource(R.string.reminder_sheet_past_time_error),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Assertive }
+                                .testTag("new_reminder_past_time_error"),
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        submitAttempted = true
+                        if (titleInput.isBlank() || !isBillAmountValid) return@Button
+                        val saveNowMillis = nowProvider()
+                        validationNowMillis = saveNowMillis
+                        val resolvedTriggerMillis =
+                            ReminderScheduleMath.computeEditorTriggerMillis(
+                                selectedPreset = selectedPreset,
+                                initialEventEpochMillis = initialEventEpochMillis,
+                                customEpochDay = customPickerState.epochDay,
+                                customHour = customPickerState.hour,
+                                customMinute = customPickerState.minute,
+                                nowMillis = saveNowMillis,
+                                zone = zone,
+                            )
+                        val preserveExisting = isPreservingExistingTimestamp && alertsUnchanged
+                        val saveAlertTriggers =
+                            ReminderAlertOffsetMath.computeTriggerEpochMillisList(
+                                eventEpochMillis = resolvedTriggerMillis,
+                                offsetsMillis = selectedAlertOffsetsMillis,
+                            )
+                        val hasFutureSaveTrigger =
+                            resolvedTriggerMillis > saveNowMillis && saveAlertTriggers.any { it > saveNowMillis }
+                        if (preserveExisting || hasFutureSaveTrigger) {
+                            val trimmedTitle = titleInput.trim()
+                            val resolvedProviderName =
+                                when {
+                                    isBillTypeSelected -> billerInput.trim().takeIf { it.isNotBlank() }
+                                    initialType == ReminderType.BILL -> null
+                                    else -> normalizedInitialProvider.takeIf { it.isNotBlank() }
+                                }
+                            val resolvedAmountPaise =
+                                when {
+                                    !isBillTypeSelected ->
+                                        if (initialType == ReminderType.BILL) null else normalizedInitialAmountPaise
+                                    isExistingAmountLocked -> normalizedInitialAmountPaise
+                                    billAmountParseResult is BillAmountParseResult.Valid ->
+                                        billAmountParseResult.amountPaise
+                                    billAmountParseResult is BillAmountParseResult.Empty ->
+                                        if (isExistingAmountHidden) normalizedInitialAmountPaise else null
+                                    else -> null
+                                }
+                            val performSave = {
+                                onSave(
+                                    trimmedTitle,
+                                    selectedType,
+                                    resolvedTriggerMillis,
+                                    resolvedRecurrenceRule,
+                                    selectedAlertOffsetsMillis,
+                                    resolvedProviderName,
+                                    resolvedAmountPaise,
+                                )
+                            }
+                            if (notificationPermissionGuard != null) {
+                                notificationPermissionGuard.requestPermission { _ ->
+                                    performSave()
+                                }
+                            } else {
+                                performSave()
+                            }
+                        }
+                    },
+                    enabled = isTimestampValid,
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("new_reminder_save_button"),
+                ) {
+                    Text(stringResource(R.string.reminder_sheet_save_cta))
+                }
             }
         }
     }
@@ -1006,30 +1054,134 @@ private fun ReminderBillMetadataSection(
     }
 }
 
+@Suppress("LongParameterList")
+@Composable
+private fun ReminderRepeatAndAlertsDisclosureSection(
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    selectedRecurrencePreset: ReminderRecurrencePreset?,
+    resolvedRecurrenceRule: String?,
+    onSelectRecurrencePreset: (ReminderRecurrencePreset) -> Unit,
+    selectedAlertOffsetsMillis: List<Long>,
+    onToggleAlertOffset: (Long) -> Unit,
+    onAddCustomAlertOffset: (Long) -> Unit,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val repeatSummary =
+        when {
+            selectedRecurrencePreset != null -> stringResource(selectedRecurrencePreset.labelRes)
+            resolvedRecurrenceRule != null -> stringResource(R.string.reminder_repeat_custom)
+            else -> stringResource(R.string.reminder_repeat_none)
+        }
+    val alertsSummary =
+        selectedAlertOffsetsMillis
+            .map { offsetMillis -> formatAlertOffsetLabel(offsetMillis) }
+            .joinToString(separator = ", ")
+    val summaryText =
+        stringResource(
+            R.string.reminder_sheet_repeat_alerts_summary_format,
+            repeatSummary,
+            alertsSummary,
+        )
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            onClick = onToggleExpanded,
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, extended.controlBorder),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { role = Role.Button }
+                    .disclosureState(expanded = expanded)
+                    .testTag("new_reminder_repeat_alerts_toggle"),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.reminder_sheet_repeat_alerts_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("new_reminder_repeat_alerts_summary"),
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (expanded) {
+            ReminderRecurrenceChipRow(
+                selectedPreset = selectedRecurrencePreset,
+                onSelectPreset = onSelectRecurrencePreset,
+            )
+            ReminderAlertOffsetsSection(
+                selectedOffsetsMillis = selectedAlertOffsetsMillis,
+                onToggleOffset = onToggleAlertOffset,
+                onAddCustomOffset = onAddCustomAlertOffset,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ReminderTypeChipRow(
     selectedType: ReminderType,
     onSelectType: (ReminderType) -> Unit,
 ) {
-    PrivateSmsSingleSelectChipGroup(
-        layout = SingleSelectChipLayout.FlowWrap,
-        verticalSpacing = 4.dp,
-    ) {
-        listOf(
-            ReminderType.CUSTOM to R.string.reminder_type_custom,
-            ReminderType.BILL to R.string.reminder_type_bill,
-            ReminderType.TRAVEL to R.string.reminder_type_travel,
-            ReminderType.DELIVERY to R.string.reminder_type_delivery,
-            ReminderType.EVENT to R.string.reminder_type_event,
-            ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
-        ).forEach { (type, labelRes) ->
-            val selected = selectedType == type
-            RadioChip(
-                selected = selected,
-                onClick = { onSelectType(type) },
-                label = { Text(stringResource(labelRes)) },
-                modifier = Modifier.testTag("new_reminder_type_${type.name}"),
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = stringResource(R.string.reminder_sheet_type_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .semantics { heading() }
+                    .testTag("new_reminder_type_section_header"),
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            verticalSpacing = 4.dp,
+        ) {
+            listOf(
+                ReminderType.CUSTOM to R.string.reminder_type_custom,
+                ReminderType.BILL to R.string.reminder_type_bill,
+                ReminderType.TRAVEL to R.string.reminder_type_travel,
+                ReminderType.DELIVERY to R.string.reminder_type_delivery,
+                ReminderType.EVENT to R.string.reminder_type_event,
+                ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
+            ).forEach { (type, labelRes) ->
+                val selected = selectedType == type
+                RadioChip(
+                    selected = selected,
+                    onClick = { onSelectType(type) },
+                    label = { Text(stringResource(labelRes)) },
+                    modifier = Modifier.testTag("new_reminder_type_${type.name}"),
+                )
+            }
         }
     }
 }
@@ -1040,18 +1192,29 @@ private fun ReminderPresetChipRow(
     selectedPreset: ReminderTimePreset,
     onSelectPreset: (ReminderTimePreset) -> Unit,
 ) {
-    PrivateSmsSingleSelectChipGroup(
-        layout = SingleSelectChipLayout.FlowWrap,
-        verticalSpacing = 4.dp,
-    ) {
-        presets.forEach { preset ->
-            val selected = selectedPreset == preset
-            RadioChip(
-                selected = selected,
-                onClick = { onSelectPreset(preset) },
-                label = { Text(stringResource(preset.labelRes)) },
-                modifier = Modifier.testTag("new_reminder_preset_${preset.name}"),
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = stringResource(R.string.reminder_sheet_time_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .semantics { heading() }
+                    .testTag("new_reminder_time_section_header"),
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            verticalSpacing = 4.dp,
+        ) {
+            presets.forEach { preset ->
+                val selected = selectedPreset == preset
+                RadioChip(
+                    selected = selected,
+                    onClick = { onSelectPreset(preset) },
+                    label = { Text(stringResource(preset.labelRes)) },
+                    modifier = Modifier.testTag("new_reminder_preset_${preset.name}"),
+                )
+            }
         }
     }
 }

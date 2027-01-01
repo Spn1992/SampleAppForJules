@@ -11,8 +11,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
@@ -82,7 +80,7 @@ class WaveN3RemindersEnhancementsTest {
         composeRule.onNodeWithTag("new_reminder_preset_CUSTOM").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("reminder_custom_plus_1m").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals(originalTrigger + 60_000L, savedTrigger)
     }
@@ -112,8 +110,8 @@ class WaveN3RemindersEnhancementsTest {
         composeRule.onNodeWithTag("reminder_custom_minus_1h").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("new_reminder_past_time_error", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("new_reminder_past_time_error", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("new_reminder_save_button").assertIsNotEnabled()
     }
 
     @Test

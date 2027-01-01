@@ -148,7 +148,7 @@ class RemindersNotificationPermissionGuardTest {
         sheetSettingsButton.assertHeightIsAtLeast(48.dp)
 
         composeRule.onNodeWithTag("new_reminder_title_input").performScrollTo().performTextInput("Pay electricity bill")
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
 
         assertEquals(1, permissionRequests.get())
@@ -206,7 +206,7 @@ class RemindersNotificationPermissionGuardTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(RemindersTestTags.SHEET_NOTIFICATION_PERMISSION_BANNER).assertIsDisplayed()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals(1, permissionRequests.get())
 

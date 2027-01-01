@@ -16,6 +16,10 @@
     <string name="reminder_sheet_past_time_error">Choose a future date and time to arm this reminder.</string>
     <string name="reminder_sheet_save_cta">Save Reminder</string>
     <string name="reminder_sheet_close_cd_format">Close %1$s</string>
+    <string name="reminder_sheet_type_label">Type</string>
+    <string name="reminder_sheet_time_label">Time</string>
+    <string name="reminder_sheet_repeat_alerts_title">Repeat &amp; alerts</string>
+    <string name="reminder_sheet_repeat_alerts_summary_format">%1$s, %2$s</string>
     <string name="reminder_type_custom">Custom</string>
     <string name="reminder_type_bill">Bill</string>
     <string name="reminder_type_travel">Travel</string>

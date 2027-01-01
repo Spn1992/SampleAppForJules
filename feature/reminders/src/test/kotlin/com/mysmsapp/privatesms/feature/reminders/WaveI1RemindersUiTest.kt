@@ -80,8 +80,12 @@ class WaveI1RemindersUiTest {
             .assertIsDisplayed()
 
         composeRule
-            .onNodeWithTag("new_reminder_save_button")
+            .onNodeWithTag("new_reminder_repeat_alerts_toggle")
             .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag("new_reminder_save_button")
             .assertIsDisplayed()
 
         composeRule.onNodeWithTag("new_reminder_sheet").performKeyInput {
