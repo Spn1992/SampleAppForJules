@@ -219,11 +219,7 @@ class DeliveryAndEventRemindersUiTest {
     }
 
     private fun selectFilterTab(category: ReminderFilterCategory) {
-        composeRule
-            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
-            .performScrollToNode(hasTestTag("reminders_filter_${category.name}"))
-        composeRule.onNodeWithTag("reminders_filter_${category.name}").performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(category)
     }
 
     private fun createDeliveryCard(

@@ -214,13 +214,18 @@ class WaveE3RemindersCardActionsAndTriggersTest {
         composeRule.onNodeWithTag("reminder_edit_$flightId").assertDoesNotExist()
         composeRule.onNodeWithTag("reminder_view_sms_$flightId").assertDoesNotExist()
 
-        // Single-row footer alignment on 360dp width: Flight Status, Snooze, Mark Done share the same vertical row
+        // Two-action footer alignment on 360dp width: Snooze and Mark Done share the footer row,
+        // while primary Smart Assist sits cleanly in the contextual row above the footer.
         val smartBounds = composeRule.onNodeWithTag("smart_assist_flight_status_$flightId").fetchSemanticsNode().boundsInRoot
         val snoozeBounds = composeRule.onNodeWithTag("reminder_snooze_$flightId").fetchSemanticsNode().boundsInRoot
         val doneBounds = composeRule.onNodeWithTag("reminder_mark_done_$flightId").fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "Flight footer controls must remain on a single row at 360dp width",
-            abs(smartBounds.top - snoozeBounds.top) < 2f && abs(snoozeBounds.top - doneBounds.top) < 2f,
+            "Flight footer controls (Snooze, Mark Done) must remain on a single row at 360dp width",
+            abs(snoozeBounds.top - doneBounds.top) < 2f,
+        )
+        assertTrue(
+            "Primary Smart Assist must sit in the contextual row above the 2-button footer",
+            smartBounds.bottom <= snoozeBounds.top + 1f,
         )
 
         // Verify 48.dp touch targets and descriptive a11y labels
@@ -334,8 +339,7 @@ class WaveE3RemindersCardActionsAndTriggersTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
 
         // Whole-card tap must not trigger SMS open
         composeRule

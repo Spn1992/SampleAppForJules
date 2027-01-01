@@ -182,10 +182,7 @@ class WaveN3RemindersEnhancementsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW).performTouchInput { swipeLeft() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
 
         composeRule.onNodeWithTag(RemindersTestTags.COMPLETED_SECTION_HEADER).assertIsDisplayed()
         composeRule.onNodeWithTag("completed_reminder_card_done-new").assertIsDisplayed()

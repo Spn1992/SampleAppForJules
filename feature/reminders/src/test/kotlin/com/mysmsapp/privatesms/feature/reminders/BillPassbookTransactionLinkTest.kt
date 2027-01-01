@@ -153,8 +153,7 @@ class BillPassbookTransactionLinkTest {
             }
         }
 
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
 
         val expectedA11yLabel =
             ApplicationProvider
