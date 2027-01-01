@@ -1186,8 +1186,13 @@ class BackupSettingsViewModel
                 }
         }
 
-        private fun isFinanceLockLocked(): Boolean =
-            financeAuthSessionManager?.let { it.isFinanceLockEnabled.value && !it.isFinanceUnlocked.value } == true
+        private fun isFinanceLockLocked(): Boolean {
+            val finance = financeAuthSessionManager ?: return false
+            finance.checkAutoLockOnTimeout()
+            return !finance.isAuthStateHydrated.value ||
+                finance.hasPinStorageReadError.value ||
+                (finance.isFinanceLockEnabled.value && !finance.isFinanceUnlocked.value)
+        }
 
         private fun reportDriveDeleteAuthRequired(archive: DriveRemoteArchive) {
             val authError =
@@ -1911,9 +1916,7 @@ class BackupSettingsViewModel
         }
 
         fun onPlaintextExportAuthenticated(financeVerified: Boolean = false) {
-            val financeLocked =
-                financeAuthSessionManager?.let { it.isFinanceLockEnabled.value && !it.isFinanceUnlocked.value } == true
-            if (financeLocked && !financeVerified) {
+            if (isFinanceLockLocked() && !financeVerified) {
                 authGate.revokePlaintextExport()
                 reportPlaintextExportAuthRequired()
                 return
@@ -2372,11 +2375,7 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(showPlaintextExportDialog = true) }
         }
 
-        private fun isFinanceLockBlockingPlaintextExport(): Boolean {
-            val finance = financeAuthSessionManager ?: return false
-            val locked = finance.isFinanceLockEnabled.value && !finance.isFinanceUnlocked.value
-            return locked && !authGate.isFinanceVerifiedForPlaintextExport
-        }
+        private fun isFinanceLockBlockingPlaintextExport(): Boolean = isFinanceLockLocked() && !authGate.isFinanceVerifiedForPlaintextExport
 
         private fun isVaultSessionBlockedForExport(): Boolean {
             val vault = vaultAuthSessionManager ?: return false
