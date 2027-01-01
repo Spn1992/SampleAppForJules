@@ -18,7 +18,6 @@
     <ID>CyclomaticComplexMethod:DefaultSmsManifestComponents.kt$WapPushDeliverReceiver$override fun onReceive( context: Context, intent: Intent?, )</ID>
     <ID>CyclomaticComplexMethod:IncrementalSyncAndReconciliationTest.kt$BatchedMmsContentProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>
     <ID>CyclomaticComplexMethod:IncrementalSyncAndReconciliationTest.kt$PagedSmsContentProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>
-    <ID>CyclomaticComplexMethod:IndianFinancialSmsExtractor.kt$IndianFinancialSmsExtractor$private fun isMandateRegistrationAlert(lower: String): Boolean</ID>
     <ID>CyclomaticComplexMethod:LegacyDatabaseImporter.kt$LegacyDatabaseImporter$private fun readLegacySnapshots( rupeeVaultFile: File?, intelligenceFile: File?, ): LegacyImportSnapshot</ID>
     <ID>CyclomaticComplexMethod:LegacyDatabaseImporter.kt$LegacyDatabaseImporter$suspend fun importIfNeeded(): LegacyImportResult</ID>
     <ID>CyclomaticComplexMethod:LiveTelephonyInboxAndGatedTabsAcceptanceTest.kt$LiveFakeSmsProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>

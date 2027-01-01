@@ -25,6 +25,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -238,6 +241,37 @@ private fun AwayModeScheduleRuleRow(
     }
 }
 
+private val AwayModeSchedulePresetSaver: Saver<AwayModePreset, String> =
+    Saver(
+        save = { it.name },
+        restore = { saved ->
+            AwayModePreset.entries.firstOrNull { it.name == saved } ?: AwayModePreset.DRIVING
+        },
+    )
+
+private val ScheduleActiveDaysSaver: Saver<Set<DayOfWeek>, Any> =
+    listSaver(
+        save = { days -> days.map { it.value } },
+        restore = { saved ->
+            saved
+                .mapNotNull { value -> runCatching { DayOfWeek.of(value) }.getOrNull() }
+                .toSet()
+                .ifEmpty { AwayModeScheduleRule.WEEKDAYS }
+        },
+    )
+
+private val ScheduleTimeTargetSaver: Saver<SettingsScheduleTimeTarget?, String> =
+    Saver(
+        save = { it?.name.orEmpty() },
+        restore = { saved ->
+            if (saved.isEmpty()) {
+                null
+            } else {
+                SettingsScheduleTimeTarget.entries.firstOrNull { it.name == saved }
+            }
+        },
+    )
+
 @Composable
 @Suppress("LongMethod")
 internal fun AwayModeScheduleEditorDialog(
@@ -246,19 +280,25 @@ internal fun AwayModeScheduleEditorDialog(
     onDismiss: () -> Unit,
 ) {
     val isEditing = initialRule != null
-    val stableId = remember(initialRule?.id) { initialRule?.id ?: UUID.randomUUID().toString() }
+    val stableId = rememberSaveable(initialRule?.id) { initialRule?.id ?: UUID.randomUUID().toString() }
     val initialLabel = initialRule?.label.orEmpty()
     val initialPreset = initialRule?.preset ?: AwayModePreset.DRIVING
     val initialActiveDays = initialRule?.activeDays ?: AwayModeScheduleRule.WEEKDAYS
     val initialStartMinutes = initialRule?.normalizedStartMinutes ?: AwayModeScheduleRule.DEFAULT_START_MINUTES
     val initialEndMinutes = initialRule?.normalizedEndMinutes ?: AwayModeScheduleRule.DEFAULT_END_MINUTES
-    var label by remember(initialRule?.id) { mutableStateOf(initialLabel) }
-    var preset by remember(initialRule?.id) { mutableStateOf(initialPreset) }
-    var activeDays by remember(initialRule?.id) { mutableStateOf(initialActiveDays) }
-    var startMinutes by remember(initialRule?.id) { mutableIntStateOf(initialStartMinutes) }
-    var endMinutes by remember(initialRule?.id) { mutableIntStateOf(initialEndMinutes) }
-    var editingTimeTarget by remember { mutableStateOf<SettingsScheduleTimeTarget?>(null) }
-    var showDiscardConfirm by remember(initialRule?.id) { mutableStateOf(false) }
+    var label by rememberSaveable(initialRule?.id) { mutableStateOf(initialLabel) }
+    var preset by rememberSaveable(initialRule?.id, stateSaver = AwayModeSchedulePresetSaver) {
+        mutableStateOf(initialPreset)
+    }
+    var activeDays by rememberSaveable(initialRule?.id, stateSaver = ScheduleActiveDaysSaver) {
+        mutableStateOf(initialActiveDays)
+    }
+    var startMinutes by rememberSaveable(initialRule?.id) { mutableIntStateOf(initialStartMinutes) }
+    var endMinutes by rememberSaveable(initialRule?.id) { mutableIntStateOf(initialEndMinutes) }
+    var editingTimeTarget by rememberSaveable(initialRule?.id, stateSaver = ScheduleTimeTargetSaver) {
+        mutableStateOf<SettingsScheduleTimeTarget?>(null)
+    }
+    var showDiscardConfirm by rememberSaveable(initialRule?.id) { mutableStateOf(false) }
 
     val hasUnsavedChanges =
         isScheduleEditorDirty(

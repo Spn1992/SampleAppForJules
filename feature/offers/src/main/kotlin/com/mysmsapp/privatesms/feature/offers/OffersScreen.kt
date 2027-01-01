@@ -45,12 +45,16 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -194,6 +198,7 @@ object OffersTestTags {
     const val SHEET_UNSUBSCRIBE_ERROR = "offer_sheet_unsubscribe_error"
     const val SHEET_UNSUBSCRIBE_RETRY_BUTTON = "offer_sheet_unsubscribe_retry"
     const val SHEET_UNSUBSCRIBE_MUTE_LOCALLY_BUTTON = "offer_sheet_unsubscribe_mute_locally"
+    const val SHEET_DESTRUCTIVE_DIVIDER = "offer_sheet_destructive_divider"
     const val DEAL_LINK_CONFIRM_DIALOG = "offer_deal_link_confirm_dialog"
     const val DEAL_LINK_CONFIRM_DESTINATION_HOST = "offer_deal_link_confirm_destination_host"
     const val DEAL_LINK_CONFIRM_URL = "offer_deal_link_confirm_url"
@@ -227,6 +232,10 @@ object OffersTestTags {
     fun markUsedButton(offerId: String): String = "offer_mark_used_$offerId"
 
     fun viewSmsButton(offerId: String): String = "offer_view_sms_$offerId"
+
+    fun moreActionsButton(offerId: String): String = "offer_more_$offerId"
+
+    fun moreActionsMenu(offerId: String): String = "offer_more_menu_$offerId"
 }
 
 @Composable
@@ -353,7 +362,10 @@ fun OffersScreen(
     var showBrandPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showSortPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showClearExpiredConfirmDialog by rememberSaveable { mutableStateOf(false) }
-    val hasActiveSecondaryFilters = state.selectedBrand != null || state.selectedCategory != null
+    val hasActiveSecondaryFilters =
+        state.selectedBrand != null ||
+            state.selectedCategory != null ||
+            state.selectedSort != OfferSortOption.EXPIRING_SOONEST
     var secondaryFiltersExpanded by rememberSaveable { mutableStateOf(hasActiveSecondaryFilters) }
 
     LaunchedEffect(hasActiveSecondaryFilters) {
@@ -2508,13 +2520,28 @@ private fun CouponGridCard(
                     stringResource(R.string.offers_mark_used)
                 }
             val viewSmsLabel = stringResource(R.string.offers_view_sms)
+            val shareLabel = stringResource(R.string.offers_detail_share)
+            val moreActionsCd =
+                if (offer.merchantDisplayName.isBlank()) {
+                    stringResource(R.string.offers_more_actions)
+                } else {
+                    stringResource(R.string.offers_more_actions_cd, offer.merchantDisplayName)
+                }
+            val showToggleUsed = !offer.isUsed || offer.canRestoreToActive
+            var moreMenuExpanded by remember(offer.offerId) { mutableStateOf(false) }
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement =
+                    if (showToggleUsed) {
+                        Arrangement.SpaceBetween
+                    } else {
+                        Arrangement.End
+                    },
                 verticalArrangement = Arrangement.Center,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!offer.isUsed || offer.canRestoreToActive) {
+                if (showToggleUsed) {
                     TextButton(
                         onClick = onToggleUsed,
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
@@ -2532,35 +2559,67 @@ private fun CouponGridCard(
                         )
                     }
                 }
-                TextButton(
-                    onClick = onOpenSourceSms,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                    modifier =
-                        Modifier
-                            .contextualActionSemantics(
-                                visibleLabel = viewSmsLabel,
-                                context = offer.merchantDisplayName,
-                            ).testTag(OffersTestTags.viewSmsButton(offer.offerId)),
-                ) {
-                    Text(
-                        text = viewSmsLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                IconButton(
-                    onClick = onShareOffer,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(OffersTestTags.shareButton(offer.offerId)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Share,
-                        contentDescription = stringResource(R.string.offers_share_cd, offer.merchantDisplayName),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+                Box {
+                    IconButton(
+                        onClick = { moreMenuExpanded = true },
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(OffersTestTags.moreActionsButton(offer.offerId)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = moreActionsCd,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = moreMenuExpanded,
+                        onDismissRequest = { moreMenuExpanded = false },
+                        modifier = Modifier.testTag(OffersTestTags.moreActionsMenu(offer.offerId)),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(text = viewSmsLabel) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Sms,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSourceSms()
+                            },
+                            modifier =
+                                Modifier
+                                    .contextualActionSemantics(
+                                        visibleLabel = viewSmsLabel,
+                                        context = offer.merchantDisplayName,
+                                    ).testTag(OffersTestTags.viewSmsButton(offer.offerId)),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(text = shareLabel) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onShareOffer()
+                            },
+                            modifier =
+                                Modifier
+                                    .contextualActionSemantics(
+                                        visibleLabel = shareLabel,
+                                        context = offer.merchantDisplayName,
+                                    ).testTag(OffersTestTags.shareButton(offer.offerId)),
+                        )
+                    }
                 }
             }
         }

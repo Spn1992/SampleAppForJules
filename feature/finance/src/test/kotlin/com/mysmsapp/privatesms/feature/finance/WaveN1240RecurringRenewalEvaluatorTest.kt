@@ -139,6 +139,47 @@ class WaveN1240RecurringRenewalEvaluatorTest {
         assertEquals(setOf("detected:netflix", "manual:tpl-rent"), result.inactiveCommitmentKeys)
     }
 
+    @Test
+    fun `hiding manual cash account suppresses manual renewal alerts and marks manual templates inactive`() {
+        val detected = detectedItem("netflix", 64_900L, today.plusDays(1))
+        val manualRent = manualTemplate("tpl-rent", "House Rent", 1_800_000L, today.plusDays(1))
+        val manualInternet = manualTemplate("tpl-net", "Fiber Internet", 99_900L, today.plusDays(2))
+
+        val hiddenResult =
+            PassbookRecurringRenewalAlertEvaluator.evaluate(
+                detectedItems = listOf(detected),
+                commitmentOverrides = emptyMap(),
+                manualTemplates = listOf(manualRent, manualInternet),
+                processedOccurrenceKeys = emptySet(),
+                nowEpochMillis = nowMillis,
+                globalEnabled = true,
+                globalDefaultLeadDays = 3,
+                zoneId = zoneId,
+                hiddenAccountIds = setOf(MANUAL_CASH_ACCOUNT_ID),
+            )
+
+        assertEquals(listOf("detected:netflix"), hiddenResult.alertsToNotify.map { it.commitmentKey })
+        assertTrue("manual:tpl-rent" in hiddenResult.inactiveCommitmentKeys)
+        assertTrue("manual:tpl-net" in hiddenResult.inactiveCommitmentKeys)
+        assertFalse("detected:netflix" in hiddenResult.inactiveCommitmentKeys)
+
+        val unrelatedHiddenResult =
+            PassbookRecurringRenewalAlertEvaluator.evaluate(
+                detectedItems = emptyList(),
+                commitmentOverrides = emptyMap(),
+                manualTemplates = listOf(manualRent),
+                processedOccurrenceKeys = emptySet(),
+                nowEpochMillis = nowMillis,
+                globalEnabled = true,
+                globalDefaultLeadDays = 3,
+                zoneId = zoneId,
+                hiddenAccountIds = setOf("acct-hdfc-4321"),
+            )
+
+        assertEquals(listOf("manual:tpl-rent"), unrelatedHiddenResult.alertsToNotify.map { it.commitmentKey })
+        assertFalse("manual:tpl-rent" in unrelatedHiddenResult.inactiveCommitmentKeys)
+    }
+
     private fun manualTemplate(
         id: String,
         merchantName: String,

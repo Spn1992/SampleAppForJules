@@ -119,6 +119,8 @@ class WaveN1243RemindersAccessibilityReflowTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("new_reminder_repeat_alerts_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_alert_offset_1h").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_alert_offset_at_event").performScrollTo().performClick()
@@ -126,13 +128,11 @@ class WaveN1243RemindersAccessibilityReflowTest {
 
         composeRule
             .onNodeWithTag("new_reminder_trigger_preview")
-            .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
         composeRule
             .onNodeWithTag("new_reminder_past_time_error")
-            .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
     }

@@ -1576,6 +1576,7 @@
     <string name="settings_sms_parser_tester_body_label">SMS text</string>
     <string name="settings_sms_parser_tester_body_placeholder">Paste SMS text to test offline…</string>
     <string name="settings_sms_parser_tester_run_action">Run offline test</string>
+    <string name="settings_sms_parser_tester_running_status">Running offline SMS parser test…</string>
     <string name="settings_sms_parser_tester_candidates_label">Detected numeric tokens</string>
     <string name="settings_sms_parser_tester_create_rule_action">Create custom rule</string>
     <string name="settings_sms_parser_tester_save_rule_action">Save custom rule</string>

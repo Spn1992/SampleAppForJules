@@ -1201,10 +1201,10 @@ fun SettingsScreen(
     var parentSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.HUB) }
     var pendingScrollTargetKey by rememberSaveable { mutableStateOf<String?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var hasUnsavedSmsSignatureChanges by remember { mutableStateOf(false) }
-    var showDiscardSmsSignatureDialog by remember { mutableStateOf(false) }
-    var hasUnsavedAwayModeChanges by remember { mutableStateOf(false) }
-    var showDiscardAwayModeDialog by remember { mutableStateOf(false) }
+    var hasUnsavedSmsSignatureChanges by rememberSaveable { mutableStateOf(false) }
+    var showDiscardSmsSignatureDialog by rememberSaveable { mutableStateOf(false) }
+    var hasUnsavedAwayModeChanges by rememberSaveable { mutableStateOf(false) }
+    var showDiscardAwayModeDialog by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     fun navigateToSubScreen(

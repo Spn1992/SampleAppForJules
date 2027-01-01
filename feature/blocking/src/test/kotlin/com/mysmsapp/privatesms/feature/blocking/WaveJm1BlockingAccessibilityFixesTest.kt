@@ -146,7 +146,7 @@ class WaveJm1BlockingAccessibilityFixesTest {
                         BlockingUiState(
                             selectedTab = BlockingTab.BLOCK_RULES,
                             selectedFilter = activeFilter,
-                            contentState = BlockingContentState.Empty,
+                            contentState = BlockingContentState.Populated(emptyList()),
                         ),
                     onSelectFilter = { activeFilter = it },
                 )
@@ -159,8 +159,22 @@ class WaveJm1BlockingAccessibilityFixesTest {
             composeRule.waitForIdle()
 
             composeRule
-                .onNodeWithTag("blocking_rule_kind_filter_row")
+                .onNodeWithTag("blocking_rule_kind_filter_chip")
                 .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+
+            composeRule
+                .onAllNodes(
+                    hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                        hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
+                    useUnmergedTree = true,
+                ).assertCountEquals(1)
+
+            composeRule.onNodeWithTag("blocking_rule_kind_filter_chip").performClick()
+            composeRule.waitForIdle()
+
+            composeRule
+                .onNodeWithTag("blocking_rule_kind_picker_list")
                 .assert(groupMatcher)
 
             composeRule
@@ -173,24 +187,19 @@ class WaveJm1BlockingAccessibilityFixesTest {
                 .assertHeightIsAtLeast(48.dp)
                 .assertIsSelected()
 
-            composeRule
-                .onAllNodes(
-                    hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
-                        hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
-                    useUnmergedTree = true,
-                ).assertCountEquals(1)
+            composeRule.onNodeWithTag("blocking_rule_kind_picker_close_btn").performClick()
+            composeRule.waitForIdle()
         }
 
-        // Switching to All moves selection and keeps exactly one decorative checkmark
+        // Switching to All updates selection and closes the picker
+        composeRule.onNodeWithTag("blocking_rule_kind_filter_chip").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("blocking_filter_ALL").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blocking_rule_kind_picker_sheet").assertDoesNotExist()
+        composeRule.onNodeWithTag("blocking_rule_kind_filter_chip").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("blocking_filter_ALL").assertIsSelected()
         composeRule.onNodeWithTag("blocking_filter_KEYWORD").assertIsNotSelected()
-        composeRule
-            .onAllNodes(
-                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
-                    hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
-                useUnmergedTree = true,
-            ).assertCountEquals(1)
     }
 }

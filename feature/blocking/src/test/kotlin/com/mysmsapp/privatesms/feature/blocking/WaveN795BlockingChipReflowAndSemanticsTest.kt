@@ -59,17 +59,22 @@ class WaveN795BlockingChipReflowAndSemanticsTest {
             MySmsTheme {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     BlockRulesHeaderSection(
-                        state = BlockingUiState(),
-                        onSelectRuleKindFilter = {},
-                        onToggleQuarantineUnknownSenders = {},
+                        state =
+                            BlockingUiState(
+                                contentState = BlockingContentState.Populated(emptyList()),
+                            ),
                     )
                 }
             }
         }
         composeRule.waitForIdle()
 
-        val tags = listOf("blocking_filter_ALL") + BlockingRuleKind.entries.map { "blocking_filter_${it.name}" }
-        assertAllWrappedWithinRoot(tags)
+        assertAllWrappedWithinRoot(
+            listOf(
+                "blocking_protection_summary_bar",
+                "blocking_rule_kind_filter_chip",
+            ),
+        )
     }
 
     @Test

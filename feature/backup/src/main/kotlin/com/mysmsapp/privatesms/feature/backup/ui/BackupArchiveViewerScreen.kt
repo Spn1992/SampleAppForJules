@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
@@ -69,10 +71,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
+import com.mysmsapp.privatesms.feature.backup.export.OtpRedactionFilter
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerConversation
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerSearchHit
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -110,11 +114,36 @@ object BackupArchiveViewerTestTags {
     const val THREAD_EMPTY_STATE = "archive_viewer_thread_empty_state"
     const val THREAD_LOADING_FOOTER = "archive_viewer_thread_loading_footer"
     const val MESSAGE_LIST = "archive_viewer_message_list"
+    const val MESSAGE_COPY_BTN_PREFIX = "archive_viewer_message_copy_"
     const val THREAD_SNACKBAR_HOST = "archive_viewer_thread_snackbar_host"
     const val PHOTO_LIGHTBOX_PREFIX = "archive_viewer_photo_lightbox"
 }
 
 private const val PAGE_PREFETCH_THRESHOLD = 8
+
+internal data class ArchiveViewerClipboardPolicy(
+    val isSensitive: Boolean,
+    val autoClearDelaySeconds: Int,
+) {
+    constructor(
+        message: ArchiveViewerMessage,
+        copyableText: String,
+        otpClipboardAutoClearSeconds: Int,
+    ) : this(
+        isSensitive =
+            message.storageScope.isProtected ||
+                OtpRedactionFilter.redactOtps(copyableText) != copyableText,
+        autoClearDelaySeconds =
+            when {
+                message.storageScope.isProtected ->
+                    otpClipboardAutoClearSeconds.coerceAtLeast(0).takeIf { it > 0 }
+                        ?: RECOVERY_KEY_CLIPBOARD_AUTO_CLEAR_SECONDS
+                OtpRedactionFilter.redactOtps(copyableText) != copyableText ->
+                    otpClipboardAutoClearSeconds.coerceAtLeast(0)
+                else -> 0
+            },
+    )
+}
 
 @Composable
 @Suppress("LongParameterList")
@@ -134,6 +163,7 @@ internal fun BackupArchiveViewerScreen(
     onDismissThreadExportStatus: () -> Unit = {},
     onRetry: () -> Unit = {},
     onCloseViewer: () -> Unit = {},
+    otpClipboardAutoClearSeconds: Int = 0,
     onCopyMessageText: ((String) -> Boolean)? = null,
     onLoadAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
     modifier: Modifier = Modifier,
@@ -166,6 +196,7 @@ internal fun BackupArchiveViewerScreen(
                     onConfirmThreadExport = onConfirmThreadExport,
                     onCancelThreadExport = onCancelThreadExport,
                     onDismissThreadExportStatus = onDismissThreadExportStatus,
+                    otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                     onCopyMessageText = onCopyMessageText,
                     onLoadAttachmentPreview = onLoadAttachmentPreview,
                 )
@@ -719,6 +750,7 @@ private fun ArchiveViewerThreadReaderContent(
     onConfirmThreadExport: (PlaintextExportFormat) -> Unit = {},
     onCancelThreadExport: () -> Unit = {},
     onDismissThreadExportStatus: () -> Unit = {},
+    otpClipboardAutoClearSeconds: Int = 0,
     onCopyMessageText: ((String) -> Boolean)? = null,
     onLoadAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
 ) {
@@ -726,6 +758,7 @@ private fun ArchiveViewerThreadReaderContent(
     val locale = LocalLocale.current.platformLocale
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val context = LocalContext.current
+    val resources = LocalResources.current
     val clipboardLabel = stringResource(R.string.backup_viewer_copy_message_clipboard_label)
     val copiedSnackbarMessage = stringResource(R.string.backup_viewer_message_copied_snackbar)
     val copyFailedSnackbarMessage = stringResource(R.string.backup_viewer_message_copy_failed_snackbar)
@@ -751,17 +784,35 @@ private fun ArchiveViewerThreadReaderContent(
         hasSavedSelection = savedLightboxSelection != null,
         isLoadingMessages = state.isLoadingMoreMessages,
     )
-    val copyMessageText: (String) -> Boolean =
-        onCopyMessageText ?: { text ->
-            copySensitiveTextToClipboard(
-                context = context,
-                label = clipboardLabel,
-                text = text,
+    val handleCopyMessage: (ArchiveViewerMessage, String) -> Unit = { message, text ->
+        val policy =
+            ArchiveViewerClipboardPolicy(
+                message = message,
+                copyableText = text,
+                otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
             )
-        }
-    val handleCopyMessage: (String) -> Unit = { text ->
-        val copied = copyMessageText(text)
-        val feedbackMessage = if (copied) copiedSnackbarMessage else copyFailedSnackbarMessage
+        val copied =
+            if (onCopyMessageText != null) {
+                onCopyMessageText(text)
+            } else {
+                SensitiveClipboardCopier.copyText(
+                    context = context,
+                    label = clipboardLabel,
+                    text = text,
+                    isSensitive = policy.isSensitive,
+                    autoClearDelaySeconds = policy.autoClearDelaySeconds,
+                )
+            }
+        val feedbackMessage =
+            when {
+                !copied -> copyFailedSnackbarMessage
+                policy.autoClearDelaySeconds > 0 ->
+                    resources.getString(
+                        R.string.backup_viewer_message_copied_auto_clear_snackbar,
+                        policy.autoClearDelaySeconds,
+                    )
+                else -> copiedSnackbarMessage
+            }
         coroutineScope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
@@ -854,7 +905,7 @@ private fun ArchiveViewerThreadBodyContent(
     locale: Locale,
     highlightTerms: List<String>,
     onLoadMoreMessages: () -> Unit,
-    onCopyMessage: (String) -> Unit,
+    onCopyMessage: (ArchiveViewerMessage, String) -> Unit,
     onLoadAttachmentPreview: (suspend (String) -> Bitmap?)?,
     onOpenPhotoLightbox: (List<ArchiveAttachmentMetadata>, Int) -> Unit,
 ) {

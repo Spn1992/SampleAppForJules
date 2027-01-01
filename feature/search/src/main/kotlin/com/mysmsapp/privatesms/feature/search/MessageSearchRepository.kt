@@ -241,6 +241,24 @@ internal data class CurrencyAmountMatch(
     val currencyCode: String,
 )
 
+internal data class ResolvedAmountFilter(
+    val minAmount: Double?,
+    val maxAmount: Double?,
+    val requiredCurrencyCode: String?,
+)
+
+internal fun resolveAmountFilter(filters: SearchFilterCriteria): ResolvedAmountFilter? {
+    val (minAmount, maxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
+    val requiredCurrencyCode = filters.normalizedCurrencyCode
+    val isActive = filters.amountOnly || minAmount != null || maxAmount != null || requiredCurrencyCode != null
+    if (!isActive) return null
+    return ResolvedAmountFilter(
+        minAmount = minAmount,
+        maxAmount = maxAmount,
+        requiredCurrencyCode = requiredCurrencyCode,
+    )
+}
+
 internal fun extractCurrencyAmountEntries(
     text: String,
     locale: Locale = Locale.getDefault(),
@@ -1790,6 +1808,7 @@ class MessageSearchRepository private constructor(
         val fullBodiesByMetaId = loadFullBodiesIfNeeded(baseResults, filters)
         val savedStatusByAddress =
             resolveSavedContactStatusIfNeeded(baseResults.map { it.address }.distinct(), filters.senderTypeFilter)
+        val resolvedAmountFilter = resolveAmountFilter(filters)
         val matchedSequence =
             baseResults
                 .asSequence()
@@ -1808,6 +1827,7 @@ class MessageSearchRepository private constructor(
                         draftThreadIndex = draftThreadIndex,
                         failedThreadIndex = failedThreadIndex,
                         archivedThreadIndex = archivedThreadIndex,
+                        resolvedAmountFilter = resolvedAmountFilter,
                     )
                 }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
         return if (isGrouped) {
@@ -3127,6 +3147,7 @@ class MessageSearchRepository private constructor(
         return true
     }
 
+    @Suppress("LongMethod")
     private suspend fun executeBoundedRowSearch(
         filters: SearchFilterCriteria,
         minTimestampMillis: Long?,
@@ -3155,6 +3176,7 @@ class MessageSearchRepository private constructor(
                 vaultSnapshot = vaultSnapshot,
                 archivedThreadIndex = archivedThreadIndex,
             )
+        val resolvedAmountFilter = resolveAmountFilter(filters)
         val collected = ArrayList<MessageMetaRecord>(pageSize)
         val savedStatusCache = HashMap<String, Boolean>()
         val scanState = BoundedScanCursorState(initialCursorTimestampMillis, initialCursorMessageMetaId)
@@ -3178,6 +3200,7 @@ class MessageSearchRepository private constructor(
                     failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
+                    resolvedAmountFilter = resolvedAmountFilter,
                     pageSize = pageSize,
                     collected = collected,
                 )
@@ -3251,6 +3274,7 @@ class MessageSearchRepository private constructor(
             )
         val needsReconciliation =
             requiresGroupedKotlinReconciliation(filters, params, vaultSnapshot, archivedThreadIndex)
+        val resolvedAmountFilter = resolveAmountFilter(filters)
         val collected = ArrayList<ConversationSearchGroup>(pageSize)
         val savedStatusCache = HashMap<String, Boolean>()
         val scanState = BoundedScanCursorState(initialCursorTimestampMillis, initialCursorThreadId)
@@ -3289,6 +3313,7 @@ class MessageSearchRepository private constructor(
                     failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
+                    resolvedAmountFilter = resolvedAmountFilter,
                     pageSize = pageSize,
                     collected = collected,
                 )
@@ -3345,6 +3370,7 @@ class MessageSearchRepository private constructor(
         failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
+        resolvedAmountFilter: ResolvedAmountFilter? = resolveAmountFilter(filters),
         pageSize: Int,
         collected: MutableList<ConversationSearchGroup>,
     ): Int {
@@ -3403,6 +3429,7 @@ class MessageSearchRepository private constructor(
                             failedThreadIndex = failedThreadIndex,
                             archivedThreadIndex = archivedThreadIndex,
                             vaultSnapshot = vaultSnapshot,
+                            resolvedAmountFilter = resolvedAmountFilter,
                             accumulator = accumulator,
                         )
                         accumulator.toGroupOrNull(threadId)
@@ -3421,6 +3448,7 @@ class MessageSearchRepository private constructor(
                             failedThreadIndex = failedThreadIndex,
                             archivedThreadIndex = archivedThreadIndex,
                             vaultSnapshot = vaultSnapshot,
+                            resolvedAmountFilter = resolvedAmountFilter,
                         )
                     }
                 }
@@ -3576,6 +3604,7 @@ class MessageSearchRepository private constructor(
         failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
+        resolvedAmountFilter: ResolvedAmountFilter? = resolveAmountFilter(filters),
         accumulator: ReconciledThreadAccumulator,
     ) {
         for (row in rows) {
@@ -3595,6 +3624,7 @@ class MessageSearchRepository private constructor(
                     draftThreadIndex = draftThreadIndex,
                     failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    resolvedAmountFilter = resolvedAmountFilter,
                 )
             if (!matched) continue
             if (accumulator.representative == null) {
@@ -3637,6 +3667,7 @@ class MessageSearchRepository private constructor(
         failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
+        resolvedAmountFilter: ResolvedAmountFilter? = resolveAmountFilter(filters),
     ): ConversationSearchGroup? {
         if (
             isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex) ||
@@ -3675,6 +3706,7 @@ class MessageSearchRepository private constructor(
                 failedThreadIndex = failedThreadIndex,
                 archivedThreadIndex = archivedThreadIndex,
                 vaultSnapshot = vaultSnapshot,
+                resolvedAmountFilter = resolvedAmountFilter,
                 accumulator = accumulator,
             )
             if (threadPage.size < BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT) break
@@ -3858,6 +3890,7 @@ class MessageSearchRepository private constructor(
         val savedStatusByAddress =
             resolveSavedContactStatusIfNeeded(domainRecords.map { it.address }.distinct(), filters.senderTypeFilter)
 
+        val resolvedAmountFilter = resolveAmountFilter(filters)
         val matchedRecords = ArrayList<MessageMetaRecord>(if (isGrouped) rows.size else minOf(rows.size, pageSize + 1))
         for (index in rows.indices) {
             val record = domainRecords[index]
@@ -3877,6 +3910,7 @@ class MessageSearchRepository private constructor(
                     draftThreadIndex = draftThreadIndex,
                     failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    resolvedAmountFilter = resolvedAmountFilter,
                 )
             if (!matched) continue
             matchedRecords += enrichResolvedSimSlot(record, slotBySubId)
@@ -3990,6 +4024,7 @@ class MessageSearchRepository private constructor(
         failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
+        resolvedAmountFilter: ResolvedAmountFilter? = resolveAmountFilter(filters),
         pageSize: Int,
         collected: MutableList<MessageMetaRecord>,
     ): Int {
@@ -4014,6 +4049,7 @@ class MessageSearchRepository private constructor(
                     draftThreadIndex = draftThreadIndex,
                     failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    resolvedAmountFilter = resolvedAmountFilter,
                 )
             if (!matched) continue
             collected += enrichResolvedSimSlot(record, slotBySubId)
@@ -4250,6 +4286,7 @@ class MessageSearchRepository private constructor(
         draftThreadIndex: DraftThreadIndex = DraftThreadIndex.Empty,
         failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
+        resolvedAmountFilter: ResolvedAmountFilter? = resolveAmountFilter(filters),
     ): Boolean {
         val normalizedFilters = filters.normalizedDestination()
         if (record.storageState != MessageStorageState.PROVIDER_BACKED) return false
@@ -4276,11 +4313,12 @@ class MessageSearchRepository private constructor(
             draftThreadIndex = draftThreadIndex,
             failedThreadIndex = failedThreadIndex,
             archivedThreadIndex = archivedThreadIndex,
+            resolvedAmountFilter = resolvedAmountFilter,
         )
     }
 
     @Suppress("CyclomaticComplexMethod")
-    private fun matchesPostFilters(
+    internal fun matchesPostFilters(
         record: MessageMetaRecord,
         candidateBody: String,
         filters: SearchFilterCriteria,
@@ -4291,6 +4329,8 @@ class MessageSearchRepository private constructor(
         draftThreadIndex: DraftThreadIndex = DraftThreadIndex.Empty,
         failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
+        resolvedAmountFilter: ResolvedAmountFilter? = resolveAmountFilter(filters),
+        amountFilterEvaluator: ((String, ResolvedAmountFilter) -> Boolean)? = null,
     ): Boolean {
         if (minTimestampMillis != null && record.timestampMillis < minTimestampMillis) return false
         if (maxTimestampMillis != null && record.timestampMillis > maxTimestampMillis) return false
@@ -4302,7 +4342,6 @@ class MessageSearchRepository private constructor(
         ) {
             return false
         }
-        if (filters.hasAmountFilter && !matchesAmountFilter(candidateBody, filters)) return false
         if (filters.unreadOnly && record.isRead) return false
         if (filters.draftsOnly && !draftThreadIndex.matches(record)) return false
         if (filters.failedOnly && !failedThreadIndex.matches(record)) return false
@@ -4320,6 +4359,12 @@ class MessageSearchRepository private constructor(
         }
         if (filters.simFilter != SearchSimFilter.ANY && !matchesSim(record, filters.simFilter, slotBySubId)) {
             return false
+        }
+        if (resolvedAmountFilter != null) {
+            val amountMatched =
+                amountFilterEvaluator?.invoke(candidateBody, resolvedAmountFilter)
+                    ?: matchesAmountFilter(candidateBody, resolvedAmountFilter)
+            if (!amountMatched) return false
         }
         return true
     }
@@ -4368,21 +4413,14 @@ class MessageSearchRepository private constructor(
 
     private fun matchesAmountFilter(
         candidateBody: String,
-        filters: SearchFilterCriteria,
-    ): Boolean {
-        val requiredCurrency = filters.normalizedCurrencyCode
-        val amounts =
-            extractCurrencyAmountEntries(candidateBody).filter { entry ->
-                requiredCurrency == null || entry.currencyCode == requiredCurrency
-            }
-        if (amounts.isEmpty()) return false
-        val (minAmount, maxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
-        if (minAmount == null && maxAmount == null) return true
-        return amounts.any { entry ->
-            (minAmount == null || entry.value >= minAmount) &&
-                (maxAmount == null || entry.value <= maxAmount)
-        }
-    }
+        resolvedAmountFilter: ResolvedAmountFilter,
+    ): Boolean =
+        SearchAmountParser.hasMatchingCurrencyAmount(
+            text = candidateBody,
+            minAmount = resolvedAmountFilter.minAmount,
+            maxAmount = resolvedAmountFilter.maxAmount,
+            requiredCurrencyCode = resolvedAmountFilter.requiredCurrencyCode,
+        )
 
     private fun containsLink(preview: String): Boolean = LINK_REGEX.containsMatchIn(preview)
 
@@ -4619,7 +4657,7 @@ class MessageSearchRepository private constructor(
         return archivedIds
     }
 
-    private data class ArchivedThreadIndex(
+    internal data class ArchivedThreadIndex(
         val archivedThreadIds: Set<Long> = emptySet(),
         val archivedSenderKeys: Set<String> = emptySet(),
     ) {
@@ -4680,7 +4718,7 @@ class MessageSearchRepository private constructor(
         }
     }
 
-    private data class DraftThreadIndex(
+    internal data class DraftThreadIndex(
         val threadIds: Set<Long> = emptySet(),
         val addressOnlyTargets: Set<String> = emptySet(),
         val allAddresses: Set<String> = emptySet(),
@@ -4703,7 +4741,7 @@ class MessageSearchRepository private constructor(
         }
     }
 
-    private data class FailedThreadIndex(
+    internal data class FailedThreadIndex(
         val threadIds: Set<Long> = emptySet(),
         val addressOnlyTargets: Set<String> = emptySet(),
         val allAddresses: Set<String> = emptySet(),

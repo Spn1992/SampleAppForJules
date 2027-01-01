@@ -48,6 +48,7 @@ import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionEn
 import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCustomCategoryStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookLocalMetadataStore
+import com.mysmsapp.privatesms.feature.finance.MANUAL_CASH_ACCOUNT_ID
 import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
 import com.mysmsapp.privatesms.feature.finance.OfflineFxRate
 import com.mysmsapp.privatesms.feature.finance.PassbookDuplicateMergeLink
@@ -429,6 +430,176 @@ class PassbookQuickAddWidgetTest {
                 expectedTitle = context.getString(R.string.widget_passbook_balances_hidden_title),
                 expectedSubtitle = context.getString(R.string.widget_passbook_balances_hidden_subtitle),
             )
+        }
+
+    @Test
+    fun hiddenCashWalletRedactsSpendForPopulatedAndEmptyEntriesWhileAllowingUnrelatedHiddenAccounts() =
+        runBlocking {
+            val sampleExpense =
+                ManualCashExpense(
+                    id = "cash_hidden_wallet",
+                    merchantName = "Hidden Cash",
+                    amountPaise = 55_000L,
+                    occurredAtEpochMillis = nowEpochMs,
+                )
+            assertEquals(
+                PassbookQuickAddWidgetState.CashWalletHidden,
+                buildPassbookQuickAddContentState(
+                    manualCashExpenses = listOf(sampleExpense),
+                    nowEpochMs = nowEpochMs,
+                    zoneId = zoneId,
+                    hiddenAccountIds = setOf(MANUAL_CASH_ACCOUNT_ID),
+                ),
+            )
+            assertEquals(
+                PassbookQuickAddWidgetState.CashWalletHidden,
+                buildPassbookQuickAddContentState(
+                    manualCashExpenses = emptyList(),
+                    nowEpochMs = nowEpochMs,
+                    zoneId = zoneId,
+                    hiddenAccountIds = setOf(MANUAL_CASH_ACCOUNT_ID),
+                ),
+            )
+
+            val metadataStore = InMemoryPassbookLocalMetadataStore()
+            metadataStore.upsertManualCashExpense(sampleExpense)
+            metadataStore.setAccountHidden("bank_hdfc_1234", hidden = true)
+
+            val deps =
+                PassbookQuickAddWidgetDependencies(
+                    vaultAuthSessionManager = newVaultAuth(appLockEnabled = false),
+                    financeAuthSessionManager = newFinanceAuth(financeLockEnabled = false),
+                    passbookPrivacyPreferencesStore = PassbookPrivacyPreferencesStore(db.appMetadataDao()),
+                    passbookLocalMetadataStore = metadataStore,
+                    nowEpochMs = nowEpochMs,
+                    zoneId = zoneId,
+                )
+            assertTrue(loadPassbookQuickAddWidgetState(true, deps) is PassbookQuickAddWidgetState.Content)
+
+            metadataStore.setAccountHidden(MANUAL_CASH_ACCOUNT_ID, hidden = true)
+            val hiddenState = loadPassbookQuickAddWidgetState(true, deps)
+            assertEquals(PassbookQuickAddWidgetState.CashWalletHidden, hiddenState)
+
+            val inflated =
+                PassbookQuickAddWidgetRenderer
+                    .buildRemoteViews(context, hiddenState)
+                    .apply(context, FrameLayout(context))
+            assertRedactedWidgetView(
+                inflated = inflated,
+                expectedTitle = context.getString(R.string.widget_passbook_cash_wallet_hidden_title),
+                expectedSubtitle = context.getString(R.string.widget_passbook_cash_wallet_hidden_subtitle),
+            )
+            assertTrue(inflated.findViewById<View>(R.id.widget_passbook_root).hasOnClickListeners())
+            assertTrue(inflated.findViewById<View>(R.id.widget_passbook_redacted_container).hasOnClickListeners())
+            assertTrue(inflated.findViewById<View>(R.id.widget_passbook_add_cash_button).hasOnClickListeners())
+        }
+
+    @Test
+    fun privacyStatesTakePrecedenceOverHiddenCashWallet() =
+        runBlocking {
+            val metadataStore = InMemoryPassbookLocalMetadataStore()
+            metadataStore.upsertManualCashExpense(
+                ManualCashExpense(
+                    id = "cash_hidden_precedence",
+                    merchantName = "Cash",
+                    amountPaise = 20_000L,
+                    occurredAtEpochMillis = nowEpochMs,
+                ),
+            )
+            metadataStore.setAccountHidden(MANUAL_CASH_ACCOUNT_ID, hidden = true)
+
+            fun deps(
+                vaultAuth: VaultAuthSessionManager = newVaultAuth(appLockEnabled = false),
+                financeAuth: FinanceAuthSessionManager = newFinanceAuth(financeLockEnabled = false),
+                previewStore: NotificationPreviewPreferencesStore? = null,
+                hideBalances: Boolean = false,
+            ) = PassbookQuickAddWidgetDependencies(
+                vaultAuthSessionManager = vaultAuth,
+                financeAuthSessionManager = financeAuth,
+                previewPreferencesStore = previewStore,
+                passbookLocalMetadataStore = metadataStore,
+                hideBalancesOverride = { hideBalances },
+                nowEpochMs = nowEpochMs,
+                zoneId = zoneId,
+            )
+
+            assertEquals(PassbookQuickAddWidgetState.Locked, loadPassbookQuickAddWidgetState(false, deps()))
+            assertEquals(
+                PassbookQuickAddWidgetState.Locked,
+                loadPassbookQuickAddWidgetState(true, deps(vaultAuth = newVaultAuth(appLockEnabled = true))),
+            )
+            assertEquals(
+                PassbookQuickAddWidgetState.Locked,
+                loadPassbookQuickAddWidgetState(true, deps(financeAuth = newFinanceAuth(financeLockEnabled = true))),
+            )
+            assertEquals(
+                PassbookQuickAddWidgetState.PreviewsHidden,
+                loadPassbookQuickAddWidgetState(
+                    true,
+                    deps(previewStore = fixedPreviewStore(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY)),
+                ),
+            )
+            assertEquals(
+                PassbookQuickAddWidgetState.BalancesHidden,
+                loadPassbookQuickAddWidgetState(true, deps(hideBalances = true)),
+            )
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshCollectorTriggersOnCashWalletVisibilityToggleAndIgnoresUnrelatedHiddenAccounts() =
+        runTest {
+            val expensesFlow =
+                MutableStateFlow(
+                    listOf(
+                        ManualCashExpense(
+                            id = "cash_vis_1",
+                            merchantName = "Bakery",
+                            amountPaise = 15_000L,
+                            occurredAtEpochMillis = nowEpochMs,
+                        ),
+                    ),
+                )
+            val hiddenAccountIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+            val refreshCount = AtomicInteger(0)
+
+            val job =
+                launch {
+                    collectPassbookQuickAddWidgetRefreshes(
+                        manualCashExpensesFlow = expensesFlow,
+                        hiddenAccountIdsFlow = hiddenAccountIdsFlow,
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+            assertEquals(0, refreshCount.get())
+
+            // Hiding an unrelated bank account must NOT trigger refresh
+            hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234")
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals(0, refreshCount.get())
+
+            // Hiding Cash Wallet must trigger debounced refresh
+            hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234", MANUAL_CASH_ACCOUNT_ID)
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals(1, refreshCount.get())
+
+            // Hiding another unrelated account while Cash Wallet remains hidden must NOT trigger refresh
+            hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234", "card_icici_5678", MANUAL_CASH_ACCOUNT_ID)
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals(1, refreshCount.get())
+
+            // Unhiding Cash Wallet must trigger debounced refresh
+            hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234", "card_icici_5678")
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals(2, refreshCount.get())
+
+            job.cancel()
         }
 
     @Test

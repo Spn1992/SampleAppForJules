@@ -157,7 +157,17 @@ class WaveJm1InboxScheduleNotifyPerfA11yTest {
         composeRule.onNodeWithText("Happy birthday!").assertIsDisplayed()
 
         composeRule.onNodeWithTag("inline_scheduled_send_now_$scheduledUuid").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InlineScheduledActionConfirmTestTags.SEND_NOW_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(InlineScheduledActionConfirmTestTags.SEND_NOW_CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("inline_scheduled_cancel_$scheduledUuid").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InlineScheduledActionConfirmTestTags.CANCEL_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(InlineScheduledActionConfirmTestTags.CANCEL_CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("inline_scheduled_edit_$scheduledUuid").performClick()
         composeRule.waitForIdle()
 

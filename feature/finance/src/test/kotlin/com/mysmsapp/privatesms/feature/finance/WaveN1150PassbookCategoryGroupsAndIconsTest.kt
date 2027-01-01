@@ -441,16 +441,21 @@ class WaveN1150PassbookCategoryGroupsAndIconsTest {
         val essentialsTag = PassbookAnalyticsTestTags.categoryGroupRow(PassbookDefaultCategoryGroups.ESSENTIALS_ID)
         val foodTag = PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING)
 
-        // Expanded by default: both group header and child row visible
+        // Collapsed by default: group header visible, child row hidden
         composeRule.onNodeWithTag(essentialsTag).assertIsDisplayed()
+        composeRule.onNodeWithTag(foodTag).assertDoesNotExist()
+
+        // Expand Essentials group -> child row visible
+        composeRule.onNodeWithTag(essentialsTag).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(foodTag).assertIsDisplayed()
 
-        // Collapse Essentials group -> child row hidden
+        // Collapse Essentials group -> child row hidden again
         composeRule.onNodeWithTag(essentialsTag).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(foodTag).assertDoesNotExist()
 
-        // Re-expand Essentials group -> child row visible again
+        // Re-expand Essentials group before privacy masking check
         composeRule.onNodeWithTag(essentialsTag).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(foodTag).assertIsDisplayed()

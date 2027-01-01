@@ -6,14 +6,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MergeType
 import androidx.compose.material.icons.outlined.Close
@@ -28,11 +30,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -40,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
@@ -57,6 +63,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Composable
 internal fun PassbookDuplicateReviewBanner(
@@ -200,6 +207,19 @@ private fun DuplicateReviewBannerActions(
     }
 }
 
+@Immutable
+private data class DuplicatePairCardLayout(
+    val reflowCards: Boolean,
+    val availableWidth: Dp,
+)
+
+@Immutable
+private data class DetailMergeCandidateCardLayout(
+    val reflow: Boolean,
+    val merchantMaxLines: Int,
+    val merchantOverflow: TextOverflow,
+)
+
 @Suppress("LongParameterList", "LongMethod")
 @Composable
 internal fun PassbookDuplicateReviewSheet(
@@ -219,6 +239,13 @@ internal fun PassbookDuplicateReviewSheet(
     onUnmergeDuplicateLink: ((String) -> Unit)? = null,
 ) {
     val resources = androidx.compose.ui.platform.LocalResources.current
+    val fontScale = LocalDensity.current.fontScale
+    val locale = LocalLocale.current.platformLocale
+    val mergeUndoAction = activeMergeFeedback?.undoAction as? PassbookBulkUndoAction.Merged
+    val showUndoBanner = activeMergeFeedback != null && mergeUndoAction != null && onUndoMerge != null
+    val showMergedSection =
+        showDismissPairAction && mergedDuplicateEntries.isNotEmpty() && onUnmergeDuplicateLink != null
+
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
         allowScrimDismiss = true,
@@ -228,83 +255,140 @@ internal fun PassbookDuplicateReviewSheet(
         scrollable = false,
     ) {
         SheetFlagSecureEffect()
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.passbook_duplicate_review_sheet_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.passbook_duplicate_review_sheet_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (mergeErrorMessage != null) {
-                DuplicateReviewErrorBanner(
-                    message = mergeErrorMessage,
-                    onDismissClick = { onDismissMergeError?.invoke() },
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val contentWidth = (maxWidth - 32.dp).coerceAtLeast(0.dp)
+            val cardInnerWidth = (contentWidth - 24.dp).coerceAtLeast(0.dp)
+            val pairCardLayout =
+                DuplicatePairCardLayout(
+                    reflowCards =
+                        shouldReflowAdaptiveLayout(
+                            maxWidth = cardInnerWidth,
+                            fontScale = fontScale,
+                        ),
+                    availableWidth = cardInnerWidth,
                 )
-            }
-            val mergeUndoAction = activeMergeFeedback?.undoAction as? PassbookBulkUndoAction.Merged
-            if (activeMergeFeedback != null && mergeUndoAction != null && onUndoMerge != null) {
-                DuplicateReviewUndoBanner(
-                    message = formatBulkActionSnackbarMessage(resources, activeMergeFeedback.kind),
-                    onUndoClick = { onUndoMerge(mergeUndoAction) },
-                    onDismissClick = { onDismissMergeFeedback?.invoke(activeMergeFeedback.id) },
+            val mergedRowLayout =
+                computeMergedDuplicateRowLayout(
+                    availableWidth = cardInnerWidth,
+                    fontScale = fontScale,
                 )
-            }
-            val showMergedSection =
-                showDismissPairAction && mergedDuplicateEntries.isNotEmpty() && onUnmergeDuplicateLink != null
-            if (pairs.isEmpty() && !showMergedSection) {
-                Text(
-                    text = stringResource(R.string.passbook_duplicate_review_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                pairs.forEach { pair ->
-                    DuplicatePairComparisonCard(
-                        pair = pair,
-                        keptAnnotation = annotations[pair.keptTransaction.id],
-                        droppedAnnotation = annotations[pair.droppedTransaction.id],
+
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(
+                    key = "duplicate_review_header",
+                    contentType = "header",
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SectionHeader(
+                            title = stringResource(R.string.passbook_duplicate_review_sheet_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.passbook_duplicate_review_sheet_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (mergeErrorMessage != null) {
+                    item(
+                        key = "duplicate_review_error_banner",
+                        contentType = "error_banner",
+                    ) {
+                        DuplicateReviewErrorBanner(
+                            message = mergeErrorMessage,
+                            onDismissClick = { onDismissMergeError?.invoke() },
+                        )
+                    }
+                }
+                if (showUndoBanner) {
+                    val feedback = activeMergeFeedback
+                    val undoAction = mergeUndoAction
+                    item(
+                        key = "duplicate_review_undo_banner",
+                        contentType = "undo_banner",
+                    ) {
+                        DuplicateReviewUndoBanner(
+                            message = formatBulkActionSnackbarMessage(resources, feedback.kind),
+                            onUndoClick = { onUndoMerge(undoAction) },
+                            onDismissClick = { onDismissMergeFeedback?.invoke(feedback.id) },
+                        )
+                    }
+                }
+                if (pairs.isEmpty() && !showMergedSection) {
+                    item(
+                        key = "duplicate_review_empty",
+                        contentType = "empty_state",
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_duplicate_review_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    items(
+                        items = pairs,
+                        key = { pair -> "duplicate_pair_${pair.pairKey}" },
+                        contentType = { "duplicate_pair_card" },
+                    ) { pair ->
+                        DuplicatePairComparisonCard(
+                            pair = pair,
+                            keptAnnotation = annotations[pair.keptTransaction.id],
+                            droppedAnnotation = annotations[pair.droppedTransaction.id],
+                            hideBalances = hideBalances,
+                            showDismissPairAction = showDismissPairAction,
+                            cardLayout = pairCardLayout,
+                            locale = locale,
+                            onMergeClick = {
+                                onMergePair(pair.keptTransaction.id, pair.droppedTransaction.id)
+                            },
+                            onNotDuplicateClick = {
+                                onDismissPair(pair.keptTransaction.id, pair.droppedTransaction.id)
+                            },
+                        )
+                    }
+                }
+                if (showMergedSection) {
+                    if (pairs.isNotEmpty()) {
+                        item(
+                            key = "merged_duplicates_divider",
+                            contentType = "divider",
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        }
+                    }
+                    mergedDuplicatesRecoveryItems(
+                        entries = mergedDuplicateEntries,
                         hideBalances = hideBalances,
-                        showDismissPairAction = showDismissPairAction,
-                        onMergeClick = {
-                            onMergePair(pair.keptTransaction.id, pair.droppedTransaction.id)
-                        },
-                        onNotDuplicateClick = {
-                            onDismissPair(pair.keptTransaction.id, pair.droppedTransaction.id)
-                        },
+                        rowLayout = mergedRowLayout,
+                        locale = locale,
+                        onUnmergeDuplicateLink = onUnmergeDuplicateLink,
                     )
                 }
-            }
-            if (showMergedSection) {
-                if (pairs.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                }
-                MergedDuplicatesRecoverySection(
-                    entries = mergedDuplicateEntries,
-                    hideBalances = hideBalances,
-                    onUnmergeDuplicateLink = onUnmergeDuplicateLink!!,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    onClick = onDismissSheet,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                item(
+                    key = "duplicate_review_footer",
+                    contentType = "footer",
                 ) {
-                    Text(stringResource(R.string.passbook_detail_close_cd))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = onDismissSheet,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.passbook_detail_close_cd))
+                        }
+                    }
                 }
             }
         }
@@ -319,10 +403,11 @@ private fun DuplicatePairComparisonCard(
     droppedAnnotation: TransactionAnnotation?,
     hideBalances: Boolean,
     showDismissPairAction: Boolean,
+    cardLayout: DuplicatePairCardLayout,
+    locale: Locale,
     onMergeClick: () -> Unit,
     onNotDuplicateClick: () -> Unit,
 ) {
-    val fontScale = LocalDensity.current.fontScale
     val keepBadge = stringResource(R.string.passbook_duplicate_keep_badge)
     val droppedBadge =
         stringResource(
@@ -334,7 +419,31 @@ private fun DuplicatePairComparisonCard(
         )
     val mergeCtaLabel = stringResource(R.string.passbook_duplicate_merge_cta)
     val notDuplicateCtaLabel = stringResource(R.string.passbook_duplicate_not_duplicate_cta)
-    val pairActionContext = buildDuplicatePairActionContext(pair)
+    val keptSourceLabel = resolveDuplicateSourceLabel(pair.keptTransaction)
+    val droppedSourceLabel = resolveDuplicateSourceLabel(pair.droppedTransaction)
+    val keptFormattedDate =
+        remember(pair.keptTransaction.occurredAtEpochMillis, locale) {
+            PassbookDateFormatters.formatDayMonth(pair.keptTransaction.occurredAtEpochMillis, locale = locale)
+        }
+    val droppedFormattedDate =
+        remember(pair.droppedTransaction.occurredAtEpochMillis, locale) {
+            PassbookDateFormatters.formatDayMonth(pair.droppedTransaction.occurredAtEpochMillis, locale = locale)
+        }
+    val pairActionContext =
+        remember(
+            pair.keptTransaction.merchantDisplayName,
+            pair.keptTransaction.merchantRaw,
+            keptFormattedDate,
+            keptSourceLabel,
+            droppedSourceLabel,
+        ) {
+            buildDuplicatePairActionContext(
+                keptTransaction = pair.keptTransaction,
+                formattedDate = keptFormattedDate,
+                keptSource = keptSourceLabel,
+                droppedSource = droppedSourceLabel,
+            )
+        }
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -348,61 +457,61 @@ private fun DuplicatePairComparisonCard(
                     .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val reflowCards =
-                    shouldReflowAdaptiveLayout(
-                        maxWidth = maxWidth,
-                        fontScale = fontScale,
+            if (cardLayout.reflowCards) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DuplicateTransactionSideCard(
+                        badgeText = keepBadge,
+                        sourceLabel = keptSourceLabel,
+                        formattedDate = keptFormattedDate,
+                        isPrimary = true,
+                        transaction = pair.keptTransaction,
+                        annotation = keptAnnotation,
+                        hideBalances = hideBalances,
+                        availableWidth = cardLayout.availableWidth,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                val availableWidth = maxWidth
-                if (reflowCards) {
-                    Column(
+                    DuplicateTransactionSideCard(
+                        badgeText = droppedBadge,
+                        sourceLabel = droppedSourceLabel,
+                        formattedDate = droppedFormattedDate,
+                        isPrimary = false,
+                        transaction = pair.droppedTransaction,
+                        annotation = droppedAnnotation,
+                        hideBalances = hideBalances,
+                        availableWidth = cardLayout.availableWidth,
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        DuplicateTransactionSideCard(
-                            badgeText = keepBadge,
-                            isPrimary = true,
-                            transaction = pair.keptTransaction,
-                            annotation = keptAnnotation,
-                            hideBalances = hideBalances,
-                            availableWidth = availableWidth,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        DuplicateTransactionSideCard(
-                            badgeText = droppedBadge,
-                            isPrimary = false,
-                            transaction = pair.droppedTransaction,
-                            annotation = droppedAnnotation,
-                            hideBalances = hideBalances,
-                            availableWidth = availableWidth,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        DuplicateTransactionSideCard(
-                            badgeText = keepBadge,
-                            isPrimary = true,
-                            transaction = pair.keptTransaction,
-                            annotation = keptAnnotation,
-                            hideBalances = hideBalances,
-                            availableWidth = availableWidth,
-                            modifier = Modifier.weight(1f),
-                        )
-                        DuplicateTransactionSideCard(
-                            badgeText = droppedBadge,
-                            isPrimary = false,
-                            transaction = pair.droppedTransaction,
-                            annotation = droppedAnnotation,
-                            hideBalances = hideBalances,
-                            availableWidth = availableWidth,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DuplicateTransactionSideCard(
+                        badgeText = keepBadge,
+                        sourceLabel = keptSourceLabel,
+                        formattedDate = keptFormattedDate,
+                        isPrimary = true,
+                        transaction = pair.keptTransaction,
+                        annotation = keptAnnotation,
+                        hideBalances = hideBalances,
+                        availableWidth = cardLayout.availableWidth,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DuplicateTransactionSideCard(
+                        badgeText = droppedBadge,
+                        sourceLabel = droppedSourceLabel,
+                        formattedDate = droppedFormattedDate,
+                        isPrimary = false,
+                        transaction = pair.droppedTransaction,
+                        annotation = droppedAnnotation,
+                        hideBalances = hideBalances,
+                        availableWidth = cardLayout.availableWidth,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
             Text(
@@ -472,21 +581,25 @@ private fun DuplicatePairComparisonCard(
     }
 }
 
-@Composable
-private fun buildDuplicatePairActionContext(pair: PassbookDuplicateCandidatePair): String {
-    val merchant = pair.keptTransaction.merchantDisplayName.ifBlank { pair.keptTransaction.merchantRaw }
-    val formattedDate = PassbookDateFormatters.formatDayMonth(pair.keptTransaction.occurredAtEpochMillis)
-    val keptSource = resolveDuplicateSourceLabel(pair.keptTransaction)
-    val droppedSource = resolveDuplicateSourceLabel(pair.droppedTransaction)
+private fun buildDuplicatePairActionContext(
+    keptTransaction: FinancialTransaction,
+    formattedDate: String,
+    keptSource: String,
+    droppedSource: String,
+): String {
+    val merchant = keptTransaction.merchantDisplayName.ifBlank { keptTransaction.merchantRaw }
     return listOf(merchant, formattedDate, keptSource, droppedSource)
         .filter { it.isNotBlank() }
         .distinct()
         .joinToString(", ")
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun DuplicateTransactionSideCard(
     badgeText: String,
+    sourceLabel: String,
+    formattedDate: String,
     isPrimary: Boolean,
     transaction: FinancialTransaction,
     annotation: TransactionAnnotation?,
@@ -538,7 +651,7 @@ private fun DuplicateTransactionSideCard(
                     },
             )
             Text(
-                text = resolveDuplicateSourceLabel(transaction),
+                text = sourceLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -557,7 +670,7 @@ private fun DuplicateTransactionSideCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = PassbookDateFormatters.formatDayMonth(transaction.occurredAtEpochMillis),
+                text = formattedDate,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -583,6 +696,7 @@ private fun DuplicateTransactionSideCard(
     }
 }
 
+@Suppress("LongMethod")
 @Composable
 internal fun PassbookDetailMergeCandidateSheet(
     candidates: List<PassbookDetailMergeCandidate>?,
@@ -590,6 +704,9 @@ internal fun PassbookDetailMergeCandidateSheet(
     onSelectCandidate: (FinancialTransaction) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val fontScale = LocalDensity.current.fontScale
+    val locale = LocalLocale.current.platformLocale
+
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         allowScrimDismiss = true,
@@ -599,56 +716,106 @@ internal fun PassbookDetailMergeCandidateSheet(
         scrollable = false,
     ) {
         SheetFlagSecureEffect()
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.passbook_detail_merge_sheet_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.passbook_detail_merge_sheet_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            when {
-                candidates == null -> Unit
-                candidates.isEmpty() -> {
-                    Text(
-                        text = stringResource(R.string.passbook_detail_merge_no_candidates),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                else -> {
-                    candidates.forEachIndexed { index, candidate ->
-                        DetailMergeCandidateCard(
-                            candidate = candidate,
-                            hideBalances = hideBalances,
-                            onSelectCandidate = onSelectCandidate,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val contentWidth = (maxWidth - 32.dp).coerceAtLeast(0.dp)
+            val cardLayout =
+                DetailMergeCandidateCardLayout(
+                    reflow =
+                        shouldReflowAdaptiveLayout(
+                            maxWidth = contentWidth,
+                            fontScale = fontScale,
+                        ),
+                    merchantMaxLines =
+                        adaptiveMaxLines(
+                            fontScale = fontScale,
+                            availableWidth = contentWidth,
+                            standardMaxLines = 1,
+                        ),
+                    merchantOverflow =
+                        adaptiveTextOverflow(
+                            fontScale = fontScale,
+                            availableWidth = contentWidth,
+                        ),
+                )
+
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(
+                    key = "detail_merge_header",
+                    contentType = "header",
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SectionHeader(
+                            title = stringResource(R.string.passbook_detail_merge_sheet_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
-                        if (index < candidates.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Text(
+                            text = stringResource(R.string.passbook_detail_merge_sheet_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                when {
+                    candidates == null -> Unit
+                    candidates.isEmpty() -> {
+                        item(
+                            key = "detail_merge_empty",
+                            contentType = "empty_state",
+                        ) {
+                            Text(
+                                text = stringResource(R.string.passbook_detail_merge_no_candidates),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    else -> {
+                        itemsIndexed(
+                            items = candidates,
+                            key = { _, candidate -> "detail_merge_candidate_${candidate.transaction.id}" },
+                            contentType = { _, _ -> "detail_merge_candidate_card" },
+                        ) { index, candidate ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                DetailMergeCandidateCard(
+                                    candidate = candidate,
+                                    hideBalances = hideBalances,
+                                    cardLayout = cardLayout,
+                                    locale = locale,
+                                    onSelectCandidate = onSelectCandidate,
+                                )
+                                if (index < candidates.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                }
+                            }
                         }
                     }
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                item(
+                    key = "detail_merge_footer",
+                    contentType = "footer",
                 ) {
-                    Text(stringResource(R.string.passbook_cancel))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.passbook_cancel))
+                        }
+                    }
                 }
             }
         }
@@ -659,12 +826,16 @@ internal fun PassbookDetailMergeCandidateSheet(
 private fun DetailMergeCandidateCard(
     candidate: PassbookDetailMergeCandidate,
     hideBalances: Boolean,
+    cardLayout: DetailMergeCandidateCardLayout,
+    locale: Locale,
     onSelectCandidate: (FinancialTransaction) -> Unit,
 ) {
     val txn = candidate.transaction
-    val fontScale = LocalDensity.current.fontScale
     val merchant = txn.merchantDisplayName.ifBlank { txn.merchantRaw }
-    val formattedDate = PassbookDateFormatters.formatDayMonth(txn.occurredAtEpochMillis)
+    val formattedDate =
+        remember(txn.occurredAtEpochMillis, locale) {
+            PassbookDateFormatters.formatDayMonth(txn.occurredAtEpochMillis, locale = locale)
+        }
     val amountDisplay =
         passbookMaskedAmountDisplay(
             paise = txn.amountPaise,
@@ -672,17 +843,22 @@ private fun DetailMergeCandidateCard(
             currencyCode = txn.currencyCode,
         )
     val sourceText = resolveDuplicateSourceLabel(txn)
+    val fuzzyMatchBadge = stringResource(R.string.passbook_detail_merge_fuzzy_match_badge)
     val matchText =
-        if (candidate.isFuzzyMatch) {
-            "$sourceText · ${stringResource(R.string.passbook_detail_merge_fuzzy_match_badge)}"
-        } else {
-            sourceText
+        remember(candidate.isFuzzyMatch, sourceText, fuzzyMatchBadge) {
+            if (candidate.isFuzzyMatch) {
+                "$sourceText · $fuzzyMatchBadge"
+            } else {
+                sourceText
+            }
         }
     val mergeCtaLabel = stringResource(R.string.passbook_duplicate_merge_cta)
     val candidateActionContext =
-        listOf(merchant, formattedDate, sourceText)
-            .filter { it.isNotBlank() }
-            .joinToString(", ")
+        remember(merchant, formattedDate, sourceText) {
+            listOf(merchant, formattedDate, sourceText)
+                .filter { it.isNotBlank() }
+                .joinToString(", ")
+        }
 
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -690,114 +866,96 @@ private fun DetailMergeCandidateCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val reflow =
-                shouldReflowAdaptiveLayout(
-                    maxWidth = maxWidth,
-                    fontScale = fontScale,
-                )
-            val merchantMaxLines =
-                adaptiveMaxLines(
-                    fontScale = fontScale,
-                    availableWidth = maxWidth,
-                    standardMaxLines = 1,
-                )
-            val merchantOverflow =
-                adaptiveTextOverflow(
-                    fontScale = fontScale,
-                    availableWidth = maxWidth,
-                )
-            if (reflow) {
+        if (cardLayout.reflow) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = merchant,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = merchantMaxLines,
-                            overflow = merchantOverflow,
-                        )
-                        PassbookMaskedText(
-                            visualText = "${amountDisplay.visualText} · $formattedDate",
-                            spokenText = "${amountDisplay.spokenText}, $formattedDate",
-                            isMasked = hideBalances,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = matchText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Button(
-                        onClick = { onSelectCandidate(txn) },
-                        shape = CircleShape,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .contextualActionSemantics(
-                                    visibleLabel = mergeCtaLabel,
-                                    context = candidateActionContext,
-                                ).testTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(txn.id)),
-                    ) {
-                        Text(mergeCtaLabel)
-                    }
+                    Text(
+                        text = merchant,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = cardLayout.merchantMaxLines,
+                        overflow = cardLayout.merchantOverflow,
+                    )
+                    PassbookMaskedText(
+                        visualText = "${amountDisplay.visualText} · $formattedDate",
+                        spokenText = "${amountDisplay.spokenText}, $formattedDate",
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = matchText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
-            } else {
-                Row(
+                Button(
+                    onClick = { onSelectCandidate(txn) },
+                    shape = CircleShape,
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .contextualActionSemantics(
+                                visibleLabel = mergeCtaLabel,
+                                context = candidateActionContext,
+                            ).testTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(txn.id)),
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = merchant,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = merchantMaxLines,
-                            overflow = merchantOverflow,
-                        )
-                        PassbookMaskedText(
-                            visualText = "${amountDisplay.visualText} · $formattedDate",
-                            spokenText = "${amountDisplay.spokenText}, $formattedDate",
-                            isMasked = hideBalances,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = matchText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Button(
-                        onClick = { onSelectCandidate(txn) },
-                        shape = CircleShape,
-                        modifier =
-                            Modifier
-                                .contextualActionSemantics(
-                                    visibleLabel = mergeCtaLabel,
-                                    context = candidateActionContext,
-                                ).testTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(txn.id)),
-                    ) {
-                        Text(mergeCtaLabel)
-                    }
+                    Text(mergeCtaLabel)
+                }
+            }
+        } else {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = merchant,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = cardLayout.merchantMaxLines,
+                        overflow = cardLayout.merchantOverflow,
+                    )
+                    PassbookMaskedText(
+                        visualText = "${amountDisplay.visualText} · $formattedDate",
+                        spokenText = "${amountDisplay.spokenText}, $formattedDate",
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = matchText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Button(
+                    onClick = { onSelectCandidate(txn) },
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .contextualActionSemantics(
+                                visibleLabel = mergeCtaLabel,
+                                context = candidateActionContext,
+                            ).testTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(txn.id)),
+                ) {
+                    Text(mergeCtaLabel)
                 }
             }
         }

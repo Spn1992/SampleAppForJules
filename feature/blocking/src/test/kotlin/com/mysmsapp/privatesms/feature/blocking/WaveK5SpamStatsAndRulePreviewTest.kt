@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -465,14 +466,17 @@ class WaveK5SpamStatsAndRulePreviewTest {
             }
         }
 
-        composeRule.onNodeWithTag("blocking_spam_stats_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("blocking_stat_rule_blocked").assertTextContains("2", substring = true)
-        composeRule.onNodeWithTag("blocking_stat_spam_caught").assertTextContains("3", substring = true)
-        composeRule.onNodeWithTag("blocking_stat_active_rules").assertTextContains("2", substring = true)
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("block_rule_hit_badge_r1").assertIsDisplayed()
         composeRule.onNodeWithTag("block_rule_hit_badge_r1").assertTextContains("2 hits", substring = true)
         composeRule.onNodeWithTag("block_rule_hit_badge_r2").assertIsDisplayed()
         composeRule.onNodeWithTag("block_rule_hit_badge_r2").assertTextContains("0 hits", substring = true)
+
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
+        composeRule.onNodeWithTag("blocking_spam_stats_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_stat_rule_blocked").assertTextContains("2", substring = true)
+        composeRule.onNodeWithTag("blocking_stat_spam_caught").assertTextContains("3", substring = true)
+        composeRule.onNodeWithTag("blocking_stat_active_rules").assertTextContains("2", substring = true)
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -11,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntSize
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.ExifOrientationHelper
@@ -227,27 +225,6 @@ internal val StagedPhotoEditorStateSaver: Saver<StagedPhotoEditorState, Any> =
         },
     )
 
-internal fun decodePreviewBitmapWithRotation(
-    context: Context,
-    uriString: String,
-    rotationDegrees: Int,
-    maxDimensionPx: Int,
-    openInputStream: ((String) -> InputStream?)?,
-): PhotoLightboxLoadedImage? {
-    val rawBytes = readPreviewBytes(context, uriString, openInputStream) ?: return null
-    val oriented = decodeBasePreviewBitmap(rawBytes, maxDimensionPx) ?: return null
-    val finalBitmap = applyClockwiseRotationAndRecycleSource(oriented, rotationDegrees) ?: return null
-
-    return PhotoLightboxLoadedImage(
-        imageBitmap = finalBitmap.asImageBitmap(),
-        onRelease = {
-            if (!finalBitmap.isRecycled) {
-                finalBitmap.recycle()
-            }
-        },
-    )
-}
-
 internal fun decodeBasePreviewBitmap(
     rawBytes: ByteArray,
     maxDimensionPx: Int,
@@ -318,35 +295,6 @@ private fun applyExifAndRecycleSource(
         }
         null
     }
-
-internal fun applyClockwiseRotationAndRecycleSource(
-    oriented: Bitmap,
-    rotationDegrees: Int,
-    createRotatedBitmap: (Bitmap, Matrix) -> Bitmap = { src, matrix ->
-        Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
-    },
-): Bitmap? {
-    val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
-    if (normalizedRotation == 0) return oriented
-    val matrix = Matrix().apply { postRotate(normalizedRotation.toFloat()) }
-    return try {
-        val rotated = createRotatedBitmap(oriented, matrix)
-        if (rotated !== oriented && !oriented.isRecycled) {
-            oriented.recycle()
-        }
-        rotated
-    } catch (_: OutOfMemoryError) {
-        if (!oriented.isRecycled) {
-            oriented.recycle()
-        }
-        null
-    } catch (_: RuntimeException) {
-        if (!oriented.isRecycled) {
-            oriented.recycle()
-        }
-        null
-    }
-}
 
 internal fun readPreviewBytes(
     context: Context,

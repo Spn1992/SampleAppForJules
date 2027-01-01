@@ -402,7 +402,7 @@ class WaveN1334DirectShareTargetsTest {
                                 addr == savedSender || addr == explicitBlockedSavedSender
                             }
                     }
-                val sources = directShareSourcesFor(db, fakeContacts)
+                val sources = directShareSourcesFor(db, contactsResolver = fakeContacts)
 
                 assertEquals(
                     savedSender,
@@ -429,6 +429,202 @@ class WaveN1334DirectShareTargetsTest {
                         sources = sources,
                     ),
                 )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun resolveDirectShareShortcutRecipient_resolvesGroupMmsParticipantsAndExcludesSelfNumbers() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                db.inboxThreadSummaryDao().upsertAll(
+                    listOf(
+                        sampleEntity(
+                            threadId = 701L,
+                            sender = "+15557770701",
+                            snippet = "See you all at 7",
+                            ts = now,
+                            latestMessageIsMms = true,
+                        ),
+                    ),
+                )
+                val shortcutId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(701L, "+15557770701"))
+                val sources =
+                    directShareSourcesFor(
+                        db = db,
+                        threadParticipantsLoader = { threadId ->
+                            assertEquals(701L, threadId)
+                            listOf(
+                                "+15557770701",
+                                "+1 (555) 777-0702",
+                                "+15550009999",
+                                "+1 (555) 777-0701",
+                                "+15557770703",
+                            )
+                        },
+                        selfNumbersProvider = { listOf("(555) 000-9999") },
+                    )
+                val resolved =
+                    resolveDirectShareShortcutRecipient(
+                        shortcutId = shortcutId,
+                        policy = eligibleResolutionPolicy(),
+                        sources = sources,
+                    )
+                assertEquals("+15557770701, +1 (555) 777-0702, +15557770703", resolved)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun resolveDirectShareShortcutRecipient_preservesOneToOneSmsAndMmsParity() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                db.inboxThreadSummaryDao().upsertAll(
+                    listOf(
+                        sampleEntity(
+                            threadId = 711L,
+                            sender = "+15557770711",
+                            snippet = "1:1 SMS",
+                            ts = now,
+                            latestMessageIsMms = false,
+                        ),
+                        sampleEntity(
+                            threadId = 712L,
+                            sender = "+15557770712",
+                            snippet = "1:1 MMS",
+                            ts = now + 1_000L,
+                            latestMessageIsMms = true,
+                        ),
+                    ),
+                )
+                var loaderCalls = 0
+                val sources =
+                    directShareSourcesFor(
+                        db = db,
+                        threadParticipantsLoader = { threadId ->
+                            loaderCalls += 1
+                            assertEquals(712L, threadId)
+                            listOf("+15557770712", "+15550009999")
+                        },
+                        selfNumbersProvider = { listOf("+15550009999") },
+                    )
+                val smsShortcutId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(711L, "+15557770711"))
+                assertEquals(
+                    "+15557770711",
+                    resolveDirectShareShortcutRecipient(smsShortcutId, eligibleResolutionPolicy(), sources),
+                )
+                assertEquals("1:1 SMS must not query MMS participants", 0, loaderCalls)
+
+                val mmsShortcutId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(712L, "+15557770712"))
+                assertEquals(
+                    "+15557770712",
+                    resolveDirectShareShortcutRecipient(mmsShortcutId, eligibleResolutionPolicy(), sources),
+                )
+                assertEquals(1, loaderCalls)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun resolveDirectShareShortcutRecipient_failsClosedOnMmsParticipantLookupErrorOrEmptyResult() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                db.inboxThreadSummaryDao().upsertAll(
+                    listOf(
+                        sampleEntity(
+                            threadId = 721L,
+                            sender = "+15557770721",
+                            snippet = "Group photo",
+                            ts = now,
+                            latestMessageIsMms = true,
+                        ),
+                    ),
+                )
+                val shortcutId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(721L, "+15557770721"))
+
+                val failingSources =
+                    directShareSourcesFor(
+                        db = db,
+                        threadParticipantsLoader = { throw SecurityException("Telephony read denied") },
+                    )
+                assertEquals(
+                    "",
+                    resolveDirectShareShortcutRecipient(shortcutId, eligibleResolutionPolicy(), failingSources),
+                )
+
+                val emptySources =
+                    directShareSourcesFor(
+                        db = db,
+                        threadParticipantsLoader = { emptyList() },
+                    )
+                assertEquals(
+                    "",
+                    resolveDirectShareShortcutRecipient(shortcutId, eligibleResolutionPolicy(), emptySources),
+                )
+
+                val selfOnlySources =
+                    directShareSourcesFor(
+                        db = db,
+                        threadParticipantsLoader = { listOf("+15550009999") },
+                        selfNumbersProvider = { listOf("+15550009999") },
+                    )
+                assertEquals(
+                    "",
+                    resolveDirectShareShortcutRecipient(shortcutId, eligibleResolutionPolicy(), selfOnlySources),
+                )
+
+                val missingLoaderSources = directShareSourcesFor(db = db)
+                assertEquals(
+                    "",
+                    resolveDirectShareShortcutRecipient(shortcutId, eligibleResolutionPolicy(), missingLoaderSources),
+                )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun resolveDirectShareShortcutRecipient_rejectsGroupMmsWhenAnyMemberIsVaultedTrashedOrBlocked() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                seedHiddenAndBlockedThreads(db, now)
+                seedGroupMmsGuardThreads(db, now)
+                val participantsByThread =
+                    mapOf(
+                        731L to listOf("+15557770731", "+1 (555) 555-0503"),
+                        732L to listOf("+15557770732", "+15555550504"),
+                        733L to listOf("+15557770733", "SPAM-BLOCKED"),
+                    )
+                val sources =
+                    directShareSourcesFor(
+                        db = db,
+                        threadParticipantsLoader = { threadId -> participantsByThread[threadId].orEmpty() },
+                    )
+                val cases =
+                    listOf(
+                        Triple(731L, "+15557770731", "vaulted"),
+                        Triple(732L, "+15557770732", "trashed"),
+                        Triple(733L, "+15557770733", "blocked"),
+                    )
+                for ((threadId, sender, label) in cases) {
+                    val shortcutId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(threadId, sender))
+                    assertEquals(
+                        "Group MMS with $label member must fail closed",
+                        "",
+                        resolveDirectShareShortcutRecipient(shortcutId, eligibleResolutionPolicy(), sources),
+                    )
+                }
             } finally {
                 db.close()
             }
@@ -509,6 +705,8 @@ private fun parseShortcutsXml(context: Context): ParsedShortcutsXml {
 private fun directShareSourcesFor(
     db: PrivateSmsDatabase,
     contactsResolver: ContactsResolver = EmptyContactsResolver,
+    threadParticipantsLoader: (suspend (Long) -> List<String>)? = null,
+    selfNumbersProvider: (() -> Collection<String>)? = null,
 ): DirectShareLookupSources =
     DirectShareLookupSources(
         inboxThreadSummaryDaoProvider = { db.inboxThreadSummaryDao() },
@@ -516,6 +714,8 @@ private fun directShareSourcesFor(
         blockRuleMatcherProvider = { BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()) },
         vaultMembershipResolverProvider = { VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()) },
         contactsResolverProvider = { contactsResolver },
+        threadParticipantsLoader = threadParticipantsLoader,
+        selfNumbersProvider = selfNumbersProvider,
     )
 
 private fun eligibleResolutionPolicy(): DirectShareResolutionPolicy =
@@ -572,6 +772,19 @@ private suspend fun seedHiddenAndBlockedThreads(
     )
 }
 
+private suspend fun seedGroupMmsGuardThreads(
+    db: PrivateSmsDatabase,
+    now: Long,
+) {
+    db.inboxThreadSummaryDao().upsertAll(
+        listOf(
+            sampleEntity(731L, "+15557770731", "Group with vaulted member", now + 10_000L, latestMessageIsMms = true),
+            sampleEntity(732L, "+15557770732", "Group with trashed member", now + 11_000L, latestMessageIsMms = true),
+            sampleEntity(733L, "+15557770733", "Group with blocked member", now + 12_000L, latestMessageIsMms = true),
+        ),
+    )
+}
+
 private fun sampleSummary(
     threadId: Long,
     sender: String,
@@ -599,12 +812,13 @@ private fun sampleEntity(
     sender: String,
     snippet: String,
     ts: Long,
+    latestMessageIsMms: Boolean = false,
 ): InboxThreadSummaryEntity =
     InboxThreadSummaryEntity(
         threadKey = "thread:$threadId",
         threadId = threadId,
         latestMessageRowId = threadId * 10L,
-        latestMessageIsMms = false,
+        latestMessageIsMms = latestMessageIsMms,
         senderAddress = sender,
         snippet = snippet,
         timestampEpochMs = ts,

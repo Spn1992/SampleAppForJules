@@ -592,7 +592,16 @@ class BackupOrchestrator
                                     dataSource.smsMessages().collect { sms ->
                                         val providerId = sms.providerMessageId
                                         val threadId = providerId?.let { dataSource.smsThreadId(it) }
-                                        if (!scopeFilter.matchesMessage(sms.timestampEpochMs, threadId)) return@collect
+                                        if (
+                                            !scopeFilter.matchesMessage(
+                                                timestampEpochMs = sms.timestampEpochMs,
+                                                threadId = threadId,
+                                                category = sms.category,
+                                                labels = sms.labels,
+                                            )
+                                        ) {
+                                            return@collect
+                                        }
                                         if (providerId != null) exportedSmsProviderIds.add(providerId)
                                         if (threadId != null && threadId > 0L) exportedThreadIds.add(threadId)
                                         val customFolderName = providerId?.let { dataSource.smsCustomFolderName(it) }

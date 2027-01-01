@@ -176,7 +176,9 @@ internal class DeferredSidecarPreviewCoordinator(
     private val inFlightPublicRetries = HashMap<String, Deferred<Boolean>>()
     private val inFlightProtectedRetries = HashMap<String, Deferred<Boolean>>()
     private val publicWriteBuffer = SidecarPreviewWriteBuffer()
-    private val protectedWriteBuffer = SidecarPreviewWriteBuffer()
+
+    @Volatile
+    private var protectedWriteBuffer = SidecarPreviewWriteBuffer()
     private val vaultUnlocked = AtomicBoolean(initialVaultUnlocked)
     private val protectedGeneration = AtomicLong(0L)
     private val protectedQueueCompleted = AtomicBoolean(false)
@@ -209,6 +211,9 @@ internal class DeferredSidecarPreviewCoordinator(
     val isProtectedActive: Boolean
         get() = protectedCachingJob?.isActive == true
 
+    internal val remainingBudgetBytesForTesting: Long
+        get() = budget.remainingBytes
+
     fun onVaultUnlocked() {
         synchronized(stateLock) {
             if (store.isClosed) return
@@ -233,18 +238,22 @@ internal class DeferredSidecarPreviewCoordinator(
                 return
             }
             val generation = protectedGeneration.get()
-            protectedCachingJob = launchProtectedCachingJob(remainingProtected, generation)
+            val writeBuffer = protectedWriteBuffer
+            protectedCachingJob = launchProtectedCachingJob(remainingProtected, generation, writeBuffer)
         }
     }
 
     fun onVaultLocked() {
         val jobToCancel: Job?
         val retriesToCancel: List<Deferred<Boolean>>
+        val bufferToDrain: SidecarPreviewWriteBuffer
         synchronized(stateLock) {
             vaultUnlocked.set(false)
             protectedGeneration.incrementAndGet()
             jobToCancel = protectedCachingJob
             protectedCachingJob = null
+            bufferToDrain = protectedWriteBuffer
+            protectedWriteBuffer = SidecarPreviewWriteBuffer()
             retriesToCancel = inFlightProtectedRetries.values.toList()
             inFlightProtectedRetries.clear()
         }
@@ -252,7 +261,10 @@ internal class DeferredSidecarPreviewCoordinator(
         for (deferred in retriesToCancel) {
             deferred.cancel()
         }
-        protectedWriteBuffer.drainAll()
+        val discardedProtected = bufferToDrain.drainAll()
+        if (discardedProtected.isNotEmpty()) {
+            budget.releaseAll(discardedProtected.map { it.mediaKey })
+        }
         completePendingWaiters(protectedPendingDeferreds)
     }
 
@@ -272,11 +284,17 @@ internal class DeferredSidecarPreviewCoordinator(
                 flushBufferedPreviewBatch(
                     store = store,
                     batch = protectedWriteBuffer.drainAll(),
+                    budget = budget,
                     onKeysReady = ::markProtectedKeysReady,
                     shouldFlush = { !store.isClosed && vaultUnlocked.get() },
                 )
             } else {
-                flushBufferedPreviewBatch(store, publicWriteBuffer.drainAll(), ::markPublicKeysReady)
+                flushBufferedPreviewBatch(
+                    store = store,
+                    batch = publicWriteBuffer.drainAll(),
+                    budget = budget,
+                    onKeysReady = ::markPublicKeysReady,
+                )
             }
             deferred.await()
         } finally {
@@ -347,13 +365,19 @@ internal class DeferredSidecarPreviewCoordinator(
             flushBufferedPreviewBatch(
                 store = store,
                 batch = protectedWriteBuffer.drainAll(),
+                budget = budget,
                 onKeysReady = ::markProtectedKeysReady,
                 shouldFlush = { !store.isClosed && vaultUnlocked.get() },
             )
         } else {
-            flushBufferedPreviewBatch(store, publicWriteBuffer.drainAll(), ::markPublicKeysReady)
+            flushBufferedPreviewBatch(
+                store = store,
+                batch = publicWriteBuffer.drainAll(),
+                budget = budget,
+                onKeysReady = ::markPublicKeysReady,
+            )
         }
-        return true
+        return budget.isCached(mediaKey)
     }
 
     fun cancelInFlightRetries() {
@@ -411,6 +435,7 @@ internal class DeferredSidecarPreviewCoordinator(
     private fun launchProtectedCachingJob(
         remainingProtected: Map<String, String>,
         generation: Long,
+        writeBuffer: SidecarPreviewWriteBuffer,
     ): Job =
         scope.launch {
             try {
@@ -429,7 +454,7 @@ internal class DeferredSidecarPreviewCoordinator(
                     options =
                         SidecarPreviewCachingOptions(
                             ioDispatcher = ioDispatcher,
-                            writeBuffer = protectedWriteBuffer,
+                            writeBuffer = writeBuffer,
                             onKeysReady = ::markProtectedKeysReady,
                             onKeyFailed = ::markProtectedKeyFailed,
                             hasActiveWaiter = { key -> key in waitingKeys },
@@ -440,6 +465,12 @@ internal class DeferredSidecarPreviewCoordinator(
                     protectedQueueCompleted.set(true)
                 }
             } finally {
+                if (!isProtectedWorkAuthorized(generation)) {
+                    val discardedProtected = writeBuffer.drainAll()
+                    if (discardedProtected.isNotEmpty()) {
+                        budget.releaseAll(discardedProtected.map { it.mediaKey })
+                    }
+                }
                 if (protectedGeneration.get() == generation) {
                     completePendingWaiters(protectedPendingDeferreds)
                 }

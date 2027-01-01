@@ -245,6 +245,27 @@ private fun PendingBackupAuthAction.requiresFinanceLockCheck(): Boolean =
         this == PendingBackupAuthAction.DELETE_SAF_ARCHIVE ||
         this == PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS
 
+internal fun isFinanceLockBlockingBackupAction(financeAuthSessionManager: FinanceAuthSessionManager?): Boolean {
+    val finance = financeAuthSessionManager ?: return false
+    finance.checkAutoLockOnTimeout()
+    return isFinanceLockBlockingBackupAction(
+        isAuthStateHydrated = finance.isAuthStateHydrated.value,
+        hasPinStorageReadError = finance.hasPinStorageReadError.value,
+        isFinanceLockEnabled = finance.isFinanceLockEnabled.value,
+        isFinanceUnlocked = finance.isFinanceUnlocked.value,
+    )
+}
+
+internal fun isFinanceLockBlockingBackupAction(
+    isAuthStateHydrated: Boolean,
+    hasPinStorageReadError: Boolean,
+    isFinanceLockEnabled: Boolean,
+    isFinanceUnlocked: Boolean,
+): Boolean =
+    !isAuthStateHydrated ||
+        hasPinStorageReadError ||
+        (isFinanceLockEnabled && !isFinanceUnlocked)
+
 @Suppress("CyclomaticComplexMethod", "LongMethod")
 @Composable
 fun BackupSettingsRoute(
@@ -255,6 +276,7 @@ fun BackupSettingsRoute(
     hasExistingProtectedVaultItems: Boolean = false,
     financeAuthSessionManager: FinanceAuthSessionManager? = viewModel.financeAuthSessionManager,
     onRequestDefaultSmsRole: (() -> Unit)? = null,
+    otpClipboardAutoClearSeconds: Int = 0,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
@@ -312,6 +334,10 @@ fun BackupSettingsRoute(
         financeAuthSessionManager?.isFinanceLockEnabled?.collectAsStateWithLifecycle()?.value ?: false
     val isFinanceUnlocked =
         financeAuthSessionManager?.isFinanceUnlocked?.collectAsStateWithLifecycle()?.value ?: false
+    val isFinanceAuthStateHydrated =
+        financeAuthSessionManager?.isAuthStateHydrated?.collectAsStateWithLifecycle()?.value ?: true
+    val hasFinancePinStorageReadError =
+        financeAuthSessionManager?.hasPinStorageReadError?.collectAsStateWithLifecycle()?.value ?: false
     val isFinancePinConfigured =
         financeAuthSessionManager?.isPinConfigured?.collectAsStateWithLifecycle()?.value ?: false
     val financeThrottledUntilMillis =
@@ -380,12 +406,22 @@ fun BackupSettingsRoute(
         }
     }
 
-    fun needsFinanceVerification(action: PendingBackupAuthAction): Boolean =
-        action.requiresFinanceLockCheck() && isFinanceLockEnabled && !isFinanceUnlocked
+    fun isFinanceLockBlockingNow(): Boolean {
+        val manager = financeAuthSessionManager ?: return false
+        return isFinanceLockBlockingBackupAction(manager) ||
+            isFinanceLockBlockingBackupAction(
+                isAuthStateHydrated = isFinanceAuthStateHydrated,
+                hasPinStorageReadError = hasFinancePinStorageReadError,
+                isFinanceLockEnabled = isFinanceLockEnabled,
+                isFinanceUnlocked = isFinanceUnlocked,
+            )
+    }
+
+    fun needsFinanceVerification(action: PendingBackupAuthAction): Boolean = action.requiresFinanceLockCheck() && isFinanceLockBlockingNow()
 
     fun completeAuthenticatedAction(
         action: PendingBackupAuthAction,
-        financeVerified: Boolean = !isFinanceLockEnabled || isFinanceUnlocked,
+        financeVerified: Boolean = !isFinanceLockBlockingNow(),
     ) {
         pendingAuthAction = null
         showRecoveryPinSheet = false
@@ -461,6 +497,8 @@ fun BackupSettingsRoute(
             }
             needsFinanceVerification(action) &&
                 isFinancePinConfigured &&
+                isFinanceAuthStateHydrated &&
+                !hasFinancePinStorageReadError &&
                 !hasExistingProtectedVaultItems &&
                 !isAppLockEnabled &&
                 !hasPinStorageReadError -> {
@@ -988,6 +1026,7 @@ fun BackupSettingsRoute(
             onRetryArchiveViewer = viewModel::onRetryArchiveViewer,
             onCloseArchiveViewer = viewModel::onCloseArchiveViewer,
             onLoadArchiveViewerAttachmentPreview = viewModel::loadArchiveViewerPreviewBitmap,
+            otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
             onRetryFailedOperation = {
                 when (val op = state.failedOperation) {
                     BackupRetryOperation.LocalBackup,
@@ -1138,7 +1177,10 @@ fun BackupSettingsRoute(
                                 onSuccess = {
                                     if (targetAction != null && pendingAuthAction == targetAction) {
                                         if (needsFinanceVerification(targetAction)) {
-                                            if (isFinancePinConfigured) {
+                                            if (isFinancePinConfigured &&
+                                                isFinanceAuthStateHydrated &&
+                                                !hasFinancePinStorageReadError
+                                            ) {
                                                 awaitingFinancePinForAction = true
                                                 recoveryAuthError = resources.getString(R.string.backup_auth_enter_finance_pin)
                                             } else {
@@ -1302,6 +1344,7 @@ fun BackupSettingsScreen(
     onRetryArchiveViewer: () -> Unit = {},
     onCloseArchiveViewer: () -> Unit = {},
     onLoadArchiveViewerAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
+    otpClipboardAutoClearSeconds: Int = 0,
 ) {
     var currentSubScreen by rememberSaveable { mutableStateOf(BackupSubScreen.HUB) }
     val scrollState = rememberScrollState()
@@ -1400,6 +1443,7 @@ fun BackupSettingsScreen(
                         onCloseArchiveViewer()
                         currentSubScreen = BackupSubScreen.HUB
                     },
+                    otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                     onLoadAttachmentPreview = onLoadArchiveViewerAttachmentPreview,
                     modifier =
                         Modifier

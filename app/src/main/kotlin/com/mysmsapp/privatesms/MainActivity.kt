@@ -1441,6 +1441,14 @@ class MainActivity : FragmentActivity() {
                                                         VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
                                                     },
                                                     contactsResolverProvider = { contactsResolver },
+                                                    threadParticipantsLoader = { threadId ->
+                                                        telephonyThreadRepository.get().loadThreadParticipants(threadId)
+                                                    },
+                                                    selfNumbersProvider = {
+                                                        activeSimProvider.get().getActiveSims().mapNotNull { slot ->
+                                                            slot.phoneNumber?.trim()?.takeIf(String::isNotEmpty)
+                                                        }
+                                                    },
                                                 ),
                                         )
                                     }
@@ -3831,6 +3839,7 @@ class MainActivity : FragmentActivity() {
                                         biometricAuthenticator = vaultBiometricAuthenticator,
                                         hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
                                         onRequestDefaultSmsRole = ::requestDefaultSmsRoleInline,
+                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                     )
                                 }
 

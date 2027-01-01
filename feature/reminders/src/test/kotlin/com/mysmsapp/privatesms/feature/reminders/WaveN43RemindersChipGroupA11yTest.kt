@@ -122,7 +122,9 @@ class WaveN43RemindersChipGroupA11yTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_preset_CUSTOM").assertIsSelected()
 
-        // ReminderRecurrenceChipRow
+        // ReminderRecurrenceChipRow (inside collapsible disclosure section)
+        composeRule.onNodeWithTag("new_reminder_repeat_alerts_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNode(hasTestTag("new_reminder_repeat_NONE") and hasAnyAncestor(selectableGroupMatcher))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))

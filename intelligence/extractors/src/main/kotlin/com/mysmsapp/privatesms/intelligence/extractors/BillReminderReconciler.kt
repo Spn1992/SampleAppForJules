@@ -181,6 +181,7 @@ class BillReminderReconciler(
 
     private fun isEligibleSettledPayment(transaction: FinancialTransaction): Boolean {
         if (transaction.amountPaise <= 0L) return false
+        if (!isInrCurrency(transaction.currencyCode)) return false
         return when (transaction.state) {
             FinancialTransactionState.POSTED_EXPENSE,
             FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
@@ -462,6 +463,12 @@ private fun areProviderIdentitiesEquivalent(
         return true
     }
     return false
+}
+
+private fun isInrCurrency(currencyCode: String): Boolean {
+    val normalized = currencyCode.trim()
+    return normalized.isEmpty() ||
+        normalized.equals(FinancialTransaction.DEFAULT_CURRENCY_CODE, ignoreCase = true)
 }
 
 private fun extractValidatedCardLast4(referenceCode: String?): String? {

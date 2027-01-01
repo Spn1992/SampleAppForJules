@@ -57,7 +57,7 @@ class IndianFinancialSmsExtractor(
     internal fun isPureOtpForCustomRule(
         body: String,
         lower: String,
-    ): Boolean = isPureOtpMessage(body, lower)
+    ): Boolean = isPureOtpMessage(body, lower, SIGNAL_SCANNER.scanMask(lower))
 
     internal fun extractPrimaryLast4ForCustomRule(
         lower: String,
@@ -118,7 +118,8 @@ class IndianFinancialSmsExtractor(
                 traiPrincipalCode = header.principalCode,
             )
         }
-        if (isPureOtpMessage(trimmedBody, lowerBody)) {
+        val signalMask = SIGNAL_SCANNER.scanMask(lowerBody)
+        if (isPureOtpMessage(trimmedBody, lowerBody, signalMask)) {
             return SmsExtractionDiagnostic(
                 transaction = null,
                 rejectionReason = SmsExtractionRejectionReason.OTP_CHALLENGE,
@@ -127,8 +128,8 @@ class IndianFinancialSmsExtractor(
                 traiPrincipalCode = header.principalCode,
             )
         }
-        val hasDebitVerb = hasDebitVerb(lowerBody)
-        if (isPromotionalCopy(lowerBody, hasDebitVerb)) {
+        val hasDebitVerb = hasDebitVerb(lowerBody, signalMask)
+        if (isPromotionalCopy(lowerBody, hasDebitVerb, signalMask)) {
             return SmsExtractionDiagnostic(
                 transaction = null,
                 rejectionReason = SmsExtractionRejectionReason.PROMOTIONAL_COPY,
@@ -150,26 +151,26 @@ class IndianFinancialSmsExtractor(
         val isCompletedRefundOrReversal =
             failedGuardVerdict.isReversalAfterFailure ||
                 FailedTransactionGuardPolicy.hasCompletedRefundOrReversalSignal(lowerBody, rulePack)
-        val isMandateRegistration = isMandateRegistrationAlert(lowerBody)
-        val isUpcomingMandate = !isMandateRegistration && isUpcomingMandateAlert(lowerBody)
+        val isMandateRegistration = isMandateRegistrationAlert(signalMask)
+        val isUpcomingMandate = !isMandateRegistration && isUpcomingMandateAlert(lowerBody, signalMask)
         val isCardBillReceipt =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
                 !isUpcomingMandate &&
-                isCreditCardBillReceipt(lowerBody)
+                isCreditCardBillReceipt(signalMask)
         val isCardBillDebit =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
                 !isUpcomingMandate &&
                 !isCardBillReceipt &&
-                isCreditCardBillDebit(lowerBody, hasDebitVerb)
+                isCreditCardBillDebit(lowerBody, hasDebitVerb, signalMask)
         val isWalletLoad =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
                 !isUpcomingMandate &&
                 !isCardBillReceipt &&
                 !isCardBillDebit &&
-                isBankToWalletLoad(lowerBody)
+                isBankToWalletLoad(lowerBody, signalMask)
         val isRuPayCardUpi =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
@@ -177,7 +178,7 @@ class IndianFinancialSmsExtractor(
                 !isCardBillReceipt &&
                 !isCardBillDebit &&
                 !isWalletLoad &&
-                isRuPayCreditCardUpiAlert(lowerBody)
+                isRuPayCreditCardUpiAlert(signalMask)
         val isSpecializedState =
             isMandateRegistration ||
                 isUpcomingMandate ||
@@ -186,7 +187,7 @@ class IndianFinancialSmsExtractor(
                 isWalletLoad ||
                 isRuPayCardUpi
         val hasCreditOnly =
-            if (!isSpecializedState) isCompletedRefundOrReversal || hasCreditOnlyVerb(lowerBody) else false
+            if (!isSpecializedState) isCompletedRefundOrReversal || hasCreditOnlyVerb(signalMask) else false
         if (!isSpecializedState && !hasDebitVerb && !hasCreditOnly) {
             return SmsExtractionDiagnostic(
                 transaction = null,
@@ -291,6 +292,7 @@ class IndianFinancialSmsExtractor(
         header: TraiSenderHeader,
         trimmedBody: String,
         lowerBody: String,
+        currencyTokenVerified: Boolean = false,
     ): FinancialTransaction? {
         if (header.isPromotional) return null
         if (trimmedBody.isEmpty()) return null
@@ -298,12 +300,14 @@ class IndianFinancialSmsExtractor(
         val lower = lowerBody
 
         // Fast-path exit: all primary amount / max-cap extractors require a supported currency token.
-        if (!hasCurrencyToken(lower)) return null
+        if (!currencyTokenVerified && !hasCurrencyToken(lower)) return null
+
+        val signalMask = SIGNAL_SCANNER.scanMask(lower)
 
         // Reject OTP challenges and promotional discount spam
-        if (isPureOtpMessage(body, lower)) return null
-        val hasDebitVerb = hasDebitVerb(lower)
-        if (isPromotionalCopy(lower, hasDebitVerb)) return null
+        if (isPureOtpMessage(body, lower, signalMask)) return null
+        val hasDebitVerb = hasDebitVerb(lower, signalMask)
+        if (isPromotionalCopy(lower, hasDebitVerb, signalMask)) return null
 
         // Reject failed, declined, unsuccessful, rejected, or timed-out attempts (SPEC.md Section 4.6)
         // while allowing completed refund, reversal, and account credit alerts through.
@@ -314,26 +318,26 @@ class IndianFinancialSmsExtractor(
             failedGuardVerdict.isReversalAfterFailure ||
                 FailedTransactionGuardPolicy.hasCompletedRefundOrReversalSignal(lower, rulePack)
 
-        val isMandateRegistration = isMandateRegistrationAlert(lower)
-        val isUpcomingMandate = !isMandateRegistration && isUpcomingMandateAlert(lower)
+        val isMandateRegistration = isMandateRegistrationAlert(signalMask)
+        val isUpcomingMandate = !isMandateRegistration && isUpcomingMandateAlert(lower, signalMask)
         val isCardBillReceipt =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
                 !isUpcomingMandate &&
-                isCreditCardBillReceipt(lower)
+                isCreditCardBillReceipt(signalMask)
         val isCardBillDebit =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
                 !isUpcomingMandate &&
                 !isCardBillReceipt &&
-                isCreditCardBillDebit(lower, hasDebitVerb)
+                isCreditCardBillDebit(lower, hasDebitVerb, signalMask)
         val isWalletLoad =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
                 !isUpcomingMandate &&
                 !isCardBillReceipt &&
                 !isCardBillDebit &&
-                isBankToWalletLoad(lower)
+                isBankToWalletLoad(lower, signalMask)
         val isRuPayCardUpi =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
@@ -341,7 +345,7 @@ class IndianFinancialSmsExtractor(
                 !isCardBillReceipt &&
                 !isCardBillDebit &&
                 !isWalletLoad &&
-                isRuPayCreditCardUpiAlert(lower)
+                isRuPayCreditCardUpiAlert(signalMask)
 
         val isSpecializedState =
             isMandateRegistration ||
@@ -351,18 +355,18 @@ class IndianFinancialSmsExtractor(
                 isWalletLoad ||
                 isRuPayCardUpi
         val hasCreditOnly =
-            if (!isSpecializedState) isCompletedRefundOrReversal || hasCreditOnlyVerb(lower) else false
+            if (!isSpecializedState) isCompletedRefundOrReversal || hasCreditOnlyVerb(signalMask) else false
         // Reject non-financial informational messages that lack any debit/credit/mandate signal early
         if (!isSpecializedState && !hasDebitVerb && !hasCreditOnly) return null
 
-        val isStandardCreditCard = !isSpecializedState && isCreditCardSpendAlert(lower)
-        val isRuPayCard = isRuPayCardUpi || lower.contains("rupay")
+        val isStandardCreditCard = !isSpecializedState && isCreditCardSpendAlert(signalMask)
+        val isRuPayCard = isRuPayCardUpi || hasSignal(signalMask, FLAG_RUPAY)
         val accountKind =
             when {
                 isRuPayCardUpi -> AccountKind.RUPAY_CREDIT_CARD
                 isCardBillReceipt || isStandardCreditCard ->
                     if (isRuPayCard) AccountKind.RUPAY_CREDIT_CARD else AccountKind.CREDIT_CARD
-                !isWalletLoad && isWalletSpendOnly(lower) -> AccountKind.WALLET
+                !isWalletLoad && isWalletSpendOnly(signalMask) -> AccountKind.WALLET
                 else -> AccountKind.BANK_ACCOUNT
             }
 
@@ -495,10 +499,10 @@ class IndianFinancialSmsExtractor(
                     when {
                         accountKind == AccountKind.WALLET -> PaymentRail.WALLET
                         isStandardCreditCard -> PaymentRail.CARD
-                        lower.contains("autopay") || umn != null -> PaymentRail.UPI_AUTOPAY
-                        lower.contains("upi") || rrn != null -> PaymentRail.UPI
-                        lower.contains("imps") -> PaymentRail.IMPS
-                        lower.contains("neft") -> PaymentRail.NEFT
+                        hasSignal(signalMask, FLAG_AUTOPAY) || umn != null -> PaymentRail.UPI_AUTOPAY
+                        hasSignal(signalMask, FLAG_UPI) || rrn != null -> PaymentRail.UPI
+                        hasSignal(signalMask, FLAG_IMPS) -> PaymentRail.IMPS
+                        hasSignal(signalMask, FLAG_NEFT) -> PaymentRail.NEFT
                         else -> PaymentRail.CARD
                     }
             }
@@ -507,7 +511,7 @@ class IndianFinancialSmsExtractor(
         val accountId = buildAccountId(institution, accountKind, last4)
         val counterpartyAccountId =
             if (isCardBillDebit && counterpartyLast4 != null) {
-                val isCounterpartyRuPay = lower.contains("rupay")
+                val isCounterpartyRuPay = hasSignal(signalMask, FLAG_RUPAY)
                 val counterpartyCardInstitution =
                     IndianInstitutionResolver.formatCardInstitutionName(
                         issuer = cardBillIssuer,
@@ -563,170 +567,115 @@ class IndianFinancialSmsExtractor(
 
     private fun hasCurrencyToken(lower: String): Boolean = SmsFastTextScanners.hasSupportedCurrencyToken(lower)
 
-    private fun hasDebitVerb(lower: String): Boolean =
-        SmsFastTextScanners.containsAsciiWord(lower, "debited") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "spent") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "paid") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "sent") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "deducted") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "charged") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "withdrawn") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "purchase") ||
-            SmsFastTextScanners.containsUsedForPhrase(lower)
+    private fun hasSignal(
+        signalMask: Long,
+        flag: Long,
+    ): Boolean = (signalMask and flag) != 0L
 
-    private fun hasCreditOnlyVerb(lower: String): Boolean =
-        SmsFastTextScanners.containsAsciiWord(lower, "credited") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "refund") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "refunded") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "reversal") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "reversed") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "cashback")
+    private fun hasDebitVerb(
+        lower: String,
+        signalMask: Long,
+    ): Boolean =
+        hasSignal(signalMask, FLAG_DEBIT_WORD) ||
+            (hasSignal(signalMask, FLAG_USED_WORD) && SmsFastTextScanners.containsUsedForPhrase(lower))
+
+    private fun hasCreditOnlyVerb(signalMask: Long): Boolean = hasSignal(signalMask, FLAG_CREDIT_ONLY_WORD)
 
     private fun isPureOtpMessage(
         body: String,
         lower: String,
+        signalMask: Long,
     ): Boolean {
-        val isOtpKeyword =
-            SmsFastTextScanners.containsAsciiWord(lower, "otp") ||
-                SmsFastTextScanners.containsAsciiWord(lower, "one time password") ||
-                SmsFastTextScanners.containsAsciiWord(lower, "one-time password") ||
-                SmsFastTextScanners.containsAsciiWord(lower, "verification code") ||
-                SmsFastTextScanners.containsAsciiWord(lower, "login code") ||
-                SmsFastTextScanners.containsAsciiWord(lower, "security code") ||
-                SmsFastTextScanners.containsAsciiWord(lower, "auth code") ||
-                SmsFastTextScanners.containsAsciiWord(lower, "authentication code")
-        if (!isOtpKeyword) return false
+        if (!hasSignal(signalMask, FLAG_OTP_KEYWORD)) return false
         val matchesOtpAnchor = otpAnchorRegexes.any { it.containsMatchIn(lower) }
         if (!matchesOtpAnchor || !OtpCodeExtractor.isOtpMessage(body)) return false
         val hasMandateOrReceipt =
-            isMandateRegistrationAlert(lower) ||
-                isUpcomingMandateAlert(lower) ||
-                isCreditCardBillReceipt(lower)
+            isMandateRegistrationAlert(signalMask) ||
+                isUpcomingMandateAlert(lower, signalMask) ||
+                isCreditCardBillReceipt(signalMask)
         return !hasMandateOrReceipt
     }
 
     private fun isPromotionalCopy(
         lower: String,
         hasDebitVerb: Boolean,
+        signalMask: Long,
     ): Boolean {
-        if (hasDebitVerb || lower.contains("mandate")) return false
-        val maybePromo =
-            lower.contains("use code") ||
-                lower.contains("flat ") ||
-                lower.contains("cashback offer") ||
-                lower.contains("shop now") ||
-                lower.contains("t&c apply")
-        return maybePromo && PROMO_REGEX.containsMatchIn(lower)
+        if (hasDebitVerb || hasSignal(signalMask, FLAG_MANDATE)) return false
+        return hasSignal(signalMask, FLAG_MAYBE_PROMO) && PROMO_REGEX.containsMatchIn(lower)
     }
 
-    private fun isMandateRegistrationAlert(lower: String): Boolean {
-        val hasMandateToken =
-            lower.contains("umn") ||
-                lower.contains("mandate") ||
-                lower.contains("autopay") ||
-                lower.contains("e-mandate")
+    private fun isMandateRegistrationAlert(signalMask: Long): Boolean {
+        val hasMandateToken = hasSignal(signalMask, FLAG_MANDATE or FLAG_AUTOPAY or FLAG_MANDATE_OTHER_TOKEN)
         val hasRegistrationSignal =
-            lower.contains("mandate registered") ||
-                lower.contains("mandate created") ||
-                lower.contains("autopay setup") ||
-                lower.contains("autopay mandate") &&
-                (lower.contains("registered") || lower.contains("approved") || lower.contains("active")) ||
-                lower.contains("max amount") ||
-                lower.contains("maximum limit") ||
-                (lower.contains("up to rs") || lower.contains("up to inr") || lower.contains("upto inr") || lower.contains("upto rs"))
+            hasSignal(signalMask, FLAG_MANDATE_REG_DIRECT) ||
+                (hasSignal(signalMask, FLAG_AUTOPAY_MANDATE) && hasSignal(signalMask, FLAG_MANDATE_STATUS_WORD))
         val hasActualDebit =
-            lower.contains("will be debited") ||
-                (lower.contains("debited") && !lower.contains("not debited"))
+            hasSignal(signalMask, FLAG_WILL_BE_DEBITED) ||
+                (hasSignal(signalMask, FLAG_DEBITED_SUBSTR) && !hasSignal(signalMask, FLAG_NOT_DEBITED))
         return hasMandateToken && hasRegistrationSignal && !hasActualDebit
     }
 
-    private fun isUpcomingMandateAlert(lower: String): Boolean {
-        val maybeFuture =
-            lower.contains("will be debited") ||
-                lower.contains("shall be debited") ||
-                lower.contains("scheduled") ||
-                lower.contains("pre-debit")
-        return maybeFuture && FUTURE_DEBIT_REGEX.containsMatchIn(lower)
-    }
+    private fun isUpcomingMandateAlert(
+        lower: String,
+        signalMask: Long,
+    ): Boolean =
+        hasSignal(signalMask, FLAG_WILL_BE_DEBITED or FLAG_OTHER_FUTURE_DEBIT) &&
+            FUTURE_DEBIT_REGEX.containsMatchIn(lower)
 
-    private fun isRuPayCreditCardUpiAlert(lower: String): Boolean {
-        if (lower.contains("payment") && lower.contains("received")) return false
+    private fun isRuPayCreditCardUpiAlert(signalMask: Long): Boolean {
+        if (hasSignal(signalMask, FLAG_PAYMENT) && hasSignal(signalMask, FLAG_RECEIVED)) return false
+        val hasUpi = hasSignal(signalMask, FLAG_UPI)
         val mentionsRuPayCard =
-            lower.contains("rupay credit card") ||
-                lower.contains("rupay card") ||
-                (lower.contains("rupay") && lower.contains("upi"))
+            hasSignal(signalMask, FLAG_RUPAY_CREDIT_CARD or FLAG_RUPAY_CARD) ||
+                (hasUpi && hasSignal(signalMask, FLAG_RUPAY))
         val mentionsCreditCardOnUpi =
-            lower.contains("upi") &&
-                (lower.contains("credit card") || hasAvlLimitSignal(lower))
+            hasUpi && hasSignal(signalMask, FLAG_CREDIT_CARD or FLAG_AVL_LIMIT_SIGNAL)
         return mentionsRuPayCard || mentionsCreditCardOnUpi
     }
 
-    private fun isCreditCardSpendAlert(lower: String): Boolean {
-        if (lower.contains("debit card") || lower.contains("atm card")) return false
-        return lower.contains("credit card") ||
-            lower.contains("rupay card") ||
-            lower.contains("sbi card") ||
-            lower.contains("amex card") ||
-            lower.contains("american express card") ||
-            lower.contains("visa card") ||
-            lower.contains("mastercard") ||
-            (hasAvlLimitSignal(lower) && (lower.contains("card") || lower.contains("cc ")))
+    private fun isCreditCardSpendAlert(signalMask: Long): Boolean {
+        if (hasSignal(signalMask, FLAG_DEBIT_OR_ATM_CARD)) return false
+        return hasSignal(
+            signalMask,
+            FLAG_CREDIT_CARD or FLAG_RUPAY_CARD or FLAG_SBI_CARD or FLAG_OTHER_CREDIT_CARD_BRAND,
+        ) ||
+            (hasAvlLimitSignal(signalMask) && hasSignal(signalMask, FLAG_CARD or FLAG_CC_SPACE))
     }
 
-    private fun hasAvlLimitSignal(lower: String): Boolean =
-        lower.contains("avl limit") ||
-            lower.contains("avl. limit") ||
-            lower.contains("available limit") ||
-            lower.contains("avl credit limit") ||
-            lower.contains("available credit limit")
+    private fun hasAvlLimitSignal(signalMask: Long): Boolean = hasSignal(signalMask, FLAG_AVL_LIMIT_SIGNAL)
 
-    private fun isCreditCardBillReceipt(lower: String): Boolean {
-        val mentionsCard = lower.contains("credit card") || lower.contains("rupay card") || lower.contains("sbi card")
+    private fun isCreditCardBillReceipt(signalMask: Long): Boolean {
+        val mentionsCard = hasSignal(signalMask, FLAG_CREDIT_CARD or FLAG_RUPAY_CARD or FLAG_SBI_CARD)
         val mentionsReceipt =
-            (lower.contains("payment") && lower.contains("received")) ||
-                lower.contains("credited to your credit card") ||
-                lower.contains("bill payment received")
+            (hasSignal(signalMask, FLAG_PAYMENT) && hasSignal(signalMask, FLAG_RECEIVED)) ||
+                hasSignal(signalMask, FLAG_CC_BILL_RECEIPT_PHRASE)
         return mentionsCard && mentionsReceipt
     }
 
     private fun isCreditCardBillDebit(
         lower: String,
         hasDebitVerb: Boolean,
+        signalMask: Long,
     ): Boolean {
-        if (!hasDebitVerb && !lower.contains("paid") && !lower.contains("sent")) return false
-        val hasBillSignal =
-            lower.contains("bill") ||
-                lower.contains("towards") ||
-                lower.contains("@") ||
-                lower.contains("ccpay.")
-        if (!hasBillSignal) return false
-        val maybeCardBill = lower.contains("card") || lower.contains("ccpay.") || lower.contains("cred.club@")
+        if (!hasDebitVerb && !hasSignal(signalMask, FLAG_PAID_SUBSTR or FLAG_SENT_SUBSTR)) return false
+        if (!hasSignal(signalMask, FLAG_BILL_SIGNAL_OTHER or FLAG_CCPAY_DOT)) return false
+        val maybeCardBill = hasSignal(signalMask, FLAG_CARD or FLAG_CCPAY_DOT or FLAG_CRED_CLUB_AT)
         return maybeCardBill && ISSUER_CC_BILL_REGEX.containsMatchIn(lower)
     }
 
-    private fun isBankToWalletLoad(lower: String): Boolean {
-        val hasLoadSignal =
-            lower.contains("load") ||
-                lower.contains("added") ||
-                lower.contains("top-up") ||
-                lower.contains("to ") ||
-                lower.contains("paytmaddmoney@")
-        if (!hasLoadSignal) return false
-        val maybeWalletLoad = lower.contains("wallet") || lower.contains("paytmaddmoney@")
+    private fun isBankToWalletLoad(
+        lower: String,
+        signalMask: Long,
+    ): Boolean {
+        if (!hasSignal(signalMask, FLAG_WALLET_LOAD_SIGNAL or FLAG_PAYTM_ADD_MONEY)) return false
+        val maybeWalletLoad = hasSignal(signalMask, FLAG_WALLET or FLAG_PAYTM_ADD_MONEY)
         return maybeWalletLoad && WALLET_LOAD_REGEX.containsMatchIn(lower)
     }
 
-    private fun isWalletSpendOnly(lower: String): Boolean =
-        (
-            lower.contains("paytm wallet") ||
-                lower.contains("amazon pay balance") ||
-                lower.contains("amazon pay wallet") ||
-                lower.contains("phonepe wallet") ||
-                lower.contains("mobikwik wallet") ||
-                lower.contains("freecharge wallet") ||
-                lower.contains("wallet")
-        ) &&
-            (lower.contains("paid") || lower.contains("debited") || lower.contains("spent"))
+    private fun isWalletSpendOnly(signalMask: Long): Boolean =
+        hasSignal(signalMask, FLAG_WALLET or FLAG_AMAZON_PAY_BALANCE) &&
+            hasSignal(signalMask, FLAG_PAID_SUBSTR or FLAG_DEBITED_SUBSTR or FLAG_SPENT_SUBSTR)
 
     private fun extractPrimaryLast4(
         lower: String,
@@ -1111,9 +1060,17 @@ class IndianFinancialSmsExtractor(
         val hasYourAccountPhrase =
             candidateLower.startsWith("your ") &&
                 (candidateLower.contains("card") || candidateLower.contains("account"))
-        return hasYourAccountPhrase ||
-            CARD_LAST4_REGEX.containsMatchIn(candidateLower) ||
+        if (hasYourAccountPhrase) return true
+        if (!containsAsciiDigit(candidateLower)) return false
+        return CARD_LAST4_REGEX.containsMatchIn(candidateLower) ||
             ACCOUNT_LAST4_REGEX.containsMatchIn(candidateLower)
+    }
+
+    private fun containsAsciiDigit(text: String): Boolean {
+        for (i in text.indices) {
+            if (text[i] in '0'..'9') return true
+        }
+        return false
     }
 
     private fun cleanMerchantToken(raw: String): String =
@@ -1211,6 +1168,188 @@ class IndianFinancialSmsExtractor(
         private const val MAX_MERCHANT_CACHE_ENTRIES = 512
         private const val ASCII_CASE_DELTA = 32
         private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+
+        private const val BIT_DEBIT_WORD = 0
+        private const val BIT_USED_WORD = 1
+        private const val BIT_CREDIT_ONLY_WORD = 2
+        private const val BIT_OTP_KEYWORD = 3
+        private const val BIT_MANDATE = 4
+        private const val BIT_MAYBE_PROMO = 5
+        private const val BIT_AUTOPAY = 6
+        private const val BIT_MANDATE_OTHER_TOKEN = 7
+        private const val BIT_MANDATE_REG_DIRECT = 8
+        private const val BIT_AUTOPAY_MANDATE = 9
+        private const val BIT_MANDATE_STATUS_WORD = 10
+        private const val BIT_WILL_BE_DEBITED = 11
+        private const val BIT_DEBITED_SUBSTR = 12
+        private const val BIT_NOT_DEBITED = 13
+        private const val BIT_OTHER_FUTURE_DEBIT = 14
+        private const val BIT_PAYMENT = 15
+        private const val BIT_RECEIVED = 16
+        private const val BIT_RUPAY_CREDIT_CARD = 17
+        private const val BIT_RUPAY_CARD = 18
+        private const val BIT_RUPAY = 19
+        private const val BIT_UPI = 20
+        private const val BIT_CREDIT_CARD = 21
+        private const val BIT_AVL_LIMIT_SIGNAL = 22
+        private const val BIT_DEBIT_OR_ATM_CARD = 23
+        private const val BIT_SBI_CARD = 24
+        private const val BIT_OTHER_CREDIT_CARD_BRAND = 25
+        private const val BIT_CARD = 26
+        private const val BIT_CC_SPACE = 27
+        private const val BIT_CC_BILL_RECEIPT_PHRASE = 28
+        private const val BIT_PAID_SUBSTR = 29
+        private const val BIT_SENT_SUBSTR = 30
+        private const val BIT_SPENT_SUBSTR = 31
+        private const val BIT_BILL_SIGNAL_OTHER = 32
+        private const val BIT_CCPAY_DOT = 33
+        private const val BIT_CRED_CLUB_AT = 34
+        private const val BIT_WALLET_LOAD_SIGNAL = 35
+        private const val BIT_PAYTM_ADD_MONEY = 36
+        private const val BIT_WALLET = 37
+        private const val BIT_AMAZON_PAY_BALANCE = 38
+        private const val BIT_IMPS = 39
+        private const val BIT_NEFT = 40
+
+        private const val FLAG_DEBIT_WORD = 1L shl BIT_DEBIT_WORD
+        private const val FLAG_USED_WORD = 1L shl BIT_USED_WORD
+        private const val FLAG_CREDIT_ONLY_WORD = 1L shl BIT_CREDIT_ONLY_WORD
+        private const val FLAG_OTP_KEYWORD = 1L shl BIT_OTP_KEYWORD
+        private const val FLAG_MANDATE = 1L shl BIT_MANDATE
+        private const val FLAG_MAYBE_PROMO = 1L shl BIT_MAYBE_PROMO
+        private const val FLAG_AUTOPAY = 1L shl BIT_AUTOPAY
+        private const val FLAG_MANDATE_OTHER_TOKEN = 1L shl BIT_MANDATE_OTHER_TOKEN
+        private const val FLAG_MANDATE_REG_DIRECT = 1L shl BIT_MANDATE_REG_DIRECT
+        private const val FLAG_AUTOPAY_MANDATE = 1L shl BIT_AUTOPAY_MANDATE
+        private const val FLAG_MANDATE_STATUS_WORD = 1L shl BIT_MANDATE_STATUS_WORD
+        private const val FLAG_WILL_BE_DEBITED = 1L shl BIT_WILL_BE_DEBITED
+        private const val FLAG_DEBITED_SUBSTR = 1L shl BIT_DEBITED_SUBSTR
+        private const val FLAG_NOT_DEBITED = 1L shl BIT_NOT_DEBITED
+        private const val FLAG_OTHER_FUTURE_DEBIT = 1L shl BIT_OTHER_FUTURE_DEBIT
+        private const val FLAG_PAYMENT = 1L shl BIT_PAYMENT
+        private const val FLAG_RECEIVED = 1L shl BIT_RECEIVED
+        private const val FLAG_RUPAY_CREDIT_CARD = 1L shl BIT_RUPAY_CREDIT_CARD
+        private const val FLAG_RUPAY_CARD = 1L shl BIT_RUPAY_CARD
+        private const val FLAG_RUPAY = 1L shl BIT_RUPAY
+        private const val FLAG_UPI = 1L shl BIT_UPI
+        private const val FLAG_CREDIT_CARD = 1L shl BIT_CREDIT_CARD
+        private const val FLAG_AVL_LIMIT_SIGNAL = 1L shl BIT_AVL_LIMIT_SIGNAL
+        private const val FLAG_DEBIT_OR_ATM_CARD = 1L shl BIT_DEBIT_OR_ATM_CARD
+        private const val FLAG_SBI_CARD = 1L shl BIT_SBI_CARD
+        private const val FLAG_OTHER_CREDIT_CARD_BRAND = 1L shl BIT_OTHER_CREDIT_CARD_BRAND
+        private const val FLAG_CARD = 1L shl BIT_CARD
+        private const val FLAG_CC_SPACE = 1L shl BIT_CC_SPACE
+        private const val FLAG_CC_BILL_RECEIPT_PHRASE = 1L shl BIT_CC_BILL_RECEIPT_PHRASE
+        private const val FLAG_PAID_SUBSTR = 1L shl BIT_PAID_SUBSTR
+        private const val FLAG_SENT_SUBSTR = 1L shl BIT_SENT_SUBSTR
+        private const val FLAG_SPENT_SUBSTR = 1L shl BIT_SPENT_SUBSTR
+        private const val FLAG_BILL_SIGNAL_OTHER = 1L shl BIT_BILL_SIGNAL_OTHER
+        private const val FLAG_CCPAY_DOT = 1L shl BIT_CCPAY_DOT
+        private const val FLAG_CRED_CLUB_AT = 1L shl BIT_CRED_CLUB_AT
+        private const val FLAG_WALLET_LOAD_SIGNAL = 1L shl BIT_WALLET_LOAD_SIGNAL
+        private const val FLAG_PAYTM_ADD_MONEY = 1L shl BIT_PAYTM_ADD_MONEY
+        private const val FLAG_WALLET = 1L shl BIT_WALLET
+        private const val FLAG_AMAZON_PAY_BALANCE = 1L shl BIT_AMAZON_PAY_BALANCE
+        private const val FLAG_IMPS = 1L shl BIT_IMPS
+        private const val FLAG_NEFT = 1L shl BIT_NEFT
+
+        @Suppress("LongMethod")
+        private val SIGNAL_SCANNER: AsciiAhoCorasickMatcher =
+            AsciiAhoCorasickMatcher
+                .Builder()
+                .apply {
+                    for (word in arrayOf("debited", "spent", "paid", "sent", "deducted", "charged", "withdrawn", "purchase")) {
+                        addPattern(BIT_DEBIT_WORD, word, requireWordBoundary = true)
+                    }
+                    addPattern(BIT_USED_WORD, "used", requireWordBoundary = true)
+                    for (word in arrayOf("credited", "refund", "refunded", "reversal", "reversed", "cashback")) {
+                        addPattern(BIT_CREDIT_ONLY_WORD, word, requireWordBoundary = true)
+                    }
+                    for (word in arrayOf(
+                        "otp",
+                        "one time password",
+                        "one-time password",
+                        "verification code",
+                        "login code",
+                        "security code",
+                        "auth code",
+                        "authentication code",
+                    )) {
+                        addPattern(BIT_OTP_KEYWORD, word, requireWordBoundary = true)
+                    }
+                    addPattern(BIT_MANDATE, "mandate")
+                    for (token in arrayOf("use code", "flat ", "cashback offer", "shop now", "t&c apply")) {
+                        addPattern(BIT_MAYBE_PROMO, token)
+                    }
+                    addPattern(BIT_AUTOPAY, "autopay")
+                    addPattern(BIT_MANDATE_OTHER_TOKEN, "umn")
+                    addPattern(BIT_MANDATE_OTHER_TOKEN, "e-mandate")
+                    for (token in arrayOf(
+                        "mandate registered",
+                        "mandate created",
+                        "autopay setup",
+                        "max amount",
+                        "maximum limit",
+                        "up to rs",
+                        "up to inr",
+                        "upto inr",
+                        "upto rs",
+                    )) {
+                        addPattern(BIT_MANDATE_REG_DIRECT, token)
+                    }
+                    addPattern(BIT_AUTOPAY_MANDATE, "autopay mandate")
+                    for (token in arrayOf("registered", "approved", "active")) {
+                        addPattern(BIT_MANDATE_STATUS_WORD, token)
+                    }
+                    addPattern(BIT_WILL_BE_DEBITED, "will be debited")
+                    addPattern(BIT_DEBITED_SUBSTR, "debited")
+                    addPattern(BIT_NOT_DEBITED, "not debited")
+                    for (token in arrayOf("shall be debited", "scheduled", "pre-debit")) {
+                        addPattern(BIT_OTHER_FUTURE_DEBIT, token)
+                    }
+                    addPattern(BIT_PAYMENT, "payment")
+                    addPattern(BIT_RECEIVED, "received")
+                    addPattern(BIT_RUPAY_CREDIT_CARD, "rupay credit card")
+                    addPattern(BIT_RUPAY_CARD, "rupay card")
+                    addPattern(BIT_RUPAY, "rupay")
+                    addPattern(BIT_UPI, "upi")
+                    addPattern(BIT_CREDIT_CARD, "credit card")
+                    for (token in arrayOf(
+                        "avl limit",
+                        "avl. limit",
+                        "available limit",
+                        "avl credit limit",
+                        "available credit limit",
+                    )) {
+                        addPattern(BIT_AVL_LIMIT_SIGNAL, token)
+                    }
+                    addPattern(BIT_DEBIT_OR_ATM_CARD, "debit card")
+                    addPattern(BIT_DEBIT_OR_ATM_CARD, "atm card")
+                    addPattern(BIT_SBI_CARD, "sbi card")
+                    for (token in arrayOf("amex card", "american express card", "visa card", "mastercard")) {
+                        addPattern(BIT_OTHER_CREDIT_CARD_BRAND, token)
+                    }
+                    addPattern(BIT_CARD, "card")
+                    addPattern(BIT_CC_SPACE, "cc ")
+                    addPattern(BIT_CC_BILL_RECEIPT_PHRASE, "credited to your credit card")
+                    addPattern(BIT_CC_BILL_RECEIPT_PHRASE, "bill payment received")
+                    addPattern(BIT_PAID_SUBSTR, "paid")
+                    addPattern(BIT_SENT_SUBSTR, "sent")
+                    addPattern(BIT_SPENT_SUBSTR, "spent")
+                    for (token in arrayOf("bill", "towards", "@")) {
+                        addPattern(BIT_BILL_SIGNAL_OTHER, token)
+                    }
+                    addPattern(BIT_CCPAY_DOT, "ccpay.")
+                    addPattern(BIT_CRED_CLUB_AT, "cred.club@")
+                    for (token in arrayOf("load", "added", "top-up", "to ")) {
+                        addPattern(BIT_WALLET_LOAD_SIGNAL, token)
+                    }
+                    addPattern(BIT_PAYTM_ADD_MONEY, "paytmaddmoney@")
+                    addPattern(BIT_WALLET, "wallet")
+                    addPattern(BIT_AMAZON_PAY_BALANCE, "amazon pay balance")
+                    addPattern(BIT_IMPS, "imps")
+                    addPattern(BIT_NEFT, "neft")
+                }.build(enableBitmask = true)
 
         private val PROMO_REGEX = Regex("\\b(use code|flat \\d+% off|cashback offer|shop now|t&c apply)\\b")
 

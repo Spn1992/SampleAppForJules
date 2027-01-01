@@ -32,6 +32,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialog
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogCopy
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogTags
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
@@ -54,6 +56,10 @@ object BackupScopeTestTags {
     const val ESTIMATE_SCOPE_NOTE = "backup_pre_estimate_scope_note"
     const val SCOPE_FILTER_NOTE = "backup_scope_filter_note"
     const val DATE_RANGE_CHIP_PREFIX = "backup_date_range_"
+    const val CLUTTER_EXCLUSION_GROUP = "backup_scope_clutter_exclusion_group"
+    const val EXCLUDE_OTP_CHIP = "backup_scope_exclude_otp_chip"
+    const val EXCLUDE_PROMOTIONS_CHIP = "backup_scope_exclude_promotions_chip"
+    const val EXCLUDE_SPAM_CHIP = "backup_scope_exclude_spam_chip"
     const val CONVERSATIONS_ROW = "backup_scope_conversations_row"
     const val CONVERSATIONS_CHOOSE_BTN = "backup_scope_conversations_choose_btn"
     const val CONVERSATION_PICKER_SHEET = "backup_conversation_picker_sheet"
@@ -245,6 +251,7 @@ internal fun BackupScopeFilterSection(
     onSelectDateRangePreset: (BackupDateRangePreset) -> Unit,
     onOpenConversationPicker: () -> Unit,
     modifier: Modifier = Modifier,
+    onUpdateSelection: (BackupContentSelection) -> Unit = {},
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -288,6 +295,13 @@ internal fun BackupScopeFilterSection(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
+        BackupClutterExclusionSection(
+            selection = selection,
+            onUpdateSelection = onUpdateSelection,
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
         BackupConversationFilterSummaryRow(
             selectedThreadIds = selection.includedThreadIds,
             buttonTestTag = BackupScopeTestTags.CONVERSATIONS_CHOOSE_BTN,
@@ -300,6 +314,63 @@ internal fun BackupScopeFilterSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun BackupClutterExclusionSection(
+    selection: BackupContentSelection,
+    onUpdateSelection: (BackupContentSelection) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.backup_scope_exclude_clutter_title),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = stringResource(R.string.backup_scope_exclude_clutter_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsChipFlowRow(
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            selectableGroup = false,
+            modifier = Modifier.testTag(BackupScopeTestTags.CLUTTER_EXCLUSION_GROUP),
+        ) {
+            PrivateSmsFilterChip(
+                selected = selection.excludeOtp,
+                onClick = { onUpdateSelection(selection.copy(excludeOtp = !selection.excludeOtp)) },
+                label = { Text(text = stringResource(R.string.backup_scope_exclude_otp)) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(BackupScopeTestTags.EXCLUDE_OTP_CHIP),
+            )
+            PrivateSmsFilterChip(
+                selected = selection.excludePromotions,
+                onClick = { onUpdateSelection(selection.copy(excludePromotions = !selection.excludePromotions)) },
+                label = { Text(text = stringResource(R.string.backup_scope_exclude_promotions)) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(BackupScopeTestTags.EXCLUDE_PROMOTIONS_CHIP),
+            )
+            PrivateSmsFilterChip(
+                selected = selection.excludeSpam,
+                onClick = { onUpdateSelection(selection.copy(excludeSpam = !selection.excludeSpam)) },
+                label = { Text(text = stringResource(R.string.backup_scope_exclude_spam)) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(BackupScopeTestTags.EXCLUDE_SPAM_CHIP),
+            )
+        }
     }
 }
 

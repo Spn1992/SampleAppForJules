@@ -185,19 +185,14 @@ internal class SidecarBlobEncryptCoordinator(
     ): SidecarBlobCountsDelta =
         try {
             val (ref, delta) =
-                resolveOrEncryptSidecarBlob(
+                resolveOrEncryptStagedSidecarBlob(
                     normalizedSha = normalizedSha,
                     contentType = contentType,
+                    payload = payload,
                     blobIndex = blobIndex,
                     existingBlobRefs = existingBlobRefs,
                     backupId = backupId,
-                ) { blobOut, keyBase64 ->
-                    payload.encryptTo(
-                        ciphertextOutput = blobOut,
-                        backupId = backupId,
-                        keyBase64 = keyBase64,
-                    )
-                }
+                )
             finishDigestSuccess(normalizedSha, ref, ownedDeferred)
             delta
         } catch (t: Throwable) {
@@ -216,23 +211,14 @@ internal class SidecarBlobEncryptCoordinator(
             ioSemaphore.withPermit {
                 currentCoroutineContext().ensureActive()
                 val (ref, delta) =
-                    resolveOrEncryptSidecarBlob(
+                    resolveOrEncryptKnownShaSidecarBlob(
                         normalizedSha = normalizedSha,
                         contentType = contentType,
+                        openPlaintextStream = openPlaintextStream,
                         blobIndex = blobIndex,
                         existingBlobRefs = existingBlobRefs,
                         backupId = backupId,
-                    ) { blobOut, keyBase64 ->
-                        openPlaintextStream().use { plaintextStream ->
-                            SidecarBlobCipher.encryptBlob(
-                                plaintextInput = plaintextStream,
-                                ciphertextOutput = blobOut,
-                                expectedSha256Hex = normalizedSha,
-                                backupId = backupId,
-                                keyBase64 = keyBase64,
-                            )
-                        }
-                    }
+                    )
                 finishDigestSuccess(normalizedSha, ref, ownedDeferred)
                 delta
             }

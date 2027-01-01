@@ -175,8 +175,9 @@ class WaveN215AnnualCadenceAndPickerTest {
                             startInclusiveMillis = istEpoch(2023, 11, 1),
                             endExclusiveMillis = istEpoch(2025, 12, 1),
                         ).first()
-                assertEquals(3, projected.size)
+                assertEquals(4, projected.size)
                 assertEquals(setOf("bank_hdfc_1234", "card_icici_5678"), projected.map { it.accountId }.toSet())
+                assertEquals(setOf("INR", "USD"), projected.map { it.currencyCode }.toSet())
 
                 val vm =
                     createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db).also(viewModelTeardown::track)

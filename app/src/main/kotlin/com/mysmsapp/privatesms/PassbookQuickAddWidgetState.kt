@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.feature.finance.CashWalletCycleRefreshSignature
 import com.mysmsapp.privatesms.feature.finance.CashWalletCycleSpendCalculator
 import com.mysmsapp.privatesms.feature.finance.CashWalletManualExpenseSignature
+import com.mysmsapp.privatesms.feature.finance.MANUAL_CASH_ACCOUNT_ID
 import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
 import com.mysmsapp.privatesms.feature.finance.OfflineFxRate
 import com.mysmsapp.privatesms.feature.finance.PassbookCategoryKey
@@ -47,6 +48,8 @@ internal sealed interface PassbookQuickAddWidgetState {
     data object PreviewsHidden : PassbookQuickAddWidgetState
 
     data object BalancesHidden : PassbookQuickAddWidgetState
+
+    data object CashWalletHidden : PassbookQuickAddWidgetState
 
     data object LoadError : PassbookQuickAddWidgetState
 
@@ -82,6 +85,7 @@ private data class PassbookWidgetMetadataSnapshot(
     val merchantCategoryRules: Map<String, PassbookCategoryKey>,
     val merchantPatternRules: List<PassbookMerchantPatternRule>,
     val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions>,
+    val hiddenAccountIds: Set<String> = emptySet(),
 )
 
 internal suspend fun loadPassbookQuickAddWidgetState(
@@ -116,26 +120,11 @@ internal suspend fun loadPassbookQuickAddWidgetState(
     }
 
     val metadataStore = dependencies.passbookLocalMetadataStore ?: return PassbookQuickAddWidgetState.Empty
-    val customCategoryStore = dependencies.passbookCustomCategoryStore
     val snapshot =
-        runCatching {
-            metadataStore.awaitHydration()
-            customCategoryStore?.awaitHydration()
-            PassbookWidgetMetadataSnapshot(
-                manualExpenses = metadataStore.manualCashExpenses.value,
-                annotations = metadataStore.annotations.value,
-                offlineFxRates = metadataStore.offlineFxRates.value,
-                financialMonthStartDay = metadataStore.financialMonthStartDay.value,
-                mergedDuplicateLinks = metadataStore.mergedDuplicateLinks.value,
-                refundLinks = metadataStore.refundLinks.value,
-                merchantCategoryRules = customCategoryStore?.merchantRules?.value.orEmpty(),
-                merchantPatternRules = customCategoryStore?.merchantPatternRules?.value.orEmpty(),
-                exactMerchantRuleActions = customCategoryStore?.exactMerchantRuleActions?.value.orEmpty(),
-            )
-        }.getOrElse { throwable ->
-            if (throwable is CancellationException) throw throwable
-            return PassbookQuickAddWidgetState.LoadError
-        }
+        snapshotPassbookWidgetMetadata(
+            metadataStore = metadataStore,
+            customCategoryStore = dependencies.passbookCustomCategoryStore,
+        ) ?: return PassbookQuickAddWidgetState.LoadError
 
     return buildPassbookQuickAddContentState(
         manualCashExpenses = snapshot.manualExpenses,
@@ -149,8 +138,33 @@ internal suspend fun loadPassbookQuickAddWidgetState(
         merchantCategoryRules = snapshot.merchantCategoryRules,
         merchantPatternRules = snapshot.merchantPatternRules,
         exactMerchantRuleActions = snapshot.exactMerchantRuleActions,
+        hiddenAccountIds = snapshot.hiddenAccountIds,
     )
 }
+
+private suspend fun snapshotPassbookWidgetMetadata(
+    metadataStore: PassbookLocalMetadataStore,
+    customCategoryStore: PassbookCustomCategoryStore?,
+): PassbookWidgetMetadataSnapshot? =
+    runCatching {
+        metadataStore.awaitHydration()
+        customCategoryStore?.awaitHydration()
+        PassbookWidgetMetadataSnapshot(
+            manualExpenses = metadataStore.manualCashExpenses.value,
+            annotations = metadataStore.annotations.value,
+            offlineFxRates = metadataStore.offlineFxRates.value,
+            financialMonthStartDay = metadataStore.financialMonthStartDay.value,
+            mergedDuplicateLinks = metadataStore.mergedDuplicateLinks.value,
+            refundLinks = metadataStore.refundLinks.value,
+            merchantCategoryRules = customCategoryStore?.merchantRules?.value.orEmpty(),
+            merchantPatternRules = customCategoryStore?.merchantPatternRules?.value.orEmpty(),
+            exactMerchantRuleActions = customCategoryStore?.exactMerchantRuleActions?.value.orEmpty(),
+            hiddenAccountIds = metadataStore.hiddenAccountIds.value,
+        )
+    }.getOrElse { throwable ->
+        if (throwable is CancellationException) throw throwable
+        null
+    }
 
 private suspend fun resolvePassbookQuickAddPreviewPrivacyMode(
     previewPreferencesStore: NotificationPreviewPreferencesStore?,
@@ -177,7 +191,9 @@ internal fun buildPassbookQuickAddContentState(
     merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+    hiddenAccountIds: Set<String> = emptySet(),
 ): PassbookQuickAddWidgetState {
+    if (MANUAL_CASH_ACCOUNT_ID in hiddenAccountIds) return PassbookQuickAddWidgetState.CashWalletHidden
     if (manualCashExpenses.isEmpty()) return PassbookQuickAddWidgetState.Empty
     val summary =
         CashWalletCycleSpendCalculator.calculate(
@@ -242,6 +258,13 @@ internal object PassbookQuickAddWidgetRenderer {
                     views = views,
                     titleResId = R.string.widget_passbook_balances_hidden_title,
                     subtitleResId = R.string.widget_passbook_balances_hidden_subtitle,
+                )
+            PassbookQuickAddWidgetState.CashWalletHidden ->
+                bindRedactedState(
+                    context = context,
+                    views = views,
+                    titleResId = R.string.widget_passbook_cash_wallet_hidden_title,
+                    subtitleResId = R.string.widget_passbook_cash_wallet_hidden_subtitle,
                 )
             PassbookQuickAddWidgetState.LoadError ->
                 bindRedactedState(
@@ -395,6 +418,7 @@ internal fun projectWidgetPassbookQuickAddRefreshSignature(
     merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+    hiddenAccountIds: Set<String> = emptySet(),
 ): WidgetPassbookQuickAddRefreshSignature =
     projectCashWalletCycleRefreshSignature(
         expenses = expenses,
@@ -406,6 +430,7 @@ internal fun projectWidgetPassbookQuickAddRefreshSignature(
         merchantCategoryRules = merchantCategoryRules,
         merchantPatternRules = merchantPatternRules,
         exactMerchantRuleActions = exactMerchantRuleActions,
+        hiddenAccountIds = hiddenAccountIds,
     )
 
 private data class WidgetLocalRefreshInputs(
@@ -436,6 +461,7 @@ internal suspend fun collectPassbookQuickAddWidgetRefreshes(
     merchantCategoryRulesFlow: Flow<Map<String, PassbookCategoryKey>> = flowOf(emptyMap()),
     merchantPatternRulesFlow: Flow<List<PassbookMerchantPatternRule>> = flowOf(emptyList()),
     exactMerchantRuleActionsFlow: Flow<Map<String, PassbookMerchantRuleActions>> = flowOf(emptyMap()),
+    hiddenAccountIdsFlow: Flow<Set<String>> = flowOf(emptySet()),
     onRefresh: () -> Unit,
 ) {
     val localFlow =
@@ -455,7 +481,7 @@ internal suspend fun collectPassbookQuickAddWidgetRefreshes(
             exactMerchantRuleActionsFlow,
             ::WidgetRuleAndRefundRefreshInputs,
         )
-    combine(localFlow, rulesAndRefundsFlow) { local, rulesAndRefunds ->
+    combine(localFlow, rulesAndRefundsFlow, hiddenAccountIdsFlow) { local, rulesAndRefunds, hiddenAccountIds ->
         projectCashWalletCycleRefreshSignature(
             expenses = local.expenses,
             annotations = local.annotations,
@@ -466,6 +492,7 @@ internal suspend fun collectPassbookQuickAddWidgetRefreshes(
             merchantCategoryRules = rulesAndRefunds.merchantCategoryRules,
             merchantPatternRules = rulesAndRefunds.merchantPatternRules,
             exactMerchantRuleActions = rulesAndRefunds.exactMerchantRuleActions,
+            hiddenAccountIds = hiddenAccountIds,
         )
     }.distinctUntilChanged()
         .drop(1)

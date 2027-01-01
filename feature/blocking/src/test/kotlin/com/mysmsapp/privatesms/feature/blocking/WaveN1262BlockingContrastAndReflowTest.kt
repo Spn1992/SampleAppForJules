@@ -151,9 +151,10 @@ class WaveN1262BlockingContrastAndReflowTest {
                                 .verticalScroll(rememberScrollState()),
                     ) {
                         BlockRulesHeaderSection(
-                            state = BlockingUiState(),
-                            onSelectRuleKindFilter = {},
-                            onToggleQuarantineUnknownSenders = {},
+                            state =
+                                BlockingUiState(
+                                    contentState = BlockingContentState.Populated(emptyList()),
+                                ),
                             isSelectionMode = isSelectionMode,
                             showSelectAction = true,
                             onToggleSelectionMode = { isSelectionMode = !isSelectionMode },
@@ -179,9 +180,10 @@ class WaveN1262BlockingContrastAndReflowTest {
             MySmsTheme {
                 Box(modifier = Modifier.width(390.dp)) {
                     BlockRulesHeaderSection(
-                        state = BlockingUiState(),
-                        onSelectRuleKindFilter = {},
-                        onToggleQuarantineUnknownSenders = {},
+                        state =
+                            BlockingUiState(
+                                contentState = BlockingContentState.Populated(emptyList()),
+                            ),
                         showSelectAction = true,
                     )
                 }

@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.settings
 import android.app.Activity
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -16,7 +18,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
@@ -35,6 +40,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -45,6 +51,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.InputStream
 import java.io.OutputStream
+import kotlin.math.max
+import kotlin.math.min
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -127,6 +135,39 @@ class RecycleBinRetentionWindowUiTest {
 
         assertEquals(RecycleBinRetentionWindow.DAYS_60, selectedWindow)
         composeRule.onNodeWithTag("recycle_bin_retention_sheet").assertDoesNotExist()
+    }
+
+    @Test
+    fun recycleBinRetentionTrigger_controlBorderMeetsContrastAcrossThemes() {
+        val themePreferences = listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED)
+        val measuredSamples = mutableListOf<Triple<ThemePreference, Color, Pair<Color, Color>>>()
+
+        composeRule.setContent {
+            themePreferences.forEach { preference ->
+                MySmsTheme(themePreference = preference) {
+                    val extended = LocalPrivateSmsExtendedColors.current
+                    val borderColor = PrivateSmsInteractiveSurfaceDefaults.resolveBorderColor(extended)
+                    val containerColor = PrivateSmsInteractiveSurfaceDefaults.containerColor()
+                    measuredSamples.add(Triple(preference, borderColor, containerColor to extended.surfaceLowest))
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(themePreferences.size, measuredSamples.size)
+        measuredSamples.forEach { (preference, borderColor, surfaces) ->
+            val (surfaceContainerLow, surfaceLowest) = surfaces
+            val containerRatio = contrastRatio(borderColor, surfaceContainerLow)
+            val cardSurfaceRatio = contrastRatio(borderColor, surfaceLowest)
+            assertTrue(
+                "$preference controlBorder on surfaceContainerLow expected >= 3.0:1, got ${"%.2f".format(containerRatio)}:1",
+                containerRatio >= 3.0,
+            )
+            assertTrue(
+                "$preference controlBorder on extended.surfaceLowest expected >= 3.0:1, got ${"%.2f".format(cardSurfaceRatio)}:1",
+                cardSurfaceRatio >= 3.0,
+            )
+        }
     }
 
     @Test
@@ -319,4 +360,13 @@ class RecycleBinRetentionWindowUiTest {
             providerId: Long,
         ): String = "content://sms/$providerId"
     }
+}
+
+private fun contrastRatio(
+    foreground: Color,
+    background: Color,
+): Double {
+    val l1 = foreground.luminance().toDouble()
+    val l2 = background.luminance().toDouble()
+    return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
 }

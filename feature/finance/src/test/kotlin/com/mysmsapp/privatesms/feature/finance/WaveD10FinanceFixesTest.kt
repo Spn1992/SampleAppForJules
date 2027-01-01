@@ -378,9 +378,8 @@ class WaveD10FinanceFixesTest {
             .performScrollToNode(hasTestTag(PassbookAnalyticsTestTags.CATEGORY_BREAKDOWN_CARD))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CATEGORY_BREAKDOWN_CARD).assertIsDisplayed()
-        composeRule
-            .onNodeWithTag(PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING))
-            .performClick()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.categoryGroupRow(PassbookDefaultCategoryGroups.ESSENTIALS_ID)).performClick()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING)).performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, vm.uiState.value.selectedCategory)
 

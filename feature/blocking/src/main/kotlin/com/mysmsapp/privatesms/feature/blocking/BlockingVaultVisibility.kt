@@ -2,9 +2,12 @@ package com.mysmsapp.privatesms.feature.blocking
 
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.Trai1909ReportEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultRuleIsolationPolicy
+import com.mysmsapp.privatesms.core.database.asVaultedAddressPredicate
+import com.mysmsapp.privatesms.core.telephony.SystemBlockedNumberEntry
 
 internal sealed interface BlockingVaultVisibility {
     data object Unrestricted : BlockingVaultVisibility
@@ -107,5 +110,54 @@ internal object BlockingVaultPolicy {
                 senders.filter { display ->
                     isTrustedSenderDisplayVisible(display, visibility)
                 }
+        }
+
+    fun isTrai1909ReportVisible(
+        senderAddress: String,
+        normalizedSender: String,
+        visibility: BlockingVaultVisibility,
+    ): Boolean =
+        when (visibility) {
+            BlockingVaultVisibility.Unrestricted -> true
+            BlockingVaultVisibility.FailClosed -> false
+            is BlockingVaultVisibility.Filtered -> {
+                val isVaultedAddress = visibility.snapshot.asVaultedAddressPredicate()
+                !(isVaultedAddress(senderAddress) || isVaultedAddress(normalizedSender))
+            }
+        }
+
+    fun isTrai1909ReportVisible(
+        item: Trai1909ReportItem,
+        visibility: BlockingVaultVisibility,
+    ): Boolean =
+        isTrai1909ReportVisible(
+            senderAddress = item.senderAddress,
+            normalizedSender = item.normalizedSender,
+            visibility = visibility,
+        )
+
+    fun isTrai1909ReportVisible(
+        entity: Trai1909ReportEntity,
+        visibility: BlockingVaultVisibility,
+    ): Boolean =
+        isTrai1909ReportVisible(
+            senderAddress = entity.senderAddress,
+            normalizedSender = entity.normalizedSender,
+            visibility = visibility,
+        )
+
+    fun isSystemBlockedNumberEntryVisible(
+        entry: SystemBlockedNumberEntry,
+        visibility: BlockingVaultVisibility,
+    ): Boolean =
+        when (visibility) {
+            BlockingVaultVisibility.Unrestricted -> true
+            BlockingVaultVisibility.FailClosed -> false
+            is BlockingVaultVisibility.Filtered -> {
+                val isVaultedAddress = visibility.snapshot.asVaultedAddressPredicate()
+                val originalVaulted = isVaultedAddress(entry.originalNumber)
+                val e164Vaulted = entry.e164Number?.let(isVaultedAddress) == true
+                !(originalVaulted || e164Vaulted)
+            }
         }
 }

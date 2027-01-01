@@ -200,7 +200,7 @@ class WaveAm2RecurringRemindersTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_repeat_MONTHLY").performScrollTo().assertIsSelected()
         saveAllRootViewsScreenshot(File("/tmp/reminders_recurring_sheet.png"))
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals("FREQ=MONTHLY;INTERVAL=1", editedRule)
 
@@ -208,8 +208,10 @@ class WaveAm2RecurringRemindersTest {
         composeRule.onNodeWithTag("reminders_new_reminder_fab").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_title_input").performTextInput("Take vitamins")
+        composeRule.onNodeWithTag("new_reminder_repeat_alerts_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_repeat_WEEKLY").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals("FREQ=WEEKLY;INTERVAL=1", createdRule)
     }
@@ -236,7 +238,7 @@ class WaveAm2RecurringRemindersTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals("FREQ=WEEKLY;INTERVAL=2", savedRule)
     }
@@ -451,7 +453,7 @@ class WaveAm2RecurringRemindersTest {
         composeRule.onNodeWithTag("new_reminder_title_error", useUnmergedTree = true).assertDoesNotExist()
 
         // Attempting to save while blank shows programmatic error and blocks save
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals(0, saveCount)
         composeRule
