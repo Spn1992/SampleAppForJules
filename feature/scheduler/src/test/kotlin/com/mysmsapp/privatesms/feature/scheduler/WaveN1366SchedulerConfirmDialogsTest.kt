@@ -382,7 +382,7 @@ class WaveN1366SchedulerConfirmDialogsTest {
         assertNull(viewModel.sheetHostState.value.pendingConfirmation)
 
         vaultAuth.lockVaultSession()
-        vaultAuth.setAppLockEnabled(true)
+        vaultAuth.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         assertTrue(vaultAuth.unlockAppWithPin("123456".toCharArray()))
         viewModel.requestSendNowConfirmation("uuid-app-lock")
         assertEquals(

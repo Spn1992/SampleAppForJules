@@ -37,6 +37,8 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.ProviderMessageMetadata
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
@@ -106,6 +108,7 @@ class RetentionCleanupCoordinator(
     private val telephonyProviderGateway: TelephonyProviderGateway? = null,
     private val pinnedMessageDao: PinnedMessageDao? = null,
     private val threadAutoDeleteDao: ThreadAutoDeleteDao? = null,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
 ) {
     private data class CleanupRuleSnapshot(
         val starredIds: Set<String>,
@@ -243,6 +246,29 @@ class RetentionCleanupCoordinator(
                         .getByMessageIdsChunked(distinctCanonicalIds)
                         .associateBy { it.messageId }
                 }
+            val savedStatusBySender =
+                if (rules.blockRuleSnapshot.hasBodyRules && unprotectedRows.isNotEmpty()) {
+                    val candidateSenders =
+                        unprotectedRows
+                            .asSequence()
+                            .map { it.first.address }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .toList()
+                    if (candidateSenders.isEmpty()) {
+                        emptyMap()
+                    } else {
+                        try {
+                            contactsResolver.resolveSavedContactStatus(candidateSenders)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            emptyMap()
+                        }
+                    }
+                } else {
+                    emptyMap()
+                }
             val pendingRescueCandidates = ArrayList<PendingKeywordRescueCandidate>()
 
             for ((entity, canonicalId) in unprotectedRows) {
@@ -263,6 +289,7 @@ class RetentionCleanupCoordinator(
                             snapshot = rules.blockRuleSnapshot,
                             senderAddress = entity.address,
                             messageBody = entity.previewSummary,
+                            isSavedContact = savedStatusBySender[entity.address] == true,
                         )
                 val threadAutoDeleteWindowMillis =
                     resolveThreadAutoDeleteWindowMillis(
@@ -780,6 +807,7 @@ class RetentionCleanupWorkerFactory
         private val telephonyProviderGateway: Lazy<TelephonyProviderGateway>,
         private val pinnedMessageDao: Lazy<PinnedMessageDao>,
         private val threadAutoDeleteDao: Lazy<ThreadAutoDeleteDao>,
+        private val contactsResolver: Lazy<ContactsResolver>,
     ) : WorkerFactory() {
         override fun createWorker(
             appContext: Context,
@@ -806,6 +834,7 @@ class RetentionCleanupWorkerFactory
                     telephonyProviderGateway = telephonyProviderGateway.get(),
                     pinnedMessageDao = pinnedMessageDao.get(),
                     threadAutoDeleteDao = threadAutoDeleteDao.get(),
+                    contactsResolver = contactsResolver.get(),
                 )
             return RetentionCleanupWorker(
                 appContext = appContext,

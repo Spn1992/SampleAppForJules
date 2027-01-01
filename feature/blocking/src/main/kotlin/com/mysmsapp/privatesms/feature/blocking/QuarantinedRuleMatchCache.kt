@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.blocking
 
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
-import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSet
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
@@ -47,6 +46,7 @@ internal class QuarantinedRuleMatchCache(
         val smsId: String,
         val senderAddress: String,
         val previewBody: String,
+        val isSavedContact: Boolean = false,
     )
 
     private data class CachedRuleMatch(
@@ -64,6 +64,7 @@ internal class QuarantinedRuleMatchCache(
         rules: List<BlockRuleEntity>,
         matcher: BlockRuleMatcher,
         isUnknownSender: (String) -> Boolean = { false },
+        savedContactStatusBySender: Map<String, Boolean> = emptyMap(),
     ): List<QuarantinedMessageItem> =
         evaluateCandidates(
             messages =
@@ -79,6 +80,7 @@ internal class QuarantinedRuleMatchCache(
             rules = rules,
             matcher = matcher,
             isUnknownSenderMessage = { sender, _ -> isUnknownSender(sender) },
+            savedContactStatusBySender = savedContactStatusBySender,
         )
 
     fun evaluateCandidates(
@@ -86,12 +88,14 @@ internal class QuarantinedRuleMatchCache(
         rules: List<BlockRuleEntity>,
         matcher: BlockRuleMatcher,
         isUnknownSender: (String) -> Boolean = { false },
+        savedContactStatusBySender: Map<String, Boolean> = emptyMap(),
     ): List<QuarantinedMessageItem> =
         evaluateCandidates(
             messages = messages,
             rules = rules,
             matcher = matcher,
             isUnknownSenderMessage = { sender, _ -> isUnknownSender(sender) },
+            savedContactStatusBySender = savedContactStatusBySender,
         )
 
     fun evaluateCandidates(
@@ -99,6 +103,7 @@ internal class QuarantinedRuleMatchCache(
         rules: List<BlockRuleEntity>,
         matcher: BlockRuleMatcher,
         isUnknownSenderMessage: (senderAddress: String, messageBody: String) -> Boolean,
+        savedContactStatusBySender: Map<String, Boolean> = emptyMap(),
     ): List<QuarantinedMessageItem> {
         syncRuleVersion(rules, matcher)
 
@@ -117,11 +122,14 @@ internal class QuarantinedRuleMatchCache(
                 if (compiledRules.isEmpty) {
                     null
                 } else {
+                    val isSavedContact =
+                        hasBodyDependentRules && savedContactStatusBySender[message.senderAddress] == true
                     val key =
                         MessageMatchKey(
                             smsId = message.smsId,
                             senderAddress = message.senderAddress,
                             previewBody = message.previewBody,
+                            isSavedContact = isSavedContact,
                         )
                     activeMessageKeys.add(key)
                     resolveMatchedRule(key, message, compiledRules, matcher)
@@ -170,11 +178,7 @@ internal class QuarantinedRuleMatchCache(
                 } else {
                     matcher.compile(rules)
                 }
-            hasBodyDependentRules =
-                rules.any {
-                    it.ruleType == BlockRuleType.KEYWORD.name ||
-                        it.ruleType == BlockingRuleKind.REGEX.storageType
-                }
+            hasBodyDependentRules = compiledRules.hasBodyRules
             messageMatchCache.clear()
             senderMatchCache.clear()
         }
@@ -200,6 +204,7 @@ internal class QuarantinedRuleMatchCache(
                 compiledRules = compiledRules,
                 senderAddress = message.senderAddress,
                 messageBody = message.previewBody,
+                isSavedContact = key.isSavedContact,
             )
         val cached = CachedRuleMatch(matched)
         messageMatchCache[key] = cached

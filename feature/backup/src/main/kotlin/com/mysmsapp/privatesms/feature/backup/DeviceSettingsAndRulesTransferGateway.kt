@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.BlockedDerivedArtifactPurger
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesApplyResult
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesExportResult
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesParseResult
@@ -41,6 +42,7 @@ class DeviceSettingsAndRulesTransferGateway(
     private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
     private val vaultMembershipResolverProvider: Provider<VaultMembershipResolver>? = null,
     private val scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>? = null,
+    private val savedContactMembershipChecker: SavedContactMembershipChecker = SavedContactMembershipChecker.EMPTY,
 ) : SettingsAndRulesTransferGateway {
     override suspend fun exportToStream(outputStream: OutputStream): SettingsAndRulesExportResult =
         withContext(dispatcherProvider.io) {
@@ -252,6 +254,7 @@ class DeviceSettingsAndRulesTransferGateway(
                         )
                     }
                 },
+            savedContactMembershipChecker = savedContactMembershipChecker,
         )
     }
 }

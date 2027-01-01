@@ -118,7 +118,12 @@ internal fun toDeliverySmsCandidates(
         if (record.decision.category == SmsCategory.SPAM) return@mapNotNull null
         if (
             blockRuleMatcher != null &&
-            blockRuleMatcher.isBlocked(blockRuleSnapshot, record.sms.sender, record.sms.body)
+            blockRuleMatcher.isBlocked(
+                snapshot = blockRuleSnapshot,
+                senderAddress = record.sms.sender,
+                messageBody = record.sms.body,
+                isSavedContact = record.sms.isSavedContact,
+            )
         ) {
             return@mapNotNull null
         }

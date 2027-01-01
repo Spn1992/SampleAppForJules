@@ -1446,6 +1446,7 @@ class MainActivity : FragmentActivity() {
                                                         val db = privateSmsDatabase.get()
                                                         VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
                                                     },
+                                                    contactsResolverProvider = { contactsResolver },
                                                     threadParticipantsLoader = { threadId ->
                                                         telephonyThreadRepository.get().loadThreadParticipants(threadId)
                                                     },
@@ -4549,6 +4550,7 @@ class MainActivity : FragmentActivity() {
             },
             isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
             isDecoyVaultActive = isDecoyVaultActive,
+            contactsResolverProvider = { contactsResolver },
         )
     }
 
@@ -4600,12 +4602,28 @@ internal data class ShortcutFilterInputs(
     val vaultedAddresses: Set<String>,
     val trashedIds: Set<Long>,
     val trashedAddresses: Set<String>,
-)
+    val contactsResolver: ContactsResolver = EmptyContactsResolver,
+) {
+    fun resolveSavedContactsForBodyRules(addresses: Collection<String>): Map<String, Boolean> {
+        if (!blockSnapshot.hasBodyRules) return emptyMap()
+        val uniqueSenders =
+            addresses
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
+        if (uniqueSenders.isEmpty()) return emptyMap()
+        return runCatchingNonCancellation { contactsResolver.resolveSavedContactStatus(uniqueSenders) }
+            .getOrDefault(emptyMap())
+    }
+}
 
 internal suspend fun loadShortcutFilterInputs(
     vaultTrashDaoProvider: () -> VaultTrashDao,
     blockRuleMatcherProvider: () -> BlockRuleMatcher,
     vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
+    contactsResolverProvider: (() -> ContactsResolver)? = null,
 ): ShortcutFilterInputs? {
     val vaultTrashDao = runCatchingNonCancellation { vaultTrashDaoProvider() }.getOrNull() ?: return null
     val vaultSnapshot =
@@ -4618,6 +4636,10 @@ internal suspend fun loadShortcutFilterInputs(
     val trashedMessages = runCatchingNonCancellation { vaultTrashDao.getDistinctTrashedThreadAddresses() }.getOrNull() ?: return null
     val matcher = runCatchingNonCancellation { blockRuleMatcherProvider() }.getOrNull() ?: return null
     val blockSnapshot = runCatchingNonCancellation { matcher.loadCompiledSnapshot() }.getOrNull() ?: return null
+    val contactsResolver =
+        contactsResolverProvider
+            ?.let { provider -> runCatchingNonCancellation { provider() }.getOrNull() }
+            ?: EmptyContactsResolver
     val trashedIds = trashedMessages.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
     val trashedAddresses =
         trashedMessages
@@ -4630,6 +4652,7 @@ internal suspend fun loadShortcutFilterInputs(
         vaultedAddresses = vaultSnapshot.vaultedNormalizedAddresses,
         trashedIds = trashedIds,
         trashedAddresses = trashedAddresses,
+        contactsResolver = contactsResolver,
     )
 }
 
@@ -4684,6 +4707,7 @@ internal suspend fun syncLauncherShortcuts(
     vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
     isDisguisedLauncherAliasActive: Boolean = false,
     isDecoyVaultActive: Boolean = false,
+    contactsResolverProvider: (() -> ContactsResolver)? = null,
 ): Boolean {
     fun failClosed(): Boolean {
         lastSyncedSignature.set(null)
@@ -4699,7 +4723,9 @@ internal suspend fun syncLauncherShortcuts(
             vaultTrashDaoProvider = vaultTrashDaoProvider,
             blockRuleMatcherProvider = blockRuleMatcherProvider,
             vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+            contactsResolverProvider = contactsResolverProvider,
         ) ?: return failClosed()
+    val savedStatusBySender = inputs.resolveSavedContactsForBodyRules(threads.map { it.senderAddress })
     val candidates =
         ConversationShortcutManager.selectCandidates(
             threads = threads,
@@ -4709,7 +4735,13 @@ internal suspend fun syncLauncherShortcuts(
             vaultedNormalizedAddresses = inputs.vaultedAddresses,
             trashedThreadIds = inputs.trashedIds,
             isBlocked = { thread ->
-                inputs.matcher.isBlocked(inputs.blockSnapshot, thread.senderAddress, thread.snippet)
+                val trimmedSender = thread.senderAddress.trim()
+                inputs.matcher.isBlocked(
+                    snapshot = inputs.blockSnapshot,
+                    senderAddress = thread.senderAddress,
+                    messageBody = thread.snippet,
+                    isSavedContact = savedStatusBySender[trimmedSender] == true,
+                )
             },
         )
     val revokedThreadIds = inputs.vaultedIds + inputs.trashedIds
@@ -4753,7 +4785,7 @@ internal suspend fun requestPinConversationShortcutWithFeedback(
             if (inputs == null) {
                 PinConversationShortcutResult.INELIGIBLE
             } else {
-                val blocked = inputs.matcher.isBlocked(inputs.blockSnapshot, senderAddress, "")
+                val blocked = inputs.matcher.isBlocked(inputs.blockSnapshot, senderAddress)
                 ConversationShortcutManager.requestPinConversationShortcut(
                     context = context,
                     threadId = threadId,

@@ -172,16 +172,16 @@ class BlockRuleMatcherExtendedAndSnapshotTest {
             assertTrue(snapshot.hasTrustedSenders)
 
             // Untrusted senders matching extended and broad rules are blocked
-            assertTrue(matcher.isBlocked(snapshot, "+1 800 555 0199", "Promo"))
-            assertTrue(matcher.isBlocked(snapshot, "VM-SPAMCO-P", "Promo"))
-            assertTrue(matcher.isBlocked(snapshot, "+44 7700 900999", "Overseas alert"))
-            assertNotNull(matcher.findMatchingRule(snapshot, "+919820999999", "Normal message"))
+            assertTrue(matcher.isBlocked(snapshot, "+1 800 555 0199", "Promo", isSavedContact = false))
+            assertTrue(matcher.isBlocked(snapshot, "VM-SPAMCO-P", "Promo", isSavedContact = false))
+            assertTrue(matcher.isBlocked(snapshot, "+44 7700 900999", "Overseas alert", isSavedContact = false))
+            assertNotNull(matcher.findMatchingRule(snapshot, "+919820999999", "Normal message", isSavedContact = false))
 
             // Trusted senders bypass PREFIX, KEYWORD, WILDCARD, NON_NUMERIC, and INTERNATIONAL_PREFIX
-            assertFalse(matcher.isBlocked(snapshot, "AD-HDFCBK-S", "Get instant loan now"))
-            assertFalse(matcher.isBlocked(snapshot, "+447700900123", "Get instant loan now"))
-            assertFalse(matcher.isBlocked(snapshot, "9820144120", "Get instant loan now"))
-            assertNull(matcher.findMatchingRule(snapshot, "+91 98201 44120", "Get instant loan now"))
+            assertFalse(matcher.isBlocked(snapshot, "AD-HDFCBK-S", "Get instant loan now", isSavedContact = false))
+            assertFalse(matcher.isBlocked(snapshot, "+447700900123", "Get instant loan now", isSavedContact = false))
+            assertFalse(matcher.isBlocked(snapshot, "9820144120", "Get instant loan now", isSavedContact = false))
+            assertNull(matcher.findMatchingRule(snapshot, "+91 98201 44120", "Get instant loan now", isSavedContact = false))
         }
 
     @Test

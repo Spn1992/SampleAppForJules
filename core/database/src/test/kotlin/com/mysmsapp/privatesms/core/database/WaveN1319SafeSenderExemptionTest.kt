@@ -45,19 +45,19 @@ class WaveN1319SafeSenderExemptionTest {
             // Safe senders exempt from body-only rules:
             assertFalse(
                 "TRAI -T transactional header must be exempt from body rules",
-                matcher.isBlocked(snapshot, "VM-SBIINB-T", "Apply instant loan disbursement alert"),
+                matcher.isBlocked(snapshot, "VM-SBIINB-T", "Apply instant loan disbursement alert", isSavedContact = false),
             )
             assertFalse(
                 "TRAI -S service header must be exempt from body rules",
-                matcher.isBlocked(snapshot, "AX-HDFCBK-S", "Your instant loan EMI statement is ready"),
+                matcher.isBlocked(snapshot, "AX-HDFCBK-S", "Your instant loan EMI statement is ready", isSavedContact = false),
             )
             assertFalse(
                 "TRAI -G government header must be exempt from body rules",
-                matcher.isBlocked(snapshot, "AD-GOVIND-G", "Apply instant credit subsidy update"),
+                matcher.isBlocked(snapshot, "AD-GOVIND-G", "Apply instant credit subsidy update", isSavedContact = false),
             )
             assertFalse(
                 "TRAI 160 service numeric must be exempt from body rules",
-                matcher.isBlocked(snapshot, "1600123456", "Your instant loan verification code is 123456"),
+                matcher.isBlocked(snapshot, "1600123456", "Your instant loan verification code is 123456", isSavedContact = false),
             )
             assertFalse(
                 "Saved contact must be exempt from body rules",
@@ -72,7 +72,7 @@ class WaveN1319SafeSenderExemptionTest {
             // Unverified / promotional senders are still blocked:
             assertTrue(
                 "TRAI -P promotional header must still match body rules",
-                matcher.isBlocked(snapshot, "VM-SPAMLO-P", "Avail instant loan today"),
+                matcher.isBlocked(snapshot, "VM-SPAMLO-P", "Avail instant loan today", isSavedContact = false),
             )
             assertTrue(
                 "Unknown unsaved number must still match body rules",
@@ -95,7 +95,7 @@ class WaveN1319SafeSenderExemptionTest {
 
             assertTrue(
                 "Explicit HEADER rule must override TRAI -S exemption",
-                matcher.isBlocked(snapshot, "AX-HDFCBK-S", "Account alert"),
+                matcher.isBlocked(snapshot, "AX-HDFCBK-S", "Account alert", isSavedContact = false),
             )
             assertTrue(
                 "Explicit SENDER rule must override saved contact exemption",
@@ -108,7 +108,7 @@ class WaveN1319SafeSenderExemptionTest {
             )
             assertTrue(
                 "Explicit PREFIX rule must override 160 service numeric exemption",
-                matcher.isBlocked(snapshot, "1600123456", "Service alert"),
+                matcher.isBlocked(snapshot, "1600123456", "Service alert", isSavedContact = false),
             )
         }
 

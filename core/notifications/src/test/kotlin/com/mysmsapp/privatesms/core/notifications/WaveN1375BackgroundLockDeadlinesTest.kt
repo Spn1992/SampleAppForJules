@@ -24,7 +24,7 @@ class WaveN1375BackgroundLockDeadlinesTest {
             )
         vaultManager.unlockVaultWithBiometricSuccess()
         vaultManager.configureVaultPin("1234".toCharArray())
-        vaultManager.setAppLockEnabled(true)
+        vaultManager.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         vaultManager.setBackgroundGraceTimeoutMillis(30_000L)
         assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
 
@@ -57,7 +57,7 @@ class WaveN1375BackgroundLockDeadlinesTest {
             )
         vaultManager.unlockVaultWithBiometricSuccess()
         vaultManager.configureVaultPin("1234".toCharArray())
-        vaultManager.setAppLockEnabled(true)
+        vaultManager.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         vaultManager.setBackgroundGraceTimeoutMillis(30_000L)
         assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
 
@@ -83,7 +83,7 @@ class WaveN1375BackgroundLockDeadlinesTest {
             )
         vaultManager.unlockVaultWithBiometricSuccess()
         vaultManager.configureVaultPin("1234".toCharArray())
-        vaultManager.setAppLockEnabled(true)
+        vaultManager.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         vaultManager.setBackgroundGraceTimeoutMillis(30_000L)
         assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
 

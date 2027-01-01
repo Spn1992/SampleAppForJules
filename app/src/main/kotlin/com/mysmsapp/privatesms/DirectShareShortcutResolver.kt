@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 
 internal data class DirectShareResolutionPolicy(
     val isAuthStateHydrated: Boolean,
@@ -31,6 +32,7 @@ internal data class DirectShareLookupSources(
     val vaultTrashDaoProvider: () -> VaultTrashDao,
     val blockRuleMatcherProvider: () -> BlockRuleMatcher,
     val vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
+    val contactsResolverProvider: (() -> ContactsResolver)? = null,
     val threadParticipantsLoader: (suspend (Long) -> List<String>)? = null,
     val selfNumbersProvider: (() -> Collection<String>)? = null,
 )
@@ -60,14 +62,16 @@ internal suspend fun resolveDirectShareShortcutRecipient(
             vaultTrashDaoProvider = sources.vaultTrashDaoProvider,
             blockRuleMatcherProvider = sources.blockRuleMatcherProvider,
             vaultMembershipResolverProvider = sources.vaultMembershipResolverProvider,
+            contactsResolverProvider = sources.contactsResolverProvider,
         ) ?: return ""
     val threads =
         runCatchingNonCancellation {
             sources.inboxThreadSummaryDaoProvider().getAll()
         }.getOrNull() ?: return ""
+    val savedStatusBySender = inputs.resolveSavedContactsForBodyRules(threads.map { it.senderAddress })
     val match =
         threads.firstOrNull { thread ->
-            isThreadEntityEligibleForDirectShare(thread, inputs) &&
+            isThreadEntityEligibleForDirectShare(thread, inputs, savedStatusBySender) &&
                 ConversationShortcutManager.shortcutIdForConversation(thread.threadId, thread.senderAddress) == trimmedId
         } ?: return ""
     if (!match.latestMessageIsMms || match.threadId <= 0L) {
@@ -94,7 +98,12 @@ private suspend fun resolveMmsThreadParticipantsForDirectShare(
     if (filteredParticipants.isEmpty()) {
         return ""
     }
-    if (filteredParticipants.any { participant -> !isRecipientEligibleForDirectShare(participant, thread.snippet, inputs) }) {
+    val participantSavedStatus = inputs.resolveSavedContactsForBodyRules(filteredParticipants)
+    if (
+        filteredParticipants.any { participant ->
+            !isRecipientEligibleForDirectShare(participant, thread.snippet, inputs, participantSavedStatus)
+        }
+    ) {
         return ""
     }
     return filteredParticipants.joinToString(", ")
@@ -103,17 +112,19 @@ private suspend fun resolveMmsThreadParticipantsForDirectShare(
 private fun isThreadEntityEligibleForDirectShare(
     thread: InboxThreadSummaryEntity,
     inputs: ShortcutFilterInputs,
+    savedStatusBySender: Map<String, Boolean>,
 ): Boolean {
     if (thread.threadId > 0L && (thread.threadId in inputs.vaultedIds || thread.threadId in inputs.trashedIds)) {
         return false
     }
-    return isRecipientEligibleForDirectShare(thread.senderAddress, thread.snippet, inputs)
+    return isRecipientEligibleForDirectShare(thread.senderAddress, thread.snippet, inputs, savedStatusBySender)
 }
 
 private fun isRecipientEligibleForDirectShare(
     address: String,
     snippet: String,
     inputs: ShortcutFilterInputs,
+    savedStatusBySender: Map<String, Boolean>,
 ): Boolean {
     val trimmedAddress = address.trim()
     if (trimmedAddress.isEmpty()) return false
@@ -124,5 +135,10 @@ private fun isRecipientEligibleForDirectShare(
     ) {
         return false
     }
-    return !inputs.matcher.isBlocked(inputs.blockSnapshot, trimmedAddress, snippet)
+    return !inputs.matcher.isBlocked(
+        snapshot = inputs.blockSnapshot,
+        senderAddress = trimmedAddress,
+        messageBody = snippet,
+        isSavedContact = savedStatusBySender[trimmedAddress] == true,
+    )
 }

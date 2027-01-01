@@ -11,6 +11,8 @@ import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -30,6 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @Suppress("TooManyFunctions")
@@ -223,7 +226,7 @@ class WaveY4BlockingOffloadAndCacheTest {
                     )
                 val spyMatcher = spyk(BlockRuleMatcher(ruleDao))
                 io.mockk.every {
-                    spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
+                    spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any(), any())
                 } answers {
                     matchingThreadName.set(Thread.currentThread().name)
                     callOriginal()
@@ -290,10 +293,10 @@ class WaveY4BlockingOffloadAndCacheTest {
             assertEquals(5, items.size)
             assertEquals(listOf("sms-1", "sms-2", "sms-3", "sms-4", "sms-5"), items.map { it.smsId })
             verify(exactly = 5) {
-                spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
+                spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any(), any())
             }
             verify(exactly = 0) {
-                spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+                spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any(), any())
             }
         }
 
@@ -314,7 +317,7 @@ class WaveY4BlockingOffloadAndCacheTest {
         assertEquals(listOf("sms-1", "sms-2"), firstPass.map { it.smsId })
         // Sender-level cache deduplicates sms-1 and sms-2 (same sender, no keyword rules) -> 2 calls total
         verify(exactly = 2) {
-            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
+            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any(), any())
         }
 
         // Adding a new message from an unseen sender only evaluates the new message
@@ -323,7 +326,7 @@ class WaveY4BlockingOffloadAndCacheTest {
         val secondPass = cache.evaluate(updatedMessages, listOf(senderRule), spyMatcher)
         assertEquals(listOf("sms-1", "sms-2"), secondPass.map { it.smsId })
         verify(exactly = 3) {
-            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
+            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any(), any())
         }
 
         // Adding a keyword rule invalidates the cache and matches sms-4 by body
@@ -331,7 +334,7 @@ class WaveY4BlockingOffloadAndCacheTest {
         val thirdPass = cache.evaluate(updatedMessages, listOf(senderRule, keywordRule), spyMatcher)
         assertEquals(listOf("sms-4", "sms-1", "sms-2"), thirdPass.map { it.smsId })
         verify(exactly = 0) {
-            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any(), any())
         }
     }
 
@@ -351,10 +354,10 @@ class WaveY4BlockingOffloadAndCacheTest {
         assertEquals(listOf("sms-spam"), items.map { it.smsId })
         assertEquals(QuarantineReason.Spam, items.first().reason)
         verify(exactly = 0) {
-            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
+            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any(), any())
         }
         verify(exactly = 0) {
-            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any(), any())
         }
         verify(exactly = 0) {
             spyMatcher.compile(any())
@@ -599,7 +602,7 @@ class WaveY4BlockingOffloadAndCacheTest {
                     if (rules.isEmpty()) {
                         null
                     } else {
-                        matcher.findMatchingRule(rules, candidate.senderAddress, candidate.previewBody)
+                        matcher.findMatchingRule(rules, candidate.senderAddress, candidate.previewBody, isSavedContact = false)
                     }
                 val reason =
                     when {
@@ -687,7 +690,7 @@ class WaveY4BlockingOffloadAndCacheTest {
 
         // Raw List<BlockRuleEntity> overload is never called by QuarantinedRuleMatchCache
         verify(exactly = 0) {
-            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any(), any())
         }
     }
 
@@ -752,4 +755,99 @@ class WaveY4BlockingOffloadAndCacheTest {
         val pass6Expected = expectedQuarantinedItems(expandedCandidates, emptyList(), matcher, isUnknownSender)
         assertEquals(pass6Expected, pass6Actual)
     }
+
+    @Test
+    fun matchCache_exemptsSavedContactsFromBodyRulesAndInvalidatesWhenSavedContactStatusChanges() {
+        val ruleDao = InMemoryBlockRuleDao()
+        val matcher = BlockRuleMatcher(ruleDao)
+        val cache = QuarantinedRuleMatchCache()
+        val keywordRule = sampleRule("r-kw", BlockRuleType.KEYWORD, "instant loan")
+        val candidates =
+            listOf(
+                sampleCandidate("sms-1", "+919876543210", body = "Did you get an instant loan?", timestamp = 2_000L),
+                sampleCandidate("sms-2", "+919800000001", body = "Apply for an instant loan now", timestamp = 1_000L),
+            )
+
+        // Pass 1: +919876543210 is a saved contact -> only sms-2 is quarantined
+        val pass1 =
+            cache.evaluateCandidates(
+                messages = candidates,
+                rules = listOf(keywordRule),
+                matcher = matcher,
+                savedContactStatusBySender = mapOf("+919876543210" to true, "+919800000001" to false),
+            )
+        assertEquals(listOf("sms-2"), pass1.map { it.smsId })
+
+        // Pass 2: +919876543210 is no longer saved -> MessageMatchKey changes and sms-1 is now quarantined
+        val pass2 =
+            cache.evaluateCandidates(
+                messages = candidates,
+                rules = listOf(keywordRule),
+                matcher = matcher,
+                savedContactStatusBySender = mapOf("+919876543210" to false, "+919800000001" to false),
+            )
+        assertEquals(listOf("sms-1", "sms-2"), pass2.map { it.smsId })
+    }
+
+    @Test
+    fun observeQuarantinedMessages_batchResolvesSavedContactsOnlyWhenBodyRulesExist() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val batchCalls = AtomicInteger(0)
+            val savedSenders = setOf("+919876543210")
+            val fakeContacts =
+                object : ContactsResolver {
+                    override fun hasReadContactsPermission(): Boolean = true
+
+                    override fun lookupByPhoneNumber(address: String): ContactSummary? =
+                        if (address in savedSenders) ContactSummary(displayName = "Saved", phoneNumber = address) else null
+
+                    override fun searchContacts(
+                        query: String,
+                        limit: Int,
+                    ): List<ContactSummary> = emptyList()
+
+                    override fun resolveContactFromPickedUri(contactUri: android.net.Uri): List<ContactSummary> = emptyList()
+
+                    override fun resolveSavedContactStatus(addresses: Collection<String>): Map<String, Boolean> {
+                        batchCalls.incrementAndGet()
+                        return addresses.distinct().associateWith { it in savedSenders }
+                    }
+                }
+            val messages =
+                listOf(
+                    sampleMessage("sms-saved", "+919876543210", body = "Instant loan question", timestamp = 2_000L),
+                    sampleMessage("sms-unsaved", "+919800000001", body = "Instant loan spam", timestamp = 1_000L),
+                )
+
+            // Sender-only rule -> skips contact batch resolution completely
+            val senderRuleDao = InMemoryBlockRuleDao(listOf(sampleRule("r-sender", BlockRuleType.SENDER, "+919876543210")))
+            val senderRepo =
+                BlockingRepository(
+                    blockRuleDao = senderRuleDao,
+                    passbookDao = fakePassbookDao(MutableStateFlow(messages)),
+                    singleMessageOverrideDao = null,
+                    blockRuleMatcher = BlockRuleMatcher(senderRuleDao),
+                    contactsResolver = fakeContacts,
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = dispatcher),
+                )
+            val senderItems = senderRepo.observeQuarantinedMessages().first()
+            assertEquals(listOf("sms-saved"), senderItems.map { it.smsId })
+            assertEquals(0, batchCalls.get())
+
+            // Keyword rule -> batch resolves saved contacts and exempts saved contact
+            val keywordRuleDao = InMemoryBlockRuleDao(listOf(sampleRule("r-kw", BlockRuleType.KEYWORD, "instant loan")))
+            val keywordRepo =
+                BlockingRepository(
+                    blockRuleDao = keywordRuleDao,
+                    passbookDao = fakePassbookDao(MutableStateFlow(messages)),
+                    singleMessageOverrideDao = null,
+                    blockRuleMatcher = BlockRuleMatcher(keywordRuleDao),
+                    contactsResolver = fakeContacts,
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = dispatcher),
+                )
+            val keywordItems = keywordRepo.observeQuarantinedMessages().first()
+            assertEquals(listOf("sms-unsaved"), keywordItems.map { it.smsId })
+            assertEquals(1, batchCalls.get())
+        }
 }

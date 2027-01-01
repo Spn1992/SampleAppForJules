@@ -26,6 +26,9 @@ import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -340,6 +343,98 @@ class WaveN1334DirectShareTargetsTest {
         }
 
     @Test
+    @Suppress("LongMethod")
+    fun resolveDirectShareShortcutRecipient_exemptsSavedContactFromBodyRules_andFailsClosedForUnsavedOrExplicitSender() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                val savedSender = "+15557770701"
+                val unsavedSender = "+15557770702"
+                val explicitBlockedSavedSender = "+15557770703"
+                db.inboxThreadSummaryDao().upsertAll(
+                    listOf(
+                        sampleEntity(threadId = 701L, sender = savedSender, snippet = "Need an instant loan?", ts = now),
+                        sampleEntity(threadId = 702L, sender = unsavedSender, snippet = "Need an instant loan?", ts = now),
+                        sampleEntity(threadId = 703L, sender = explicitBlockedSavedSender, snippet = "Hello", ts = now),
+                    ),
+                )
+                db.blockRuleDao().upsertRulesInTransaction(
+                    listOf(
+                        BlockRuleEntity(
+                            ruleId = "kw-loan",
+                            ruleType = BlockRuleType.KEYWORD.name,
+                            pattern = "instant loan",
+                            normalizedPattern = "instant loan",
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                        BlockRuleEntity(
+                            ruleId = "sender-explicit",
+                            ruleType = BlockRuleType.SENDER.name,
+                            pattern = explicitBlockedSavedSender,
+                            normalizedPattern = explicitBlockedSavedSender,
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                    ),
+                )
+                val fakeContacts =
+                    object : ContactsResolver {
+                        override fun hasReadContactsPermission(): Boolean = true
+
+                        override fun lookupByPhoneNumber(address: String): ContactSummary? =
+                            if (address == savedSender || address == explicitBlockedSavedSender) {
+                                ContactSummary(displayName = "Saved", phoneNumber = address)
+                            } else {
+                                null
+                            }
+
+                        override fun searchContacts(
+                            query: String,
+                            limit: Int,
+                        ): List<ContactSummary> = emptyList()
+
+                        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+
+                        override fun resolveSavedContactStatus(addresses: Collection<String>): Map<String, Boolean> =
+                            addresses.distinct().associateWith { addr ->
+                                addr == savedSender || addr == explicitBlockedSavedSender
+                            }
+                    }
+                val sources = directShareSourcesFor(db, contactsResolver = fakeContacts)
+
+                assertEquals(
+                    savedSender,
+                    resolveDirectShareShortcutRecipient(
+                        shortcutId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(701L, savedSender)),
+                        policy = eligibleResolutionPolicy(),
+                        sources = sources,
+                    ),
+                )
+                assertEquals(
+                    "",
+                    resolveDirectShareShortcutRecipient(
+                        shortcutId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(702L, unsavedSender)),
+                        policy = eligibleResolutionPolicy(),
+                        sources = sources,
+                    ),
+                )
+                assertEquals(
+                    "",
+                    resolveDirectShareShortcutRecipient(
+                        shortcutId =
+                            requireNotNull(ConversationShortcutManager.shortcutIdForConversation(703L, explicitBlockedSavedSender)),
+                        policy = eligibleResolutionPolicy(),
+                        sources = sources,
+                    ),
+                )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
     fun resolveDirectShareShortcutRecipient_resolvesGroupMmsParticipantsAndExcludesSelfNumbers() =
         runBlocking {
             val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
@@ -609,6 +704,7 @@ private fun parseShortcutsXml(context: Context): ParsedShortcutsXml {
 
 private fun directShareSourcesFor(
     db: PrivateSmsDatabase,
+    contactsResolver: ContactsResolver = EmptyContactsResolver,
     threadParticipantsLoader: (suspend (Long) -> List<String>)? = null,
     selfNumbersProvider: (() -> Collection<String>)? = null,
 ): DirectShareLookupSources =
@@ -617,6 +713,7 @@ private fun directShareSourcesFor(
         vaultTrashDaoProvider = { db.vaultTrashDao() },
         blockRuleMatcherProvider = { BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()) },
         vaultMembershipResolverProvider = { VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()) },
+        contactsResolverProvider = { contactsResolver },
         threadParticipantsLoader = threadParticipantsLoader,
         selfNumbersProvider = selfNumbersProvider,
     )

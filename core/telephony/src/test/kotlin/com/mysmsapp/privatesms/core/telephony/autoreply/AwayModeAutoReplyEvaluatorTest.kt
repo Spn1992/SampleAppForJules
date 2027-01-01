@@ -1,4 +1,4 @@
-@file:Suppress("LongMethod", "LongParameterList")
+@file:Suppress("LongMethod", "LongParameterList", "LargeClass")
 
 package com.mysmsapp.privatesms.core.telephony.autoreply
 
@@ -728,6 +728,117 @@ class AwayModeAutoReplyEvaluatorTest {
             assertFalse(store.loadSettings().isEnabled)
             assertNull(store.loadSettings().expiresAtEpochMillis)
             assertEquals(1, statusNotifier.cancelCount)
+        }
+
+    @Test
+    fun `saved contact is exempt from KEYWORD and REGEX block rules but still blocked by explicit SENDER rule`() =
+        runTest {
+            val now = 1_750_000_000_000L
+            store.setEnabled(true, nowMillis = now)
+            store.setAudienceScope(AwayModeAudienceScope.ALL_PERSONAL_NUMBERS, nowMillis = now)
+            database.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "kw-loan",
+                    ruleType = "KEYWORD",
+                    pattern = "instant loan",
+                    normalizedPattern = "instant loan",
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                    isEnabled = true,
+                ),
+            )
+            database.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "rx-vote",
+                    ruleType = "REGEX",
+                    pattern = """vote\s+now""",
+                    normalizedPattern = """vote\s+now""",
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                    isEnabled = true,
+                ),
+            )
+            database.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "sender-explicit",
+                    ruleType = "SENDER",
+                    pattern = "+14155550999",
+                    normalizedPattern = "+14155550999",
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                    isEnabled = true,
+                ),
+            )
+
+            val matcher = BlockRuleMatcher(database.blockRuleDao(), database.trustedSenderDao())
+            val evaluator =
+                createEvaluator(
+                    blockRuleMatcher = matcher,
+                    clockMillis = { now },
+                )
+
+            // Saved contact matching KEYWORD rule -> exempt, receives auto-reply
+            val savedKeywordOutcome =
+                evaluator.evaluateAndReplyIfEligible(
+                    AwayModeInboundCandidate(
+                        senderAddress = "+14155550111",
+                        body = "Did you hear about that instant loan offer?",
+                        subId = 1,
+                        threadId = 11L,
+                        receivedAtEpochMs = now,
+                        isSavedContact = true,
+                    ),
+                )
+            assertTrue(savedKeywordOutcome is AwayModeEvaluationOutcome.Replied)
+
+            // Saved contact matching REGEX rule -> exempt, receives auto-reply
+            val savedRegexOutcome =
+                evaluator.evaluateAndReplyIfEligible(
+                    AwayModeInboundCandidate(
+                        senderAddress = "+14155550222",
+                        body = "Please vote now for pizza!",
+                        subId = 1,
+                        threadId = 12L,
+                        receivedAtEpochMs = now,
+                        isSavedContact = true,
+                    ),
+                )
+            assertTrue(savedRegexOutcome is AwayModeEvaluationOutcome.Replied)
+
+            // Unsaved sender matching KEYWORD rule -> skipped as BLOCKED_SENDER
+            val unsavedKeywordOutcome =
+                evaluator.evaluateAndReplyIfEligible(
+                    AwayModeInboundCandidate(
+                        senderAddress = "+14155550333",
+                        body = "Apply for an instant loan today!",
+                        subId = 1,
+                        threadId = 13L,
+                        receivedAtEpochMs = now,
+                        isSavedContact = false,
+                    ),
+                )
+            assertEquals(
+                AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.BLOCKED_SENDER),
+                unsavedKeywordOutcome,
+            )
+
+            // Saved contact matching explicit SENDER rule -> still skipped as BLOCKED_SENDER
+            val savedExplicitSenderOutcome =
+                evaluator.evaluateAndReplyIfEligible(
+                    AwayModeInboundCandidate(
+                        senderAddress = "+14155550999",
+                        body = "Hello there",
+                        subId = 1,
+                        threadId = 14L,
+                        receivedAtEpochMs = now,
+                        isSavedContact = true,
+                    ),
+                )
+            assertEquals(
+                AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.BLOCKED_SENDER),
+                savedExplicitSenderOutcome,
+            )
+            assertEquals(2, sentReplies.size)
         }
 
     private fun createEvaluator(
