@@ -94,16 +94,6 @@ object NotificationActionContract {
             NotificationShadeMuteDuration.DEFAULT.durationMillis
         }
 
-    fun resolveShadeSnoozeDurationMillis(requestedDurationMillis: Long): Long =
-        if (
-            requestedDurationMillis in
-            NotificationShadeSnoozeDuration.MIN_DURATION_MILLIS..NotificationShadeSnoozeDuration.MAX_DURATION_MILLIS
-        ) {
-            requestedDurationMillis
-        } else {
-            NotificationShadeSnoozeDuration.DEFAULT.durationMillis
-        }
-
     const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
     const val METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE = "notification_preview_privacy_mode"
     const val METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS = "notification_hide_sensitive_previews"

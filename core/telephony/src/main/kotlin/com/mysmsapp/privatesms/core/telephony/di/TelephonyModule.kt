@@ -229,9 +229,6 @@ abstract class TelephonyModule {
                     val userManager = context.getSystemService(android.os.UserManager::class.java)
                     userManager?.isUserUnlocked != false
                 },
-                threadReminderPurger = { threadIds ->
-                    scheduleCoordinator.get().purgeRemindersForSourceThreadIds(threadIds)
-                },
             )
 
         @Provides
