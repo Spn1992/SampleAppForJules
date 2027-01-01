@@ -70,11 +70,13 @@ class ConversationMessageActionsAndOtpTest {
     @Test
     @Suppress("ktlint:standard:max-line-length")
     fun `renders per-day separators, sensitive OTP copy chip, long-press 5-action bar, starred state, Draft saved indicator, and captures screenshot`() {
+        var selectedActionsMessageId: String? = null
         val initialState = buildSampleActionBarState()
         val stateHolder = ActionBarTestHarness(initialState)
-        mountActionBarScreen(stateHolder)
+        mountActionBarScreen(stateHolder, onSelectMessage = { selectedActionsMessageId = it })
 
         assertSeparatorsAndDraftSaved()
+        assertSingleTapTogglesInlineMetadataWithoutModalSheet { selectedActionsMessageId }
         assertOtpCopySetsSensitiveClipboard()
         assertIncomingLongPressActionBarAndScreenshot()
         assertActionBarCallbacks(stateHolder)
@@ -144,7 +146,10 @@ class ConversationMessageActionsAndOtpTest {
         )
     }
 
-    private fun mountActionBarScreen(harness: ActionBarTestHarness) {
+    private fun mountActionBarScreen(
+        harness: ActionBarTestHarness,
+        onSelectMessage: (String) -> Unit = {},
+    ) {
         composeRule.setContent {
             MySmsTheme {
                 Box(
@@ -155,6 +160,7 @@ class ConversationMessageActionsAndOtpTest {
                 ) {
                     ConversationMoveRuleScreen(
                         state = harness.screenState,
+                        onSelectMessage = onSelectMessage,
                         onLongPressMessage = harness::onLongPress,
                         onCopyMessage = { harness.onCopy() },
                         onForwardMessage = harness::onForward,
@@ -178,6 +184,21 @@ class ConversationMessageActionsAndOtpTest {
                     .calculate("Thanks, please check my statement")
                     .formatUserSummary(includeRemaining = true)
         composeRule.onNodeWithText(expectedDraftStatus).assertIsDisplayed()
+    }
+
+    private fun assertSingleTapTogglesInlineMetadataWithoutModalSheet(selectedActionsId: () -> String?) {
+        composeRule.onNodeWithTag("outbound_sms_bubble_msg-outbound-today").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bubble_inline_metadata_msg-outbound-today").assertIsDisplayed()
+        composeRule.onNodeWithTag("bubble_metadata_more_msg-outbound-today").assertIsDisplayed()
+        assertEquals(null, selectedActionsId())
+
+        // Collapse again before taking the golden action-bar screenshot
+        composeRule.onNodeWithTag("outbound_sms_bubble_msg-outbound-today").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bubble_inline_metadata_msg-outbound-today").assertDoesNotExist()
     }
 
     private fun assertOtpCopySetsSensitiveClipboard() {

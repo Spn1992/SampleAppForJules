@@ -28,6 +28,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -177,6 +179,34 @@ internal object ComposeRecipientChipHelpers {
     }
 }
 
+private fun Modifier.optionalFocusRequester(focusRequester: FocusRequester?): Modifier =
+    if (focusRequester != null) focusRequester(focusRequester) else this
+
+@Composable
+private fun ComposeRecipientPlaceholder(
+    queryText: String,
+    hasRecipients: Boolean,
+    isLocked: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    when {
+        queryText.isEmpty() && !hasRecipients -> {
+            Text(
+                text = stringResource(R.string.compose_recipients_placeholder),
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        queryText.isEmpty() && !isLocked -> {
+            Text(
+                text = stringResource(R.string.compose_add_another_recipient_placeholder),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 @Suppress("LongParameterList")
 internal fun ComposeRecipientChipsField(
@@ -192,6 +222,7 @@ internal fun ComposeRecipientChipsField(
     onOpenGroupsClick: (() -> Unit)? = null,
     errorMessage: String? = null,
     isLocked: Boolean = isEditingScheduledSms,
+    inputFocusRequester: FocusRequester? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val borderColor = if (isError) colors.error else colors.outline
@@ -245,19 +276,11 @@ internal fun ComposeRecipientChipsField(
                                 .heightIn(min = 48.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (queryText.isEmpty() && selectedRecipients.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.compose_recipients_placeholder),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.onSurfaceVariant,
-                            )
-                        } else if (queryText.isEmpty() && !isLocked) {
-                            Text(
-                                text = stringResource(R.string.compose_add_another_recipient_placeholder),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
+                        ComposeRecipientPlaceholder(
+                            queryText = queryText,
+                            hasRecipients = selectedRecipients.isNotEmpty(),
+                            isLocked = isLocked,
+                        )
                         BasicTextField(
                             value = queryText,
                             onValueChange = { next ->
@@ -276,6 +299,7 @@ internal fun ComposeRecipientChipsField(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .padding(vertical = 12.dp)
+                                    .optionalFocusRequester(inputFocusRequester)
                                     .semantics {
                                         contentDescription = recipientsInputCd
                                         if (resolvedErrorText != null) {
