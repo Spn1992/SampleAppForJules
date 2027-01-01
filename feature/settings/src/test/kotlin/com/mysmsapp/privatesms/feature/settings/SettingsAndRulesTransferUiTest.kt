@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -184,14 +186,16 @@ class SettingsAndRulesTransferUiTest {
 
         composeRule.setContent {
             val baseDensity = LocalDensity.current
+            val isApplyingState by isApplying.collectAsState()
+            val applyErrorState by applyError.collectAsState()
             CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2f)) {
                 MySmsTheme {
                     SettingsAndRulesImportPreviewSheet(
                         preview = samplePreparedImport().preview,
-                        isApplying = isApplying.value,
+                        isApplying = isApplyingState,
                         onConfirm = {},
                         onDismiss = { dismissCount++ },
-                        applyError = applyError.value,
+                        applyError = applyErrorState,
                     )
                 }
             }
