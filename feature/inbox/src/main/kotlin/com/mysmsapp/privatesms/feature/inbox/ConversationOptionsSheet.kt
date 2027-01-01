@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Timer
@@ -81,6 +82,7 @@ internal fun ConversationOptionsSheet(
     onDismiss: () -> Unit,
     onOpenThreadGallery: () -> Unit,
     onRenameGroup: () -> Unit,
+    onAddPeople: (() -> Unit)? = null,
     onSelectMessages: () -> Unit,
     onOpenDetailsAndPrivacy: () -> Unit,
     onMoveConversationToTrash: () -> Unit,
@@ -130,6 +132,7 @@ internal fun ConversationOptionsSheet(
                 onRequestReenablePromoConfirmation = { showReenablePromoDialog = true },
                 onOpenThreadGallery = onOpenThreadGallery,
                 onRenameGroup = onRenameGroup,
+                onAddPeople = onAddPeople,
                 onSelectMessages = onSelectMessages,
                 onOpenDetailsAndPrivacy = onOpenDetailsAndPrivacy,
             )
@@ -313,6 +316,7 @@ private fun ConversationOptionsThreadActionsSection(
     onRequestReenablePromoConfirmation: () -> Unit,
     onOpenThreadGallery: () -> Unit,
     onRenameGroup: () -> Unit,
+    onAddPeople: (() -> Unit)? = null,
     onSelectMessages: () -> Unit,
     onOpenDetailsAndPrivacy: () -> Unit,
 ) {
@@ -385,6 +389,18 @@ private fun ConversationOptionsThreadActionsSection(
         },
     )
     if (isGroupMmsThread) {
+        if (onAddPeople != null) {
+            ConversationOptionsActionRow(
+                label = stringResource(R.string.inbox_group_add_people),
+                icon = Icons.Outlined.PersonAdd,
+                testTag = "conversation_menu_add_people",
+                contentDescriptionOverride = stringResource(R.string.inbox_group_add_people_cd),
+                onClick = {
+                    onDismiss()
+                    onAddPeople()
+                },
+            )
+        }
         ConversationOptionsActionRow(
             label = stringResource(R.string.inbox_menu_rename_group),
             icon = Icons.Outlined.Edit,

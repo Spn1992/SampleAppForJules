@@ -3625,6 +3625,19 @@ class MainActivity : FragmentActivity() {
                                                         }
                                                     }
                                                 },
+                                                onAddPeopleToGroup = { recipientAddresses ->
+                                                    val prefilledRecipients =
+                                                        recipientAddresses
+                                                            .map { it.trim() }
+                                                            .filter { it.isNotEmpty() }
+                                                            .distinct()
+                                                            .joinToString(", ")
+                                                    navController.navigate(
+                                                        ComposeDestination(recipients = prefilledRecipients),
+                                                    ) {
+                                                        launchSingleTop = true
+                                                    }
+                                                },
                                                 onOpenSystemNotificationSettings = {
                                                     openAppSystemNotificationSettings(this@MainActivity)
                                                 },

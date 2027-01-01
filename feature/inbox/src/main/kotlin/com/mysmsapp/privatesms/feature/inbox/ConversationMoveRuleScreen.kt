@@ -832,6 +832,7 @@ fun ConversationMoveRuleScreen(
     onLoadOlderMessages: () -> Unit = {},
     onOpenGroupParticipants: (() -> Unit)? = null,
     onMessageParticipant: ((GroupParticipantUiModel) -> Unit)? = null,
+    onAddPeopleToGroup: ((List<String>) -> Unit)? = null,
     replyDraftStateFlow: StateFlow<ConversationReplyDraftState>? = null,
     onCallSender: ((String) -> Unit)? = null,
     onOpenOrAddContact: ((String, String?) -> Unit)? = null,
@@ -2659,6 +2660,7 @@ fun ConversationMoveRuleScreen(
                         onOpenThreadGallery = handleOpenThreadGallery,
                         onOpenGroupParticipants = handleOpenGroupParticipants,
                         onRenameGroup = { showGroupRenameDialog = true },
+                        onAddPeopleToGroup = onAddPeopleToGroup,
                         onBackClick = {
                             state.actionBridge?.onFlushDelayedSendOnExit?.invoke()
                             onBackClick()
@@ -3114,6 +3116,7 @@ fun ConversationMoveRuleScreen(
                     handleDismissSheet()
                     showGroupRenameDialog = true
                 },
+                onAddPeopleToGroup = onAddPeopleToGroup,
                 onDismissSheet = handleDismissSheet,
                 onOpenMessageDetails = handleOpenMessageDetails,
                 onOpenSelectText = handleOpenSelectText,
@@ -5197,6 +5200,7 @@ private fun ConversationModalSheetOverlay(
     localReactionDetailMessageId: String? = null,
     effectiveCustomGroupName: String? = null,
     onOpenRenameGroup: (() -> Unit)? = null,
+    onAddPeopleToGroup: ((List<String>) -> Unit)? = null,
     onDismissSheet: () -> Unit,
     onOpenMessageDetails: () -> Unit = {},
     onOpenSelectText: () -> Unit = {},
@@ -5266,6 +5270,14 @@ private fun ConversationModalSheetOverlay(
                     selectedSimLabel = state.selectedSimChipLabel,
                     customGroupName = effectiveCustomGroupName,
                     onRenameGroupClick = onOpenRenameGroup,
+                    onAddPeopleClick =
+                        onAddPeopleToGroup?.let { addPeople ->
+                            {
+                                val recipientAddresses = extractAddPeopleRecipientAddresses(state.groupParticipants)
+                                onDismissSheet()
+                                addPeople(recipientAddresses)
+                            }
+                        },
                     onMessageParticipant = onMessageParticipant,
                     onCallParticipant = onCallParticipant,
                     onOpenOrAddParticipantContact = onOpenOrAddParticipantContact,
@@ -5615,6 +5627,16 @@ internal fun SelectMessageTextBottomSheetContent(
     }
 }
 
+internal fun extractAddPeopleRecipientAddresses(participants: List<GroupParticipantUiModel>): List<String> =
+    participants
+        .asSequence()
+        .filterNot { it.isSelf }
+        .map { it.address.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .toList()
+
+@Suppress("LongParameterList")
 @Composable
 private fun GroupParticipantsBottomSheetContent(
     participants: List<GroupParticipantUiModel>,
@@ -5622,6 +5644,7 @@ private fun GroupParticipantsBottomSheetContent(
     selectedSimLabel: String,
     customGroupName: String? = null,
     onRenameGroupClick: (() -> Unit)? = null,
+    onAddPeopleClick: (() -> Unit)? = null,
     onMessageParticipant: (GroupParticipantUiModel) -> Unit,
     onCallParticipant: (GroupParticipantUiModel) -> Unit = {},
     onOpenOrAddParticipantContact: (GroupParticipantUiModel) -> Unit = {},
@@ -5676,6 +5699,27 @@ private fun GroupParticipantsBottomSheetContent(
                     .padding(top = 2.dp, bottom = 12.dp)
                     .testTag("group_participants_sheet_subtitle"),
         )
+        if (onAddPeopleClick != null) {
+            val addPeopleContentDescription = stringResource(R.string.inbox_group_add_people_cd)
+            OutlinedButton(
+                onClick = onAddPeopleClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = addPeopleContentDescription }
+                        .testTag("group_participants_add_people_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PersonAdd,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = stringResource(R.string.inbox_group_add_people))
+            }
+        }
 
         val dividerColor = LocalPrivateSmsExtendedColors.current.cardBorder
         participants.forEachIndexed { index, participant ->
@@ -6942,6 +6986,7 @@ private fun ConversationTopBar(
     onOpenThreadGallery: () -> Unit = {},
     onOpenGroupParticipants: () -> Unit = {},
     onRenameGroup: () -> Unit = {},
+    onAddPeopleToGroup: ((List<String>) -> Unit)? = null,
     onBackClick: () -> Unit,
     canSelectMessages: Boolean = false,
     onSelectMessages: () -> Unit = {},
@@ -7120,6 +7165,7 @@ private fun ConversationTopBar(
                         showOptionsSheet = showOptionsSheet,
                         showDetailsAndPrivacySheet = showDetailsAndPrivacySheet,
                         isGroupMmsThread = isGroupMmsThread,
+                        groupParticipants = groupParticipants,
                         canSelectMessages = canSelectMessages,
                         triageActions = triageActions,
                         onDismissOptions = { showOptionsSheet = false },
@@ -7127,6 +7173,7 @@ private fun ConversationTopBar(
                         onOpenDetailsAndPrivacy = { showDetailsAndPrivacySheet = true },
                         onOpenThreadGallery = onOpenThreadGallery,
                         onRenameGroup = onRenameGroup,
+                        onAddPeopleToGroup = onAddPeopleToGroup,
                         onSelectMessages = onSelectMessages,
                         onLockConversationToVault = onLockConversationToVault,
                         onBlockSender = onBlockSender,
@@ -7153,6 +7200,7 @@ private fun ConversationTopBarOptionsSheets(
     showOptionsSheet: Boolean,
     showDetailsAndPrivacySheet: Boolean,
     isGroupMmsThread: Boolean,
+    groupParticipants: List<GroupParticipantUiModel> = emptyList(),
     canSelectMessages: Boolean,
     triageActions: ConversationTopBarTriageActions,
     onDismissOptions: () -> Unit,
@@ -7160,6 +7208,7 @@ private fun ConversationTopBarOptionsSheets(
     onOpenDetailsAndPrivacy: () -> Unit,
     onOpenThreadGallery: () -> Unit,
     onRenameGroup: () -> Unit,
+    onAddPeopleToGroup: ((List<String>) -> Unit)? = null,
     onSelectMessages: () -> Unit,
     onLockConversationToVault: () -> Unit,
     onBlockSender: () -> Unit,
@@ -7174,6 +7223,12 @@ private fun ConversationTopBarOptionsSheets(
             onDismiss = onDismissOptions,
             onOpenThreadGallery = onOpenThreadGallery,
             onRenameGroup = onRenameGroup,
+            onAddPeople =
+                onAddPeopleToGroup?.let { addPeople ->
+                    {
+                        addPeople(extractAddPeopleRecipientAddresses(groupParticipants))
+                    }
+                },
             onSelectMessages = onSelectMessages,
             onOpenDetailsAndPrivacy = onOpenDetailsAndPrivacy,
             onMoveConversationToTrash = onMoveConversationToTrash,

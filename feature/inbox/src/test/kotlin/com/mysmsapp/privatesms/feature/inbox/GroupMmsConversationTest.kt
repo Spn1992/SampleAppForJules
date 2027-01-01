@@ -19,7 +19,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -696,6 +698,16 @@ class GroupMmsConversationTest {
         assertGroupParticipantSelfRowNonFocusable(composeRule, buildSampleGroupUiStateWithLookupKeys())
     }
 
+    @Test
+    fun `Group participants sheet Add people button meets a11y target dismisses sheet and emits deduplicated non-self addresses`() {
+        assertGroupParticipantsSheetAddPeopleFlow(composeRule, buildSampleGroupUiStateWithLookupKeys())
+    }
+
+    @Test
+    fun `ConversationOptionsSheet shows Add people for group MMS and hides it for one-to-one threads`() {
+        assertConversationOptionsSheetAddPeopleFlow(composeRule, buildSampleGroupUiStateWithLookupKeys())
+    }
+
     private fun buildSampleGroupUiStateWithLookupKeys(): ConversationMoveUiState =
         GroupMmsTestFakes.buildSampleGroupUiStateWithLookupKeys(scopedInboxRepository)
 
@@ -1130,4 +1142,103 @@ private class RecordingGroupMmsCoordinator(
         responseData: ByteArray?,
         httpStatusCode: Int,
     ) = Unit
+}
+
+private fun assertGroupParticipantsSheetAddPeopleFlow(
+    composeRule: ComposeContentTestRule,
+    baseState: ConversationMoveUiState,
+) {
+    val messyParticipants =
+        listOf(
+            GroupParticipantUiModel(address = " +14155550101 ", displayName = "Alex Morgan"),
+            GroupParticipantUiModel(address = "+14155550102", displayName = "Maya Patel"),
+            GroupParticipantUiModel(address = "+14155550101", displayName = "Alex Duplicate"),
+            GroupParticipantUiModel(address = "   ", displayName = "Blank"),
+            GroupParticipantUiModel(address = "+14155550199", displayName = "You", isSelf = true),
+        )
+    var currentState by mutableStateOf(
+        baseState.copy(
+            groupParticipants = messyParticipants,
+            activeSheetMode = ActiveSheetMode.GROUP_PARTICIPANTS,
+        ),
+    )
+    val emittedRecipientLists = mutableListOf<List<String>>()
+
+    composeRule.setContent {
+        MySmsTheme(darkTheme = false) {
+            Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                ConversationMoveRuleScreen(
+                    state = currentState,
+                    onDismissSheet = {
+                        currentState = currentState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                    },
+                    onAddPeopleToGroup = { addresses -> emittedRecipientLists += addresses },
+                )
+            }
+        }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("group_participants_bottom_sheet").assertIsDisplayed()
+    composeRule
+        .onNodeWithTag("group_participants_add_people_button")
+        .assertIsDisplayed()
+        .assertHeightIsAtLeast(48.dp)
+        .assertContentDescriptionEquals("Add people to group")
+        .performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("group_participants_bottom_sheet").assertDoesNotExist()
+    assertEquals(listOf(listOf("+14155550101", "+14155550102")), emittedRecipientLists)
+}
+
+private fun assertConversationOptionsSheetAddPeopleFlow(
+    composeRule: ComposeContentTestRule,
+    baseState: ConversationMoveUiState,
+) {
+    val messyParticipants =
+        listOf(
+            GroupParticipantUiModel(address = " +14155550101 ", displayName = "Alex Morgan"),
+            GroupParticipantUiModel(address = "+14155550101", displayName = "Alex Duplicate"),
+            GroupParticipantUiModel(address = "", displayName = "Blank"),
+            GroupParticipantUiModel(address = "+14155550199", displayName = "You", isSelf = true),
+            GroupParticipantUiModel(address = "+14155550103", displayName = "Sam Lee"),
+        )
+    var currentState by mutableStateOf(baseState.copy(groupParticipants = messyParticipants))
+    val emittedRecipientLists = mutableListOf<List<String>>()
+
+    composeRule.setContent {
+        MySmsTheme(darkTheme = false) {
+            Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                ConversationMoveRuleScreen(
+                    state = currentState,
+                    onAddPeopleToGroup = { addresses -> emittedRecipientLists += addresses },
+                )
+            }
+        }
+    }
+    composeRule.waitForIdle()
+
+    // Group MMS thread shows Add people in ConversationOptionsSheet
+    composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("conversation_options_sheet").assertIsDisplayed()
+    composeRule
+        .onNodeWithTag("conversation_menu_add_people")
+        .assertIsDisplayed()
+        .assertHeightIsAtLeast(48.dp)
+        .assertContentDescriptionEquals("Add people to group")
+        .performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("conversation_options_sheet").assertDoesNotExist()
+    assertEquals(listOf(listOf("+14155550101", "+14155550103")), emittedRecipientLists)
+
+    // 1:1 thread must NOT show Add people in ConversationOptionsSheet
+    currentState = currentState.copy(isGroupMmsThread = false)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("conversation_options_sheet").assertIsDisplayed()
+    composeRule.onNodeWithTag("conversation_menu_add_people").assertDoesNotExist()
 }
