@@ -462,12 +462,7 @@ private fun OverallBudgetProgressContent(
             Text(
                 text = overallPaceCopy.visualText,
                 style = MaterialTheme.typography.labelSmall,
-                color =
-                    if (overallProgress.isPacingAhead) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                color = budgetPaceLineColor(overallProgress),
                 modifier = Modifier.testTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_LINE),
             )
         }
@@ -817,12 +812,7 @@ private fun PassbookBudgetProgressCard(
                         Text(
                             text = rowPaceCopy.visualText,
                             style = MaterialTheme.typography.labelSmall,
-                            color =
-                                if (progress.isPacingAhead) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                            color = budgetPaceLineColor(progress),
                             modifier = Modifier.testTag(PassbookBudgetTestTags.paceLine(progress.scopeKey)),
                         )
                     }

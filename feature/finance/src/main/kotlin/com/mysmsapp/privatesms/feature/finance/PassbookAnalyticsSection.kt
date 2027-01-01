@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
@@ -302,22 +303,28 @@ private fun CategoryGroupRollupHeaderRow(
                 )
             },
             valueContent = {
-                FlowRow(
+                Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = passbookMaskedAmountWithShare(amountDisplay.visualText, rollup.sharePercent, hideBalances),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = groupColors.accent),
-                    )
-                    PassbookMomDeltaBadge(
-                        deltaPaise = rollup.momDeltaPaise,
-                        deltaPercent = rollup.momDeltaPercent,
-                        hideBalances = hideBalances,
-                        testTag = PassbookAnalyticsTestTags.categoryGroupMomBadge(rollup.group.id),
-                    )
+                    FlowRow(
+                        modifier = Modifier.weight(1f, fill = false),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = passbookMaskedAmountWithShare(amountDisplay.visualText, rollup.sharePercent, hideBalances),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = groupColors.accent),
+                        )
+                        PassbookMomDeltaBadge(
+                            deltaPaise = rollup.momDeltaPaise,
+                            deltaPercent = rollup.momDeltaPercent,
+                            hideBalances = hideBalances,
+                            testTag = PassbookAnalyticsTestTags.categoryGroupMomBadge(rollup.group.id),
+                        )
+                    }
                     Icon(
                         imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                         contentDescription = null,
@@ -967,6 +974,9 @@ private fun PassbookMomDeltaBadge(
             text = badgeText,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
             color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
