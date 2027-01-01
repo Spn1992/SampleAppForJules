@@ -31,10 +31,12 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -153,6 +155,8 @@ object OffersTestTags {
     const val CLEAR_EXPIRED_CONFIRM_BUTTON = "offers_clear_expired_confirm_button"
     const val CLEAR_EXPIRED_DISMISS_BUTTON = "offers_clear_expired_dismiss_button"
     const val AUTO_REMIND_TOGGLE = "offers_auto_remind_toggle"
+    const val SECONDARY_FILTERS_TOGGLE = "offers_secondary_filters_toggle"
+    const val SECONDARY_FILTERS_BADGE = "offers_secondary_filters_badge"
     const val BRAND_FILTER_CHIP = "offers_brand_filter_chip"
     const val BRAND_FILTER_SHEET = "offers_brand_filter_sheet"
     const val SORT_CHIP = "offers_sort_chip"
@@ -349,6 +353,14 @@ fun OffersScreen(
     var showBrandPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showSortPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showClearExpiredConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    val hasActiveSecondaryFilters = state.selectedBrand != null || state.selectedCategory != null
+    var secondaryFiltersExpanded by rememberSaveable { mutableStateOf(hasActiveSecondaryFilters) }
+
+    LaunchedEffect(hasActiveSecondaryFilters) {
+        if (hasActiveSecondaryFilters) {
+            secondaryFiltersExpanded = true
+        }
+    }
 
     val showTransientSnackbar: (String) -> Unit = { message ->
         activeSnackbarJob?.cancel()
@@ -456,61 +468,28 @@ fun OffersScreen(
             )
         },
     ) { innerPadding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .imePadding(),
-        ) {
-            OffersSearchBar(
-                query = state.query,
-                onQueryChange = onQueryChange,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        val bodyModifier =
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+        if (state.isLoading) {
+            AccessibleStatePlaceholder(
+                kind = AccessibleStatePlaceholderKind.Loading,
+                message = stringResource(R.string.offers_loading),
+                modifier = bodyModifier,
             )
-
-            OffersFilterRow(
-                selectedFilter = state.selectedFilter,
-                expiredCount = state.expiredCount,
-                onSelectFilter = onSelectFilter,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-
-            if (state.showSecondaryFilters) {
-                OffersSecondaryFilterRow(
-                    brands = state.availableBrands,
-                    selectedBrand = state.selectedBrand,
-                    onOpenBrandPicker = { showBrandPickerSheet = true },
-                    categories = state.availableCategories,
-                    selectedCategory = state.selectedCategory,
-                    onSelectCategory = onSelectCategory,
-                    selectedSort = state.selectedSort,
-                    onOpenSortPicker = { showSortPickerSheet = true },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                )
-            }
-
-            val showFullErrorState = !state.isLoading && state.hasLoadError
-            val resolvedErrorMessage =
-                state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
-            if (!resolvedErrorMessage.isNullOrBlank() && !showFullErrorState) {
-                RetryDismissErrorBanner(
-                    message = resolvedErrorMessage,
-                    canRetry = state.canRetryError,
-                    onRetry = onRetryError,
-                    onDismiss = onDismissError,
-                    retryLabel = stringResource(R.string.offers_error_retry),
-                    dismissLabel = stringResource(R.string.offers_error_dismiss),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    bannerTestTag = OffersTestTags.ERROR_BANNER,
-                    retryButtonTestTag = OffersTestTags.ERROR_RETRY_BUTTON,
-                    dismissButtonTestTag = OffersTestTags.ERROR_DISMISS_BUTTON,
-                )
-            }
-
+        } else {
             OffersBodyContent(
                 state = state,
+                secondaryFiltersExpanded = secondaryFiltersExpanded,
+                onToggleSecondaryFilters = { secondaryFiltersExpanded = !secondaryFiltersExpanded },
                 onQueryChange = onQueryChange,
+                onSelectFilter = onSelectFilter,
+                onOpenBrandPicker = { showBrandPickerSheet = true },
+                onSelectCategory = onSelectCategory,
+                onOpenSortPicker = { showSortPickerSheet = true },
+                onDismissError = onDismissError,
                 onClearFilters = onClearFilters,
                 onClearExpiredOffers = { showClearExpiredConfirmDialog = true },
                 onRetryError = onRetryError,
@@ -523,7 +502,7 @@ fun OffersScreen(
                 onOpenSourceSms = onOpenSourceSms,
                 onSelectViewMode = onSelectViewMode,
                 onToggleMerchantGroup = onToggleMerchantGroup,
-                modifier = Modifier.weight(1f),
+                modifier = bodyModifier,
             )
         }
     }
@@ -722,7 +701,14 @@ private fun OffersClearExpiredConfirmDialog(
 @Suppress("LongParameterList")
 private fun OffersBodyContent(
     state: OffersUiState,
+    secondaryFiltersExpanded: Boolean,
+    onToggleSecondaryFilters: () -> Unit,
     onQueryChange: (String) -> Unit,
+    onSelectFilter: (OfferFilterTab) -> Unit,
+    onOpenBrandPicker: () -> Unit,
+    onSelectCategory: (OfferCategory?) -> Unit,
+    onOpenSortPicker: () -> Unit,
+    onDismissError: () -> Unit,
     onClearFilters: () -> Unit,
     onClearExpiredOffers: () -> Unit,
     onRetryError: () -> Unit,
@@ -737,53 +723,96 @@ private fun OffersBodyContent(
     onToggleMerchantGroup: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    when {
-        state.isLoading -> {
-            AccessibleStatePlaceholder(
-                kind = AccessibleStatePlaceholderKind.Loading,
-                message = stringResource(R.string.offers_loading),
-                modifier = modifier.fillMaxWidth(),
-            )
+    val showFullErrorState = state.hasLoadError
+    val resolvedErrorMessage =
+        state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
+    val inlineErrorMessage =
+        if (!resolvedErrorMessage.isNullOrBlank() && !showFullErrorState) {
+            resolvedErrorMessage
+        } else {
+            null
         }
 
+    when {
         state.hasLoadError -> {
-            OffersLoadErrorState(
-                onRetry = onRetryError,
-                modifier = modifier.fillMaxWidth(),
-            )
+            OffersScrollableHeaderBody(
+                state = state,
+                secondaryFiltersExpanded = secondaryFiltersExpanded,
+                onToggleSecondaryFilters = onToggleSecondaryFilters,
+                onQueryChange = onQueryChange,
+                onSelectFilter = onSelectFilter,
+                onOpenBrandPicker = onOpenBrandPicker,
+                onSelectCategory = onSelectCategory,
+                onOpenSortPicker = onOpenSortPicker,
+                inlineErrorMessage = inlineErrorMessage,
+                onRetryError = onRetryError,
+                onDismissError = onDismissError,
+                modifier = modifier,
+            ) {
+                OffersLoadErrorState(
+                    onRetry = onRetryError,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                )
+            }
         }
 
         state.expiringTonightFeatured == null && state.visibleOffers.isEmpty() -> {
-            if (state.selectedFilter == OfferFilterTab.EXPIRED && !state.hasActiveFilters) {
-                AccessibleStatePlaceholder(
-                    kind = AccessibleStatePlaceholderKind.Empty,
-                    title = stringResource(R.string.offers_empty_expired_title),
-                    message = stringResource(R.string.offers_empty_expired_body),
-                    icon = Icons.Outlined.History,
-                    modifier =
-                        modifier
-                            .fillMaxWidth()
-                            .padding(24.dp)
-                            .testTag(OffersTestTags.EMPTY_STATE),
-                )
-            } else {
-                OffersEmptyState(
-                    selectedFilter = state.selectedFilter,
-                    hasSearchQuery = state.query.isNotBlank(),
-                    onClearSearch = { onQueryChange("") },
-                    hasActiveFilters = state.hasActiveFilters,
-                    onClearFilters = onClearFilters,
-                    modifier =
-                        modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                )
+            OffersScrollableHeaderBody(
+                state = state,
+                secondaryFiltersExpanded = secondaryFiltersExpanded,
+                onToggleSecondaryFilters = onToggleSecondaryFilters,
+                onQueryChange = onQueryChange,
+                onSelectFilter = onSelectFilter,
+                onOpenBrandPicker = onOpenBrandPicker,
+                onSelectCategory = onSelectCategory,
+                onOpenSortPicker = onOpenSortPicker,
+                inlineErrorMessage = inlineErrorMessage,
+                onRetryError = onRetryError,
+                onDismissError = onDismissError,
+                modifier = modifier,
+            ) {
+                if (state.selectedFilter == OfferFilterTab.EXPIRED && !state.hasActiveFilters) {
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Empty,
+                        title = stringResource(R.string.offers_empty_expired_title),
+                        message = stringResource(R.string.offers_empty_expired_body),
+                        icon = Icons.Outlined.History,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 24.dp)
+                                .testTag(OffersTestTags.EMPTY_STATE),
+                    )
+                } else {
+                    OffersEmptyState(
+                        selectedFilter = state.selectedFilter,
+                        hasSearchQuery = state.query.isNotBlank(),
+                        onClearSearch = { onQueryChange("") },
+                        hasActiveFilters = state.hasActiveFilters,
+                        onClearFilters = onClearFilters,
+                        scrollable = false,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 24.dp),
+                    )
+                }
             }
         }
 
         else -> {
             OffersContentGrid(
                 state = state,
+                secondaryFiltersExpanded = secondaryFiltersExpanded,
+                onToggleSecondaryFilters = onToggleSecondaryFilters,
+                onQueryChange = onQueryChange,
+                onSelectFilter = onSelectFilter,
+                onOpenBrandPicker = onOpenBrandPicker,
+                onSelectCategory = onSelectCategory,
+                onOpenSortPicker = onOpenSortPicker,
+                inlineErrorMessage = inlineErrorMessage,
+                onRetryError = onRetryError,
+                onDismissError = onDismissError,
                 onSelectOffer = onSelectOffer,
                 onCopyCode = onCopyCode,
                 onMarkAsUsed = onMarkAsUsed,
@@ -797,6 +826,71 @@ private fun OffersBodyContent(
                 modifier = modifier,
             )
         }
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun OffersScrollableHeaderBody(
+    state: OffersUiState,
+    secondaryFiltersExpanded: Boolean,
+    onToggleSecondaryFilters: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSelectFilter: (OfferFilterTab) -> Unit,
+    onOpenBrandPicker: () -> Unit,
+    onSelectCategory: (OfferCategory?) -> Unit,
+    onOpenSortPicker: () -> Unit,
+    inlineErrorMessage: String?,
+    onRetryError: () -> Unit,
+    onDismissError: () -> Unit,
+    modifier: Modifier = Modifier,
+    bodyContent: @Composable () -> Unit,
+) {
+    Column(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        OffersSearchBar(
+            query = state.query,
+            onQueryChange = onQueryChange,
+        )
+        OffersFilterRow(
+            selectedFilter = state.selectedFilter,
+            expiredCount = state.expiredCount,
+            onSelectFilter = onSelectFilter,
+        )
+        if (state.showSecondaryFilters) {
+            OffersSecondaryFiltersSection(
+                expanded = secondaryFiltersExpanded,
+                onToggleExpanded = onToggleSecondaryFilters,
+                brands = state.availableBrands,
+                selectedBrand = state.selectedBrand,
+                onOpenBrandPicker = onOpenBrandPicker,
+                categories = state.availableCategories,
+                selectedCategory = state.selectedCategory,
+                onSelectCategory = onSelectCategory,
+                selectedSort = state.selectedSort,
+                onOpenSortPicker = onOpenSortPicker,
+            )
+        }
+        if (inlineErrorMessage != null) {
+            RetryDismissErrorBanner(
+                message = inlineErrorMessage,
+                canRetry = state.canRetryError,
+                onRetry = onRetryError,
+                onDismiss = onDismissError,
+                retryLabel = stringResource(R.string.offers_error_retry),
+                dismissLabel = stringResource(R.string.offers_error_dismiss),
+                bannerTestTag = OffersTestTags.ERROR_BANNER,
+                retryButtonTestTag = OffersTestTags.ERROR_RETRY_BUTTON,
+                dismissButtonTestTag = OffersTestTags.ERROR_DISMISS_BUTTON,
+            )
+        }
+        bodyContent()
     }
 }
 
@@ -1579,6 +1673,16 @@ private fun OfferFilterChipLabel(
 @Suppress("LongParameterList")
 private fun OffersContentGrid(
     state: OffersUiState,
+    secondaryFiltersExpanded: Boolean,
+    onToggleSecondaryFilters: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSelectFilter: (OfferFilterTab) -> Unit,
+    onOpenBrandPicker: () -> Unit,
+    onSelectCategory: (OfferCategory?) -> Unit,
+    onOpenSortPicker: () -> Unit,
+    inlineErrorMessage: String?,
+    onRetryError: () -> Unit,
+    onDismissError: () -> Unit,
     onSelectOffer: (String?) -> Unit,
     onCopyCode: (String) -> Unit,
     onMarkAsUsed: (String) -> Unit,
@@ -1635,6 +1739,56 @@ private fun OffersContentGrid(
             visibleOffers = state.visibleOffers,
             viewMode = state.viewMode,
             merchantGroups = effectiveMerchantGroups,
+            searchHeaderContent = {
+                OffersSearchBar(
+                    query = state.query,
+                    onQueryChange = onQueryChange,
+                )
+            },
+            primaryFiltersContent = {
+                OffersFilterRow(
+                    selectedFilter = state.selectedFilter,
+                    expiredCount = state.expiredCount,
+                    onSelectFilter = onSelectFilter,
+                )
+            },
+            secondaryFiltersContent =
+                if (state.showSecondaryFilters) {
+                    {
+                        OffersSecondaryFiltersSection(
+                            expanded = secondaryFiltersExpanded,
+                            onToggleExpanded = onToggleSecondaryFilters,
+                            brands = state.availableBrands,
+                            selectedBrand = state.selectedBrand,
+                            onOpenBrandPicker = onOpenBrandPicker,
+                            categories = state.availableCategories,
+                            selectedCategory = state.selectedCategory,
+                            onSelectCategory = onSelectCategory,
+                            selectedSort = state.selectedSort,
+                            onOpenSortPicker = onOpenSortPicker,
+                        )
+                    }
+                } else {
+                    null
+                },
+            errorBannerContent =
+                if (inlineErrorMessage != null) {
+                    {
+                        RetryDismissErrorBanner(
+                            message = inlineErrorMessage,
+                            canRetry = state.canRetryError,
+                            onRetry = onRetryError,
+                            onDismiss = onDismissError,
+                            retryLabel = stringResource(R.string.offers_error_retry),
+                            dismissLabel = stringResource(R.string.offers_error_dismiss),
+                            bannerTestTag = OffersTestTags.ERROR_BANNER,
+                            retryButtonTestTag = OffersTestTags.ERROR_RETRY_BUTTON,
+                            dismissButtonTestTag = OffersTestTags.ERROR_DISMISS_BUTTON,
+                        )
+                    }
+                } else {
+                    null
+                },
             featuredBannerContent = { featured ->
                 ExpiringTonightBanner(
                     offer = featured,
@@ -1918,6 +2072,10 @@ private fun MerchantGroupHeader(
 }
 
 internal enum class OffersGridContentType {
+    SEARCH_BAR,
+    PRIMARY_FILTERS,
+    SECONDARY_FILTERS,
+    ERROR_BANNER,
     FEATURED_EXPIRING_BANNER,
     SECTION_HEADER,
     MERCHANT_HEADER,
@@ -1934,7 +2092,18 @@ internal fun LazyGridScope.offersGridItems(
     viewMode: OffersViewMode = OffersViewMode.GRID,
     merchantGroups: List<OfferMerchantGroup> = emptyList(),
     merchantHeaderContent: @Composable LazyGridItemScope.(Int, OfferMerchantGroup) -> Unit = { _, _ -> },
+    searchHeaderContent: (@Composable LazyGridItemScope.() -> Unit)? = null,
+    primaryFiltersContent: (@Composable LazyGridItemScope.() -> Unit)? = null,
+    secondaryFiltersContent: (@Composable LazyGridItemScope.() -> Unit)? = null,
+    errorBannerContent: (@Composable LazyGridItemScope.() -> Unit)? = null,
 ) {
+    offersGridHeaderItems(
+        searchHeaderContent = searchHeaderContent,
+        primaryFiltersContent = primaryFiltersContent,
+        secondaryFiltersContent = secondaryFiltersContent,
+        errorBannerContent = errorBannerContent,
+    )
+
     if (featuredOffer != null && viewMode != OffersViewMode.BY_MERCHANT) {
         item(
             key = "featured_${featuredOffer.offerId}",
@@ -1982,6 +2151,53 @@ internal fun LazyGridScope.offersGridItems(
             contentType = { _, _ -> OffersGridContentType.COUPON_CARD },
         ) { index, offer ->
             couponCardContent(index, offer)
+        }
+    }
+}
+
+private fun LazyGridScope.offersGridHeaderItems(
+    searchHeaderContent: (@Composable LazyGridItemScope.() -> Unit)?,
+    primaryFiltersContent: (@Composable LazyGridItemScope.() -> Unit)?,
+    secondaryFiltersContent: (@Composable LazyGridItemScope.() -> Unit)?,
+    errorBannerContent: (@Composable LazyGridItemScope.() -> Unit)?,
+) {
+    if (searchHeaderContent != null) {
+        item(
+            key = "search_bar",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = OffersGridContentType.SEARCH_BAR,
+        ) {
+            searchHeaderContent()
+        }
+    }
+
+    if (primaryFiltersContent != null) {
+        item(
+            key = "primary_filters",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = OffersGridContentType.PRIMARY_FILTERS,
+        ) {
+            primaryFiltersContent()
+        }
+    }
+
+    if (secondaryFiltersContent != null) {
+        item(
+            key = "secondary_filters",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = OffersGridContentType.SECONDARY_FILTERS,
+        ) {
+            secondaryFiltersContent()
+        }
+    }
+
+    if (errorBannerContent != null) {
+        item(
+            key = "error_banner",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = OffersGridContentType.ERROR_BANNER,
+        ) {
+            errorBannerContent()
         }
     }
 }

@@ -137,9 +137,11 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
         composeRule.onNodeWithText("Myntra").assertDoesNotExist()
 
-        // 2. Switch back to All Active and filter by Travel category -> only Uber
+        // 2. Switch back to All Active, expand Filters, and filter by Travel category -> only Uber
         composeRule.onNodeWithTag(OffersTestTags.FILTER_ALL_ACTIVE).performClick()
         waitUntilState { viewModel.uiState.value.selectedFilter == OfferFilterTab.ALL_ACTIVE }
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(OffersTestTags.categoryFilterChip(OfferCategory.TRAVEL)).performClick()
         waitUntilState {
             viewModel.uiState.value.selectedCategory == OfferCategory.TRAVEL &&
@@ -245,7 +247,9 @@ class WaveAr7OffersFilteringAndBookmarksTest {
                 .map { it.offerId },
         )
 
-        // Sort chip exposes Button role, >= 48dp touch target, and default label
+        // Expand secondary filters and verify Sort chip exposes Button role, >= 48dp touch target, and default label
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(OffersTestTags.SORT_CHIP)
             .assertIsDisplayed()

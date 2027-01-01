@@ -16,6 +16,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -36,8 +39,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -119,6 +124,137 @@ internal fun OffersEventEffect(
             }
         }
     }
+}
+
+@Composable
+@Suppress("LongParameterList")
+internal fun OffersSecondaryFiltersSection(
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    brands: List<OfferBrandOption>,
+    selectedBrand: String?,
+    onOpenBrandPicker: () -> Unit,
+    categories: List<OfferCategory>,
+    selectedCategory: OfferCategory?,
+    onSelectCategory: (OfferCategory?) -> Unit,
+    modifier: Modifier = Modifier,
+    selectedSort: OfferSortOption = OfferSortOption.EXPIRING_SOONEST,
+    onOpenSortPicker: () -> Unit = {},
+) {
+    val activeFilterCount =
+        (if (selectedBrand != null) 1 else 0) + (if (selectedCategory != null) 1 else 0)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OffersSecondaryFiltersToggleChip(
+            expanded = expanded,
+            activeFilterCount = activeFilterCount,
+            onToggleExpanded = onToggleExpanded,
+        )
+        if (expanded) {
+            OffersSecondaryFilterRow(
+                brands = brands,
+                selectedBrand = selectedBrand,
+                onOpenBrandPicker = onOpenBrandPicker,
+                categories = categories,
+                selectedCategory = selectedCategory,
+                onSelectCategory = onSelectCategory,
+                selectedSort = selectedSort,
+                onOpenSortPicker = onOpenSortPicker,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OffersSecondaryFiltersToggleChip(
+    expanded: Boolean,
+    activeFilterCount: Int,
+    onToggleExpanded: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val filtersLabel = stringResource(R.string.offers_filters_toggle_label)
+    val stateLabel =
+        if (expanded) {
+            stringResource(R.string.offers_filters_toggle_expanded_state)
+        } else {
+            stringResource(R.string.offers_filters_toggle_collapsed_state)
+        }
+    val toggleActionLabel =
+        if (expanded) {
+            stringResource(R.string.offers_filters_toggle_collapse_action)
+        } else {
+            stringResource(R.string.offers_filters_toggle_expand_action)
+        }
+    val activeCountCd =
+        if (activeFilterCount > 0) {
+            pluralStringResource(
+                R.plurals.offers_filters_toggle_active_cd,
+                activeFilterCount,
+                activeFilterCount,
+            )
+        } else {
+            null
+        }
+    val filterIcon: @Composable () -> Unit = {
+        Icon(
+            imageVector = Icons.Outlined.Tune,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+    PrivateSmsFilterChip(
+        selected = expanded || activeFilterCount > 0,
+        onClick = onToggleExpanded,
+        role = Role.Button,
+        shape = CircleShape,
+        leadingIcon = filterIcon,
+        selectedLeadingIcon = filterIcon,
+        trailingIcon = {
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+        },
+        label = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = filtersLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                )
+                if (activeFilterCount > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                    ) {
+                        Text(
+                            text = activeFilterCount.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    .testTag(OffersTestTags.SECONDARY_FILTERS_BADGE),
+                        )
+                    }
+                }
+            }
+        },
+        modifier =
+            modifier
+                .semantics {
+                    stateDescription = stateLabel
+                    if (activeCountCd != null) {
+                        contentDescription = activeCountCd
+                    }
+                    onClick(label = toggleActionLabel, action = null)
+                }.testTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE),
+    )
 }
 
 @Composable
