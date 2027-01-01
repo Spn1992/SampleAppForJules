@@ -38,6 +38,8 @@ interface PassbookCustomCategoryStore {
     val merchantPatternRules: StateFlow<List<PassbookMerchantPatternRule>>
     val merchantRuleLabels: StateFlow<Map<String, String>>
 
+    suspend fun awaitHydration() {}
+
     fun addCustomCategory(rawLabel: String): PassbookCustomCategoryCreateResult
 
     fun addCustomCategory(
@@ -439,6 +441,10 @@ class RoomPassbookCustomCategoryStore(
             },
             waitForJob = hydrateJob,
         )
+    }
+
+    override suspend fun awaitHydration() {
+        coordinator.awaitPendingWrites()
     }
 
     internal suspend fun awaitPendingWrites() {

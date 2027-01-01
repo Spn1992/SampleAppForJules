@@ -33,6 +33,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
 import com.mysmsapp.privatesms.feature.blocking.BlockingRepository
 import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
+import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryStore
 import com.mysmsapp.privatesms.feature.finance.PassbookLocalMetadataStore
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.Lazy
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
@@ -119,6 +121,9 @@ class PrivateSmsApplication :
 
     @Inject
     lateinit var passbookLocalMetadataStore: Lazy<PassbookLocalMetadataStore>
+
+    @Inject
+    lateinit var passbookCustomCategoryStore: Lazy<PassbookCustomCategoryStore>
 
     override val workManagerConfiguration: Configuration
         get() {
@@ -392,10 +397,22 @@ class PrivateSmsApplication :
             override suspend fun collectPassbookManualCash() {
                 if (!::passbookLocalMetadataStore.isInitialized) return
                 val metadataStore = passbookLocalMetadataStore.get()
+                val customCategoryStore =
+                    if (::passbookCustomCategoryStore.isInitialized) {
+                        passbookCustomCategoryStore.get()
+                    } else {
+                        null
+                    }
                 collectPassbookQuickAddWidgetRefreshes(
                     manualCashExpensesFlow = metadataStore.manualCashExpenses,
                     annotationsFlow = metadataStore.annotations,
                     offlineFxRatesFlow = metadataStore.offlineFxRates,
+                    financialMonthStartDayFlow = metadataStore.financialMonthStartDay,
+                    mergedDuplicateLinksFlow = metadataStore.mergedDuplicateLinks,
+                    refundLinksFlow = metadataStore.refundLinks,
+                    merchantCategoryRulesFlow = customCategoryStore?.merchantRules ?: flowOf(emptyMap()),
+                    merchantPatternRulesFlow = customCategoryStore?.merchantPatternRules ?: flowOf(emptyList()),
+                    exactMerchantRuleActionsFlow = customCategoryStore?.exactMerchantRuleActions ?: flowOf(emptyMap()),
                     debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
                     onRefresh = {
                         PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)

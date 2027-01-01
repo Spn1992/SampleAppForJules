@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
@@ -45,11 +46,19 @@ import com.mysmsapp.privatesms.core.security.VaultPinRecord
 import com.mysmsapp.privatesms.core.security.VaultPinStore
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionEntryPoint
 import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
+import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCustomCategoryStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookLocalMetadataStore
 import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
 import com.mysmsapp.privatesms.feature.finance.OfflineFxRate
+import com.mysmsapp.privatesms.feature.finance.PassbookDuplicateMergeLink
 import com.mysmsapp.privatesms.feature.finance.PassbookManualCashTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookMerchantPatternRule
+import com.mysmsapp.privatesms.feature.finance.PassbookMerchantRuleActions
+import com.mysmsapp.privatesms.feature.finance.PassbookMerchantRuleMatchMode
+import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import com.mysmsapp.privatesms.feature.finance.RefundLink
 import com.mysmsapp.privatesms.feature.finance.TransactionAnnotation
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -718,6 +727,172 @@ class PassbookQuickAddWidgetTest {
             runCurrent()
             assertEquals("offlineFxRate change must trigger widget refresh", 4, refreshCount.get())
 
+            job.cancel()
+        }
+
+    private fun seedWidgetParityStores(inCycleNov18: Long): Pair<InMemoryPassbookLocalMetadataStore, InMemoryPassbookCustomCategoryStore> {
+        val priorCycleNov10 = ZonedDateTime.parse("2026-11-10T11:00:00+05:30").toInstant().toEpochMilli()
+        val metadataStore = InMemoryPassbookLocalMetadataStore(initialFinancialMonthStartDay = 15)
+        val customCategoryStore = InMemoryPassbookCustomCategoryStore()
+        customCategoryStore.saveMerchantRule(
+            pattern = "office shuttle",
+            matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+            actions = PassbookMerchantRuleActions(excludeFromSpend = true),
+        )
+
+        fun entry(
+            id: String,
+            merchant: String,
+            amountPaise: Long,
+            occurredAt: Long,
+            currency: String = "INR",
+        ) = ManualCashExpense(
+            id = id,
+            merchantName = merchant,
+            amountPaise = amountPaise,
+            occurredAtEpochMillis = occurredAt,
+            currencyCode = currency,
+        )
+        metadataStore.upsertManualCashExpenses(
+            listOf(
+                entry("cash_split_ref", "Group Dinner", 100_000L, inCycleNov18),
+                entry("cash_excluded", "Excluded Meal", 40_000L, inCycleNov18 - 1_000L),
+                entry("cash_rule_excluded", "Office Shuttle A", 25_000L, inCycleNov18 - 2_000L),
+                entry("cash_rule_opt_out", "Office Shuttle Personal", 15_000L, inCycleNov18 - 3_000L),
+                entry("cash_dup_kept", "Metro", 12_000L, inCycleNov18 - 4_000L),
+                entry("cash_dup_dropped", "Metro", 12_000L, inCycleNov18 - 5_000L),
+                entry("cash_full_refund", "Returned Item", 30_000L, inCycleNov18 - 6_000L),
+                entry("cash_usd_scaled", "Duty Free", 1_000L, inCycleNov18 - 7_000L, "USD"),
+                entry("cash_gbp_unconverted", "Tube", 2_000L, inCycleNov18 - 8_000L, "GBP"),
+                entry("cash_gbp_excluded", "Work Tube", 2_000L, inCycleNov18 - 9_000L, "GBP"),
+                entry("cash_prior_cycle", "Before Cycle", 88_000L, priorCycleNov10),
+            ),
+        )
+        metadataStore.setAnnotation("cash_split_ref", note = "", tags = emptyList(), personalSharePaise = 60_000L)
+        metadataStore.setAnnotation("cash_excluded", note = "", tags = emptyList(), excludedFromSpend = true)
+        metadataStore.setAnnotation("cash_gbp_excluded", note = "", tags = emptyList(), excludedFromSpend = true)
+        metadataStore.setExcludeFromSpendOverride("cash_rule_opt_out", false)
+        metadataStore.linkRefund("ref_1", "cash_split_ref", 10_000L)
+        metadataStore.linkRefund("ref_2", "cash_full_refund", 30_000L)
+        metadataStore.linkRefund("ref_3", "cash_usd_scaled", 200L)
+        metadataStore.recordMergedDuplicateLink("cash_dup_kept", "cash_dup_dropped")
+        metadataStore.setOfflineFxRate(currencyCode = "USD", rateMicroInrPerUnit = 85_000_000L)
+        return metadataStore to customCategoryStore
+    }
+
+    @Test
+    fun loadStateAppliesExclusionsSplitsRefundsMergedDuplicatesMerchantRulesFxScalingAndCustomCycle() =
+        runBlocking {
+            val inCycleNov18 = ZonedDateTime.parse("2026-11-18T11:00:00+05:30").toInstant().toEpochMilli()
+            val (metadataStore, customCategoryStore) = seedWidgetParityStores(inCycleNov18)
+            val widgetState =
+                loadPassbookQuickAddWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        PassbookQuickAddWidgetDependencies(
+                            vaultAuthSessionManager = newVaultAuth(appLockEnabled = false),
+                            financeAuthSessionManager = newFinanceAuth(financeLockEnabled = false),
+                            passbookPrivacyPreferencesStore = PassbookPrivacyPreferencesStore(db.appMetadataDao()),
+                            passbookLocalMetadataStore = metadataStore,
+                            passbookCustomCategoryStore = customCategoryStore,
+                            nowEpochMs = nowEpochMs,
+                            zoneId = zoneId,
+                        ),
+                )
+
+            assertEquals(
+                PassbookQuickAddWidgetState.Content(
+                    monthCashSpendPaise = 145_000L,
+                    monthCashEntryCount = 4,
+                    unconvertedForeignEntryCount = 1,
+                ),
+                widgetState,
+            )
+
+            val vm =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = nowEpochMs,
+                    engine = PassbookLedgerEngine(),
+                    financeAuthSessionManager = newFinanceAuth(financeLockEnabled = false),
+                    defaultDispatcher = Dispatchers.Unconfined,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    localMetadataStore = metadataStore,
+                    customCategoryStore = customCategoryStore,
+                )
+            vm.ingestMessages(
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "SMS-WIDGET-PARITY-1",
+                        senderAddress = "AD-HDFCBK",
+                        body =
+                            "Amt Sent Rs.500.00 From HDFC Bank A/C *1234 To SWIGGY On 18-11-26 Ref 631812345678. Avl Bal Rs.25,000.00",
+                        timestampEpochMillis = inCycleNov18,
+                    ),
+                ),
+            )
+            val vmManualCashPaise =
+                vm.uiState.value.activePeriodSpendChartBuckets
+                    .firstOrNull { it.key == "manual_cash" }
+                    ?.amountPaise ?: 0L
+            assertEquals(
+                vmManualCashPaise,
+                (widgetState as PassbookQuickAddWidgetState.Content).monthCashSpendPaise,
+            )
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshCollectorTracksExclusionsSplitsCycleDuplicatesRefundsAndMerchantRules() =
+        runTest {
+            val expensesFlow =
+                MutableStateFlow(listOf(ManualCashExpense("cash_ref_1", "Office Shuttle", 30_000L, occurredAtEpochMillis = nowEpochMs)))
+            val annotationsFlow = MutableStateFlow<Map<String, TransactionAnnotation>>(emptyMap())
+            val startDayFlow = MutableStateFlow(1)
+            val mergedLinksFlow = MutableStateFlow<List<PassbookDuplicateMergeLink>>(emptyList())
+            val refundLinksFlow = MutableStateFlow<List<RefundLink>>(emptyList())
+            val patternRulesFlow = MutableStateFlow<List<PassbookMerchantPatternRule>>(emptyList())
+            val exactRuleActionsFlow = MutableStateFlow<Map<String, PassbookMerchantRuleActions>>(emptyMap())
+            val refreshCount = AtomicInteger(0)
+
+            val job =
+                launch {
+                    collectPassbookQuickAddWidgetRefreshes(
+                        manualCashExpensesFlow = expensesFlow,
+                        annotationsFlow = annotationsFlow,
+                        financialMonthStartDayFlow = startDayFlow,
+                        mergedDuplicateLinksFlow = mergedLinksFlow,
+                        refundLinksFlow = refundLinksFlow,
+                        merchantPatternRulesFlow = patternRulesFlow,
+                        exactMerchantRuleActionsFlow = exactRuleActionsFlow,
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+            assertEquals(0, refreshCount.get())
+
+            val mutations =
+                listOf<() -> Unit>(
+                    { annotationsFlow.value = mapOf("cash_ref_1" to TransactionAnnotation("cash_ref_1", excludedFromSpend = true)) },
+                    {
+                        annotationsFlow.value =
+                            mapOf(
+                                "cash_ref_1" to TransactionAnnotation("cash_ref_1", excludeFromSpendOverride = false),
+                            )
+                    },
+                    { annotationsFlow.value = mapOf("cash_ref_1" to TransactionAnnotation("cash_ref_1", personalSharePaise = 15_000L)) },
+                    { startDayFlow.value = 15 },
+                    { mergedLinksFlow.value = listOf(PassbookDuplicateMergeLink("sms_1", "cash_ref_1", nowEpochMs)) },
+                    { refundLinksFlow.value = listOf(RefundLink("ref_1", "cash_ref_1", 5_000L)) },
+                    { patternRulesFlow.value = listOf(PassbookMerchantPatternRule("office", excludeFromSpend = true)) },
+                    { exactRuleActionsFlow.value = mapOf("office shuttle" to PassbookMerchantRuleActions(excludeFromSpend = true)) },
+                )
+            mutations.forEachIndexed { index, mutate ->
+                mutate()
+                advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+                runCurrent()
+                assertEquals(index + 1, refreshCount.get())
+            }
             job.cancel()
         }
 

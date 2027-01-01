@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryStore
 import com.mysmsapp.privatesms.feature.finance.PassbookLocalMetadataStore
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -80,6 +81,7 @@ class PassbookQuickAddWidgetProvider : AppWidgetProvider() {
                     passbookPrivacyPreferencesStore = entryPoint.passbookPrivacyPreferencesStore(),
                     previewPreferencesStore = entryPoint.notificationPreviewPreferencesStore(),
                     passbookLocalMetadataStore = entryPoint.passbookLocalMetadataStore(),
+                    passbookCustomCategoryStore = entryPoint.passbookCustomCategoryStore(),
                 ),
         )
     }
@@ -125,4 +127,6 @@ interface PassbookQuickAddWidgetEntryPoint {
     fun notificationPreviewPreferencesStore(): NotificationPreviewPreferencesStore
 
     fun passbookLocalMetadataStore(): PassbookLocalMetadataStore
+
+    fun passbookCustomCategoryStore(): PassbookCustomCategoryStore
 }
