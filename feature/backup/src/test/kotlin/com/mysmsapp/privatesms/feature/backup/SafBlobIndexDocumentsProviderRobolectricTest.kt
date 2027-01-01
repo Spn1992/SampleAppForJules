@@ -719,7 +719,7 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
 
             // 1. Delete with missing credentials -> skips pruning with zero blobs/ queries
             provider.resetCounters()
-            val skippedResult = safStorage.deleteArchiveWithSafeBlobPruning(treeUriString, thirdArchive, null, null)
+            val skippedResult = safStorage.deleteArchiveWithSafeBlobPruningSuspend(treeUriString, thirdArchive, null, null)
             assertEquals(0, skippedResult.prunedBlobCount)
             assertTrue(skippedResult.skippedBlobPruningReason != null)
             assertEquals(0, provider.blobsChildQueryCount.get())
@@ -727,7 +727,8 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
 
             // 2. Delete archive with 5 unreferenced blobs -> 1 blobs/ query + 1 archive delete + 5 blob deletes
             provider.resetCounters()
-            val prunedResult = safStorage.deleteArchiveWithSafeBlobPruning(treeUriString, deletedArchive, passphrase.copyOf(), recoveryKey)
+            val prunedResult =
+                safStorage.deleteArchiveWithSafeBlobPruningSuspend(treeUriString, deletedArchive, passphrase.copyOf(), recoveryKey)
             assertEquals(5, prunedResult.prunedBlobCount)
             assertEquals(null, prunedResult.skippedBlobPruningReason)
             assertEquals(listOf(keptArchive.name), prunedResult.remainingArchives.map { it.name })
@@ -737,7 +738,7 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
 
             // 3. Delete last remaining archive without credentials -> 1 blobs/ query + 1 archive delete + 2 blob deletes
             provider.resetCounters()
-            val lastDeleteResult = safStorage.deleteArchiveWithSafeBlobPruning(treeUriString, keptArchive, null, null)
+            val lastDeleteResult = safStorage.deleteArchiveWithSafeBlobPruningSuspend(treeUriString, keptArchive, null, null)
             assertTrue(lastDeleteResult.remainingArchives.isEmpty())
             assertEquals(2, lastDeleteResult.prunedBlobCount)
             assertEquals(null, lastDeleteResult.skippedBlobPruningReason)

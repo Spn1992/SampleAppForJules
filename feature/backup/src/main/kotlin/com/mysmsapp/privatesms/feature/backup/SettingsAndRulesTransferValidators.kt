@@ -54,8 +54,6 @@ internal object SettingsAndRulesTransferValidators {
         )
     }
 
-    fun isValidBlockRule(record: BlockRuleBackupRecord): Boolean = validateAndNormalizeBlockRule(record) != null
-
     fun isValidTrustedSender(record: TrustedSenderBackupRecord): Boolean =
         record.trustedId.isNotBlank() && record.displayAddress.isNotBlank() && record.normalizedAddress.isNotBlank()
 }
