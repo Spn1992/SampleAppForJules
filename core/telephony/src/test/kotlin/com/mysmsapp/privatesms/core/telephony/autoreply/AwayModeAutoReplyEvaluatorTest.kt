@@ -696,7 +696,6 @@ class AwayModeAutoReplyEvaluatorTest {
             val authSessionManager =
                 VaultAuthSessionManager().apply {
                     setAppLockEnabled(true)
-                    lockSession()
                 }
             assertTrue(authSessionManager.isWholeAppLocked())
 
@@ -719,6 +718,7 @@ class AwayModeAutoReplyEvaluatorTest {
             assertEquals(expiresAt, store.loadSettings().expiresAtEpochMillis)
             assertEquals(0, statusNotifier.cancelCount)
 
+            authSessionManager.unlockAppWithBiometricSuccess()
             authSessionManager.setAppLockEnabled(false)
             assertFalse(authSessionManager.isWholeAppLocked())
 

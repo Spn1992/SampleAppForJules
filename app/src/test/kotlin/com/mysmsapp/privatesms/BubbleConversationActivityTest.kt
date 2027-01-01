@@ -162,7 +162,7 @@ class BubbleConversationActivityTest {
             ).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("1234".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
             }
 
         val controller = Robolectric.buildActivity(BubbleConversationActivity::class.java, Intent()).create()
@@ -197,7 +197,7 @@ class BubbleConversationActivityTest {
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("1234".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
             }
         assertTrue(authSession.isAppUnlocked.value)
 

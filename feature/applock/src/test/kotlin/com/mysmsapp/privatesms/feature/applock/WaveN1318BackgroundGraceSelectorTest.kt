@@ -94,7 +94,7 @@ class WaveN1318BackgroundGraceSelectorTest {
         ).apply {
             unlockVaultWithBiometricSuccess()
             configureVaultPin("7391".toCharArray())
-            setAppLockEnabled(true)
+            setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         }
 
     private fun setAppLockRouteContent(authSession: VaultAuthSessionManager) {

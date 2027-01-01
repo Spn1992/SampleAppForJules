@@ -34,6 +34,7 @@
     <string name="applock_enabled_feedback">Whole-app lock enabled. Leaving the app will lock immediately.</string>
     <string name="applock_enabled_with_grace_feedback_format">Whole-app lock enabled. Locks %1$s after leaving the app.</string>
     <string name="applock_disabled_feedback">Whole-app lock disabled.</string>
+    <string name="applock_auth_required_error">Unlock App Lock before changing App Lock settings.</string>
     <string name="applock_timeout_updated_format">Auto-lock after inactivity set to %1$s.</string>
     <string name="applock_background_grace_updated_immediate_feedback">Whole-app lock will lock immediately when leaving the app.</string>
     <string name="applock_background_grace_updated_format">Background lock delay set to %1$s. Private Vault and Finance Lock still lock immediately.</string>

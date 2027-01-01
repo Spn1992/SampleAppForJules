@@ -174,18 +174,25 @@ private class AppLockRouteController(
         if (!isPinConfigured && !hasBiometricOrDeviceCredential) {
             updateFeedback(resources.getString(R.string.applock_enable_requires_auth), AppLockFeedbackSeverity.ERROR)
         } else {
-            authSessionManager.setAppLockEnabled(true)
-            val graceMillis = authSessionManager.backgroundGraceTimeoutMillis.value
-            val enabledFeedback =
-                if (graceMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
-                    resources.getString(R.string.applock_enabled_feedback)
-                } else {
-                    resources.getString(
-                        R.string.applock_enabled_with_grace_feedback_format,
-                        formatBackgroundGraceLabel(resources, graceMillis),
-                    )
-                }
-            updateFeedback(enabledFeedback)
+            try {
+                authSessionManager.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
+                val graceMillis = authSessionManager.backgroundGraceTimeoutMillis.value
+                val enabledFeedback =
+                    if (graceMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                        resources.getString(R.string.applock_enabled_feedback)
+                    } else {
+                        resources.getString(
+                            R.string.applock_enabled_with_grace_feedback_format,
+                            formatBackgroundGraceLabel(resources, graceMillis),
+                        )
+                    }
+                updateFeedback(enabledFeedback)
+            } catch (_: IllegalStateException) {
+                updateFeedback(
+                    resources.getString(R.string.applock_auth_required_error),
+                    AppLockFeedbackSeverity.ERROR,
+                )
+            }
         }
     }
 
@@ -486,8 +493,15 @@ private class AppLockRouteController(
 
             else ->
                 submitActionPin(pin) {
-                    authSessionManager.setAppLockEnabled(false)
-                    updateFeedback(resources.getString(R.string.applock_disabled_feedback))
+                    try {
+                        authSessionManager.setAppLockEnabled(false)
+                        updateFeedback(resources.getString(R.string.applock_disabled_feedback))
+                    } catch (_: IllegalStateException) {
+                        updateFeedback(
+                            resources.getString(R.string.applock_auth_required_error),
+                            AppLockFeedbackSeverity.ERROR,
+                        )
+                    }
                 }
         }
     }
@@ -577,8 +591,15 @@ private class AppLockRouteController(
         when (result) {
             VaultBiometricAuthResult.Succeeded -> {
                 authSessionManager.recordBiometricVerificationForAction()
-                authSessionManager.setAppLockEnabled(false)
-                viewModel.completeWithFeedback(resources.getString(R.string.applock_disabled_feedback))
+                try {
+                    authSessionManager.setAppLockEnabled(false)
+                    viewModel.completeWithFeedback(resources.getString(R.string.applock_disabled_feedback))
+                } catch (_: IllegalStateException) {
+                    viewModel.completeWithFeedback(
+                        message = resources.getString(R.string.applock_auth_required_error),
+                        severity = AppLockFeedbackSeverity.ERROR,
+                    )
+                }
             }
 
             VaultBiometricAuthResult.Unavailable ->
@@ -825,31 +846,45 @@ fun AppLockRoute(
             },
             inactivityTimeoutMillis = inactivityTimeoutMillis,
             onSelectInactivityTimeout = { timeoutMillis ->
-                authSessionManager.setInactivityTimeoutMillis(timeoutMillis)
                 val currentResources = latestResources.value
-                val timeoutLabel =
-                    currentResources.getString(
-                        R.string.applock_timeout_minutes_format,
-                        (timeoutMillis / 60_000L).coerceAtLeast(1L),
+                try {
+                    authSessionManager.setInactivityTimeoutMillis(timeoutMillis)
+                    val timeoutLabel =
+                        currentResources.getString(
+                            R.string.applock_timeout_minutes_format,
+                            (timeoutMillis / 60_000L).coerceAtLeast(1L),
+                        )
+                    controller.updateFeedback(
+                        currentResources.getString(R.string.applock_timeout_updated_format, timeoutLabel),
                     )
-                controller.updateFeedback(
-                    currentResources.getString(R.string.applock_timeout_updated_format, timeoutLabel),
-                )
+                } catch (_: IllegalStateException) {
+                    controller.updateFeedback(
+                        currentResources.getString(R.string.applock_auth_required_error),
+                        AppLockFeedbackSeverity.ERROR,
+                    )
+                }
             },
             backgroundGraceTimeoutMillis = backgroundGraceTimeoutMillis,
             onSelectBackgroundGraceTimeout = { timeoutMillis ->
-                authSessionManager.setBackgroundGraceTimeoutMillis(timeoutMillis)
                 val currentResources = latestResources.value
-                val feedbackText =
-                    if (timeoutMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
-                        currentResources.getString(R.string.applock_background_grace_updated_immediate_feedback)
-                    } else {
-                        currentResources.getString(
-                            R.string.applock_background_grace_updated_format,
-                            formatBackgroundGraceLabel(currentResources, timeoutMillis),
-                        )
-                    }
-                controller.updateFeedback(feedbackText)
+                try {
+                    authSessionManager.setBackgroundGraceTimeoutMillis(timeoutMillis)
+                    val feedbackText =
+                        if (timeoutMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                            currentResources.getString(R.string.applock_background_grace_updated_immediate_feedback)
+                        } else {
+                            currentResources.getString(
+                                R.string.applock_background_grace_updated_format,
+                                formatBackgroundGraceLabel(currentResources, timeoutMillis),
+                            )
+                        }
+                    controller.updateFeedback(feedbackText)
+                } catch (_: IllegalStateException) {
+                    controller.updateFeedback(
+                        currentResources.getString(R.string.applock_auth_required_error),
+                        AppLockFeedbackSeverity.ERROR,
+                    )
+                }
             },
             isHideVaultEntryPointsEnabled = isHideVaultEntryPointsEnabled,
             onRecoverHiddenVaultAccessClick = {
