@@ -378,6 +378,7 @@ class WaveG9AppInboxUpdatesTest {
 
         composeRule.onNodeWithTag(InboxTestTags.threadSelectAvatar("t_a")).performClick()
         composeRule.onNodeWithTag(InboxTestTags.threadSelectAvatar("t_b")).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_MOVE_TO_BUTTON).performClick()
         composeRule.onNodeWithTag(InboxTestTags.moveToCustomFolderOption("VIP")).performClick()
         composeRule.onNodeWithTag(InboxTestTags.MOVE_TO_CONFIRM_BUTTON).performClick()

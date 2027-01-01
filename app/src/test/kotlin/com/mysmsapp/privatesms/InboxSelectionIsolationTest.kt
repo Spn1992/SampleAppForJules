@@ -186,6 +186,8 @@ class InboxSelectionIsolationTest {
         composeRule.runOnIdle { threads = listOf(thread1) }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_PIN_BUTTON).performClick()
         composeRule.waitForIdle()
 

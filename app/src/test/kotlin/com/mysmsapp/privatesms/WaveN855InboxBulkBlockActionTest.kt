@@ -152,6 +152,7 @@ class WaveN855InboxBulkBlockActionTest {
 
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).performTouchInput { longClick() }
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule
             .onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON)
             .assertIsDisplayed()
@@ -171,6 +172,7 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.onNodeWithText("3 selected").assertIsDisplayed()
         assertEquals(0, blockedBatches.size)
 
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON).performClick()
         composeRule.onNodeWithTag(InboxTestTags.BLOCK_SENDERS_CONFIRM_BUTTON).assertHeightIsAtLeast(48.dp).performClick()
 
@@ -202,6 +204,7 @@ class WaveN855InboxBulkBlockActionTest {
 
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).performTouchInput { longClick() }
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule
             .onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON)
             .assertIsDisplayed()
@@ -231,6 +234,7 @@ class WaveN855InboxBulkBlockActionTest {
 
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).performTouchInput { longClick() }
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule
             .onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON)
             .assertIsEnabled()
@@ -273,19 +277,21 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.waitForIdle()
 
         val topBarBounds = composeRule.onNodeWithTag(InboxTestTags.SELECTION_TOP_BAR).getUnclippedBoundsInRoot()
-        val pinBounds = composeRule.onNodeWithTag(InboxTestTags.SELECTION_PIN_BUTTON).getUnclippedBoundsInRoot()
+        val moreNode = composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON)
+        val moreBounds = moreNode.getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Expected More button to stay within 320dp viewport without horizontal clipping",
+            moreBounds.right <= topBarBounds.right + 1.dp,
+        )
+
+        moreNode
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
         val blockNode = composeRule.onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON)
-        val blockBounds = blockNode.getUnclippedBoundsInRoot()
-
-        assertTrue(
-            "Expected Block button to wrap below Pin button at 320dp and 200% font scale",
-            blockBounds.top >= pinBounds.bottom,
-        )
-        assertTrue(
-            "Expected Block button to stay within 320dp viewport without horizontal clipping",
-            blockBounds.right <= topBarBounds.right + 1.dp,
-        )
-
         blockNode
             .assertIsDisplayed()
             .assertIsEnabled()
@@ -448,6 +454,7 @@ class WaveN855InboxBulkBlockActionTest {
 
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).performTouchInput { longClick() }
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON).performClick()
 
         composeRule.onNodeWithTag(InboxTestTags.BLOCK_SENDERS_CONFIRM_DIALOG).assertIsDisplayed()

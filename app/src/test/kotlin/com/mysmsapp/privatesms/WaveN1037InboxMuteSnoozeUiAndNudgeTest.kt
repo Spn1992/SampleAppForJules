@@ -152,6 +152,8 @@ class WaveN1037InboxMuteSnoozeUiAndNudgeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:602")).performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_MUTE_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(listOf("thread:601", "thread:602") to false, muteCalls.last())
@@ -160,6 +162,8 @@ class WaveN1037InboxMuteSnoozeUiAndNudgeTest {
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:601")).performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:603")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_MUTE_BUTTON).performClick()
         composeRule.waitForIdle()

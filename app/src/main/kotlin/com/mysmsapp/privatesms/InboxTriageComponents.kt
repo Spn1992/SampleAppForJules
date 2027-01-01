@@ -2,6 +2,9 @@
 
 package com.mysmsapp.privatesms
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +66,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +77,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -493,16 +502,50 @@ private fun swipeActionIconForThread(
         InboxSwipeAction.MOVE_TO_TRASH -> Icons.Outlined.Delete
     }
 
+internal const val INBOX_SWIPE_THRESHOLD_FRACTION = 0.30f
+internal val INBOX_SWIPE_THRESHOLD_MAX_DP = 96.dp
+internal const val INBOX_SWIPE_ICON_SCALE_DEFAULT = 1.0f
+internal const val INBOX_SWIPE_ICON_SCALE_THRESHOLD = 1.2f
+
+internal fun computeInboxSwipeThresholdPx(
+    totalDistancePx: Float,
+    maxThresholdPx: Float,
+): Float = (totalDistancePx * INBOX_SWIPE_THRESHOLD_FRACTION).coerceAtMost(maxThresholdPx).coerceAtLeast(0f)
+
 /**
  * Material 3 swipe container wrapping each `InboxThreadRow` in `LazyColumn`.
  * - Left swipe (`EndToStart`) invokes [leftSwipeAction] (default: Mark Read/Unread).
  * - Right swipe (`StartToEnd`) invokes [rightSwipeAction] (default: Move To).
  * - Setting either direction to [InboxSwipeAction.OFF] disables swipe gestures in that direction.
+ * - Uses a 30% positional threshold (capped at `96.dp` on wide displays) with a single
+ *   `HapticFeedbackType.TextHandleMove` pulse and spring icon scale emphasis upon crossing.
  * - Handles swipe actions in `SwipeToDismissBox`'s `onDismiss` callback and awaits
  *   `dismissState.reset()` before invoking [onTriggerSwipeAction] so rows snap back
  *   cleanly to `SwipeToDismissBoxValue.Settled` before list updates remove them from
  *   composition (preventing `SaveableStateHolder` from restoring a dismissed state).
  */
+private fun isSwipeActionEnabled(
+    isSelectionMode: Boolean,
+    isSmsRoleHeld: Boolean,
+    action: InboxSwipeAction,
+): Boolean =
+    !isSelectionMode &&
+        action != InboxSwipeAction.OFF &&
+        (!action.requiresDefaultSmsRole || isSmsRoleHeld)
+
+private fun resolveSwipeActionForDirection(
+    direction: SwipeToDismissBoxValue,
+    canSwipeLeft: Boolean,
+    canSwipeRight: Boolean,
+    leftSwipeAction: InboxSwipeAction,
+    rightSwipeAction: InboxSwipeAction,
+): InboxSwipeAction? =
+    when (direction) {
+        SwipeToDismissBoxValue.EndToStart -> leftSwipeAction.takeIf { canSwipeLeft }
+        SwipeToDismissBoxValue.StartToEnd -> rightSwipeAction.takeIf { canSwipeRight }
+        SwipeToDismissBoxValue.Settled -> null
+    }
+
 @Composable
 internal fun InboxSwipeableThreadRow(
     thread: InboxThreadSummary,
@@ -513,17 +556,43 @@ internal fun InboxSwipeableThreadRow(
     onTriggerSwipeAction: (InboxThreadSummary, InboxSwipeAction) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val canSwipeLeft =
-        !isSelectionMode &&
-            leftSwipeAction != InboxSwipeAction.OFF &&
-            (!leftSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
-    val canSwipeRight =
-        !isSelectionMode &&
-            rightSwipeAction != InboxSwipeAction.OFF &&
-            (!rightSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
+    val canSwipeLeft = isSwipeActionEnabled(isSelectionMode, isSmsRoleHeld, leftSwipeAction)
+    val canSwipeRight = isSwipeActionEnabled(isSelectionMode, isSmsRoleHeld, rightSwipeAction)
 
-    val dismissState = rememberSwipeToDismissBoxState()
+    val density = LocalDensity.current
+    val maxThresholdPx = remember(density) { with(density) { INBOX_SWIPE_THRESHOLD_MAX_DP.toPx() } }
+    val hapticFeedback = LocalHapticFeedback.current
+    val dismissState =
+        rememberSwipeToDismissBoxState(
+            positionalThreshold = { totalDistance ->
+                computeInboxSwipeThresholdPx(
+                    totalDistancePx = totalDistance,
+                    maxThresholdPx = maxThresholdPx,
+                )
+            },
+        )
     val coroutineScope = rememberCoroutineScope()
+    val isThresholdReached by remember(dismissState, canSwipeLeft, canSwipeRight, leftSwipeAction, rightSwipeAction) {
+        derivedStateOf {
+            resolveSwipeActionForDirection(
+                direction = dismissState.targetValue,
+                canSwipeLeft = canSwipeLeft,
+                canSwipeRight = canSwipeRight,
+                leftSwipeAction = leftSwipeAction,
+                rightSwipeAction = rightSwipeAction,
+            ) != null
+        }
+    }
+    var hasTriggeredHapticForDrag by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isThresholdReached, dismissState.dismissDirection) {
+        if (dismissState.dismissDirection == SwipeToDismissBoxValue.Settled) {
+            hasTriggeredHapticForDrag = false
+        } else if (isThresholdReached && !hasTriggeredHapticForDrag) {
+            hasTriggeredHapticForDrag = true
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     SwipeToDismissBox(
         state = dismissState,
@@ -531,24 +600,22 @@ internal fun InboxSwipeableThreadRow(
         enableDismissFromStartToEnd = canSwipeRight,
         enableDismissFromEndToStart = canSwipeLeft,
         onDismiss = { dismissValue ->
-            when (dismissValue) {
-                SwipeToDismissBoxValue.EndToStart -> {
-                    coroutineScope.launch {
-                        dismissState.reset()
-                        if (canSwipeLeft) {
-                            onTriggerSwipeAction(thread, leftSwipeAction)
-                        }
+            val action =
+                resolveSwipeActionForDirection(
+                    direction = dismissValue,
+                    canSwipeLeft = canSwipeLeft,
+                    canSwipeRight = canSwipeRight,
+                    leftSwipeAction = leftSwipeAction,
+                    rightSwipeAction = rightSwipeAction,
+                )
+            if (dismissValue != SwipeToDismissBoxValue.Settled) {
+                coroutineScope.launch {
+                    dismissState.reset()
+                    hasTriggeredHapticForDrag = false
+                    if (action != null) {
+                        onTriggerSwipeAction(thread, action)
                     }
                 }
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    coroutineScope.launch {
-                        dismissState.reset()
-                        if (canSwipeRight) {
-                            onTriggerSwipeAction(thread, rightSwipeAction)
-                        }
-                    }
-                }
-                SwipeToDismissBoxValue.Settled -> Unit
             }
         },
         backgroundContent = {
@@ -557,6 +624,7 @@ internal fun InboxSwipeableThreadRow(
                 thread = thread,
                 leftSwipeAction = leftSwipeAction,
                 rightSwipeAction = rightSwipeAction,
+                isThresholdReached = isThresholdReached,
             )
         },
         content = { content() },
@@ -585,6 +653,7 @@ internal fun InboxSwipeActionBackground(
     thread: InboxThreadSummary,
     leftSwipeAction: InboxSwipeAction,
     rightSwipeAction: InboxSwipeAction,
+    isThresholdReached: Boolean = false,
 ) {
     val activeAction =
         when (direction) {
@@ -600,6 +669,20 @@ internal fun InboxSwipeActionBackground(
         } else {
             Alignment.CenterStart
         }
+    val iconScale by animateFloatAsState(
+        targetValue =
+            if (isThresholdReached) {
+                INBOX_SWIPE_ICON_SCALE_THRESHOLD
+            } else {
+                INBOX_SWIPE_ICON_SCALE_DEFAULT
+            },
+        animationSpec =
+            spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+        label = "inboxSwipeActionIconScale",
+    )
     Box(
         modifier =
             Modifier
@@ -616,7 +699,13 @@ internal fun InboxSwipeActionBackground(
                 imageVector = swipeActionIconForThread(activeAction, thread),
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(22.dp),
+                modifier =
+                    Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        },
             )
             Text(
                 text = localizedSwipeActionLabelForThread(activeAction, thread),
