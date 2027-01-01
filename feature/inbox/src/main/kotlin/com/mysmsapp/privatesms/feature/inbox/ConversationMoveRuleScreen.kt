@@ -3560,34 +3560,6 @@ internal fun <T : Enum<T>> nullableEnumNameSaver(entries: List<T>): Saver<T?, An
         },
     )
 
-@Composable
-private fun rememberReducedMotionEnabled(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            ) == 0f
-        }.getOrDefault(false)
-    }
-}
-
-internal fun computeUnreadDividerAnchorOffsetPx(
-    viewportHeightPx: Int,
-    beforeContentPaddingPx: Int,
-    afterContentPaddingPx: Int,
-    dividerReservedHeightPx: Int,
-): Int {
-    val availableHeightPx =
-        (viewportHeightPx - beforeContentPaddingPx - afterContentPaddingPx - dividerReservedHeightPx)
-            .coerceAtLeast(0)
-    return -availableHeightPx
-}
-
-private const val UNREAD_DIVIDER_VERTICAL_CHROME_DP = 36
-private const val UNREAD_DIVIDER_LABEL_RESERVE_SP = 24
 private const val JUMP_TO_LATEST_ITEM_THRESHOLD = 2
 private const val JUMP_TO_LATEST_ENTER_DURATION_MS = 150
 private const val JUMP_TO_LATEST_EXIT_DURATION_MS = 120
@@ -4150,6 +4122,35 @@ private fun rememberConversationChatExportHandle(
         },
     )
 }
+
+@Composable
+private fun rememberReducedMotionEnabled(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+}
+
+internal fun computeUnreadDividerAnchorOffsetPx(
+    viewportHeightPx: Int,
+    beforeContentPaddingPx: Int,
+    afterContentPaddingPx: Int,
+    dividerReservedHeightPx: Int,
+): Int {
+    val availableHeightPx =
+        (viewportHeightPx - beforeContentPaddingPx - afterContentPaddingPx - dividerReservedHeightPx)
+            .coerceAtLeast(0)
+    return -availableHeightPx
+}
+
+private const val UNREAD_DIVIDER_VERTICAL_CHROME_DP = 36
+private const val UNREAD_DIVIDER_LABEL_RESERVE_SP = 24
 
 @Composable
 @Suppress("CyclomaticComplexMethod")
@@ -9262,6 +9263,7 @@ private fun rememberReplyBarStatus(
         }
     val isIdleEmptyDraft =
         draft.isBlank() &&
+            quotedReplyTarget == null &&
             pendingAttachments.isEmpty() &&
             !isGroupMmsThread &&
             !hasSubject &&
@@ -9756,6 +9758,7 @@ private fun ConversationReplyBar(
     val isComposerActive =
         isReplyFieldFocused ||
             draft.isNotBlank() ||
+            quotedReplyTarget != null ||
             pendingAttachments.isNotEmpty() ||
             subject.isNotBlank() ||
             isEditingFailedMessage ||
