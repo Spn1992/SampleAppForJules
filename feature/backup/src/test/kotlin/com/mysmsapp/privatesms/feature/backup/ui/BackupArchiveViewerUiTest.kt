@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.pm.ActivityInfo
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerConversation
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerSearchHit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -52,6 +54,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -664,7 +667,7 @@ class BackupArchiveViewerMessageCopyUiTest {
     }
 
     @Test
-    fun longPressSubjectAndBodyMessage_joinsSubjectAndBodyWithSensitiveExtra() {
+    fun longPressSubjectAndBodyMessage_copiesStandardInboxNonSensitiveWithoutAutoClear() {
         val clipboard = clearSystemClipboard()
         val message =
             sampleThreadMessage().copy(
@@ -674,15 +677,114 @@ class BackupArchiveViewerMessageCopyUiTest {
                 body = "Attached is the hotel invoice.",
             )
 
-        renderThreadReaderForCopyTest(messages = listOf(message))
+        renderThreadReaderForCopyTest(
+            messages = listOf(message),
+            otpClipboardAutoClearSeconds = 30,
+        )
 
         composeRule.onNodeWithTag("archive_viewer_message_12").performTouchInput { longClick() }
         composeRule.waitForIdle()
 
         val clip = clipboard.primaryClip
         assertEquals("Trip receipt\nAttached is the hotel invoice.", clip?.getItemAt(0)?.text?.toString())
-        assertEquals(true, clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        assertFalse(clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
         composeRule.onNodeWithText("Message copied to clipboard").assertIsDisplayed()
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+        assertEquals(
+            "Trip receipt\nAttached is the hotel invoice.",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+    }
+
+    @Test
+    fun inlineCopyButton_copiesOtpMessageWithConfiguredAutoClearAndDisclosesTimer() {
+        val clipboard = clearSystemClipboard()
+        val message = sampleThreadMessage().copy(id = 15L, body = "Your verification code is 482910")
+
+        renderThreadReaderForCopyTest(
+            messages = listOf(message),
+            otpClipboardAutoClearSeconds = 30,
+        )
+
+        composeRule.onNodeWithTag("${BackupArchiveViewerTestTags.MESSAGE_COPY_BTN_PREFIX}15").performClick()
+        composeRule.waitForIdle()
+
+        val clip = clipboard.primaryClip
+        assertEquals("Your verification code is 482910", clip?.getItemAt(0)?.text?.toString())
+        assertEquals(true, clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        composeRule.onNodeWithText("Copied securely. Clipboard clears in 30 seconds.").assertIsDisplayed()
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30))
+        assertTrue(
+            clipboard.primaryClip == null ||
+                clipboard.primaryClip
+                    ?.getItemAt(0)
+                    ?.text
+                    ?.toString()
+                    .isNullOrEmpty(),
+        )
+    }
+
+    @Test
+    fun inlineCopyButton_copiesVaultMessageWith60sFallbackWhenPreferenceIsZero() {
+        val clipboard = clearSystemClipboard()
+        val message =
+            sampleThreadMessage().copy(
+                id = 16L,
+                body = "Private vault note",
+                storageScope = ArchiveMessageScope.VAULT,
+            )
+
+        renderThreadReaderForCopyTest(
+            messages = listOf(message),
+            otpClipboardAutoClearSeconds = 0,
+        )
+
+        composeRule.onNodeWithTag("${BackupArchiveViewerTestTags.MESSAGE_COPY_BTN_PREFIX}16").performClick()
+        composeRule.waitForIdle()
+
+        val clip = clipboard.primaryClip
+        assertEquals("Private vault note", clip?.getItemAt(0)?.text?.toString())
+        assertEquals(true, clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        composeRule.onNodeWithText("Copied securely. Clipboard clears in 60 seconds.").assertIsDisplayed()
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60))
+        assertTrue(
+            clipboard.primaryClip == null ||
+                clipboard.primaryClip
+                    ?.getItemAt(0)
+                    ?.text
+                    ?.toString()
+                    .isNullOrEmpty(),
+        )
+    }
+
+    @Test
+    fun inlineCopyButton_copiesTrashMessageWithPositivePreferenceAndDisclosesTimer() {
+        val clipboard = clearSystemClipboard()
+        val message =
+            sampleThreadMessage().copy(
+                id = 17L,
+                body = "Trashed confidential note",
+                storageScope = ArchiveMessageScope.TRASH,
+            )
+
+        renderThreadReaderForCopyTest(
+            messages = listOf(message),
+            otpClipboardAutoClearSeconds = 45,
+        )
+
+        composeRule.onNodeWithTag("${BackupArchiveViewerTestTags.MESSAGE_COPY_BTN_PREFIX}17").performClick()
+        composeRule.waitForIdle()
+
+        val clip = clipboard.primaryClip
+        assertEquals("Trashed confidential note", clip?.getItemAt(0)?.text?.toString())
+        assertEquals(true, clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        composeRule.onNodeWithText("Copied securely. Clipboard clears in 45 seconds.").assertIsDisplayed()
     }
 
     @Test
@@ -733,6 +835,7 @@ class BackupArchiveViewerMessageCopyUiTest {
             },
         )
 
+        composeRule.onNodeWithTag("${BackupArchiveViewerTestTags.MESSAGE_COPY_BTN_PREFIX}14").assertDoesNotExist()
         composeRule.onNodeWithTag("archive_viewer_message_14").performTouchInput { longClick() }
         composeRule.waitForIdle()
 
@@ -744,6 +847,7 @@ class BackupArchiveViewerMessageCopyUiTest {
 
     private fun renderThreadReaderForCopyTest(
         messages: List<ArchiveViewerMessage>,
+        otpClipboardAutoClearSeconds: Int = 0,
         onCopyMessageText: ((String) -> Boolean)? = null,
     ) {
         val uiState =
@@ -764,6 +868,7 @@ class BackupArchiveViewerMessageCopyUiTest {
                     onLoadMoreMessages = {},
                     onRestoreConversation = {},
                     onRequestUnlockVault = {},
+                    otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                     onCopyMessageText = onCopyMessageText,
                 )
             }
