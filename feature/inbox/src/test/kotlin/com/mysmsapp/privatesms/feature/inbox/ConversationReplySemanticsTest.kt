@@ -367,7 +367,7 @@ class ConversationReplySemanticsTest {
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
                 .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
-                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Details collapsed"))
             val actionLabels = node.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
             assertTrue("Expected Select message action on $tag", "Select message" in actionLabels)
             assertTrue("Expected Reply action on $tag", "Reply" in actionLabels)

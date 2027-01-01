@@ -645,4 +645,9 @@
     <string name="inbox_forward_reason_mms_failed">MMS failed to send.</string>
     <string name="inbox_forward_reason_vault_mms_failed">Private Vault MMS failed to send.</string>
     <string name="inbox_menu_add_to_home_screen">Add to home screen</string>
+    <string name="inbox_bubble_details_expanded_state">Details expanded</string>
+    <string name="inbox_bubble_details_collapsed_state">Details collapsed</string>
+    <string name="inbox_bubble_show_details_action">Show message details</string>
+    <string name="inbox_bubble_hide_details_action">Hide message details</string>
+    <string name="inbox_bubble_more_actions_cd">More message actions</string>
 </resources>

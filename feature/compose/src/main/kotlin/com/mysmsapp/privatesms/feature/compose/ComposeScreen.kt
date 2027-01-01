@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
 import android.telephony.SubscriptionManager
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -68,10 +69,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -5389,6 +5393,18 @@ fun ComposeScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val accessibilityManager = LocalAccessibilityManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val recipientFocusRequester = remember { FocusRequester() }
+    val bodyFocusRequester = remember { FocusRequester() }
+    val isRecipientLocked = uiState.isEditingScheduledSms || uiState.isSendCountdownActive
+    val requestBodyFocus: () -> Unit = {
+        if (!uiState.isSendCountdownActive) {
+            runCatching { bodyFocusRequester.requestFocus() }.getOrNull()
+            if (!isComposeScreenReaderActive(context)) {
+                keyboardController?.show()
+            }
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val voiceTypingPrompt = stringResource(R.string.compose_voice_typing_prompt)
     val voiceTypingUnavailableHint = stringResource(R.string.compose_voice_typing_unavailable_hint)
@@ -5668,7 +5684,8 @@ fun ComposeScreen(
                         isEditingScheduledSms = uiState.isEditingScheduledSms,
                         isError = effectiveRecipientError != null,
                         errorMessage = effectiveRecipientError,
-                        isLocked = uiState.isEditingScheduledSms || uiState.isSendCountdownActive,
+                        isLocked = isRecipientLocked,
+                        inputFocusRequester = recipientFocusRequester,
                         onQueryChange = { next ->
                             if (onRecipientQueryChanged != null) {
                                 onRecipientQueryChanged(next)
@@ -5676,11 +5693,26 @@ fun ComposeScreen(
                                 onRecipientsChanged(next)
                             }
                         },
-                        onCommitQuery = { onCommitRecipientQuery?.invoke() },
+                        onCommitQuery = {
+                            val shouldFocusBody =
+                                displayedQuery.isNotBlank() || uiState.selectedRecipients.isNotEmpty()
+                            onCommitRecipientQuery?.invoke()
+                            if (shouldFocusBody) {
+                                requestBodyFocus()
+                            }
+                        },
                         onRemoveRecipient = { phone -> onRemoveRecipientChip?.invoke(phone) },
                         onPickContactClick = onPickContactClick,
                         onOpenGroupsClick = onOpenRecipientGroupsClick,
                     )
+                    LaunchedEffect(Unit) {
+                        if (!isRecipientLocked && !uiState.isEditingScheduledSms) {
+                            runCatching { recipientFocusRequester.requestFocus() }.getOrNull()
+                            if (!isComposeScreenReaderActive(context)) {
+                                keyboardController?.show()
+                            }
+                        }
+                    }
 
                     if (uiState.isEditingScheduledSms) {
                         Text(
@@ -5743,7 +5775,10 @@ fun ComposeScreen(
                                 } else {
                                     null
                                 },
-                            onSelectContact = onSelectContactSuggestion,
+                            onSelectContact = { contact ->
+                                onSelectContactSuggestion(contact)
+                                requestBodyFocus()
+                            },
                             onOpenSystemContacts = onOpenSystemContactsClick,
                         )
                     }
@@ -5811,6 +5846,7 @@ fun ComposeScreen(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 96.dp)
+                            .focusRequester(bodyFocusRequester)
                             .enterToSendKeyEvent(
                                 enabled = enterToSendActive,
                                 canSend = canTriggerKeyboardSend,
@@ -6332,4 +6368,9 @@ private fun ContactSuggestionsCard(
             }
         }
     }
+}
+
+private fun isComposeScreenReaderActive(context: Context): Boolean {
+    val manager = context.getSystemService(AccessibilityManager::class.java)
+    return manager?.isEnabled == true && manager.isTouchExplorationEnabled
 }
