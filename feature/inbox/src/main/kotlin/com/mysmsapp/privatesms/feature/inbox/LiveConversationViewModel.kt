@@ -110,6 +110,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
+import com.mysmsapp.privatesms.core.telephony.TelephonyChangeBatch
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
@@ -117,6 +118,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMessageCursor
 import com.mysmsapp.privatesms.core.telephony.ThreadMessagePage
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.core.telephony.conflateTelephonyChangeBatches
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
@@ -176,8 +178,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -2210,28 +2212,35 @@ class LiveConversationViewModel(
         // Observe TelephonyProvider SMS + MMS updates so Sending -> Sent / Failed / Downloaded updates live
         smsChangesJob =
             viewModelScope.launch {
-                telephonyThreadRepository.observeSmsChanges().conflate().collect {
-                    if (bindGeneration.get() != expectedGeneration) return@collect
-                    if (markReadMutationsInFlight.get() > 0) return@collect
-                    val sender = boundSenderAddress.orEmpty()
-                    val tid = boundThreadId
-                    val nextSignature =
-                        telephonyThreadRepository.readThreadSignature(
+                telephonyThreadRepository
+                    .observeTelephonyChanges()
+                    .filter { markReadMutationsInFlight.get() == 0 }
+                    .conflateTelephonyChangeBatches()
+                    .collect { changeBatch ->
+                        if (bindGeneration.get() != expectedGeneration) return@collect
+                        if (markReadMutationsInFlight.get() > 0) return@collect
+                        val sender = boundSenderAddress.orEmpty()
+                        val tid = boundThreadId
+                        val isRelevant = isTelephonyChangeBatchRelevant(changeBatch = changeBatch, threadId = tid)
+                        if (bindGeneration.get() != expectedGeneration) return@collect
+                        if (!isRelevant) return@collect
+                        val nextSignature =
+                            telephonyThreadRepository.readThreadSignature(
+                                threadId = tid,
+                                fallbackAddress = sender,
+                            )
+                        if (bindGeneration.get() != expectedGeneration) return@collect
+                        if (nextSignature != null && nextSignature == lastThreadSignature) {
+                            return@collect
+                        }
+                        lastThreadSignature = nextSignature
+                        refreshThreadFromTelephony(
+                            senderAddress = sender,
                             threadId = tid,
-                            fallbackAddress = sender,
+                            preserveOlderPages = true,
+                            expectedGeneration = expectedGeneration,
                         )
-                    if (bindGeneration.get() != expectedGeneration) return@collect
-                    if (nextSignature != null && nextSignature == lastThreadSignature) {
-                        return@collect
                     }
-                    lastThreadSignature = nextSignature
-                    refreshThreadFromTelephony(
-                        senderAddress = sender,
-                        threadId = tid,
-                        preserveOlderPages = true,
-                        expectedGeneration = expectedGeneration,
-                    )
-                }
             }
 
         mmsTransportCoordinator?.let { coordinator ->
@@ -2243,6 +2252,32 @@ class LiveConversationViewModel(
                     }
                 }
         }
+    }
+
+    private suspend fun isTelephonyChangeBatchRelevant(
+        changeBatch: TelephonyChangeBatch,
+        threadId: Long,
+    ): Boolean {
+        if (changeBatch !is TelephonyChangeBatch.Targeted) return true
+        val recordsSnapshot = loadedThreadRecords
+        val loadedSmsIds =
+            recordsSnapshot
+                .asSequence()
+                .filter { !it.isMms && it.providerId > 0L }
+                .map { it.providerId }
+                .toSet()
+        val loadedMmsIds =
+            recordsSnapshot
+                .asSequence()
+                .filter { it.isMms && it.providerId > 0L }
+                .map { it.providerId }
+                .toSet()
+        return telephonyThreadRepository.isChangeBatchRelevantToThread(
+            batch = changeBatch,
+            threadId = threadId,
+            loadedSmsIds = loadedSmsIds,
+            loadedMmsIds = loadedMmsIds,
+        )
     }
 
     fun loadOlderMessages() {
