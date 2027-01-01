@@ -125,7 +125,10 @@ class WaveN462RestorePreviewVaultUnlockRouteTest {
         openRestorePreview(viewModel, passphrase)
 
         composeRule.onNodeWithTag("restore_preview_sheet").assertIsDisplayed()
-        composeRule.onNodeWithText("1 in backup").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("1 items · 1 new · 0 already on device (skipped)")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG).performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG).performScrollTo().performClick()
@@ -262,7 +265,10 @@ class WaveN462RestorePreviewVaultUnlockRouteTest {
         openRestorePreview(viewModel, passphrase)
 
         composeRule.onNodeWithTag("restore_preview_sheet").assertIsDisplayed()
-        composeRule.onNodeWithText("1 in backup").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("1 items · 1 new · 0 already on device (skipped)")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onAllNodesWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG).assertCountEquals(0)
         composeRule.onAllNodesWithTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG).assertCountEquals(0)
     }
