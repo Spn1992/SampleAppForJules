@@ -252,7 +252,7 @@ class WaveV9BubbleActionsAndLifecycleTest {
             ).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("1234".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
             }
         val financeAuth =
             FinanceAuthSessionManager(
@@ -288,7 +288,7 @@ class WaveV9BubbleActionsAndLifecycleTest {
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("1234".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
             }
         val financeAuth =
             FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {

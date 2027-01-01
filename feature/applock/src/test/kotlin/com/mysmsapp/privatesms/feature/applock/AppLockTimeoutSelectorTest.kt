@@ -67,7 +67,7 @@ class AppLockTimeoutSelectorTest {
             ).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("7391".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
             }
         val fakeBiometric =
             object : VaultBiometricAuthenticator {

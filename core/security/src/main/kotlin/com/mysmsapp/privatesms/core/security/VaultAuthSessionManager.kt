@@ -152,18 +152,34 @@ class VaultAuthSessionManager(
         sessionCore.flushPendingPersistence()
     }
 
-    fun setAppLockEnabled(enabled: Boolean) {
+    fun setAppLockEnabled(
+        enabled: Boolean,
+        unlockCurrentSession: Boolean = false,
+    ) {
         sessionCore.mutateDomainAndEnqueueWrite {
+            val requiresAuthorization = !enabled || unlockCurrentSession
+            if (requiresAuthorization) {
+                val unauthenticatedSetupAllowed =
+                    sessionCore.isHydratedOnceLocked &&
+                        !sessionCore.hasReadErrorLocked &&
+                        !persistedAppLockEnabled
+                check(_isAppUnlocked.value || unauthenticatedSetupAllowed) {
+                    "Authenticate to unlock App Lock before disabling or unlocking App Lock."
+                }
+            }
             persistedAppLockEnabled = enabled
-            if (enabled) {
+            if (enabled && unlockCurrentSession) {
                 lastAppActivityMillis = clockMillis()
             }
+            val shouldUnlock = !enabled || unlockCurrentSession
             if (!sessionCore.isHydratedOnceLocked) {
                 appLockMutatedBeforeHydration = true
-                sessionUnlockedBeforeHydration = true
+                if (shouldUnlock) {
+                    sessionUnlockedBeforeHydration = true
+                }
             }
             clearBackgroundGraceDeadlineLocked()
-            _isAppUnlocked.value = true
+            _isAppUnlocked.value = shouldUnlock
         }
     }
 
@@ -205,10 +221,14 @@ class VaultAuthSessionManager(
             "Unsupported inactivity timeout preset: $timeoutMillis ms."
         }
         sessionCore.mutateDomainAndEnqueueWrite {
-            persistedInactivityTimeoutMillis = timeoutMillis
-            if (!sessionCore.isHydratedOnceLocked) {
-                timeoutMutatedBeforeHydration = true
+            check(
+                sessionCore.isHydratedOnceLocked &&
+                    !sessionCore.hasReadErrorLocked &&
+                    (_isAppUnlocked.value || !persistedAppLockEnabled),
+            ) {
+                "Authenticate to unlock App Lock before changing the inactivity timeout."
             }
+            persistedInactivityTimeoutMillis = timeoutMillis
         }
     }
 
@@ -217,12 +237,16 @@ class VaultAuthSessionManager(
             "Unsupported background grace timeout preset: $timeoutMillis ms."
         }
         sessionCore.mutateDomainAndEnqueueWrite {
+            check(
+                sessionCore.isHydratedOnceLocked &&
+                    !sessionCore.hasReadErrorLocked &&
+                    (_isAppUnlocked.value || !persistedAppLockEnabled),
+            ) {
+                "Authenticate to unlock App Lock before changing the background lock delay."
+            }
             persistedBackgroundGraceTimeoutMillis = timeoutMillis
             if (timeoutMillis == BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
                 clearBackgroundGraceDeadlineLocked()
-            }
-            if (!sessionCore.isHydratedOnceLocked) {
-                backgroundGraceMutatedBeforeHydration = true
             }
         }
     }

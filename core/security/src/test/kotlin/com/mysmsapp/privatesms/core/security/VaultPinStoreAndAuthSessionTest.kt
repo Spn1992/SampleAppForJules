@@ -354,7 +354,8 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(session2.isAppUnlocked.value)
         assertTrue(session2.isAppLockEnabled.value)
 
-        // Disabling persists across restart
+        // Disabling requires unlocked session and persists across restart
+        assertTrue(session2.unlockAppWithPin("5678".toCharArray()))
         session2.setAppLockEnabled(false)
         val session3 =
             VaultAuthSessionManager(
@@ -563,7 +564,6 @@ class VaultPinStoreAndAuthSessionTest {
                 pbkdf2Iterations = 10_000,
             )
         manager.setAppLockEnabled(true)
-        manager.lockSession()
 
         // Unlock App at t=0
         manager.unlockAppWithBiometricSuccess()
@@ -681,10 +681,10 @@ class VaultPinStoreAndAuthSessionTest {
                 assertEquals(2, session.failedAttempts.value)
 
                 // Trigger write #1 and hold it in flight while queuing 3 rapid mutations
-                session.unlockVaultWithBiometricSuccess()
+                session.unlockAppWithBiometricSuccess()
                 assertTrue(firstWriteStarted.await(5, TimeUnit.SECONDS))
                 session.setAppLockEnabled(false)
-                session.setAppLockEnabled(true)
+                session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
                 session.setAppLockEnabled(false)
                 assertFalse(session.isAppLockEnabled.value)
                 assertEquals(0, session.failedAttempts.value)
@@ -738,7 +738,7 @@ class VaultPinStoreAndAuthSessionTest {
         // Unlock both App Lock and Vault, advance 61s -> both auto-lock on 1-minute timeout
         session2.unlockVaultWithBiometricSuccess()
         session2.configureVaultPin("1357".toCharArray())
-        session2.setAppLockEnabled(true)
+        session2.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         assertTrue(session2.isAppUnlocked.value)
         assertTrue(session2.isUnlocked.value)
 
@@ -830,7 +830,7 @@ class VaultPinBiometricUnlockPersistenceTest {
         )
         session1.unlockVaultWithBiometricSuccess()
         session1.configureVaultPin("7391".toCharArray())
-        session1.setAppLockEnabled(true)
+        session1.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         assertTrue(session1.isAppUnlocked.value)
 
         // Default 0L locks Whole-App Lock and Private Vault immediately on background
@@ -843,7 +843,8 @@ class VaultPinBiometricUnlockPersistenceTest {
             session1.setBackgroundGraceTimeoutMillis(15_000L)
         }
 
-        // Persist 30s preset and verify reload across cold restart (process death starts locked)
+        // Persist 30s preset after unlocking and verify reload across cold restart (process death starts locked)
+        session1.unlockAppWithBiometricSuccess()
         session1.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS)
         assertEquals(
             VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS,
@@ -885,7 +886,7 @@ class VaultPinBiometricUnlockPersistenceTest {
             )
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("7391".toCharArray())
-        session.setAppLockEnabled(true)
+        session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         session.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS)
         session.unlockVaultWithBiometricSuccess()
         session.recordBiometricVerificationForAction(allowPinConfiguration = true)
@@ -935,9 +936,8 @@ class VaultPinBiometricUnlockPersistenceTest {
             )
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("7391".toCharArray())
-        session.setAppLockEnabled(true)
+        session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         session.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS)
-
         // Idle in foreground for 50s of 60s -> only 10s remain
         wallNow += 50_000L
         monoNow += 50_000L
@@ -975,7 +975,7 @@ class VaultPinBiometricUnlockPersistenceTest {
             )
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("7391".toCharArray())
-        session.setAppLockEnabled(true)
+        session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         session.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS)
 
         session.lockSessionOnBackground()
