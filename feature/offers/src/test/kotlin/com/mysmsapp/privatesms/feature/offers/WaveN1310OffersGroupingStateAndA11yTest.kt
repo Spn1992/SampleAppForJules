@@ -222,6 +222,8 @@ class WaveN1310OffersGroupingStateAndA11yTest {
             }
         }
 
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(OffersTestTags.BRAND_FILTER_CHIP).performClick()
         composeRule.onNodeWithTag(OffersTestTags.BRAND_FILTER_SHEET).assertIsDisplayed()
         restorationTester.emulateSavedInstanceStateRestore()

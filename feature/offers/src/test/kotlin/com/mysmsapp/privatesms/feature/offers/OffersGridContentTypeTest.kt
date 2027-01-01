@@ -176,4 +176,41 @@ class OffersGridContentTypeTest {
             slots,
         )
     }
+
+    @Test
+    fun offersGridItems_emitsScrollableHeaderSlotsBeforeFeaturedAndSectionHeader() {
+        val slots = mutableListOf<RecordedGridSlot>()
+        val scope = createRecordingLazyGridScope(slots)
+        val featured = sampleOffer("feat-1")
+        val offer1 = sampleOffer("offer-1")
+
+        scope.offersGridItems(
+            featuredOffer = featured,
+            visibleOffers = listOf(offer1),
+            searchHeaderContent = {},
+            primaryFiltersContent = {},
+            secondaryFiltersContent = {},
+            errorBannerContent = {},
+            featuredBannerContent = {},
+            sectionHeaderContent = {},
+            couponCardContent = { _, _ -> },
+        )
+
+        slots.forEach { slot ->
+            assertNotNull("Expected non-null contentType for key=${slot.key}", slot.contentType)
+        }
+
+        assertEquals(
+            listOf(
+                RecordedGridSlot("search_bar", OffersGridContentType.SEARCH_BAR),
+                RecordedGridSlot("primary_filters", OffersGridContentType.PRIMARY_FILTERS),
+                RecordedGridSlot("secondary_filters", OffersGridContentType.SECONDARY_FILTERS),
+                RecordedGridSlot("error_banner", OffersGridContentType.ERROR_BANNER),
+                RecordedGridSlot("featured_feat-1", OffersGridContentType.FEATURED_EXPIRING_BANNER),
+                RecordedGridSlot("section_header", OffersGridContentType.SECTION_HEADER),
+                RecordedGridSlot("offer-1", OffersGridContentType.COUPON_CARD),
+            ),
+            slots,
+        )
+    }
 }

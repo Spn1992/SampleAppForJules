@@ -596,6 +596,7 @@ internal fun OffersEmptyState(
     modifier: Modifier = Modifier,
     hasActiveFilters: Boolean = hasSearchQuery,
     onClearFilters: () -> Unit = onClearSearch,
+    scrollable: Boolean = true,
 ) {
     val (title, body) =
         when {
@@ -619,10 +620,11 @@ internal fun OffersEmptyState(
                     stringResource(R.string.offers_empty_active_body)
         }
 
+    val scrollModifier = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
     Column(
         modifier =
             modifier
-                .verticalScroll(rememberScrollState())
+                .then(scrollModifier)
                 .testTag(OffersTestTags.EMPTY_STATE),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
