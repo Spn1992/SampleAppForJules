@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.core.telephony.schedule.AutoReconciledBillPayment
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
+import com.mysmsapp.privatesms.feature.finance.PassbookTransactionVisibilityFilter
 import com.mysmsapp.privatesms.intelligence.extractors.BillReminderReconciler
 import com.mysmsapp.privatesms.intelligence.extractors.DeliveryReminderReconciler
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicSmartCardExtractor
@@ -562,6 +563,8 @@ class SqlCipherTelephonySmsBatchIngestor(
         val coordinator = scheduleCoordinator ?: return
         if (settledTransactions.isEmpty()) return
         runCatching {
+            val visibleTransactions = filterVisibleTransactions(settledTransactions)
+            if (visibleTransactions.isEmpty()) return@runCatching
             val openBillBundles = coordinator.getOpenBillRemindersWithPaymentsForReconciliation()
             if (openBillBundles.isEmpty()) return@runCatching
             val billSmsIds =
@@ -583,7 +586,7 @@ class SqlCipherTelephonySmsBatchIngestor(
             val matches =
                 billReminderReconciler.reconcile(
                     openReminders = candidates,
-                    transactions = settledTransactions,
+                    transactions = visibleTransactions,
                 )
             if (matches.isNotEmpty()) {
                 val paymentsByReminderId =
@@ -605,6 +608,15 @@ class SqlCipherTelephonySmsBatchIngestor(
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
         }
+    }
+
+    private suspend fun filterVisibleTransactions(settledTransactions: List<FinancialTransaction>): List<FinancialTransaction> {
+        val metadataDao = appMetadataDao ?: return settledTransactions
+        val visibilityCriteria = PassbookTransactionVisibilityFilter.readVisibilityCriteria(metadataDao)
+        return PassbookTransactionVisibilityFilter.filterVisibleTransactions(
+            transactions = settledTransactions,
+            criteria = visibilityCriteria,
+        )
     }
 
     private fun buildOpenBillReminderCandidates(

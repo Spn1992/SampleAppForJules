@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -14,6 +15,8 @@ import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+import com.mysmsapp.privatesms.core.model.PassbookMergedDuplicateLinkWireRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
@@ -86,7 +89,7 @@ class WaveN57BillAutoReconcileIngestorTest {
                     },
             )
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
-        coordinator = buildCoordinator()
+        coordinator = buildBillReconcileCoordinator(app, database, directBootIndexStore)
         countingPassbookDao = BillReconcileCountingPassbookDao(database.passbookDao())
         val passbookRepo = OfflinePassbookRepository(countingPassbookDao)
         val ledgerEngine = PassbookLedgerEngine()
@@ -497,139 +500,455 @@ class WaveN57BillAutoReconcileIngestorTest {
         database.passbookDao().upsertSmsMessages(messages)
         database.reminderScheduleDao().upsertReminders(reminders)
     }
+}
 
-    private fun paymentMessage(
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class WaveN1378BillAutoReconcileVisibilityGuardsTest {
+    private lateinit var app: Application
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var countingPassbookDao: BillReconcileCountingPassbookDao
+    private lateinit var passbookRepo: OfflinePassbookRepository
+    private lateinit var directBootIndexStore: DirectBootTriggerIndexStore
+    private lateinit var coordinator: DirectBootScheduleCoordinator
+    private lateinit var ingestor: SqlCipherTelephonySmsBatchIngestor
+    private var currentTimeMillis: Long = 1_795_000_000_000L
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        app
+            .createDeviceProtectedStorageContext()
+            .noBackupFilesDir
+            .listFiles()
+            ?.forEach { it.deleteRecursively() }
+        database = PrivateSmsDatabase.buildInMemoryForTest(app)
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        directBootIndexStore =
+            DirectBootTriggerIndexStore(
+                context = app,
+                wrappingKeyProvider =
+                    object : DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                    },
+            )
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        coordinator = buildBillReconcileCoordinator(app, database, directBootIndexStore)
+        countingPassbookDao = BillReconcileCountingPassbookDao(database.passbookDao())
+        passbookRepo = OfflinePassbookRepository(countingPassbookDao)
+        val ledgerEngine = PassbookLedgerEngine()
+        val scopedInboxRepo =
+            ScopedInboxRepository(
+                database = database,
+                passbookLedgerEngine = ledgerEngine,
+                passbookRepository = passbookRepo,
+            )
+        ingestor =
+            SqlCipherTelephonySmsBatchIngestor(
+                scopedInboxRepository = scopedInboxRepo,
+                offlinePassbookRepository = passbookRepo,
+                ledgerEngine = ledgerEngine,
+                scheduleCoordinator = coordinator,
+                clockMillis = { currentTimeMillis },
+                appMetadataDao = database.appMetadataDao(),
+            )
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun `hidden account debits do not auto-reconcile on full rebuild or delta sync and skip SMS lookups`() =
+        runTest {
+            val dayMs = 24L * 60L * 60L * 1000L
+            val billSmsTs = 1_795_000_000_000L
+            val dueTs = billSmsTs + 7L * dayMs
+
+            // Seed a baseline transaction on HDFC XX4821 so we know its exact persisted accountId.
+            currentTimeMillis = billSmsTs - dayMs
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:7100",
+                        amountDisplay = "250.00",
+                        provider = "Swiggy",
+                        upiRef = "634011227100",
+                        timestampMs = billSmsTs - dayMs,
+                    ),
+                ),
+            )
+            ingestor.finalizePassbookSnapshot()
+            val hiddenAccountId = passbookRepo.getAccountsSnapshot().single().accountId
+            seedHiddenAccounts(setOf(hiddenAccountId), nowMs = billSmsTs)
+
+            // Seed open BESCOM bill reminder with source SMS row.
+            seedSingleOpenBill(reminderId = "hidden_bill_1", msgId = 7_101L, billSmsTs = billSmsTs, dueTs = dueTs)
+
+            // Full rebuild with matching debit in the hidden account -> must not reconcile and must skip SMS lookups.
+            val fullPaymentTs = billSmsTs + dayMs
+            currentTimeMillis = fullPaymentTs + 60_000L
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:7102",
+                        amountDisplay = "1,840.00",
+                        provider = "BESCOM",
+                        upiRef = "634011227102",
+                        timestampMs = fullPaymentTs,
+                    ),
+                ),
+            )
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+            assertEquals(0, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            val afterFull = database.reminderScheduleDao().getReminderWithSchedules("hidden_bill_1")?.reminder
+            assertEquals(ReminderStatus.ACTIVE.name, afterFull?.status)
+            assertNull(afterFull?.matchedTransactionId)
+
+            // Incremental delta sync with another matching debit in the hidden account -> still excluded & skips lookups.
+            val deltaPaymentTs = fullPaymentTs + dayMs
+            currentTimeMillis = deltaPaymentTs + 60_000L
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:7103",
+                        amountDisplay = "1,840.00",
+                        provider = "BESCOM",
+                        upiRef = "634011227103",
+                        timestampMs = deltaPaymentTs,
+                    ),
+                ),
+            )
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot()
+            assertEquals(0, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            val afterDelta = database.reminderScheduleDao().getReminderWithSchedules("hidden_bill_1")?.reminder
+            assertEquals(ReminderStatus.ACTIVE.name, afterDelta?.status)
+            assertNull(afterDelta?.matchedTransactionId)
+        }
+
+    @Test
+    fun `merged-duplicate dropped transaction IDs do not auto-reconcile on full rebuild or delta sync`() =
+        runTest {
+            val dayMs = 24L * 60L * 60L * 1000L
+            val billSmsTs = 1_795_000_000_000L
+            seedSingleOpenBill(reminderId = "dup_bill_1", msgId = 7_201L, billSmsTs = billSmsTs, dueTs = billSmsTs + 7L * dayMs)
+            seedMergedDuplicateLinks(
+                links =
+                    listOf(
+                        PassbookMergedDuplicateLinkWireRecord("txn_kept_primary_1", "txn_sms:7202", billSmsTs),
+                        PassbookMergedDuplicateLinkWireRecord("txn_kept_primary_2", "txn_sms:7203", billSmsTs),
+                    ),
+                nowMs = billSmsTs,
+            )
+
+            // Full rebuild where the only transaction is dropped -> must not reconcile and must skip SMS lookups.
+            val fullPaymentTs = billSmsTs + dayMs
+            ingestSinglePaymentAndSync(
+                smsId = "sms:7202",
+                upiRef = "634011227202",
+                paymentTs = fullPaymentTs,
+                forceFullRebuild = true,
+            )
+            assertEquals(0, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            val afterFull = database.reminderScheduleDao().getReminderWithSchedules("dup_bill_1")?.reminder
+            assertEquals(ReminderStatus.ACTIVE.name, afterFull?.status)
+            assertNull(afterFull?.matchedTransactionId)
+
+            // Incremental delta sync where the newly added transaction is dropped -> must not reconcile & skips lookups.
+            ingestSinglePaymentAndSync(
+                smsId = "sms:7203",
+                upiRef = "634011227203",
+                paymentTs = fullPaymentTs + dayMs,
+                forceFullRebuild = false,
+            )
+            assertEquals(0, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            val afterDelta = database.reminderScheduleDao().getReminderWithSchedules("dup_bill_1")?.reminder
+            assertEquals(ReminderStatus.ACTIVE.name, afterDelta?.status)
+            assertNull(afterDelta?.matchedTransactionId)
+        }
+
+    private suspend fun ingestSinglePaymentAndSync(
         smsId: String,
-        amountDisplay: String,
-        provider: String,
         upiRef: String,
-        timestampMs: Long,
-    ): IngestedTelephonyMessage =
-        IngestedTelephonyMessage(
-            smsId = smsId,
-            threadId = 11L,
-            senderAddress = "AX-HDFCBK-S",
-            body =
-                "INR $amountDisplay debited from HDFC Bank A/c XX4821 to $provider via UPI. " +
-                    "UPI Ref $upiRef. Avl Bal: INR 42,000.00.",
-            timestampEpochMs = timestampMs,
-            formattedTime = "20 Nov",
-            simSlot = 0,
-            isMms = false,
+        paymentTs: Long,
+        forceFullRebuild: Boolean,
+    ) {
+        currentTimeMillis = paymentTs + 60_000L
+        ingestor.ingestBatch(
+            listOf(
+                paymentMessage(
+                    smsId = smsId,
+                    amountDisplay = "1,840.00",
+                    provider = "BESCOM",
+                    upiRef = upiRef,
+                    timestampMs = paymentTs,
+                ),
+            ),
         )
-
-    private class BillReconcileCountingPassbookDao(
-        private val delegate: PassbookDao,
-    ) : PassbookDao by delegate {
-        val getSmsByIdCalls = AtomicInteger(0)
-        val getSmsByIdsChunkCalls = AtomicInteger(0)
-
-        fun resetCounters() {
-            getSmsByIdCalls.set(0)
-            getSmsByIdsChunkCalls.set(0)
-        }
-
-        override suspend fun getSmsById(smsId: String): SmsMessageMetaEntity? {
-            getSmsByIdCalls.incrementAndGet()
-            return delegate.getSmsById(smsId)
-        }
-
-        override suspend fun getSmsByIds(smsIds: List<String>): List<SmsMessageMetaEntity> = super.getSmsByIds(smsIds)
-
-        override suspend fun getSmsByIdsChunk(smsIds: List<String>): List<SmsMessageMetaEntity> {
-            getSmsByIdsChunkCalls.incrementAndGet()
-            return delegate.getSmsByIdsChunk(smsIds)
+        countingPassbookDao.resetCounters()
+        if (forceFullRebuild) {
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+        } else {
+            ingestor.finalizePassbookSnapshot()
         }
     }
 
-    private fun buildCoordinator(): DirectBootScheduleCoordinator {
-        val dispatcher = UnconfinedTestDispatcher()
-        val notificationHelper = ScheduleNotificationHelper(app)
-        val exactAlarmCapability =
-            object : ExactAlarmCapability {
-                override fun canScheduleExactAlarms(): Boolean = true
+    @Test
+    fun `visible non-dropped primary INR transaction reconciles open bill while dropped duplicate is ignored`() =
+        runTest {
+            val dayMs = 24L * 60L * 60L * 1000L
+            val billSmsTs = 1_795_000_000_000L
+            val dueTs = billSmsTs + 7L * dayMs
 
-                override fun createRequestExactAlarmIntent(): Intent = Intent()
-            }
-        val inboxSorter =
-            object : BackgroundInboxSorter {
-                override val sortingState: StateFlow<InboxSortingState> =
-                    MutableStateFlow(InboxSortingState.UpToDate(0))
-
-                override fun syncAuthorizationState() = Unit
-
-                override fun startInitialSortIfAuthorized() = Unit
-
-                override fun requestDebouncedRefreshIfAuthorized() = Unit
-            }
-        lateinit var coordinatorRef: DirectBootScheduleCoordinator
-        val radioDispatcher =
-            ScheduledSmsRadioDispatcher(
-                context = app,
-                ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
-                directBootIndexStore = directBootIndexStore,
-                notificationHelper = notificationHelper,
-                exactAlarmCapability = exactAlarmCapability,
-                smsRadioTransport =
-                    object : SmsRadioTransport {
-                        override fun sendSinglePart(
-                            subId: Int?,
-                            recipientAddress: String,
-                            text: String,
-                            sentIntent: PendingIntent,
-                        ) = Unit
-
-                        override fun sendMultipart(
-                            subId: Int?,
-                            recipientAddress: String,
-                            parts: List<String>,
-                            sentIntents: List<PendingIntent>,
-                        ) = Unit
-                    },
-                providerStore = TelephonySmsProviderStore(app, inboxSorter),
-                smsRoleController =
-                    object : SmsRoleController {
-                        override val packageName: String = app.packageName
-                        override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-
-                        override fun isSmsRoleAvailable(): Boolean = true
-
-                        override fun isSmsRoleHeld(): Boolean = true
-
-                        override fun isNotificationsPermissionGranted(): Boolean = true
-
-                        override fun createRequestSmsRoleIntent(): Intent = Intent()
-
-                        override fun createAppInfoSettingsIntent(): Intent = Intent()
-                    },
-                coordinatorProvider = Provider { coordinatorRef },
-                ioDispatcher = dispatcher,
+            seedSingleOpenBill(reminderId = "primary_bill_1", msgId = 7_301L, billSmsTs = billSmsTs, dueTs = dueTs)
+            seedMergedDuplicateLinks(
+                links =
+                    listOf(
+                        PassbookMergedDuplicateLinkWireRecord(
+                            keptTransactionId = "txn_sms:7303",
+                            droppedTransactionId = "txn_sms:7302",
+                            mergedAtEpochMillis = billSmsTs,
+                        ),
+                    ),
+                nowMs = billSmsTs,
             )
-        coordinatorRef =
-            DirectBootScheduleCoordinator(
-                context = app,
-                directBootIndexStore = directBootIndexStore,
-                notificationHelper = notificationHelper,
-                exactAlarmCapability = exactAlarmCapability,
-                userUnlockedChecker =
-                    object : UserUnlockedChecker {
-                        override fun isUserUnlocked(): Boolean = true
-                    },
-                fallbackWorkScheduler =
-                    object : FallbackWorkScheduler {
-                        override fun scheduleInexactFallbackWork(
-                            uniqueKey: String,
-                            delayMillis: Long,
-                        ) = Unit
 
-                        override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
-                    },
-                reminderDaoProvider = Provider { database.reminderScheduleDao() },
-                ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
-                radioDispatcherProvider = Provider { radioDispatcher },
-                ioDispatcher = dispatcher,
-                zoneIdProvider = { ZoneId.of("UTC") },
+            val paymentTs = billSmsTs + dayMs
+            currentTimeMillis = paymentTs + 60_000L
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:7302",
+                        amountDisplay = "1,840.00",
+                        provider = "BESCOM",
+                        upiRef = "634011227302",
+                        timestampMs = paymentTs,
+                    ),
+                    paymentMessage(
+                        smsId = "sms:7303",
+                        amountDisplay = "1,840.00",
+                        provider = "BESCOM",
+                        upiRef = "634011227303",
+                        timestampMs = paymentTs + 1_000L,
+                    ),
+                ),
             )
-        return coordinatorRef
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+
+            assertEquals(1, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            val reconciled = database.reminderScheduleDao().getReminderWithSchedules("primary_bill_1")?.reminder
+            assertEquals(ReminderStatus.COMPLETED.name, reconciled?.status)
+            assertEquals("txn_sms:7303", reconciled?.matchedTransactionId)
+        }
+
+    private suspend fun seedSingleOpenBill(
+        reminderId: String,
+        msgId: Long,
+        billSmsTs: Long,
+        dueTs: Long,
+    ) {
+        database.passbookDao().upsertSmsMessages(
+            listOf(
+                SmsMessageMetaEntity(
+                    smsId = "sms:$msgId",
+                    senderAddress = "AD-BESCOM-S",
+                    previewBody = "BESCOM Electricity Bill of Rs. 1,840.00 is due soon.",
+                    timestampEpochMillis = billSmsTs,
+                    simSlot = 0,
+                    category = "PERSONAL",
+                    createdAt = billSmsTs,
+                    updatedAt = billSmsTs,
+                ),
+            ),
+        )
+        database.reminderScheduleDao().upsertReminder(
+            ReminderEntity(
+                reminderId = reminderId,
+                sourceMessageId = msgId,
+                reminderType = ReminderType.BILL.name,
+                title = "BESCOM Electricity Bill",
+                providerName = "BESCOM",
+                eventEpochMillis = dueTs,
+                amountPaise = 184_000L,
+                referenceCode = null,
+                status = ReminderStatus.ACTIVE.name,
+                createdAtEpochMillis = billSmsTs + 3_600_000L,
+                updatedAtEpochMillis = billSmsTs + 3_600_000L,
+            ),
+        )
     }
+
+    private suspend fun seedHiddenAccounts(
+        hiddenAccountIds: Set<String>,
+        nowMs: Long,
+    ) {
+        database.appMetadataDao().upsert(
+            AppMetadataEntity(
+                metadataKey = "passbook_local_hidden_account_ids_json",
+                metadataValue = PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(hiddenAccountIds),
+                createdAtEpochMillis = nowMs,
+                updatedAtEpochMillis = nowMs,
+            ),
+        )
+    }
+
+    private suspend fun seedMergedDuplicateLinks(
+        links: List<PassbookMergedDuplicateLinkWireRecord>,
+        nowMs: Long,
+    ) {
+        database.appMetadataDao().upsert(
+            AppMetadataEntity(
+                metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS,
+                metadataValue = PassbookLocalMetadataJsonCodec.encodeMergedDuplicateLinks(links),
+                createdAtEpochMillis = nowMs,
+                updatedAtEpochMillis = nowMs,
+            ),
+        )
+    }
+}
+
+private fun paymentMessage(
+    smsId: String,
+    amountDisplay: String,
+    provider: String,
+    upiRef: String,
+    timestampMs: Long,
+): IngestedTelephonyMessage =
+    IngestedTelephonyMessage(
+        smsId = smsId,
+        threadId = 11L,
+        senderAddress = "AX-HDFCBK-S",
+        body =
+            "INR $amountDisplay debited from HDFC Bank A/c XX4821 to $provider via UPI. " +
+                "UPI Ref $upiRef. Avl Bal: INR 42,000.00.",
+        timestampEpochMs = timestampMs,
+        formattedTime = "20 Nov",
+        simSlot = 0,
+        isMms = false,
+    )
+
+private class BillReconcileCountingPassbookDao(
+    private val delegate: PassbookDao,
+) : PassbookDao by delegate {
+    val getSmsByIdCalls = AtomicInteger(0)
+    val getSmsByIdsChunkCalls = AtomicInteger(0)
+
+    fun resetCounters() {
+        getSmsByIdCalls.set(0)
+        getSmsByIdsChunkCalls.set(0)
+    }
+
+    override suspend fun getSmsById(smsId: String): SmsMessageMetaEntity? {
+        getSmsByIdCalls.incrementAndGet()
+        return delegate.getSmsById(smsId)
+    }
+
+    override suspend fun getSmsByIds(smsIds: List<String>): List<SmsMessageMetaEntity> = super.getSmsByIds(smsIds)
+
+    override suspend fun getSmsByIdsChunk(smsIds: List<String>): List<SmsMessageMetaEntity> {
+        getSmsByIdsChunkCalls.incrementAndGet()
+        return delegate.getSmsByIdsChunk(smsIds)
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun buildBillReconcileCoordinator(
+    app: Application,
+    database: PrivateSmsDatabase,
+    directBootIndexStore: DirectBootTriggerIndexStore,
+): DirectBootScheduleCoordinator {
+    val dispatcher = UnconfinedTestDispatcher()
+    val notificationHelper = ScheduleNotificationHelper(app)
+    val exactAlarmCapability =
+        object : ExactAlarmCapability {
+            override fun canScheduleExactAlarms(): Boolean = true
+
+            override fun createRequestExactAlarmIntent(): Intent = Intent()
+        }
+    val inboxSorter =
+        object : BackgroundInboxSorter {
+            override val sortingState: StateFlow<InboxSortingState> =
+                MutableStateFlow(InboxSortingState.UpToDate(0))
+
+            override fun syncAuthorizationState() = Unit
+
+            override fun startInitialSortIfAuthorized() = Unit
+
+            override fun requestDebouncedRefreshIfAuthorized() = Unit
+        }
+    lateinit var coordinatorRef: DirectBootScheduleCoordinator
+    val radioDispatcher =
+        ScheduledSmsRadioDispatcher(
+            context = app,
+            ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+            directBootIndexStore = directBootIndexStore,
+            notificationHelper = notificationHelper,
+            exactAlarmCapability = exactAlarmCapability,
+            smsRadioTransport =
+                object : SmsRadioTransport {
+                    override fun sendSinglePart(
+                        subId: Int?,
+                        recipientAddress: String,
+                        text: String,
+                        sentIntent: PendingIntent,
+                    ) = Unit
+
+                    override fun sendMultipart(
+                        subId: Int?,
+                        recipientAddress: String,
+                        parts: List<String>,
+                        sentIntents: List<PendingIntent>,
+                    ) = Unit
+                },
+            providerStore = TelephonySmsProviderStore(app, inboxSorter),
+            smsRoleController =
+                object : SmsRoleController {
+                    override val packageName: String = app.packageName
+                    override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+                    override fun isSmsRoleAvailable(): Boolean = true
+
+                    override fun isSmsRoleHeld(): Boolean = true
+
+                    override fun isNotificationsPermissionGranted(): Boolean = true
+
+                    override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                    override fun createAppInfoSettingsIntent(): Intent = Intent()
+                },
+            coordinatorProvider = Provider { coordinatorRef },
+            ioDispatcher = dispatcher,
+        )
+    coordinatorRef =
+        DirectBootScheduleCoordinator(
+            context = app,
+            directBootIndexStore = directBootIndexStore,
+            notificationHelper = notificationHelper,
+            exactAlarmCapability = exactAlarmCapability,
+            userUnlockedChecker =
+                object : UserUnlockedChecker {
+                    override fun isUserUnlocked(): Boolean = true
+                },
+            fallbackWorkScheduler =
+                object : FallbackWorkScheduler {
+                    override fun scheduleInexactFallbackWork(
+                        uniqueKey: String,
+                        delayMillis: Long,
+                    ) = Unit
+
+                    override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+                },
+            reminderDaoProvider = Provider { database.reminderScheduleDao() },
+            ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+            radioDispatcherProvider = Provider { radioDispatcher },
+            ioDispatcher = dispatcher,
+            zoneIdProvider = { ZoneId.of("UTC") },
+        )
+    return coordinatorRef
 }
