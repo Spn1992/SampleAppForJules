@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.intelligence.extractors.ExtractedCoupon
 import java.util.UUID
 
@@ -81,6 +82,8 @@ object ExtractedOfferCategory {
         Index(value = ["received_at_epoch_millis"]),
         Index(value = ["category"]),
         Index(value = ["is_saved", "saved_at_epoch_millis"]),
+        Index(value = ["source_thread_id"]),
+        Index(value = ["normalized_sender_key"]),
     ],
 )
 data class ExtractedOfferEntity(
@@ -121,8 +124,14 @@ data class ExtractedOfferEntity(
     val savedAtEpochMillis: Long? = null,
     @ColumnInfo(name = "deal_url")
     val dealUrl: String? = null,
+    @ColumnInfo(name = "source_thread_id")
+    val sourceThreadId: Long? = null,
+    @ColumnInfo(name = "normalized_sender_key")
+    val normalizedSenderKey: String? = null,
 ) {
     companion object {
+        fun normalizeSenderKey(senderAddress: String?): String? = SenderAddressNormalizer.DEFAULT.normalize(senderAddress).ifBlank { null }
+
         fun deterministicOfferId(
             sourceSmsId: String,
             couponCode: String?,
@@ -131,12 +140,14 @@ data class ExtractedOfferEntity(
             return UUID.nameUUIDFromBytes(seed.toByteArray()).toString()
         }
 
+        @Suppress("LongParameterList")
         fun fromExtracted(
             coupon: ExtractedCoupon,
             sourceBodyPreview: String,
             receivedAtEpochMillis: Long,
             nowEpochMillis: Long,
             dealUrl: String? = null,
+            sourceThreadId: Long? = null,
         ): ExtractedOfferEntity =
             ExtractedOfferEntity(
                 offerId = deterministicOfferId(coupon.sourceSmsId, coupon.couponCode),
@@ -157,6 +168,8 @@ data class ExtractedOfferEntity(
                 isSaved = false,
                 savedAtEpochMillis = null,
                 dealUrl = dealUrl,
+                sourceThreadId = sourceThreadId,
+                normalizedSenderKey = normalizeSenderKey(coupon.senderAddress),
             )
     }
 }

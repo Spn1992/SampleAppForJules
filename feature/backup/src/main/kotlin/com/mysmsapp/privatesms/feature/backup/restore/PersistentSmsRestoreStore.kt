@@ -5075,6 +5075,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 category = record.category,
                 isSaved = true,
                 savedAtEpochMillis = record.savedAtEpochMillis ?: record.updatedAtEpochMillis,
+                normalizedSenderKey = ExtractedOfferEntity.normalizeSenderKey(record.senderAddress),
             )
         return parentMeta to entity
     }

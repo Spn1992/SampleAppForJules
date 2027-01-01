@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
+@Suppress("LongParameterList")
 internal class BatchedNotificationPrivacyEvaluator(
     private val dao: VaultTrashDao,
     private val threadTriageStateDao: ThreadTriageStateDao?,
@@ -25,6 +26,7 @@ internal class BatchedNotificationPrivacyEvaluator(
     private val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
     private val appMetadataDao: AppMetadataDao?,
     private val clockMillis: () -> Long,
+    private val savedContactMembershipChecker: SavedContactMembershipChecker = SavedContactMembershipChecker.EMPTY,
 ) {
     suspend fun evaluate(candidates: List<IncomingNotificationCandidate>): List<Boolean> {
         if (candidates.isEmpty()) return emptyList()
@@ -42,11 +44,26 @@ internal class BatchedNotificationPrivacyEvaluator(
         val metadataSnapshot = preloadMetadataSnapshot()
         val vaultState = preloadVaultState(metadataSnapshot)
         val blockRuleSnapshot = blockRuleMatcher?.loadCompiledSnapshot()
+        val savedContactsBySender =
+            if (blockRuleSnapshot != null && !blockRuleSnapshot.isEmpty) {
+                val uniqueSenders =
+                    prepared
+                        .mapNotNull { it.candidate.senderAddress?.takeIf(String::isNotBlank) }
+                        .distinct()
+                if (uniqueSenders.isEmpty()) {
+                    emptyMap()
+                } else {
+                    savedContactMembershipChecker.isSavedContactBatch(uniqueSenders)
+                }
+            } else {
+                emptyMap()
+            }
         val muteState = preloadMuteState(prepared, metadataSnapshot)
         val messageLookup = preloadMessageLookups(prepared)
         return PreloadedPrivacyState(
             vaultState = vaultState,
             blockRuleSnapshot = blockRuleSnapshot,
+            savedContactsBySender = savedContactsBySender,
             muteState = muteState,
             messageLookup = messageLookup,
         )
@@ -215,8 +232,12 @@ internal class BatchedNotificationPrivacyEvaluator(
         if (state.vaultState.isVaulted(item)) return false
         if (isThreadOrSenderMuted(item = item, muteState = state.muteState, nowMillis = nowMillis)) return false
         val snapshot = state.blockRuleSnapshot
-        if (snapshot != null && blockRuleMatcher?.isBlocked(snapshot, item.candidate.senderAddress, item.candidate.messageBody) == true) {
-            return false
+        if (snapshot != null && blockRuleMatcher != null) {
+            val sender = item.candidate.senderAddress
+            val isSavedContact = !sender.isNullOrBlank() && state.savedContactsBySender[sender] == true
+            if (blockRuleMatcher.isBlocked(snapshot, sender, item.candidate.messageBody, isSavedContact = isSavedContact)) {
+                return false
+            }
         }
         return !state.messageLookup.isSuppressed(item)
     }
@@ -417,6 +438,7 @@ private class PreloadedMetadataSnapshot(
 private class PreloadedPrivacyState(
     val vaultState: VaultLookupState,
     val blockRuleSnapshot: CompiledBlockRuleSnapshot?,
+    val savedContactsBySender: Map<String, Boolean>,
     val muteState: MuteLookupState,
     val messageLookup: MessageLookupState,
 )

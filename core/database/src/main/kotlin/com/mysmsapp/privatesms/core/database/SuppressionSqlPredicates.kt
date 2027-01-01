@@ -9,49 +9,88 @@ package com.mysmsapp.privatesms.core.database
  */
 internal object SuppressionSqlPredicates {
     /**
-     * SQL predicate excluding `extracted_offers` rows whose source SMS/MMS is suppressed in
-     * `suppression_tombstone` (`VAULT_OWNED` or `TRASH_OWNED`) or marked non-`PROVIDER_BACKED` in
-     * `message_meta`, handling `sms:`, `mms:`, and bare integer `source_sms_id` formats.
+     * Parenthesized SQL predicate excluding `extracted_offers` rows whose source SMS/MMS is
+     * suppressed in `suppression_tombstone` (`VAULT_OWNED` or `TRASH_OWNED`), marked
+     * non-`PROVIDER_BACKED` in `message_meta`, classified as `SPAM` in
+     * `classification_audit_records`, linked to a thread or sender in `vaulted_thread_rule`, or
+     * matched by an enabled `SENDER` / `HEADER` rule in `block_rules` (matching
+     * [REMINDER_NOT_SUPPRESSED_SQL]).
      *
      * **Required table alias:** Callers MUST alias `extracted_offers` as `eo` (e.g.,
-     * `FROM extracted_offers eo`) so all `eo.source_sms_id` references resolve at Room compile time.
+     * `FROM extracted_offers eo`) so all `eo.*` references resolve at Room compile time.
      */
     internal const val OFFER_NOT_SUPPRESSED_SQL =
         """
-              NOT EXISTS (
-                  SELECT 1 FROM suppression_tombstone st
-                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                    AND st.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
+        (
+            NOT EXISTS (
+                SELECT 1 FROM suppression_tombstone st
+                WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                  AND st.protocol = CASE
+                      WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
+                      ELSE 'SMS'
+                  END
+                  AND st.suppressed_provider_id = CASE
+                      WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
+                      WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
+                      ELSE CAST(eo.source_sms_id AS INTEGER)
+                  END
+                  AND (
+                      (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
+                      OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
+                  )
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM message_meta mm
+                WHERE mm.protocol = CASE
+                      WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
+                      ELSE 'SMS'
+                  END
+                  AND mm.provider_message_id = CASE
+                      WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
+                      WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
+                      ELSE CAST(eo.source_sms_id AS INTEGER)
+                  END
+                  AND mm.storage_state != 'PROVIDER_BACKED'
+                  AND (
+                      (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
+                      OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
+                  )
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM classification_audit_records ca
+                WHERE ca.messageId IN (
+                    eo.source_sms_id,
+                    CASE
+                        WHEN eo.source_sms_id LIKE 'sms:%' THEN SUBSTR(eo.source_sms_id, 5)
+                        WHEN eo.source_sms_id LIKE 'mms:%' THEN eo.source_sms_id
+                        ELSE 'sms:' || eo.source_sms_id
                     END
-                    AND st.suppressed_provider_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND (
-                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
+                )
+                  AND ca.category = 'SPAM'
+            )
+            AND (
+                eo.source_thread_id IS NULL
+                OR NOT EXISTS (
+                    SELECT 1 FROM vaulted_thread_rule vtr
+                    WHERE vtr.thread_id = eo.source_thread_id
+                )
+            )
+            AND (
+                eo.normalized_sender_key IS NULL
+                OR (
+                    NOT EXISTS (
+                        SELECT 1 FROM vaulted_thread_rule vtr
+                        WHERE vtr.normalized_address_key = eo.normalized_sender_key
                     )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM message_meta mm
-                  WHERE mm.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND mm.provider_message_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND mm.storage_state != 'PROVIDER_BACKED'
-                    AND (
-                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM block_rules br
+                        WHERE br.is_enabled = 1
+                          AND br.rule_type IN ('SENDER', 'HEADER')
+                          AND br.normalized_pattern = eo.normalized_sender_key
                     )
-              )
+                )
+            )
+        )
         """
 
     /**

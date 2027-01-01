@@ -752,6 +752,10 @@ fun BlockingScreen(
             applyingPackId = state.applyingStarterPackId,
             onApplyStarterPack = onApplyStarterPack,
             onDismiss = onDismissStarterSpamPacks,
+            starterPackStatuses = state.starterPackStatuses,
+            sheetFeedbackMessage = state.starterPacksSheetFeedbackMessage,
+            sheetFeedbackRes = state.starterPacksSheetFeedbackRes,
+            showViewRulesAction = state.showStarterPacksViewRulesAction,
         )
 
         if (state.multiNumberContactChoices.isNotEmpty()) {

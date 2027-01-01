@@ -82,7 +82,11 @@ data class BlocklistImportApplyResult(
     val duplicateCount: Int,
     val skippedInvalidCount: Int,
     val insertedRuleIds: List<String> = emptyList(),
-)
+    val reEnabledRuleIds: List<String> = emptyList(),
+) {
+    val reEnabledRulesCount: Int
+        get() = reEnabledRuleIds.size
+}
 
 enum class BlocklistTransferErrorReason {
     EMPTY_FILE,

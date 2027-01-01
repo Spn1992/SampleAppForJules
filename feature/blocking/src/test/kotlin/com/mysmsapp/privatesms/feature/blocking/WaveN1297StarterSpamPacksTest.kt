@@ -197,4 +197,236 @@ class WaveN1297StarterSpamPacksTest {
             assertNull(viewModel.uiState.value.activeStarterPackUndo)
             assertEquals(pack.ruleCount, database.blockRuleDao().getAllRules().size)
         }
+
+    @Test
+    fun narrowedStarterPackRules_doNotBlockLegitimateBankAlertsOrPersonalVoteTextsFromSavedContacts() =
+        runTest(testDispatcher) {
+            for (pack in StarterSpamPacks.allPacks) {
+                repository.applyBlocklistImport(
+                    parsed = StarterSpamPacks.toParsedBlocklistImport(pack),
+                    mode = BlocklistImportMode.MERGE,
+                )
+            }
+            val matcher = BlockRuleMatcher(database.blockRuleDao(), database.trustedSenderDao())
+            val snapshot = matcher.loadCompiledSnapshot()
+
+            // Legitimate bank & EMI alerts must not be blocked by narrowed LOAN_OFFERS regex or TRAI -S/-T exemption
+            assertFalse(
+                matcher.isBlocked(snapshot, "AX-HDFCBK-S", "Your loan EMI of Rs 15,000 is due on 5th."),
+            )
+            assertFalse(
+                matcher.isBlocked(snapshot, "VM-SBIINB-T", "Your instant loan disbursement of Rs 2,00,000 is credited."),
+            )
+            assertFalse(
+                matcher.isBlocked(snapshot, "1600123456", "Your pre-approved loan OTP is 849201."),
+            )
+            // Personal "vote for" text from a saved contact must not be blocked
+            assertFalse(
+                matcher.isBlocked(
+                    snapshot = snapshot,
+                    senderAddress = "+919876543210",
+                    messageBody = "Please vote for pizza for dinner tonight!",
+                    isSavedContact = true,
+                ),
+            )
+            // Unverified spam still matches narrowed patterns
+            assertTrue(
+                matcher.isBlocked(snapshot, "VM-SPAMLO-P", "Avail instant loan in 2 mins!"),
+            )
+            assertTrue(
+                matcher.isBlocked(snapshot, "VM-POLSP-P", "Join the election campaign and cast your vote!"),
+            )
+        }
+
+    @Test
+    fun starterPackStatuses_reflectEnabledRulesIndependentlyOfSearchAndKindFilter() =
+        runTest(testDispatcher) {
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            assertEquals(
+                StarterSpamPackApplyState.NOT_APPLIED,
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+                    ?.state,
+            )
+
+            // Add 2 of the 5 Loan offers rules -> PARTIALLY_APPLIED
+            repository.addRule(BlockingRuleKind.KEYWORD, "instant loan")
+            repository.addRule(BlockingRuleKind.HEADER, "LOAN")
+            advanceUntilIdle()
+
+            val partial = viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+            assertEquals(StarterSpamPackApplyState.PARTIALLY_APPLIED, partial?.state)
+            assertEquals(2, partial?.activeRuleCount)
+
+            // Apply search filter that hides all rules -> starterPackStatuses must remain accurate
+            viewModel.updateRuleSearchQuery("nonexistent-query-xyz")
+            viewModel.selectRuleKindFilter(BlockingRuleKind.PREFIX)
+            advanceUntilIdle()
+
+            val filteredPartial = viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+            assertEquals(StarterSpamPackApplyState.PARTIALLY_APPLIED, filteredPartial?.state)
+            assertEquals(2, filteredPartial?.activeRuleCount)
+
+            // Apply full pack -> APPLIED
+            viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
+            advanceUntilIdle()
+
+            val applied = viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+            assertEquals(StarterSpamPackApplyState.APPLIED, applied?.state)
+            assertEquals(applied?.totalRuleCount, applied?.activeRuleCount)
+        }
+
+    @Test
+    fun applyStarterPack_reEnablesDisabledDuplicatesAndUndoDisablesThemAgain() =
+        runTest(testDispatcher) {
+            val disabledOverlap = repository.addRule(BlockingRuleKind.KEYWORD, "instant loan")
+            repository.setRuleEnabled(disabledOverlap.ruleId, enabled = false)
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            // Disabled rule must NOT count as active in pack status
+            assertEquals(
+                0,
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+                    ?.activeRuleCount,
+            )
+
+            viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
+            advanceUntilIdle()
+
+            val pack = StarterSpamPacks.findById(StarterSpamPackId.LOAN_OFFERS)
+            val summary = viewModel.uiState.value.statusBannerRes as? BlockingTextResource.StarterPackAppliedSummary
+            assertNotNull(summary)
+            assertEquals(pack.ruleCount - 1, summary?.addedRulesCount)
+            assertEquals(1, summary?.reEnabledRulesCount)
+            assertEquals(0, summary?.duplicateCount)
+            assertTrue(database.blockRuleDao().getRuleById(disabledOverlap.ruleId)!!.isEnabled)
+            assertEquals(
+                StarterSpamPackApplyState.APPLIED,
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+                    ?.state,
+            )
+
+            // Undo must delete inserted rules and disable the re-enabled rule again
+            viewModel.undoLastStarterPackApply()
+            advanceUntilIdle()
+
+            val remaining = database.blockRuleDao().getAllRules()
+            assertEquals(1, remaining.size)
+            assertEquals(disabledOverlap.ruleId, remaining.single().ruleId)
+            assertFalse(remaining.single().isEnabled)
+        }
+
+    @Test
+    fun starterPackSheet_staysOpenAccumulatesSessionUndoAndSwitchesQuarantinedTabOnDone() =
+        runTest(testDispatcher) {
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+            viewModel.selectTab(BlockingTab.QUARANTINED)
+            viewModel.openStarterSpamPacks()
+            advanceUntilIdle()
+
+            viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
+            advanceUntilIdle()
+
+            // Sheet remains open with inline feedback
+            assertTrue(viewModel.uiState.value.activeOverlay is BlockingOverlayState.StarterSpamPacks)
+            assertTrue(viewModel.uiState.value.hasAppliedStarterPackInSheet)
+            assertNotNull(viewModel.uiState.value.starterPacksSheetFeedbackRes)
+
+            // Apply a second pack in the same sheet session
+            viewModel.applyStarterSpamPack(StarterSpamPackId.GAMBLING_BETTING)
+            advanceUntilIdle()
+
+            val expectedTotal =
+                StarterSpamPacks.findById(StarterSpamPackId.LOAN_OFFERS).ruleCount +
+                    StarterSpamPacks.findById(StarterSpamPackId.GAMBLING_BETTING).ruleCount
+            assertEquals(expectedTotal, database.blockRuleDao().getAllRules().size)
+            assertEquals(
+                expectedTotal,
+                viewModel.uiState.value.activeStarterPackUndo
+                    ?.count,
+            )
+
+            // Dismissing sheet switches QUARANTINED -> BLOCK_RULES
+            viewModel.dismissStarterSpamPacks()
+            advanceUntilIdle()
+            assertEquals(BlockingTab.BLOCK_RULES, viewModel.uiState.value.selectedTab)
+            assertTrue(viewModel.uiState.value.activeOverlay is BlockingOverlayState.None)
+
+            // Single undo reverts both packs applied in the session
+            viewModel.undoLastStarterPackApply()
+            advanceUntilIdle()
+            assertEquals(0, database.blockRuleDao().getAllRules().size)
+            val undone = viewModel.uiState.value.statusBannerRes as? BlockingTextResource.StarterPackUndone
+            assertEquals(2, undone?.appliedPackCount)
+        }
+
+    @Test
+    fun starterPackApply_defersDerivedArtifactPurgeUntilUndoDismissedOrSuperseded() =
+        runTest(testDispatcher) {
+            val now = 1_800_000_000_000L
+            // Seed a promotional offer whose sender matches LOAN_OFFERS header "LOAN"
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity(
+                        smsId = "sms:loan-offer-1",
+                        senderAddress = "AD-LOAN",
+                        previewBody = "Get instant loan offer",
+                        timestampEpochMillis = now,
+                        simSlot = 0,
+                        category = "Promotions",
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                ),
+            )
+            database.extractedOfferDao().upsertAll(
+                listOf(
+                    com.mysmsapp.privatesms.core.database.ExtractedOfferEntity(
+                        offerId = "off-loan-1",
+                        sourceSmsId = "sms:loan-offer-1",
+                        senderAddress = "AD-LOAN",
+                        normalizedSenderKey =
+                            com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
+                                .normalizeSenderKey("AD-LOAN"),
+                        merchantNormalized = "loan",
+                        merchantDisplayName = "Loan",
+                        couponCode = "LOAN50",
+                        discountSummary = "Zero fee",
+                        expiryEpochMillis = now + 86_400_000L,
+                        confidence = 0.9f,
+                        status = com.mysmsapp.privatesms.core.database.ExtractedOfferStatus.ACTIVE,
+                        sourceBodyPreview = "Get instant loan offer",
+                        receivedAtEpochMillis = now,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                ),
+            )
+            assertEquals(1, database.extractedOfferDao().countAll())
+
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            // Applying pack must NOT purge the offer yet while Undo is active
+            viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
+            advanceUntilIdle()
+            assertEquals(1, database.extractedOfferDao().countAll())
+
+            // Undoing preserves the offer completely!
+            viewModel.undoLastStarterPackApply()
+            advanceUntilIdle()
+            assertEquals(1, database.extractedOfferDao().countAll())
+
+            // Re-apply and dismiss banner -> deferred purge now executes!
+            viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
+            advanceUntilIdle()
+            assertEquals(1, database.extractedOfferDao().countAll())
+
+            viewModel.dismissStatusBanner()
+            advanceUntilIdle()
+            assertEquals(0, database.extractedOfferDao().countAll())
+        }
 }
