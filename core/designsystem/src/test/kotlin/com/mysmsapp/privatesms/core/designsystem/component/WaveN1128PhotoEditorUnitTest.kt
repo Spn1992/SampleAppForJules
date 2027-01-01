@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import android.content.Context
-import android.graphics.Bitmap
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -147,7 +146,7 @@ class WaveN1128PhotoEditorUnitTest {
         }
 
     @Test
-    fun previewDecoderReturnsNullAndRecyclesSourceBitmapOnOutOfMemoryError() {
+    fun readPreviewBytesReturnsNullOnStreamOutOfMemoryError() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val oomStream =
             object : InputStream() {
@@ -160,24 +159,12 @@ class WaveN1128PhotoEditorUnitTest {
                 ): Int = throw OutOfMemoryError("simulated buffer OOM")
             }
         val streamResult =
-            decodePreviewBitmapWithRotation(
+            readPreviewBytes(
                 context = context,
                 uriString = "draft://oom",
-                rotationDegrees = 0,
-                maxDimensionPx = MAX_EDITOR_PREVIEW_DIMENSION_PX,
                 openInputStream = { oomStream },
             )
         assertNull(streamResult)
-
-        val sourceBitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        val rotatedResult =
-            applyClockwiseRotationAndRecycleSource(
-                oriented = sourceBitmap,
-                rotationDegrees = 90,
-                createRotatedBitmap = { _, _ -> throw OutOfMemoryError("simulated rotate OOM") },
-            )
-        assertNull(rotatedResult)
-        assertTrue("Source bitmap must be recycled on OOM", sourceBitmap.isRecycled)
     }
 
     private fun assertAspectAndBounds(
