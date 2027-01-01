@@ -424,16 +424,20 @@ interface SmsNotificationDispatcher {
  * Returns `true` whenever auth state has not yet hydrated, Whole-App Lock is enabled, or
  * persisted lock state failed to read, and the current session is not unlocked.
  */
-fun VaultAuthSessionManager.isWholeAppLocked(): Boolean =
-    (!isAuthStateHydrated.value || isAppLockEnabled.value || hasPinStorageReadError.value) && !isAppUnlocked.value
+fun VaultAuthSessionManager.isWholeAppLocked(): Boolean {
+    enforceExpiredAppLockTimeouts()
+    return (!isAuthStateHydrated.value || isAppLockEnabled.value || hasPinStorageReadError.value) && !isAppUnlocked.value
+}
 
 /**
  * Shared fail-closed Finance Lock state check for notifications and background session cleanup.
  * Returns `true` whenever auth state has not yet hydrated, Finance Lock is enabled, or
  * persisted lock state failed to read, and the current session is not unlocked.
  */
-fun FinanceAuthSessionManager.isFinanceLocked(): Boolean =
-    (!isAuthStateHydrated.value || isFinanceLockEnabled.value || hasPinStorageReadError.value) && !isFinanceUnlocked.value
+fun FinanceAuthSessionManager.isFinanceLocked(): Boolean {
+    checkAutoLockOnTimeout()
+    return (!isAuthStateHydrated.value || isFinanceLockEnabled.value || hasPinStorageReadError.value) && !isFinanceUnlocked.value
+}
 
 object NotificationChannelRouter {
     const val CHANNEL_PERSONAL = "messages_personal"
