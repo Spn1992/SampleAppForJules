@@ -29,69 +29,120 @@ internal sealed interface TransferVaultVisibility {
 internal object SettingsAndRulesTransferVaultPolicy {
     fun isNonContactBlockRuleType(rawRuleType: String): Boolean = VaultRuleIsolationPolicy.isNonContactBlockRuleType(rawRuleType)
 
-    fun isSenderRuleVaulted(
+    fun isSenderRuleHidden(
         normalizedSender: String,
         displaySender: String,
-        snapshot: VaultMembershipSnapshot,
+        visibility: TransferVaultVisibility,
     ): Boolean =
-        BackupVaultIsolationPolicy.isSenderRuleVaulted(
-            normalizedSender = normalizedSender,
-            displaySender = displaySender,
-            isVaultedAddress = snapshot.asVaultedAddressPredicate(),
-        )
+        when (visibility) {
+            TransferVaultVisibility.Unrestricted -> false
+            TransferVaultVisibility.FailClosed -> true
+            is TransferVaultVisibility.Filtered ->
+                BackupVaultIsolationPolicy.isSenderRuleVaulted(
+                    normalizedSender = normalizedSender,
+                    displaySender = displaySender,
+                    isVaultedAddress = visibility.snapshot.asVaultedAddressPredicate(),
+                )
+        }
 
-    fun isBlockRuleVaulted(
+    fun isBlockRuleHidden(
+        ruleType: String,
         pattern: String,
         normalizedPattern: String,
-        snapshot: VaultMembershipSnapshot,
+        visibility: TransferVaultVisibility,
     ): Boolean =
-        BackupVaultIsolationPolicy.isBlockRuleVaulted(
-            pattern = pattern,
-            normalizedPattern = normalizedPattern,
-            isVaultedAddress = snapshot.asVaultedAddressPredicate(),
-        )
+        when (visibility) {
+            TransferVaultVisibility.Unrestricted -> false
+            TransferVaultVisibility.FailClosed -> !isNonContactBlockRuleType(ruleType)
+            is TransferVaultVisibility.Filtered ->
+                BackupVaultIsolationPolicy.isBlockRuleVaulted(
+                    pattern = pattern,
+                    normalizedPattern = normalizedPattern,
+                    isVaultedAddress = visibility.snapshot.asVaultedAddressPredicate(),
+                )
+        }
 
-    fun isTrustedSenderVaulted(
+    fun isTrustedSenderHidden(
         normalizedAddress: String,
         displayAddress: String,
-        snapshot: VaultMembershipSnapshot,
+        visibility: TransferVaultVisibility,
     ): Boolean =
-        BackupVaultIsolationPolicy.isTrustedSenderVaulted(
-            normalizedAddress = normalizedAddress,
-            displayAddress = displayAddress,
-            isVaultedAddress = snapshot.asVaultedAddressPredicate(),
-        )
+        when (visibility) {
+            TransferVaultVisibility.Unrestricted -> false
+            TransferVaultVisibility.FailClosed -> true
+            is TransferVaultVisibility.Filtered ->
+                BackupVaultIsolationPolicy.isTrustedSenderVaulted(
+                    normalizedAddress = normalizedAddress,
+                    displayAddress = displayAddress,
+                    isVaultedAddress = visibility.snapshot.asVaultedAddressPredicate(),
+                )
+        }
 
-    fun isPromoOptOutVaulted(
+    fun resolveMetadataEntryForExport(
         key: String,
         value: String,
-        snapshot: VaultMembershipSnapshot,
-    ): Boolean =
-        BackupVaultIsolationPolicy.isPromoOptOutVaulted(
+        visibility: TransferVaultVisibility,
+    ): String? =
+        resolveMetadataEntry(
             key = key,
             value = value,
-            isVaultedAddress = snapshot.asVaultedAddressPredicate(),
+            existingValue = null,
+            visibility = visibility,
+            resolveAwayModeExclusions = BackupVaultIsolationPolicy::filterAwayModeExclusionsForExport,
         )
 
-    fun filterAwayModeExclusionsForExport(
-        rawValue: String,
-        snapshot: VaultMembershipSnapshot,
-    ): String? =
-        BackupVaultIsolationPolicy.filterAwayModeExclusionsForExport(
-            rawValue = rawValue,
-            isVaultedAddress = snapshot.asVaultedAddressPredicate(),
-        )
-
-    fun mergeAwayModeExclusionsForImport(
+    fun resolveMetadataEntryForImport(
+        key: String,
+        value: String,
         existingValue: String?,
-        incomingValue: String,
-        snapshot: VaultMembershipSnapshot,
+        visibility: TransferVaultVisibility,
     ): String? =
-        BackupVaultIsolationPolicy.mergeAwayModeExclusionsForImport(
+        resolveMetadataEntry(
+            key = key,
+            value = value,
             existingValue = existingValue,
-            incomingValue = incomingValue,
-            isVaultedAddress = snapshot.asVaultedAddressPredicate(),
+            visibility = visibility,
+            resolveAwayModeExclusions = { incomingValue, isVaultedAddress ->
+                BackupVaultIsolationPolicy.mergeAwayModeExclusionsForImport(
+                    existingValue = existingValue,
+                    incomingValue = incomingValue,
+                    isVaultedAddress = isVaultedAddress,
+                )
+            },
         )
+
+    private fun resolveMetadataEntry(
+        key: String,
+        value: String,
+        existingValue: String?,
+        visibility: TransferVaultVisibility,
+        resolveAwayModeExclusions: (String, (String) -> Boolean) -> String?,
+    ): String? =
+        when (visibility) {
+            TransferVaultVisibility.Unrestricted -> value
+            TransferVaultVisibility.FailClosed ->
+                BackupVaultIsolationPolicy.resolveMetadataEntryForVault(
+                    key = key,
+                    value = value,
+                    existingValue = existingValue,
+                    failClosed = true,
+                    isVaultedAddress = { true },
+                )
+            is TransferVaultVisibility.Filtered -> {
+                val isVaultedAddress = visibility.snapshot.asVaultedAddressPredicate()
+                if (key == AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS) {
+                    resolveAwayModeExclusions(value, isVaultedAddress)
+                } else {
+                    BackupVaultIsolationPolicy.resolveMetadataEntryForVault(
+                        key = key,
+                        value = value,
+                        existingValue = existingValue,
+                        failClosed = false,
+                        isVaultedAddress = isVaultedAddress,
+                    )
+                }
+            }
+        }
 }
 
 internal object BackupVaultIsolationPolicy {

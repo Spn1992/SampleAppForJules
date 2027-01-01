@@ -60,7 +60,7 @@ internal object SettingsAndRulesTransferMerger {
         val resolved = LinkedHashMap<String, String>(entries.size)
         for ((key, value) in entries) {
             val resolvedValue =
-                resolveMetadataEntryForVisibility(
+                SettingsAndRulesTransferVaultPolicy.resolveMetadataEntryForImport(
                     key = key,
                     value = value,
                     existingValue = existingByKey[key]?.metadataValue,
@@ -72,32 +72,6 @@ internal object SettingsAndRulesTransferMerger {
         }
         return resolved
     }
-
-    private fun resolveMetadataEntryForVisibility(
-        key: String,
-        value: String,
-        existingValue: String?,
-        visibility: TransferVaultVisibility,
-    ): String? =
-        when (visibility) {
-            TransferVaultVisibility.Unrestricted -> value
-            TransferVaultVisibility.FailClosed ->
-                BackupVaultIsolationPolicy.resolveMetadataEntryForVault(
-                    key = key,
-                    value = value,
-                    existingValue = existingValue,
-                    failClosed = true,
-                    isVaultedAddress = { true },
-                )
-            is TransferVaultVisibility.Filtered ->
-                BackupVaultIsolationPolicy.resolveMetadataEntryForVault(
-                    key = key,
-                    value = value,
-                    existingValue = existingValue,
-                    failClosed = false,
-                    isVaultedAddress = visibility.snapshot.asVaultedAddressPredicate(),
-                )
-        }
 
     suspend fun mergeCustomFolders(
         db: PrivateSmsDatabase,
@@ -142,14 +116,13 @@ internal object SettingsAndRulesTransferMerger {
         val existing = dao.getAllRules()
         val existingByComposite = existing.associateBy { it.scopedCompositeKey }
         val existingById = existing.associateBy { it.ruleId }
-        val snapshot = (visibility as? TransferVaultVisibility.Filtered)?.snapshot
         val toUpsert =
             rules.mapNotNull { rule ->
                 buildMergedSenderRuleEntity(
                     rule = rule,
                     existingByComposite = existingByComposite,
                     existingById = existingById,
-                    snapshot = snapshot,
+                    visibility = visibility,
                 )
             }
         for (chunk in toUpsert.chunked(DB_BATCH_SIZE)) {
@@ -223,15 +196,14 @@ internal object SettingsAndRulesTransferMerger {
         visibility: TransferVaultVisibility = TransferVaultVisibility.Unrestricted,
     ): Int {
         if (senders.isEmpty() || visibility == TransferVaultVisibility.FailClosed) return 0
-        val snapshot = (visibility as? TransferVaultVisibility.Filtered)?.snapshot
-        val candidates = filterTrustedSenderCandidates(senders, snapshot)
+        val candidates = filterTrustedSenderCandidates(senders, visibility)
         if (candidates.isEmpty()) return 0
         val dao = db.trustedSenderDao()
         val existingByNormalized =
             dao
                 .getByNormalizedAddresses(candidates.map { it.first.first })
                 .associateByTo(mutableMapOf()) { BlockRuleMatcher.normalizeTrustedSenderAddress(it.normalizedAddress) }
-        val existingVaultedIds = loadVaultedTrustedSenderIds(dao, snapshot)
+        val existingVaultedIds = loadVaultedTrustedSenderIds(dao, visibility)
         val pendingByNormalized = LinkedHashMap<String, TrustedSenderEntity>()
         for ((keys, record) in candidates) {
             val (normalized, display, trustedId) = keys
@@ -262,11 +234,24 @@ private fun buildMergedSenderRuleEntity(
     rule: ScopedSenderRuleBackupRecord,
     existingByComposite: Map<String, ScopedMoveRuleEntity>,
     existingById: Map<String, ScopedMoveRuleEntity>,
-    snapshot: com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot?,
+    visibility: TransferVaultVisibility,
 ): ScopedMoveRuleEntity? {
-    if (isSenderRuleHiddenBySnapshot(rule.normalizedSender, rule.displaySender, snapshot)) return null
+    if (SettingsAndRulesTransferVaultPolicy.isSenderRuleHidden(
+            normalizedSender = rule.normalizedSender,
+            displaySender = rule.displaySender,
+            visibility = visibility,
+        )
+    ) {
+        return null
+    }
     val match = existingByComposite[rule.scopedCompositeKey] ?: existingById[rule.ruleId]
-    if (match != null && isSenderRuleHiddenBySnapshot(match.normalizedSender, match.displaySender, snapshot)) {
+    if (match != null &&
+        SettingsAndRulesTransferVaultPolicy.isSenderRuleHidden(
+            normalizedSender = match.normalizedSender,
+            displaySender = match.displaySender,
+            visibility = visibility,
+        )
+    ) {
         return null
     }
     if (match != null && match.updatedAtEpochMs > rule.updatedAtEpochMs) return null
@@ -293,18 +278,6 @@ private fun buildMergedSenderRuleEntity(
     )
 }
 
-private fun isSenderRuleHiddenBySnapshot(
-    normalizedSender: String,
-    displaySender: String,
-    snapshot: com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot?,
-): Boolean =
-    snapshot != null &&
-        SettingsAndRulesTransferVaultPolicy.isSenderRuleVaulted(
-            normalizedSender = normalizedSender,
-            displaySender = displaySender,
-            snapshot = snapshot,
-        )
-
 @Suppress("ReturnCount")
 private fun buildMergedBlockRuleEntity(
     record: BlockRuleBackupRecord,
@@ -319,12 +292,30 @@ private fun buildMergedBlockRuleEntity(
             rawRuleType = record.ruleType,
             rawPattern = record.pattern,
         ) ?: return null
-    if (isIncomingBlockRuleRestricted(record, validated.ruleType, validated.displayPattern, validated.normalizedPattern, visibility)) {
+    if (SettingsAndRulesTransferVaultPolicy.isBlockRuleHidden(
+            ruleType = validated.ruleType,
+            pattern = record.pattern,
+            normalizedPattern = record.normalizedPattern,
+            visibility = visibility,
+        ) ||
+        SettingsAndRulesTransferVaultPolicy.isBlockRuleHidden(
+            ruleType = validated.ruleType,
+            pattern = validated.displayPattern,
+            normalizedPattern = validated.normalizedPattern,
+            visibility = visibility,
+        )
+    ) {
         return null
     }
-    val snapshot = (visibility as? TransferVaultVisibility.Filtered)?.snapshot
     val match = existingByKey["${validated.ruleType}:${validated.normalizedPattern}"] ?: existingById[ruleId]
-    if (match != null && isBlockRuleHiddenBySnapshot(match.pattern, match.normalizedPattern, snapshot)) {
+    if (match != null &&
+        SettingsAndRulesTransferVaultPolicy.isBlockRuleHidden(
+            ruleType = match.ruleType,
+            pattern = match.pattern,
+            normalizedPattern = match.normalizedPattern,
+            visibility = visibility,
+        )
+    ) {
         return null
     }
     if (match != null && match.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
@@ -339,37 +330,9 @@ private fun buildMergedBlockRuleEntity(
     )
 }
 
-private fun isIncomingBlockRuleRestricted(
-    record: BlockRuleBackupRecord,
-    validatedRuleType: String,
-    validatedDisplayPattern: String,
-    validatedNormalizedPattern: String,
-    visibility: TransferVaultVisibility,
-): Boolean =
-    when (visibility) {
-        TransferVaultVisibility.Unrestricted -> false
-        TransferVaultVisibility.FailClosed ->
-            !SettingsAndRulesTransferVaultPolicy.isNonContactBlockRuleType(validatedRuleType)
-        is TransferVaultVisibility.Filtered ->
-            isBlockRuleHiddenBySnapshot(record.pattern, record.normalizedPattern, visibility.snapshot) ||
-                isBlockRuleHiddenBySnapshot(validatedDisplayPattern, validatedNormalizedPattern, visibility.snapshot)
-    }
-
-private fun isBlockRuleHiddenBySnapshot(
-    pattern: String,
-    normalizedPattern: String,
-    snapshot: com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot?,
-): Boolean =
-    snapshot != null &&
-        SettingsAndRulesTransferVaultPolicy.isBlockRuleVaulted(
-            pattern = pattern,
-            normalizedPattern = normalizedPattern,
-            snapshot = snapshot,
-        )
-
 private fun filterTrustedSenderCandidates(
     senders: List<TrustedSenderBackupRecord>,
-    snapshot: com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot?,
+    visibility: TransferVaultVisibility,
 ): List<Pair<Triple<String, String, String>, TrustedSenderBackupRecord>> =
     senders.mapNotNull { record ->
         val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(record.normalizedAddress)
@@ -377,27 +340,26 @@ private fun filterTrustedSenderCandidates(
         val trustedId = record.trustedId.trim()
         if (normalized.isEmpty() || display.isEmpty() || trustedId.isEmpty()) return@mapNotNull null
         val isHidden =
-            snapshot != null &&
-                SettingsAndRulesTransferVaultPolicy.isTrustedSenderVaulted(
-                    normalizedAddress = normalized,
-                    displayAddress = display,
-                    snapshot = snapshot,
-                )
+            SettingsAndRulesTransferVaultPolicy.isTrustedSenderHidden(
+                normalizedAddress = normalized,
+                displayAddress = display,
+                visibility = visibility,
+            )
         if (isHidden) null else Triple(normalized, display, trustedId) to record
     }
 
 private suspend fun loadVaultedTrustedSenderIds(
     dao: com.mysmsapp.privatesms.core.database.TrustedSenderDao,
-    snapshot: com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot?,
+    visibility: TransferVaultVisibility,
 ): Set<String> {
-    if (snapshot == null) return emptySet()
+    if (visibility !is TransferVaultVisibility.Filtered) return emptySet()
     return dao
         .getAll()
         .filter { entity ->
-            SettingsAndRulesTransferVaultPolicy.isTrustedSenderVaulted(
+            SettingsAndRulesTransferVaultPolicy.isTrustedSenderHidden(
                 normalizedAddress = entity.normalizedAddress,
                 displayAddress = entity.displayAddress,
-                snapshot = snapshot,
+                visibility = visibility,
             )
         }.mapTo(HashSet()) { it.trustedId }
 }
