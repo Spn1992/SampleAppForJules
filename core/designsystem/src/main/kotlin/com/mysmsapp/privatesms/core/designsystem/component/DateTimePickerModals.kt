@@ -2,8 +2,6 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -93,7 +91,8 @@ fun MySmsDatePickerModal(
 /**
  * Shared accessible Material 3 time picker modal wrapping [TimePicker] inside [MySmsModalDialog]
  * with vertical scrolling, heading semantics on the title, focus capture, Escape/Back dismissal,
- * 48dp minimum confirm/dismiss action heights, configurable labels, and optional test tags.
+ * wrapping footer actions via [AdaptiveActionRow], 48dp minimum confirm/dismiss action heights,
+ * configurable labels, and optional test tags.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,10 +136,7 @@ fun MySmsTimePickerModal(
                 modifier = Modifier.semantics { heading() },
             )
             TimePicker(state = timePickerState)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
+            AdaptiveActionRow {
                 TextButton(
                     onClick = onDismiss,
                     modifier =
