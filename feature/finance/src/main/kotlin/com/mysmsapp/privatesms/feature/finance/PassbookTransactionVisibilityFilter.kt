@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 
 /**
@@ -69,6 +70,30 @@ object PassbookTransactionVisibilityFilter {
         if (droppedIds.isEmpty() && hiddenAccountIds.isEmpty()) return transactions
         return transactions.filter { txn ->
             txn.id !in droppedIds && isAccountVisible(txn.accountId, hiddenAccountIds)
+        }
+    }
+
+    fun filterVisibleCadenceHistory(
+        cadenceHistory: List<RecurringCadenceDebitProjection>,
+        criteria: PassbookVisibilityCriteria,
+    ): List<RecurringCadenceDebitProjection> =
+        filterVisibleCadenceHistory(
+            cadenceHistory = cadenceHistory,
+            mergedDuplicateLinks = criteria.mergedDuplicateLinks,
+            hiddenAccountIds = criteria.hiddenAccountIds,
+        )
+
+    fun filterVisibleCadenceHistory(
+        cadenceHistory: List<RecurringCadenceDebitProjection>,
+        mergedDuplicateLinks: List<PassbookDuplicateMergeLink>,
+        hiddenAccountIds: Set<String>,
+    ): List<RecurringCadenceDebitProjection> {
+        if (cadenceHistory.isEmpty()) return emptyList()
+        val droppedIds = PassbookDuplicateMatcher.droppedTransactionIds(mergedDuplicateLinks)
+        if (droppedIds.isEmpty() && hiddenAccountIds.isEmpty()) return cadenceHistory
+        return cadenceHistory.filter { row ->
+            (row.transactionId.isBlank() || row.transactionId !in droppedIds) &&
+                isAccountVisible(row.accountId, hiddenAccountIds)
         }
     }
 }

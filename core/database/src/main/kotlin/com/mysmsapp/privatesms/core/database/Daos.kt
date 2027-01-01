@@ -214,6 +214,7 @@ data class RecurringCadenceDebitProjection(
     val merchantKey: String,
     val accountId: String,
     val occurredAtEpochMillis: Long,
+    val transactionId: String = "",
 )
 
 data class PassbookDeltaCandidateMessageProjection(
@@ -862,7 +863,8 @@ interface PassbookDao {
                 ELSE LOWER(TRIM(t.merchantRaw))
             END AS merchantKey,
             t.accountId AS accountId,
-            t.occurredAtEpochMillis AS occurredAtEpochMillis
+            t.occurredAtEpochMillis AS occurredAtEpochMillis,
+            t.id AS transactionId
         FROM financial_transactions AS t
         LEFT JOIN user_transaction_overrides AS o
             ON o.transactionId = t.id
@@ -902,7 +904,8 @@ interface PassbookDao {
                 ELSE LOWER(TRIM(t.merchantRaw))
             END AS merchantKey,
             t.accountId AS accountId,
-            t.occurredAtEpochMillis AS occurredAtEpochMillis
+            t.occurredAtEpochMillis AS occurredAtEpochMillis,
+            t.id AS transactionId
         FROM financial_transactions AS t
         LEFT JOIN user_transaction_overrides AS o
             ON o.transactionId = t.id

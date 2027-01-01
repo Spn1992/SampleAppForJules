@@ -17,9 +17,6 @@ import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookManualRecurringTemplateDao
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentDao
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
-import com.mysmsapp.privatesms.core.model.FinancialTransactionState
-import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
-import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.notifications.PassbookRecurringRenewalNotificationHelper
 import com.mysmsapp.privatesms.core.notifications.PassbookRecurringRenewalNotificationPayload
 import com.mysmsapp.privatesms.feature.finance.PassbookBudgetAlertEvaluationSupport
@@ -32,6 +29,7 @@ import com.mysmsapp.privatesms.feature.finance.PassbookTransactionVisibilityFilt
 import com.mysmsapp.privatesms.feature.finance.PassbookVisibilityCriteria
 import com.mysmsapp.privatesms.feature.finance.toDomain
 import com.mysmsapp.privatesms.feature.finance.toDomainOrNull
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.Lazy
 import java.time.Clock
 import java.time.Instant
@@ -66,10 +64,18 @@ class PassbookRecurringRenewalCoordinator(
     private val notificationHelper: PassbookRecurringRenewalNotificationHelper,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) {
+    private val ledgerEngine = PassbookLedgerEngine()
+
     private data class RenewalMetadataSettings(
         val globalEnabled: Boolean,
         val globalDefaultLeadDays: Int,
         val financialMonthStartDay: Int,
+    )
+
+    private data class RecurringCycleWindow(
+        val currentCycleYearMonth: java.time.YearMonth,
+        val periodBounds: Pair<Long, Long>,
+        val cadenceStartInclusiveMillis: Long,
     )
 
     private suspend fun loadRenewalMetadataSettings(): RenewalMetadataSettings {
@@ -220,6 +226,52 @@ class PassbookRecurringRenewalCoordinator(
         financialMonthStartDay: Int,
         nowEpochMillis: Long,
     ): List<com.mysmsapp.privatesms.feature.finance.PassbookRecurringBillItem> {
+        val window = resolveRecurringCycleWindow(financialMonthStartDay, nowEpochMillis)
+        val visibleTransactions =
+            loadVisibleRecurringTransactions(
+                startInclusiveMillis = window.cadenceStartInclusiveMillis,
+                endExclusiveMillis = window.periodBounds.second,
+                visibilityCriteria = visibilityCriteria,
+            )
+        if (visibleTransactions.isEmpty()) return emptyList()
+
+        val userOverrides =
+            offlinePassbookRepository.getUserOverridesByTransactionIds(
+                visibleTransactions.map { it.id },
+            )
+        val cadenceHistory =
+            loadFilteredCadenceHistory(
+                startInclusiveMillis = window.cadenceStartInclusiveMillis,
+                endExclusiveMillis = window.periodBounds.second,
+                visibilityCriteria = visibilityCriteria,
+            )
+        val summary =
+            ledgerEngine.buildSummaryFromPersistedRows(
+                transactions = visibleTransactions,
+                userOverrides = userOverrides,
+                referenceTimeEpochMillis = nowEpochMillis,
+                monthLabelOverride = window.currentCycleYearMonth.toString(),
+            )
+        val recurringSummary =
+            PassbookRecurringCommitmentsEngine.computeSummary(
+                summary = summary,
+                periodBounds = window.periodBounds,
+                selectedAccountId = null,
+                categorizer = { txn ->
+                    PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategorizer.categorize(txn))
+                },
+                financialMonthStartDay = financialMonthStartDay,
+                commitmentOverrides = commitmentOverrides,
+                cadenceHistory = cadenceHistory,
+                referenceTimeMillis = Instant.ofEpochMilli(nowEpochMillis).toEpochMilli(),
+            )
+        return recurringSummary.items.filter { it.manualTemplateId == null }
+    }
+
+    private fun resolveRecurringCycleWindow(
+        financialMonthStartDay: Int,
+        nowEpochMillis: Long,
+    ): RecurringCycleWindow {
         val zoneId = clock.zone
         val currentCycleYearMonth =
             SmsDateFormatter.financialCycleYearMonthOf(
@@ -242,42 +294,25 @@ class PassbookRecurringRenewalCoordinator(
                     startDay = financialMonthStartDay,
                     zoneId = zoneId,
                 ).first
-        val visibleTransactions =
-            loadVisibleRecurringTransactions(
-                startInclusiveMillis = cadenceStartInclusiveMillis,
-                endExclusiveMillis = periodBounds.second,
-                visibilityCriteria = visibilityCriteria,
-            )
-        if (visibleTransactions.isEmpty()) return emptyList()
-
-        val cadenceHistory =
-            offlinePassbookRepository
-                .getRecurringCadenceHistoryInWindowSnapshot(
-                    startInclusiveMillis = cadenceStartInclusiveMillis,
-                    endExclusiveMillis = periodBounds.second,
-                ).filter { row ->
-                    PassbookTransactionVisibilityFilter.isAccountVisible(
-                        accountId = row.accountId,
-                        hiddenAccountIds = visibilityCriteria.hiddenAccountIds,
-                    )
-                }
-
-        val summary = buildMonthlySummarySnapshot(visibleTransactions, currentCycleYearMonth.toString())
-        val recurringSummary =
-            PassbookRecurringCommitmentsEngine.computeSummary(
-                summary = summary,
-                periodBounds = periodBounds,
-                selectedAccountId = null,
-                categorizer = { txn ->
-                    PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategorizer.categorize(txn))
-                },
-                financialMonthStartDay = financialMonthStartDay,
-                commitmentOverrides = commitmentOverrides,
-                cadenceHistory = cadenceHistory,
-                referenceTimeMillis = Instant.ofEpochMilli(nowEpochMillis).toEpochMilli(),
-            )
-        return recurringSummary.items.filter { it.manualTemplateId == null }
+        return RecurringCycleWindow(
+            currentCycleYearMonth = currentCycleYearMonth,
+            periodBounds = periodBounds,
+            cadenceStartInclusiveMillis = cadenceStartInclusiveMillis,
+        )
     }
+
+    private suspend fun loadFilteredCadenceHistory(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+        visibilityCriteria: PassbookVisibilityCriteria,
+    ) = PassbookTransactionVisibilityFilter.filterVisibleCadenceHistory(
+        cadenceHistory =
+            offlinePassbookRepository.getRecurringCadenceHistoryInWindowSnapshot(
+                startInclusiveMillis = startInclusiveMillis,
+                endExclusiveMillis = endExclusiveMillis,
+            ),
+        criteria = visibilityCriteria,
+    )
 
     private suspend fun loadVisibleRecurringTransactions(
         startInclusiveMillis: Long,
@@ -300,46 +335,6 @@ class PassbookRecurringRenewalCoordinator(
         return PassbookTransactionVisibilityFilter.filterVisibleTransactions(
             transactions = mergedTransactions,
             criteria = visibilityCriteria,
-        )
-    }
-
-    private fun buildMonthlySummarySnapshot(
-        allTransactions: List<FinancialTransaction>,
-        monthLabel: String,
-    ): MonthlyPassbookSummary {
-        val settledActivity = ArrayList<FinancialTransaction>()
-        val openUpcomingMandates = ArrayList<FinancialTransaction>()
-        val expiredMandates = ArrayList<FinancialTransaction>()
-        val mandateRegistrations = ArrayList<FinancialTransaction>()
-        for (txn in allTransactions) {
-            when (txn.state) {
-                FinancialTransactionState.POSTED_EXPENSE,
-                FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
-                -> settledActivity += txn
-                FinancialTransactionState.UPCOMING_MANDATE ->
-                    when (txn.mandateStatus) {
-                        MandateLifecycleStatus.OPEN -> openUpcomingMandates += txn
-                        MandateLifecycleStatus.EXPIRED -> expiredMandates += txn
-                        else -> Unit
-                    }
-                FinancialTransactionState.MANDATE_REGISTRATION -> mandateRegistrations += txn
-                else -> Unit
-            }
-        }
-        return MonthlyPassbookSummary(
-            monthLabel = monthLabel,
-            netSpendPaise = 0L,
-            settledExpenseCount = settledActivity.size,
-            excludedInternalTransferPaise = 0L,
-            excludedMandateCapPaise = 0L,
-            accounts = emptyList(),
-            openUpcomingMandates = openUpcomingMandates,
-            expiredMandates = expiredMandates,
-            mandateRegistrations = mandateRegistrations,
-            settledActivity = settledActivity,
-            allTransactions = allTransactions,
-            syncedReminders = emptyList(),
-            spendChartBuckets = emptyList(),
         )
     }
 }
