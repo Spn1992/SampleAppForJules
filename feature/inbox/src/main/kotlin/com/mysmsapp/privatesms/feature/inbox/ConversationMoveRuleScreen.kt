@@ -9892,7 +9892,8 @@ private fun ConversationReplyBar(
     val reducedMotionEnabled = rememberReducedMotionEnabled()
     var showQuickReplyStrip by rememberSaveable(threadKey) { mutableStateOf(false) }
     var showQuickReplyManagerSheet by rememberSaveable(threadKey) { mutableStateOf(false) }
-    var isReplyFieldFocused by remember(threadKey) { mutableStateOf(false) }
+    var isReplyBarFocused by remember(threadKey) { mutableStateOf(false) }
+    val isScreenReaderActive = rememberConversationScreenReaderActive()
     var previousQuotedReplyMessageId by remember(threadKey) { mutableStateOf(quotedReplyTarget?.messageId) }
     var previousEditingFailedMessageId by remember(threadKey) { mutableStateOf(editingFailedMessage?.messageId) }
     LaunchedEffect(quotedReplyTarget?.messageId, editingFailedMessage?.messageId) {
@@ -9998,7 +9999,8 @@ private fun ConversationReplyBar(
     val hasQuickReplyAction = quickReplyTemplates.isNotEmpty() || canManageQuickReplies
     val hasStatusCounter = replyBarStatus.text.isNotEmpty()
     val isComposerActive =
-        isReplyFieldFocused ||
+        isReplyBarFocused ||
+            isScreenReaderActive ||
             draft.isNotBlank() ||
             quotedReplyTarget != null ||
             pendingAttachments.isNotEmpty() ||
@@ -10017,7 +10019,9 @@ private fun ConversationReplyBar(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag("conversation_reply_bar"),
+                .onFocusChanged { focusState ->
+                    isReplyBarFocused = focusState.hasFocus
+                }.testTag("conversation_reply_bar"),
     ) {
         Column(
             modifier =
@@ -10204,9 +10208,7 @@ private fun ConversationReplyBar(
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .focusRequester(replyInputFocusRequester)
-                                .onFocusChanged { focusState ->
-                                    isReplyFieldFocused = focusState.isFocused
-                                }.enterToSendKeyEvent(
+                                .enterToSendKeyEvent(
                                     enabled = enterKeySendsMessage,
                                     canSend = canSend,
                                     onSendClick = onSendClick,
@@ -11558,4 +11560,47 @@ private const val MAX_CONVERSATION_MULTI_PHOTO_ITEMS = 10
 private fun isConversationScreenReaderActive(context: Context): Boolean {
     val manager = context.getSystemService(AccessibilityManager::class.java)
     return manager?.isEnabled == true && manager.isTouchExplorationEnabled
+}
+
+@Composable
+private fun rememberConversationScreenReaderActive(): Boolean {
+    val context = LocalContext.current
+    val accessibilityManager =
+        remember(context) {
+            context.getSystemService(AccessibilityManager::class.java)
+        }
+    var isScreenReaderActive by
+        remember(accessibilityManager) {
+            mutableStateOf(
+                accessibilityManager?.isEnabled == true &&
+                    accessibilityManager.isTouchExplorationEnabled,
+            )
+        }
+    DisposableEffect(accessibilityManager) {
+        if (accessibilityManager == null) {
+            onDispose {}
+        } else {
+            fun refreshState() {
+                isScreenReaderActive =
+                    accessibilityManager.isEnabled &&
+                    accessibilityManager.isTouchExplorationEnabled
+            }
+            val accessibilityListener =
+                AccessibilityManager.AccessibilityStateChangeListener {
+                    refreshState()
+                }
+            val touchExplorationListener =
+                AccessibilityManager.TouchExplorationStateChangeListener {
+                    refreshState()
+                }
+            accessibilityManager.addAccessibilityStateChangeListener(accessibilityListener)
+            accessibilityManager.addTouchExplorationStateChangeListener(touchExplorationListener)
+            refreshState()
+            onDispose {
+                accessibilityManager.removeAccessibilityStateChangeListener(accessibilityListener)
+                accessibilityManager.removeTouchExplorationStateChangeListener(touchExplorationListener)
+            }
+        }
+    }
+    return isScreenReaderActive
 }

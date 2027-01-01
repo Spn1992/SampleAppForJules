@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -8,7 +10,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -19,6 +26,8 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -28,8 +37,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
@@ -48,6 +60,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -508,42 +521,158 @@ class ConversationReplySemanticsTest {
         composeRule.onNodeWithTag("conversation_segment_counter").assertIsDisplayed()
     }
 
-    private fun sampleEvaluatedMessage(
-        messageId: String = "msg-sheet-1",
-        body: String = "HDFC Bank alert: Rs 1,250 debited.",
-    ): EvaluatedSmsMessage =
-        EvaluatedSmsMessage(
-            sms =
-                IncomingSms(
-                    messageId = messageId,
-                    sender = "AX-HDFCBK-S",
-                    body = body,
-                    timestampEpochMs = 1_764_000_000_000L,
-                    formattedTime = "10:15 AM",
-                ),
-            decision =
-                ClassificationDecision(
-                    messageId = messageId,
-                    category = SmsCategory.TRANSACTIONS,
-                    labels = emptySet(),
-                    transactionScore = 0.95,
-                    promotionScore = 0.0,
-                    confidence = 0.98,
-                    traiHeader = sampleHeader,
-                    normalizedTemplateHash = "hash-sheet-1",
-                    winningRuleId = "trai_service_txn",
-                    rulePackVersion = "1.0",
-                    whyIsThisHere =
-                        WhyIsThisHereInfo(
-                            traiSuffix = TraiSuffix.S,
-                            traiSignalSummary = "TRAI service suffix -S",
-                            traiPriorWeight = 0.8,
-                            winningRuleId = "trai_service_txn",
-                            winningSignalSummary = "Bank debit pattern matched",
-                            compactCardSummary = "Transactions",
-                            passbookNote = "Included in monthly spend",
-                        ),
-                ),
-            financialTransaction = null,
+    @Test
+    fun conversationReplyBar_movingFocusToQuickReplyToggleKeepsItVisibleAndBlurCollapsesMetadataRow() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.setInTouchMode(false)
+        try {
+            val singleSim = singleSimSlot()
+            lateinit var focusManager: FocusManager
+            lateinit var inputModeManager: InputModeManager
+
+            composeRule.setContent {
+                focusManager = LocalFocusManager.current
+                inputModeManager = LocalInputModeManager.current
+                MySmsTheme {
+                    ConversationMoveRuleScreen(
+                        state =
+                            ConversationMoveUiState(
+                                threadHeader = sampleHeader,
+                                messages = emptyList(),
+                                selectedMessageId = null,
+                                activeSheetMode = ActiveSheetMode.NONE,
+                                replyDraft = "",
+                                availableSims = listOf(singleSim),
+                                selectedSubscriptionId = 1,
+                                hasReadPhoneStatePermission = true,
+                            ),
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.runOnIdle { inputModeManager.requestInputMode(InputMode.Keyboard) }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("conversation_quick_reply_toggle_button").assertDoesNotExist()
+
+            val replyInput = composeRule.onNodeWithTag("conversation_reply_input")
+            replyInput.requestFocus()
+            composeRule.waitForIdle()
+            replyInput.assertIsFocused()
+
+            // Moving focus to the quick-reply toggle inside conversation_reply_bar keeps it visible and activatable.
+            val quickReplyToggle = composeRule.onNodeWithTag("conversation_quick_reply_toggle_button")
+            quickReplyToggle.assertIsDisplayed().requestFocus()
+            composeRule.waitForIdle()
+            replyInput.assertIsNotFocused()
+            quickReplyToggle.assertIsDisplayed().assertIsFocused().assertIsOff()
+
+            quickReplyToggle.performClick()
+            composeRule.waitForIdle()
+            quickReplyToggle.assertIsDisplayed().assertIsOn()
+
+            // Closing the strip and moving focus outside conversation_reply_bar collapses metadata on idle single-SIM.
+            quickReplyToggle.performClick()
+            composeRule.waitForIdle()
+            composeRule.runOnIdle { focusManager.clearFocus() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("conversation_quick_reply_toggle_button").assertDoesNotExist()
+        } finally {
+            instrumentation.setInTouchMode(true)
+        }
+    }
+
+    @Test
+    fun conversationReplyBar_activeScreenReaderExposesQuickReplyToggleWithEmptyDraft() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val accessibilityManager =
+            context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val shadowA11y = shadowOf(accessibilityManager)
+        shadowA11y.setEnabled(true)
+        shadowA11y.setTouchExplorationEnabled(true)
+        try {
+            composeRule.setContent {
+                MySmsTheme {
+                    ConversationMoveRuleScreen(
+                        state =
+                            ConversationMoveUiState(
+                                threadHeader = sampleHeader,
+                                messages = emptyList(),
+                                selectedMessageId = null,
+                                activeSheetMode = ActiveSheetMode.NONE,
+                                replyDraft = "",
+                                availableSims = listOf(singleSimSlot()),
+                                selectedSubscriptionId = 1,
+                                hasReadPhoneStatePermission = true,
+                            ),
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("conversation_quick_reply_toggle_button").assertIsDisplayed()
+
+            // Live TalkBack toggle updates immediately without recreating the screen.
+            composeRule.runOnIdle { shadowA11y.setTouchExplorationEnabled(false) }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("conversation_quick_reply_toggle_button").assertDoesNotExist()
+        } finally {
+            shadowA11y.setTouchExplorationEnabled(false)
+            shadowA11y.setEnabled(false)
+        }
+    }
+}
+
+private fun singleSimSlot(): ActiveSimSlot =
+    ActiveSimSlot(
+        subscriptionId = 1,
+        simSlotIndex = 0,
+        carrierName = "Airtel",
+        displayName = "Airtel",
+        isDefaultSms = true,
+    )
+
+private fun sampleEvaluatedMessage(
+    messageId: String = "msg-sheet-1",
+    body: String = "HDFC Bank alert: Rs 1,250 debited.",
+): EvaluatedSmsMessage {
+    val header =
+        TraiHeaderInfo(
+            rawSender = "AX-HDFCBK-S",
+            normalizedSender = "AX-HDFCBK-S",
+            suffix = TraiSuffix.S,
+            senderKind = SenderKind.DLT_HEADER,
         )
+    return EvaluatedSmsMessage(
+        sms =
+            IncomingSms(
+                messageId = messageId,
+                sender = "AX-HDFCBK-S",
+                body = body,
+                timestampEpochMs = 1_764_000_000_000L,
+                formattedTime = "10:15 AM",
+            ),
+        decision =
+            ClassificationDecision(
+                messageId = messageId,
+                category = SmsCategory.TRANSACTIONS,
+                labels = emptySet(),
+                transactionScore = 0.95,
+                promotionScore = 0.0,
+                confidence = 0.98,
+                traiHeader = header,
+                normalizedTemplateHash = "hash-sheet-1",
+                winningRuleId = "trai_service_txn",
+                rulePackVersion = "1.0",
+                whyIsThisHere =
+                    WhyIsThisHereInfo(
+                        traiSuffix = TraiSuffix.S,
+                        traiSignalSummary = "TRAI service suffix -S",
+                        traiPriorWeight = 0.8,
+                        winningRuleId = "trai_service_txn",
+                        winningSignalSummary = "Bank debit pattern matched",
+                        compactCardSummary = "Transactions",
+                        passbookNote = "Included in monthly spend",
+                    ),
+            ),
+        financialTransaction = null,
+    )
 }
