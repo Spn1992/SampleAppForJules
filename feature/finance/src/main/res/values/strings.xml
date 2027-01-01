@@ -1873,4 +1873,46 @@
     <string name="passbook_saved_preset_skipped_account_and_category">Applied \"%1$s\" (saved account and category are no longer available).</string>
     <string name="passbook_saved_preset_updated_snackbar">Updated \"%1$s\" with current filters.</string>
     <string name="passbook_saved_preset_feedback_dismiss_cd">Dismiss preset notice</string>
+
+    <!-- Passbook Move Money budget reallocation -->
+    <string name="passbook_budget_move_money_cta">Move money</string>
+    <string name="passbook_budget_move_money_title">Move money</string>
+    <string name="passbook_budget_move_money_confirm_cta">Move money</string>
+    <string name="passbook_budget_cover_overspending_cta">Cover overspending</string>
+    <string name="passbook_budget_cover_overspending_cd">Cover overspending for %1$s</string>
+    <string name="passbook_budget_move_money_alert_masked_cd">Move money for %1$s</string>
+    <string name="passbook_budget_move_money_month_scope_note">Applies to %1$s only. Recurring monthly budgets stay unchanged.</string>
+    <string name="passbook_budget_move_money_source_label">Move from</string>
+    <string name="passbook_budget_move_money_target_label">Move to</string>
+    <string name="passbook_budget_move_money_source_chip">%1$s · %2$s left</string>
+    <string name="passbook_budget_move_money_source_chip_cd">%1$s, %2$s left</string>
+    <string name="passbook_budget_move_money_target_chip_budgeted">%1$s · %2$s</string>
+    <string name="passbook_budget_move_money_target_chip_overspent">%1$s · Over %2$s</string>
+    <string name="passbook_budget_move_money_target_chip_unbudgeted">%1$s · New</string>
+    <string name="passbook_budget_move_money_target_chip_budgeted_cd">%1$s, budget %2$s</string>
+    <string name="passbook_budget_move_money_target_chip_overspent_cd">%1$s, over budget by %2$s</string>
+    <string name="passbook_budget_move_money_target_chip_unbudgeted_cd">%1$s, no monthly budget yet</string>
+    <string name="passbook_budget_move_money_amount_label">Amount to move (₹)</string>
+    <string name="passbook_budget_move_money_amount_placeholder">e.g. 1200</string>
+    <string name="passbook_budget_move_money_privacy_hint">Suggested amount hidden. Tap Reveal to view or Move money to apply.</string>
+    <string name="passbook_budget_move_money_reveal_cd">Reveal hidden move amount</string>
+    <string name="passbook_budget_move_money_hide_cd">Hide move amount</string>
+    <string name="passbook_budget_move_money_reveal_balances">Reveal amounts</string>
+    <string name="passbook_budget_move_money_hide_balances">Hide amounts</string>
+    <string name="passbook_budget_move_money_quick_fill_overspent">Cover %1$s</string>
+    <string name="passbook_budget_move_money_quick_fill_overspent_masked">Cover overspending · %1$s</string>
+    <string name="passbook_budget_move_money_quick_fill_overspent_cd">Fill exact overspent amount %1$s</string>
+    <string name="passbook_budget_move_money_quick_fill_status">Filled overspent amount %1$s</string>
+    <string name="passbook_budget_move_money_quick_fill_masked_status">Filled hidden overspent amount</string>
+    <string name="passbook_budget_move_money_preview_title">Updated %1$s budgets</string>
+    <string name="passbook_budget_move_money_preview_row">%1$s: %2$s → %3$s</string>
+    <string name="passbook_budget_move_money_preview_cd">%1$s: %2$s changes from %3$s to %4$s. %5$s changes from %6$s to %7$s.</string>
+    <string name="passbook_budget_move_money_error_same_category">Choose two different categories.</string>
+    <string name="passbook_budget_move_money_error_invalid_amount">Enter an amount greater than ₹0.</string>
+    <string name="passbook_budget_move_money_error_missing_source">Select a budgeted source category.</string>
+    <string name="passbook_budget_move_money_error_exceeds_source">Amount must leave at least ₹0.01 in the source budget.</string>
+    <string name="passbook_budget_move_money_error_exceeds_max">Destination budget exceeds the maximum allowed limit.</string>
+    <string name="passbook_budget_move_money_error_blank_month">Select a monthly period to move budget funds.</string>
+    <string name="passbook_budget_move_money_completed_status">Moved %1$s from %2$s to %3$s.</string>
+    <string name="passbook_budget_move_money_completed_masked_status">Moved hidden amount from %1$s to %2$s.</string>
 </resources>

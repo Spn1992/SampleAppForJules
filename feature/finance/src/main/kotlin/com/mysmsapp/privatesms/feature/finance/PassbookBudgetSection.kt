@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -68,6 +70,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import java.time.YearMonth
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -89,6 +93,20 @@ object PassbookBudgetTestTags {
     const val SWITCH_TO_MONTH_BUTTON = "passbook_switch_to_month_button"
     const val CATEGORY_BUDGETS_CARD = "passbook_category_budgets_card"
     const val CATEGORY_BUDGETS_SCOPE_NOTE = "passbook_category_budgets_scope_note"
+    const val CATEGORY_BUDGETS_MOVE_MONEY_BUTTON = "passbook_category_budgets_move_money_button"
+    const val MOVE_MONEY_SHEET = "passbook_budget_move_money_sheet"
+    const val MOVE_MONEY_AMOUNT_INPUT = "passbook_budget_move_money_amount_input"
+    const val MOVE_MONEY_AMOUNT_ERROR = "passbook_budget_move_money_amount_error"
+    const val MOVE_MONEY_AMOUNT_REVEAL_BUTTON = "passbook_budget_move_money_amount_reveal_button"
+    const val MOVE_MONEY_AMOUNT_PRIVACY_HINT = "passbook_budget_move_money_amount_privacy_hint"
+    const val MOVE_MONEY_REVEAL_BALANCES_BUTTON = "passbook_budget_move_money_reveal_balances_button"
+    const val MOVE_MONEY_QUICK_FILL_OVERSPENT_CHIP = "passbook_budget_move_money_quick_fill_overspent_chip"
+    const val MOVE_MONEY_QUICK_FILL_STATUS = "passbook_budget_move_money_quick_fill_status"
+    const val MOVE_MONEY_PREVIEW_CARD = "passbook_budget_move_money_preview_card"
+    const val MOVE_MONEY_ERROR = "passbook_budget_move_money_error"
+    const val MOVE_MONEY_CONFIRM_BUTTON = "passbook_budget_move_money_confirm_button"
+    const val MOVE_MONEY_CANCEL_BUTTON = "passbook_budget_move_money_cancel_button"
+    const val MOVE_MONEY_COMPLETED_STATUS = "passbook_budget_move_money_completed_status"
     const val MERCHANT_BUDGETS_CARD = "passbook_merchant_budgets_card"
     const val MERCHANT_BUDGETS_SCOPE_NOTE = "passbook_merchant_budgets_scope_note"
     const val BUDGET_EDITOR_DIALOG = "passbook_budget_editor_dialog"
@@ -124,6 +142,12 @@ object PassbookBudgetTestTags {
     fun alertScopeNote(scopeKey: String): String = "passbook_budget_alert_scope_note_$scopeKey"
 
     fun alertDismiss(scopeKey: String): String = "passbook_budget_alert_dismiss_$scopeKey"
+
+    fun alertCoverOverspending(scopeKey: String): String = "passbook_budget_alert_cover_$scopeKey"
+
+    fun moveMoneySourceChip(scopeKey: String): String = "passbook_budget_move_money_source_$scopeKey"
+
+    fun moveMoneyTargetChip(scopeKey: String): String = "passbook_budget_move_money_target_$scopeKey"
 
     fun categoryRow(category: PassbookExpenseCategory): String = "passbook_budget_category_${category.name}"
 
@@ -543,7 +567,7 @@ private fun resolveBudgetAlertBannerCopy(
     )
 }
 
-@Suppress("LongMethod")
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookBudgetAlertBannerItem(
     alert: PassbookBudgetAlertBanner,
@@ -551,9 +575,65 @@ internal fun PassbookBudgetAlertBannerItem(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     selectedAccountDisplayName: String? = null,
+    isMonthlyBudgetScope: Boolean = true,
+    activeYearMonth: String = "",
+    budgetStore: PassbookBudgetStore? = null,
+    categoryProgresses: List<PassbookBudgetProgress> = emptyList(),
+    customCategories: List<PassbookCustomCategory> = emptyList(),
+    onCoverOverspending: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
+    val isExceededCategoryAlert =
+        isMonthlyBudgetScope &&
+            isExceeded &&
+            alert.overspentPaise > 0L &&
+            alert.scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
+    val resolvedYearMonth =
+        remember(activeYearMonth, alert.yearMonth) {
+            resolveMoveMoneyYearMonth(
+                explicitYearMonth = activeYearMonth,
+                fallbackYearMonth = alert.yearMonth,
+            )
+        }
+    val resolvedStore =
+        if (isExceededCategoryAlert && onCoverOverspending == null) {
+            budgetStore ?: remember(context) { PassbookBudgetStoreRegistry.getOrCreate(context) }
+        } else {
+            null
+        }
+    val storeBudgets =
+        resolvedStore
+            ?.budgets
+            ?.collectAsState()
+            ?.value
+            .orEmpty()
+    val moveMoneyOptions =
+        if (isExceededCategoryAlert && onCoverOverspending == null) {
+            remember(categoryProgresses, storeBudgets, customCategories, resolvedYearMonth, alert) {
+                buildMoveMoneyOptionsFromAlert(
+                    alert = alert,
+                    activeYearMonth = resolvedYearMonth,
+                    categoryProgresses = categoryProgresses,
+                    budgets = storeBudgets,
+                    customCategories = customCategories,
+                )
+            }
+        } else {
+            emptyList()
+        }
+    val hasAlternativeSource =
+        moveMoneyOptions.any { option ->
+            option.hasBudget &&
+                option.baseLimitPaise > 0L &&
+                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(option.scopeKey) !=
+                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(alert.scopeKey)
+        }
+    val showCoverAction = isExceededCategoryAlert && (onCoverOverspending != null || hasAlternativeSource)
+    var showMoveMoneySheet by remember(alert.scopeKey, resolvedYearMonth) { mutableStateOf(false) }
+    var completedStatusText by remember(alert.scopeKey) { mutableStateOf("") }
+    var completedStatusNonce by remember(alert.scopeKey) { mutableIntStateOf(0) }
     val containerColor =
         passbookPrivacyStatusColor(
             hideBalances = hideBalances,
@@ -597,68 +677,151 @@ internal fun PassbookBudgetAlertBannerItem(
                 .fillMaxWidth()
                 .testTag(PassbookBudgetTestTags.alertBanner(alert.scopeKey)),
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Column(
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Icon(
-                imageVector = bannerIcon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(20.dp),
-            )
-            Column(
+            Row(
                 modifier =
                     Modifier
-                        .weight(1f)
-                        .semantics {
-                            liveRegion = LiveRegionMode.Polite
-                            if (copy.bannerCd != null) {
-                                contentDescription = copy.bannerCd
-                            }
-                        }.testTag(PassbookBudgetTestTags.alertStatus(alert.scopeKey)),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = if (showCoverAction) 0.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = copy.title,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = contentColor,
+                Icon(
+                    imageVector = bannerIcon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(20.dp),
                 )
-                PassbookMaskedText(
-                    visualText = copy.visualBody,
-                    spokenText = copy.spokenBody,
-                    isMasked = hideBalances,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentColor,
-                )
-                if (copy.scopeNoteText != null) {
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .semantics {
+                                liveRegion = LiveRegionMode.Polite
+                                if (copy.bannerCd != null) {
+                                    contentDescription = copy.bannerCd
+                                }
+                            }.testTag(PassbookBudgetTestTags.alertStatus(alert.scopeKey)),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        text = copy.scopeNoteText,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = copy.title,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = contentColor,
-                        modifier = Modifier.testTag(PassbookBudgetTestTags.alertScopeNote(alert.scopeKey)),
+                    )
+                    PassbookMaskedText(
+                        visualText = copy.visualBody,
+                        spokenText = copy.spokenBody,
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor,
+                    )
+                    if (copy.scopeNoteText != null) {
+                        Text(
+                            text = copy.scopeNoteText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor,
+                            modifier = Modifier.testTag(PassbookBudgetTestTags.alertScopeNote(alert.scopeKey)),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(PassbookBudgetTestTags.alertDismiss(alert.scopeKey)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = copy.dismissCd,
+                        tint = contentColor,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
-            IconButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(PassbookBudgetTestTags.alertDismiss(alert.scopeKey)),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = copy.dismissCd,
-                    tint = contentColor,
-                    modifier = Modifier.size(18.dp),
-                )
+            if (showCoverAction) {
+                val coverLabel =
+                    stringResource(
+                        if (hideBalances) {
+                            R.string.passbook_budget_move_money_cta
+                        } else {
+                            R.string.passbook_budget_cover_overspending_cta
+                        },
+                    )
+                val coverCd =
+                    stringResource(
+                        if (hideBalances) {
+                            R.string.passbook_budget_move_money_alert_masked_cd
+                        } else {
+                            R.string.passbook_budget_cover_overspending_cd
+                        },
+                        copy.scopeLabel,
+                    )
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 34.dp, end = 8.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.Start,
+                ) {
+                    TextButton(
+                        onClick = {
+                            if (onCoverOverspending != null) {
+                                onCoverOverspending()
+                            } else {
+                                showMoveMoneySheet = true
+                            }
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics { contentDescription = coverCd }
+                                .testTag(PassbookBudgetTestTags.alertCoverOverspending(alert.scopeKey)),
+                    ) {
+                        Text(
+                            text = coverLabel,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = contentColor,
+                        )
+                    }
+                }
             }
         }
+    }
+
+    if (completedStatusText.isNotBlank()) {
+        key(completedStatusNonce) {
+            PoliteStatusAnnouncement(
+                announcement = completedStatusText,
+                modifier = Modifier.testTag(PassbookBudgetTestTags.MOVE_MONEY_COMPLETED_STATUS),
+            )
+        }
+    }
+
+    if (showMoveMoneySheet && resolvedStore != null) {
+        PassbookMoveMoneySheet(
+            activeYearMonth = resolvedYearMonth,
+            categoryOptions = moveMoneyOptions,
+            hideBalances = hideBalances,
+            initialTargetScopeKey = alert.scopeKey,
+            initialAmountPaise = alert.overspentPaise,
+            onDismiss = { showMoveMoneySheet = false },
+            onConfirmMove = { sourceScopeKey, targetScopeKey, amountPaise ->
+                resolvedStore.reallocateCategoryBudget(
+                    sourceScopeKey = sourceScopeKey,
+                    targetScopeKey = targetScopeKey,
+                    yearMonth = resolvedYearMonth,
+                    amountPaise = amountPaise,
+                )
+            },
+            onMoveCompletedAnnouncement = { announcement ->
+                completedStatusText = announcement
+                completedStatusNonce += 1
+            },
+        )
     }
 }
 
@@ -685,6 +848,7 @@ private fun PassbookBudgetProgressCard(
     hideBalances: Boolean,
     selectedAccountDisplayName: String?,
     modifier: Modifier = Modifier,
+    headerAction: (@Composable () -> Unit)? = null,
 ) {
     val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     Surface(
@@ -700,11 +864,27 @@ private fun PassbookBudgetProgressCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SectionHeader(
-                title = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (headerAction != null) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SectionHeader(
+                        title = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    headerAction()
+                }
+            } else {
+                SectionHeader(
+                    title = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             if (activeAccountLabel != null) {
                 PassbookBudgetScopeNote(
                     text = stringResource(scopeNoteResId, activeAccountLabel),
@@ -898,9 +1078,14 @@ internal fun PassbookCategoryBudgetsCard(
     selectedAccountDisplayName: String? = null,
     customCategories: List<PassbookCustomCategory> = emptyList(),
     customCategoryGroups: List<PassbookCategoryGroup> = emptyList(),
+    activeYearMonth: String = "",
+    budgetStore: PassbookBudgetStore? = null,
+    onMoveMoney: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val latestOnEditCategoryBudgetState = rememberUpdatedState(onEditCategoryBudget)
     val latestOnEditCategoryBudgetKeyState = rememberUpdatedState(onEditCategoryBudgetKey)
+    val latestOnMoveMoneyState = rememberUpdatedState(onMoveMoney)
     val customCategoriesById =
         remember(customCategories) {
             indexPassbookCustomCategoriesById(customCategories)
@@ -925,6 +1110,35 @@ internal fun PassbookCategoryBudgetsCard(
                 },
             )
         }
+    val canMoveMoney = categoryProgresses.any { it.baseLimitPaise > 0L }
+    var showMoveMoneySheet by remember { mutableStateOf(false) }
+    var completedStatusText by remember { mutableStateOf("") }
+    var completedStatusNonce by remember { mutableIntStateOf(0) }
+    val resolvedYearMonth =
+        remember(activeYearMonth, categoryProgresses) {
+            resolveMoveMoneyYearMonth(
+                explicitYearMonth = activeYearMonth,
+                fallbackYearMonth = categoryProgresses.firstNotNullOfOrNull { it.yearMonth.takeIf(String::isNotBlank) },
+            )
+        }
+    val resolvedStore =
+        if (showMoveMoneySheet) {
+            budgetStore ?: remember(context) { PassbookBudgetStoreRegistry.getOrCreate(context) }
+        } else {
+            null
+        }
+    val moveMoneyOptions =
+        if (showMoveMoneySheet) {
+            remember(categoryProgresses, customCategories) {
+                buildMoveMoneyOptionsFromProgresses(
+                    categoryProgresses = categoryProgresses,
+                    customCategories = customCategories,
+                )
+            }
+        } else {
+            emptyList()
+        }
+
     PassbookBudgetProgressCard(
         title = stringResource(R.string.passbook_budget_categories_title),
         cardTestTag = PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD,
@@ -934,7 +1148,63 @@ internal fun PassbookCategoryBudgetsCard(
         hideBalances = hideBalances,
         selectedAccountDisplayName = selectedAccountDisplayName,
         modifier = modifier,
+        headerAction =
+            if (canMoveMoney) {
+                {
+                    TextButton(
+                        onClick = {
+                            val externalHandler = latestOnMoveMoneyState.value
+                            if (externalHandler != null) {
+                                externalHandler()
+                            } else {
+                                showMoveMoneySheet = true
+                            }
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_MOVE_MONEY_BUTTON),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_budget_move_money_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
     )
+
+    if (completedStatusText.isNotBlank()) {
+        key(completedStatusNonce) {
+            PoliteStatusAnnouncement(
+                announcement = completedStatusText,
+                modifier = Modifier.testTag(PassbookBudgetTestTags.MOVE_MONEY_COMPLETED_STATUS),
+            )
+        }
+    }
+
+    if (showMoveMoneySheet && resolvedStore != null) {
+        PassbookMoveMoneySheet(
+            activeYearMonth = resolvedYearMonth,
+            categoryOptions = moveMoneyOptions,
+            hideBalances = hideBalances,
+            onDismiss = { showMoveMoneySheet = false },
+            onConfirmMove = { sourceScopeKey, targetScopeKey, amountPaise ->
+                resolvedStore.reallocateCategoryBudget(
+                    sourceScopeKey = sourceScopeKey,
+                    targetScopeKey = targetScopeKey,
+                    yearMonth = resolvedYearMonth,
+                    amountPaise = amountPaise,
+                )
+            },
+            onMoveCompletedAnnouncement = { announcement ->
+                completedStatusText = announcement
+                completedStatusNonce += 1
+            },
+        )
+    }
 }
 
 @Composable
@@ -2362,5 +2632,707 @@ private fun PassbookBudgetWarningThresholdSelector(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+internal data class PassbookMoveMoneyCategoryOption(
+    val scopeKey: String,
+    val label: String,
+    val baseLimitPaise: Long,
+    val effectiveLimitPaise: Long,
+    val spentPaise: Long,
+    val remainingPaise: Long,
+    val overspentPaise: Long,
+    val hasBudget: Boolean,
+)
+
+private fun resolveMoveMoneyYearMonth(
+    explicitYearMonth: String,
+    fallbackYearMonth: String?,
+): String =
+    explicitYearMonth.trim().takeIf { it.isNotEmpty() }
+        ?: fallbackYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+        ?: YearMonth.now(ZoneId.of("Asia/Kolkata")).toString()
+
+internal fun buildMoveMoneyOptionsFromProgresses(
+    categoryProgresses: List<PassbookBudgetProgress>,
+    customCategories: List<PassbookCustomCategory>,
+): List<PassbookMoveMoneyCategoryOption> {
+    val byScope = LinkedHashMap<String, PassbookMoveMoneyCategoryOption>()
+    for (progress in categoryProgresses) {
+        if (!progress.scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)) continue
+        val label = progress.category?.label ?: progress.categoryLabel ?: continue
+        val canonicalScope = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(progress.scopeKey)
+        byScope[canonicalScope] =
+            PassbookMoveMoneyCategoryOption(
+                scopeKey = canonicalScope,
+                label = label,
+                baseLimitPaise = progress.baseLimitPaise,
+                effectiveLimitPaise = progress.effectiveLimitPaise,
+                spentPaise = progress.spentPaise,
+                remainingPaise = progress.remainingPaise,
+                overspentPaise = progress.overspentPaise,
+                hasBudget = progress.baseLimitPaise > 0L,
+            )
+    }
+    appendUnbudgetedMoveMoneyCategories(byScope = byScope, customCategories = customCategories)
+    return byScope.values.toList()
+}
+
+private fun buildMoveMoneyOptionsFromAlert(
+    alert: PassbookBudgetAlertBanner,
+    activeYearMonth: String,
+    categoryProgresses: List<PassbookBudgetProgress>,
+    budgets: List<PassbookBudgetConfig>,
+    customCategories: List<PassbookCustomCategory>,
+): List<PassbookMoveMoneyCategoryOption> {
+    if (categoryProgresses.isNotEmpty()) {
+        return buildMoveMoneyOptionsFromProgresses(
+            categoryProgresses = categoryProgresses,
+            customCategories = customCategories,
+        )
+    }
+    val customById = indexPassbookCustomCategoriesById(customCategories)
+    val effectiveByScope = PassbookBudgetCalculator.resolveEffectiveBudgets(activeYearMonth, budgets)
+    val byScope = LinkedHashMap<String, PassbookMoveMoneyCategoryOption>()
+    for ((scopeKey, config) in effectiveByScope) {
+        if (!scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)) continue
+        val key = config.categoryKey ?: continue
+        val label = key.builtInOrNull?.label ?: customById[key.customIdOrNull]?.label ?: continue
+        val isAlertTarget =
+            PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey) ==
+                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(alert.scopeKey)
+        val spentPaise = if (isAlertTarget) alert.spentPaise else 0L
+        val overspentPaise = if (isAlertTarget) alert.overspentPaise else 0L
+        val remainingPaise = if (isAlertTarget) max(0L, config.limitPaise - spentPaise) else config.limitPaise
+        byScope[scopeKey] =
+            PassbookMoveMoneyCategoryOption(
+                scopeKey = scopeKey,
+                label = label,
+                baseLimitPaise = config.limitPaise,
+                effectiveLimitPaise = if (isAlertTarget) alert.limitPaise else config.limitPaise,
+                spentPaise = spentPaise,
+                remainingPaise = remainingPaise,
+                overspentPaise = overspentPaise,
+                hasBudget = config.limitPaise > 0L,
+            )
+    }
+    appendUnbudgetedMoveMoneyCategories(byScope = byScope, customCategories = customCategories)
+    return byScope.values.toList()
+}
+
+private fun appendUnbudgetedMoveMoneyCategories(
+    byScope: LinkedHashMap<String, PassbookMoveMoneyCategoryOption>,
+    customCategories: List<PassbookCustomCategory>,
+) {
+    PassbookExpenseCategory.entries.forEach { category ->
+        val scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(category.name)
+        byScope.putIfAbsent(
+            scopeKey,
+            PassbookMoveMoneyCategoryOption(
+                scopeKey = scopeKey,
+                label = category.label,
+                baseLimitPaise = 0L,
+                effectiveLimitPaise = 0L,
+                spentPaise = 0L,
+                remainingPaise = 0L,
+                overspentPaise = 0L,
+                hasBudget = false,
+            ),
+        )
+    }
+    customCategories.forEach { custom ->
+        val scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(custom.key.rawKey)
+        byScope.putIfAbsent(
+            scopeKey,
+            PassbookMoveMoneyCategoryOption(
+                scopeKey = scopeKey,
+                label = custom.label,
+                baseLimitPaise = 0L,
+                effectiveLimitPaise = 0L,
+                spentPaise = 0L,
+                remainingPaise = 0L,
+                overspentPaise = 0L,
+                hasBudget = false,
+            ),
+        )
+    }
+}
+
+@Suppress("ReturnCount")
+private fun validateMoveMoneyDraft(
+    activeYearMonth: String,
+    source: PassbookMoveMoneyCategoryOption?,
+    target: PassbookMoveMoneyCategoryOption?,
+    amountPaise: Long?,
+): PassbookBudgetReallocationError? {
+    if (activeYearMonth.isBlank()) return PassbookBudgetReallocationError.BLANK_YEAR_MONTH
+    if (source == null || !source.hasBudget || source.baseLimitPaise <= 0L) {
+        return PassbookBudgetReallocationError.MISSING_SOURCE_BUDGET
+    }
+    if (target == null) return PassbookBudgetReallocationError.INVALID_SCOPE
+    if (source.scopeKey == target.scopeKey) return PassbookBudgetReallocationError.SAME_SOURCE_AND_TARGET
+    if (amountPaise == null || amountPaise <= 0L) return PassbookBudgetReallocationError.NON_POSITIVE_AMOUNT
+    if (source.baseLimitPaise - amountPaise <= 0L) {
+        return PassbookBudgetReallocationError.SOURCE_LIMIT_NOT_POSITIVE
+    }
+    if (amountPaise > PASSBOOK_BUDGET_MAX_LIMIT_PAISE - target.baseLimitPaise) {
+        return PassbookBudgetReallocationError.TARGET_LIMIT_EXCEEDS_MAX
+    }
+    return null
+}
+
+@Composable
+private fun moveMoneyErrorMessage(error: PassbookBudgetReallocationError): String =
+    stringResource(
+        when (error) {
+            PassbookBudgetReallocationError.BLANK_YEAR_MONTH -> R.string.passbook_budget_move_money_error_blank_month
+            PassbookBudgetReallocationError.INVALID_SCOPE,
+            PassbookBudgetReallocationError.MISSING_SOURCE_BUDGET,
+            -> R.string.passbook_budget_move_money_error_missing_source
+            PassbookBudgetReallocationError.SAME_SOURCE_AND_TARGET ->
+                R.string.passbook_budget_move_money_error_same_category
+            PassbookBudgetReallocationError.NON_POSITIVE_AMOUNT ->
+                R.string.passbook_budget_move_money_error_invalid_amount
+            PassbookBudgetReallocationError.SOURCE_LIMIT_NOT_POSITIVE ->
+                R.string.passbook_budget_move_money_error_exceeds_source
+            PassbookBudgetReallocationError.TARGET_LIMIT_EXCEEDS_MAX ->
+                R.string.passbook_budget_move_money_error_exceeds_max
+        },
+    )
+
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+@Composable
+internal fun PassbookMoveMoneySheet(
+    activeYearMonth: String,
+    categoryOptions: List<PassbookMoveMoneyCategoryOption>,
+    hideBalances: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmMove: (sourceScopeKey: String, targetScopeKey: String, amountPaise: Long) -> PassbookBudgetReallocationResult,
+    initialSourceScopeKey: String? = null,
+    initialTargetScopeKey: String? = null,
+    initialAmountPaise: Long? = null,
+    onMoveCompletedAnnouncement: ((String) -> Unit)? = null,
+) {
+    val sourceOptions =
+        remember(categoryOptions) {
+            categoryOptions
+                .filter { it.hasBudget && it.baseLimitPaise > 0L }
+                .sortedWith(
+                    compareByDescending<PassbookMoveMoneyCategoryOption> { it.remainingPaise }
+                        .thenByDescending { it.baseLimitPaise }
+                        .thenBy { it.label.lowercase(Locale.ROOT) },
+                )
+        }
+    val targetOptions =
+        remember(categoryOptions) {
+            categoryOptions.sortedWith(
+                compareByDescending<PassbookMoveMoneyCategoryOption> { it.overspentPaise > 0L }
+                    .thenByDescending { it.hasBudget }
+                    .thenBy { it.label.lowercase(Locale.ROOT) },
+            )
+        }
+    val defaultTargetScopeKey =
+        remember(initialTargetScopeKey, targetOptions, sourceOptions) {
+            val normalizedInitialTarget =
+                initialTargetScopeKey?.let(PassbookMonthlyBudgetEntity::canonicalizeScopeKey)
+            targetOptions.firstOrNull { it.scopeKey == normalizedInitialTarget }?.scopeKey
+                ?: targetOptions.firstOrNull { it.overspentPaise > 0L }?.scopeKey
+                ?: sourceOptions.getOrNull(1)?.scopeKey
+                ?: targetOptions.firstOrNull { it.scopeKey != sourceOptions.firstOrNull()?.scopeKey }?.scopeKey
+                ?: targetOptions.firstOrNull()?.scopeKey
+        }
+    val defaultSourceScopeKey =
+        remember(initialSourceScopeKey, defaultTargetScopeKey, sourceOptions) {
+            val normalizedInitialSource =
+                initialSourceScopeKey?.let(PassbookMonthlyBudgetEntity::canonicalizeScopeKey)
+            sourceOptions.firstOrNull { it.scopeKey == normalizedInitialSource }?.scopeKey
+                ?: sourceOptions.firstOrNull { it.scopeKey != defaultTargetScopeKey }?.scopeKey
+                ?: sourceOptions.firstOrNull()?.scopeKey
+        }
+    var selectedSourceScopeKey by remember(defaultSourceScopeKey) { mutableStateOf(defaultSourceScopeKey) }
+    var selectedTargetScopeKey by remember(defaultTargetScopeKey) { mutableStateOf(defaultTargetScopeKey) }
+    val selectedSource = sourceOptions.firstOrNull { it.scopeKey == selectedSourceScopeKey }
+    val selectedTarget = targetOptions.firstOrNull { it.scopeKey == selectedTargetScopeKey }
+    val amountState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = initialAmountPaise?.takeIf { it > 0L },
+            hideBalances = hideBalances,
+            activeYearMonth,
+            defaultSourceScopeKey,
+            defaultTargetScopeKey,
+        )
+    var revealBalances by remember(hideBalances) { mutableStateOf(false) }
+    val effectiveHideBalances = hideBalances && !revealBalances && !amountState.isRevealed
+    var validationError by remember(activeYearMonth) { mutableStateOf<PassbookBudgetReallocationError?>(null) }
+    var quickFillStatusPaise by remember(selectedTargetScopeKey) { mutableStateOf<Long?>(null) }
+    var quickFillAnnouncementNonce by remember { mutableIntStateOf(0) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        amountState.isDirty ||
+            selectedSourceScopeKey != defaultSourceScopeKey ||
+            selectedTargetScopeKey != defaultTargetScopeKey
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+    val previewAmountPaise = amountState.resolveRequiredPaise()
+    val completedAnnouncementTemplate =
+        if (hideBalances) {
+            stringResource(
+                R.string.passbook_budget_move_money_completed_masked_status,
+                selectedSource?.label.orEmpty(),
+                selectedTarget?.label.orEmpty(),
+            )
+        } else {
+            val spokenAmount =
+                previewAmountPaise
+                    ?.takeIf { it > 0L }
+                    ?.let { passbookMaskedAmountDisplay(it, hideBalances = false).spokenText }
+                    .orEmpty()
+            stringResource(
+                R.string.passbook_budget_move_money_completed_status,
+                spokenAmount,
+                selectedSource?.label.orEmpty(),
+                selectedTarget?.label.orEmpty(),
+            )
+        }
+
+    PassbookManualEntryFormShell(
+        title = stringResource(R.string.passbook_budget_move_money_title),
+        sheetTestTag = PassbookBudgetTestTags.MOVE_MONEY_SHEET,
+        onRequestDismiss = requestDismiss,
+        onPrimaryActionClick = {
+            val paise = amountState.resolveRequiredPaise()
+            val error =
+                validateMoveMoneyDraft(
+                    activeYearMonth = activeYearMonth,
+                    source = selectedSource,
+                    target = selectedTarget,
+                    amountPaise = paise,
+                )
+            if (error != null) {
+                validationError = error
+                return@PassbookManualEntryFormShell
+            }
+            val source = selectedSource ?: return@PassbookManualEntryFormShell
+            val target = selectedTarget ?: return@PassbookManualEntryFormShell
+            val validAmount = paise ?: return@PassbookManualEntryFormShell
+            when (val result = onConfirmMove(source.scopeKey, target.scopeKey, validAmount)) {
+                is PassbookBudgetReallocationResult.InvalidInput -> {
+                    validationError = result.reason
+                }
+                is PassbookBudgetReallocationResult.Success -> {
+                    validationError = null
+                    onMoveCompletedAnnouncement?.invoke(completedAnnouncementTemplate)
+                    onDismiss()
+                }
+            }
+        },
+        cancelButtonTestTag = PassbookBudgetTestTags.MOVE_MONEY_CANCEL_BUTTON,
+        primaryButtonTestTag = PassbookBudgetTestTags.MOVE_MONEY_CONFIRM_BUTTON,
+        showDiscardConfirm = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscardChanges = {
+            showDiscardConfirm = false
+            onDismiss()
+        },
+        primaryActionLabel = stringResource(R.string.passbook_budget_move_money_confirm_cta),
+    ) {
+        if (activeYearMonth.isNotBlank()) {
+            Text(
+                text = stringResource(R.string.passbook_budget_move_money_month_scope_note, activeYearMonth),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (hideBalances && !amountState.canToggleReveal) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = { revealBalances = !revealBalances },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBudgetTestTags.MOVE_MONEY_REVEAL_BALANCES_BUTTON),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (revealBalances) {
+                                    R.string.passbook_budget_move_money_hide_balances
+                                } else {
+                                    R.string.passbook_budget_move_money_reveal_balances
+                                },
+                            ),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+
+        PassbookMoveMoneySourceSelector(
+            sourceOptions = sourceOptions,
+            selectedSourceScopeKey = selectedSourceScopeKey,
+            hideBalances = effectiveHideBalances,
+            onSelectSource = { scopeKey ->
+                selectedSourceScopeKey = scopeKey
+                validationError = null
+            },
+        )
+
+        PassbookMoveMoneyTargetSelector(
+            targetOptions = targetOptions,
+            selectedTargetScopeKey = selectedTargetScopeKey,
+            hideBalances = effectiveHideBalances,
+            onSelectTarget = { scopeKey ->
+                selectedTargetScopeKey = scopeKey
+                validationError = null
+                quickFillStatusPaise = null
+            },
+        )
+
+        val amountFieldError =
+            validationError
+                ?.takeIf { it == PassbookBudgetReallocationError.NON_POSITIVE_AMOUNT }
+                ?.let { moveMoneyErrorMessage(it) }
+
+        PassbookPrivacyAmountField(
+            state = amountState,
+            label = stringResource(R.string.passbook_budget_move_money_amount_label),
+            placeholder = stringResource(R.string.passbook_budget_move_money_amount_placeholder),
+            privacyHint = stringResource(R.string.passbook_budget_move_money_privacy_hint),
+            revealContentDescription = stringResource(R.string.passbook_budget_move_money_reveal_cd),
+            hideContentDescription = stringResource(R.string.passbook_budget_move_money_hide_cd),
+            errorMessage = amountFieldError,
+            onUserValueChange = {
+                validationError = null
+                quickFillStatusPaise = null
+            },
+            inputTestTag = PassbookBudgetTestTags.MOVE_MONEY_AMOUNT_INPUT,
+            errorTestTag = PassbookBudgetTestTags.MOVE_MONEY_AMOUNT_ERROR,
+            revealButtonTestTag = PassbookBudgetTestTags.MOVE_MONEY_AMOUNT_REVEAL_BUTTON,
+            hintTestTag = PassbookBudgetTestTags.MOVE_MONEY_AMOUNT_PRIVACY_HINT,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        val targetOverspentPaise = selectedTarget?.overspentPaise ?: 0L
+        if (targetOverspentPaise > 0L) {
+            PassbookMoveMoneyQuickFillOverspentChip(
+                overspentPaise = targetOverspentPaise,
+                hideBalances = effectiveHideBalances,
+                onApplyOverspentPaise = { paise ->
+                    amountState.applySuggestedPaise(paise)
+                    validationError = null
+                    quickFillStatusPaise = paise
+                    quickFillAnnouncementNonce += 1
+                },
+            )
+            val quickFillMessage =
+                quickFillStatusPaise
+                    ?.let { paise ->
+                        if (effectiveHideBalances) {
+                            stringResource(R.string.passbook_budget_move_money_quick_fill_masked_status)
+                        } else {
+                            val spoken = passbookMaskedAmountDisplay(paise, hideBalances = false).spokenText
+                            stringResource(R.string.passbook_budget_move_money_quick_fill_status, spoken)
+                        }
+                    }.orEmpty()
+            if (quickFillMessage.isNotBlank()) {
+                key(quickFillAnnouncementNonce) {
+                    PoliteStatusAnnouncement(
+                        announcement = quickFillMessage,
+                        modifier = Modifier.testTag(PassbookBudgetTestTags.MOVE_MONEY_QUICK_FILL_STATUS),
+                    )
+                }
+            }
+        }
+
+        val nonAmountError =
+            validationError
+                ?.takeIf { it != PassbookBudgetReallocationError.NON_POSITIVE_AMOUNT }
+        if (nonAmountError != null) {
+            AccessibleInlineStatusText(
+                text = moveMoneyErrorMessage(nonAmountError),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag(PassbookBudgetTestTags.MOVE_MONEY_ERROR),
+            )
+        }
+
+        val previewState =
+            resolveMoveMoneyPreviewState(
+                activeYearMonth = activeYearMonth,
+                source = selectedSource,
+                target = selectedTarget,
+                amountPaise = previewAmountPaise,
+            )
+        if (previewState != null) {
+            PassbookMoveMoneyPreviewCard(
+                activeYearMonth = activeYearMonth,
+                source = previewState.source,
+                target = previewState.target,
+                amountPaise = previewState.amountPaise,
+                hideBalances = effectiveHideBalances,
+            )
+        }
+    }
+}
+
+private data class MoveMoneyPreviewState(
+    val source: PassbookMoveMoneyCategoryOption,
+    val target: PassbookMoveMoneyCategoryOption,
+    val amountPaise: Long,
+)
+
+private fun resolveMoveMoneyPreviewState(
+    activeYearMonth: String,
+    source: PassbookMoveMoneyCategoryOption?,
+    target: PassbookMoveMoneyCategoryOption?,
+    amountPaise: Long?,
+): MoveMoneyPreviewState? {
+    if (validateMoveMoneyDraft(activeYearMonth, source, target, amountPaise) != null) return null
+    val resolvedSource = source ?: return null
+    val resolvedTarget = target ?: return null
+    val resolvedAmount = amountPaise ?: return null
+    return MoveMoneyPreviewState(source = resolvedSource, target = resolvedTarget, amountPaise = resolvedAmount)
+}
+
+@Composable
+private fun PassbookMoveMoneySourceSelector(
+    sourceOptions: List<PassbookMoveMoneyCategoryOption>,
+    selectedSourceScopeKey: String?,
+    hideBalances: Boolean,
+    onSelectSource: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_budget_move_money_source_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+        ) {
+            sourceOptions.forEach { option ->
+                val remainingDisplay = passbookMaskedAmountDisplay(option.remainingPaise, hideBalances)
+                val chipVisual =
+                    stringResource(
+                        R.string.passbook_budget_move_money_source_chip,
+                        option.label,
+                        remainingDisplay.visualText,
+                    )
+                val chipSpoken =
+                    stringResource(
+                        R.string.passbook_budget_move_money_source_chip_cd,
+                        option.label,
+                        remainingDisplay.spokenText,
+                    )
+                RadioChip(
+                    selected = selectedSourceScopeKey == option.scopeKey,
+                    onClick = { onSelectSource(option.scopeKey) },
+                    label = { Text(chipVisual) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = chipSpoken }
+                            .testTag(PassbookBudgetTestTags.moveMoneySourceChip(option.scopeKey)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassbookMoveMoneyTargetSelector(
+    targetOptions: List<PassbookMoveMoneyCategoryOption>,
+    selectedTargetScopeKey: String?,
+    hideBalances: Boolean,
+    onSelectTarget: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_budget_move_money_target_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+        ) {
+            targetOptions.forEach { option ->
+                val (chipVisual, chipSpoken) =
+                    when {
+                        option.overspentPaise > 0L && !hideBalances -> {
+                            val overspentDisplay = passbookMaskedAmountDisplay(option.overspentPaise, false)
+                            stringResource(
+                                R.string.passbook_budget_move_money_target_chip_overspent,
+                                option.label,
+                                overspentDisplay.visualText,
+                            ) to
+                                stringResource(
+                                    R.string.passbook_budget_move_money_target_chip_overspent_cd,
+                                    option.label,
+                                    overspentDisplay.spokenText,
+                                )
+                        }
+                        option.hasBudget -> {
+                            val limitDisplay = passbookMaskedAmountDisplay(option.baseLimitPaise, hideBalances)
+                            stringResource(
+                                R.string.passbook_budget_move_money_target_chip_budgeted,
+                                option.label,
+                                limitDisplay.visualText,
+                            ) to
+                                stringResource(
+                                    R.string.passbook_budget_move_money_target_chip_budgeted_cd,
+                                    option.label,
+                                    limitDisplay.spokenText,
+                                )
+                        }
+                        else -> {
+                            stringResource(
+                                R.string.passbook_budget_move_money_target_chip_unbudgeted,
+                                option.label,
+                            ) to
+                                stringResource(
+                                    R.string.passbook_budget_move_money_target_chip_unbudgeted_cd,
+                                    option.label,
+                                )
+                        }
+                    }
+                RadioChip(
+                    selected = selectedTargetScopeKey == option.scopeKey,
+                    onClick = { onSelectTarget(option.scopeKey) },
+                    label = { Text(chipVisual) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = chipSpoken }
+                            .testTag(PassbookBudgetTestTags.moveMoneyTargetChip(option.scopeKey)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassbookMoveMoneyQuickFillOverspentChip(
+    overspentPaise: Long,
+    hideBalances: Boolean,
+    onApplyOverspentPaise: (Long) -> Unit,
+) {
+    val overspentDisplay = passbookMaskedAmountDisplay(overspentPaise, hideBalances)
+    val chipVisual =
+        stringResource(
+            if (hideBalances) {
+                R.string.passbook_budget_move_money_quick_fill_overspent_masked
+            } else {
+                R.string.passbook_budget_move_money_quick_fill_overspent
+            },
+            overspentDisplay.visualText,
+        )
+    val chipSpoken =
+        stringResource(
+            R.string.passbook_budget_move_money_quick_fill_overspent_cd,
+            overspentDisplay.spokenText,
+        )
+    PrivateSmsActionChip(
+        onClick = { onApplyOverspentPaise(overspentPaise) },
+        label = { Text(text = chipVisual, style = MaterialTheme.typography.labelMedium) },
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = chipSpoken }
+                .testTag(PassbookBudgetTestTags.MOVE_MONEY_QUICK_FILL_OVERSPENT_CHIP),
+    )
+}
+
+@Composable
+private fun PassbookMoveMoneyPreviewCard(
+    activeYearMonth: String,
+    source: PassbookMoveMoneyCategoryOption,
+    target: PassbookMoveMoneyCategoryOption,
+    amountPaise: Long,
+    hideBalances: Boolean,
+) {
+    val sourceBefore = passbookMaskedAmountDisplay(source.baseLimitPaise, hideBalances)
+    val sourceAfter = passbookMaskedAmountDisplay(source.baseLimitPaise - amountPaise, hideBalances)
+    val targetBefore = passbookMaskedAmountDisplay(target.baseLimitPaise, hideBalances)
+    val targetAfter = passbookMaskedAmountDisplay(target.baseLimitPaise + amountPaise, hideBalances)
+    val previewTitle = stringResource(R.string.passbook_budget_move_money_preview_title, activeYearMonth)
+    val sourceLine =
+        stringResource(
+            R.string.passbook_budget_move_money_preview_row,
+            source.label,
+            sourceBefore.visualText,
+            sourceAfter.visualText,
+        )
+    val targetLine =
+        stringResource(
+            R.string.passbook_budget_move_money_preview_row,
+            target.label,
+            targetBefore.visualText,
+            targetAfter.visualText,
+        )
+    val spokenSummary =
+        stringResource(
+            R.string.passbook_budget_move_money_preview_cd,
+            previewTitle,
+            source.label,
+            sourceBefore.spokenText,
+            sourceAfter.spokenText,
+            target.label,
+            targetBefore.spokenText,
+            targetAfter.spokenText,
+        )
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.MOVE_MONEY_PREVIEW_CARD)
+                .clearAndSetSemantics {
+                    contentDescription = spokenSummary
+                    liveRegion = LiveRegionMode.Polite
+                },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = previewTitle,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = sourceLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = targetLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
