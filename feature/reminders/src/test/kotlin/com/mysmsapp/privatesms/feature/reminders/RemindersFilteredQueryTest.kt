@@ -211,6 +211,7 @@ class RemindersFilteredQueryTest {
             assertEquals(listOf("rem-comp-airtel"), completedSearch.completedReminders.map { it.reminderId })
 
             // Unlock finance -> AutoPay search now matches by UMN / title
+            financeAuth.unlockWithBiometricSuccess()
             financeAuth.setFinanceLockEnabled(enabled = false)
             viewModel.onSearchQueryChange("umn98765")
             val unlockedAutoPaySearch =

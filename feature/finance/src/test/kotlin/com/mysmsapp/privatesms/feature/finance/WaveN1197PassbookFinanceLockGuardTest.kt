@@ -428,6 +428,35 @@ class WaveN1197PassbookFinanceLockGuardTest {
             val rulesAfterDelete = ruleRepo.observeAllRules().first().map { it.ruleId }
             assertEquals(listOf(blockedRule.ruleId), rulesAfterDelete)
         }
+
+    @Test
+    fun `setFinanceLockEnabled ignores unauthenticated disable or unlock while locked and succeeds after unlock`() =
+        runTest(testDispatcher) {
+            val h = createLockedHarness()
+            advanceUntilIdle()
+            assertTrue(h.authManager.isFinanceLockEnabled.value)
+            assertFalse(h.authManager.isFinanceUnlocked.value)
+
+            // Unauthenticated disable and unlock attempts must fail closed without throwing
+            h.vm.setFinanceLockEnabled(enabled = false, unlockCurrentSession = false)
+            assertTrue(h.authManager.isFinanceLockEnabled.value)
+            assertFalse(h.authManager.isFinanceUnlocked.value)
+
+            h.vm.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            assertTrue(h.authManager.isFinanceLockEnabled.value)
+            assertFalse(h.authManager.isFinanceUnlocked.value)
+
+            // Lock tightening remains allowed while locked
+            h.vm.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+            assertTrue(h.authManager.isFinanceLockEnabled.value)
+            assertFalse(h.authManager.isFinanceUnlocked.value)
+
+            // Authenticated session can disable Finance Lock
+            assertTrue(h.authManager.unlockWithPin("1234".toCharArray()))
+            h.vm.setFinanceLockEnabled(enabled = false)
+            assertFalse(h.authManager.isFinanceLockEnabled.value)
+            assertTrue(h.authManager.isFinanceUnlocked.value)
+        }
 }
 
 private data class WaveN1197LockedHarness(

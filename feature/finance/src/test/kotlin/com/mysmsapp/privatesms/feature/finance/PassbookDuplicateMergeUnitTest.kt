@@ -919,6 +919,7 @@ class PassbookDuplicateMergeUnitTest {
             assertEquals(1, metadataStore.mergedDuplicateLinks.value.size)
 
             // Unlock and unmerge permanently merged duplicate
+            authManager.unlockWithBiometricSuccess()
             authManager.setFinanceLockEnabled(enabled = false)
             ShadowLooper.idleMainLooper()
             assertTrue(viewModel.unmergeDuplicateLink(pair.droppedTransaction.id))
