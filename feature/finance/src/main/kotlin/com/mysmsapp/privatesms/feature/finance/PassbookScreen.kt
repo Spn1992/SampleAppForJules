@@ -7939,6 +7939,7 @@ internal fun TransactionDetailStickyFooter(
                     }
                 },
                 modifier = footerModifier,
+                minWidthForInline = 288.dp,
             )
         } else {
             Box(modifier = footerModifier) {

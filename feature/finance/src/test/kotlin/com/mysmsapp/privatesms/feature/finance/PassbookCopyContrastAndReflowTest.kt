@@ -591,6 +591,68 @@ class PassbookCopyContrastAndReflowTest {
     }
 
     @Test
+    fun transactionDetailStickyFooter_rendersInlineSideBySideWith48dpTargetsAtDefaultFontScaleOn390dpWidth() {
+        var saveClicks = 0
+        var duplicateClicks = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 1.0f)) {
+                MySmsTheme {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(390.dp)
+                                .testTag("detail_footer_inline_container"),
+                    ) {
+                        TransactionDetailStickyFooter(
+                            enabled = true,
+                            onSave = { saveClicks++ },
+                            onDuplicate = { duplicateClicks++ },
+                        )
+                    }
+                }
+            }
+        }
+
+        val containerBounds = composeRule.onNodeWithTag("detail_footer_inline_container").getBoundsInRoot()
+        val saveNode = composeRule.onNodeWithTag("save_override_button")
+        val duplicateNode = composeRule.onNodeWithTag("detail_duplicate_transaction_button")
+        saveNode.assertIsDisplayed()
+        duplicateNode.assertIsDisplayed()
+
+        val saveBounds = saveNode.getBoundsInRoot()
+        val duplicateBounds = duplicateNode.getBoundsInRoot()
+        assertTrue("Expected Save button height >= 48.dp, got ${saveBounds.height}", saveBounds.height >= 48.dp)
+        assertTrue("Expected Duplicate button height >= 48.dp, got ${duplicateBounds.height}", duplicateBounds.height >= 48.dp)
+        assertFalse(
+            "Expected Save ($saveBounds) and Duplicate ($duplicateBounds) buttons not to overlap",
+            saveBounds.overlaps(duplicateBounds),
+        )
+        assertTrue(
+            "Expected Save (${saveBounds.right}) side by side to the left of Duplicate (${duplicateBounds.left})",
+            saveBounds.right <= duplicateBounds.left + 1.dp,
+        )
+        assertTrue(
+            "Expected Save ($saveBounds) and Duplicate ($duplicateBounds) to share vertical row alignment",
+            saveBounds.bottom > duplicateBounds.top && duplicateBounds.bottom > saveBounds.top,
+        )
+        assertTrue(
+            "Expected Save right (${saveBounds.right}) within container (${containerBounds.right})",
+            saveBounds.right <= containerBounds.right + 1.dp,
+        )
+        assertTrue(
+            "Expected Duplicate right (${duplicateBounds.right}) within container (${containerBounds.right})",
+            duplicateBounds.right <= containerBounds.right + 1.dp,
+        )
+
+        saveNode.performClick()
+        duplicateNode.performClick()
+        assertEquals(1, saveClicks)
+        assertEquals(1, duplicateClicks)
+    }
+
+    @Test
     @Suppress("LongMethod")
     fun categoryRollupAndBreakdownRowsWithMomBadges_reflowWithoutOverlapOrClippingAt200PercentFontScaleOn320dpWidth() {
         val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
