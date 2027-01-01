@@ -36,7 +36,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -1626,6 +1625,10 @@ private fun BlockRulesTabContent(
         remember(state.isRuleSelectionMode, selectedRuleIdsState) {
             derivedStateOf { state.isRuleSelectionMode || selectedRuleIdsState.value.isNotEmpty() }
         }
+    var showProtectionSheet by rememberSaveable { mutableStateOf(false) }
+    var showRuleKindPicker by rememberSaveable { mutableStateOf(false) }
+    val openProtectionSheet = remember { { showProtectionSheet = true } }
+    val openRuleKindPicker = remember { { showRuleKindPicker = true } }
     SearchFilterBackHandler(
         hasActiveQuery = state.ruleSearchQuery.isNotBlank(),
         hasActiveFilters = state.effectiveFilterKind != null,
@@ -1648,10 +1651,8 @@ private fun BlockRulesTabContent(
             BlockRulesScrollableStateContainer(
                 state = state,
                 effectiveSpamStats = effectiveSpamStats,
-                onSelectRuleKindFilter = onSelectRuleKindFilter,
-                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                onRequestContactsPermission = onRequestContactsPermission,
-                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                onOpenProtectionSheet = openProtectionSheet,
+                onOpenRuleKindPicker = openRuleKindPicker,
                 onSearchQueryChange = onRuleSearchQueryChange,
             ) {
                 AccessibleStatePlaceholder(
@@ -1670,10 +1671,8 @@ private fun BlockRulesTabContent(
             BlockRulesScrollableStateContainer(
                 state = state,
                 effectiveSpamStats = effectiveSpamStats,
-                onSelectRuleKindFilter = onSelectRuleKindFilter,
-                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                onRequestContactsPermission = onRequestContactsPermission,
-                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                onOpenProtectionSheet = openProtectionSheet,
+                onOpenRuleKindPicker = openRuleKindPicker,
                 onSearchQueryChange = onRuleSearchQueryChange,
             ) {
                 AccessibleStatePlaceholder(
@@ -1696,25 +1695,16 @@ private fun BlockRulesTabContent(
             BlockRulesScrollableStateContainer(
                 state = state,
                 effectiveSpamStats = effectiveSpamStats,
-                onSelectRuleKindFilter = onSelectRuleKindFilter,
-                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                onRequestContactsPermission = onRequestContactsPermission,
-                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                onOpenProtectionSheet = openProtectionSheet,
+                onOpenRuleKindPicker = openRuleKindPicker,
                 onSearchQueryChange = onRuleSearchQueryChange,
                 bottomPadding = 96.dp,
             ) {
-                BlockRulesEmptyStateWithAllowlist(
+                BlockRulesEmptyStateContent(
                     state = state,
                     title = stringResource(R.string.blocking_empty_rules_title),
                     message = stringResource(R.string.blocking_empty_rules_body),
                     emptyStateTestTag = "blocking_empty_state",
-                    resolvedTrustedSenderError = resolvedTrustedSenderError,
-                    onTrustedSenderInputChanged = onTrustedSenderInputChanged,
-                    onAddTrustedSender = onAddTrustedSender,
-                    onRemoveTrustedSender = onRemoveTrustedSender,
-                    onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
-                    onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
-                    onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
                     showStarterPacks = true,
                     onApplyStarterPack = onApplyStarterPack,
                 ) {
@@ -1733,20 +1723,11 @@ private fun BlockRulesTabContent(
                 state = state,
                 content = content,
                 effectiveSpamStats = effectiveSpamStats,
-                resolvedTrustedSenderError = resolvedTrustedSenderError,
-                onSelectRuleKindFilter = onSelectRuleKindFilter,
+                onOpenProtectionSheet = openProtectionSheet,
+                onOpenRuleKindPicker = openRuleKindPicker,
                 onRuleSearchQueryChange = onRuleSearchQueryChange,
                 onClearRuleFilters = onClearRuleFilters,
                 onOpenAddRule = onOpenAddRule,
-                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
-                onRequestContactsPermission = onRequestContactsPermission,
-                onTrustedSenderInputChanged = onTrustedSenderInputChanged,
-                onAddTrustedSender = onAddTrustedSender,
-                onRemoveTrustedSender = onRemoveTrustedSender,
-                onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
-                onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
-                onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
             )
         }
 
@@ -1778,10 +1759,8 @@ private fun BlockRulesTabContent(
                         BlockRulesHeaderSection(
                             state = state,
                             effectiveSpamStats = effectiveSpamStats,
-                            onSelectRuleKindFilter = onSelectRuleKindFilter,
-                            onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                            onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
-                            onRequestContactsPermission = onRequestContactsPermission,
+                            onOpenProtectionSheet = openProtectionSheet,
+                            onOpenRuleKindPicker = openRuleKindPicker,
                             onSearchQueryChange = onRuleSearchQueryChange,
                             isSelectionMode = isSelectionMode,
                             showSelectAction = content.rules.isNotEmpty(),
@@ -1812,36 +1791,35 @@ private fun BlockRulesTabContent(
                             )
                         }
                     }
-                    item(
-                        key = "trusted_senders_allowlist",
-                        contentType = BlockingListContentType.TRUSTED_SENDERS_ALLOWLIST,
-                    ) {
-                        TrustedSendersAllowlistCard(
-                            trustedSenders = state.trustedSenders,
-                            inputValue = state.trustedSenderInput,
-                            inputError = resolvedTrustedSenderError,
-                            onInputChanged = onTrustedSenderInputChanged,
-                            onAddClick = onAddTrustedSender,
-                            onRemoveClick = onRemoveTrustedSender,
-                            onPickContactClick = onPickTrustedSenderContactClick,
-                        )
-                    }
-                    item(
-                        key = "system_blocklist_sync",
-                        contentType = BlockingListContentType.SYSTEM_BLOCKLIST_SYNC,
-                    ) {
-                        SystemBlocklistSyncCard(
-                            isSyncEnabled = state.isSystemBlocklistSyncEnabled,
-                            isAvailable = state.isSystemBlocklistAvailable,
-                            unavailableReason = state.systemBlocklistUnavailableReason,
-                            isSyncing = state.isSystemBlocklistSyncing,
-                            onToggleSync = onToggleSystemBlocklistSync,
-                            onSyncNow = onSyncSystemBlocklistNow,
-                        )
-                    }
                 }
             }
         }
+    }
+
+    if (showProtectionSheet) {
+        BlockRulesProtectionSheet(
+            state = state,
+            effectiveSpamStats = effectiveSpamStats,
+            resolvedTrustedSenderError = resolvedTrustedSenderError,
+            onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+            onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+            onRequestContactsPermission = onRequestContactsPermission,
+            onTrustedSenderInputChanged = onTrustedSenderInputChanged,
+            onAddTrustedSender = onAddTrustedSender,
+            onRemoveTrustedSender = onRemoveTrustedSender,
+            onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
+            onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
+            onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
+            onDismiss = { showProtectionSheet = false },
+        )
+    }
+
+    if (showRuleKindPicker) {
+        BlockRuleKindPickerSheet(
+            selectedKind = state.effectiveFilterKind,
+            onSelectRuleKindFilter = onSelectRuleKindFilter,
+            onDismiss = { showRuleKindPicker = false },
+        )
     }
 }
 
@@ -1900,8 +1878,6 @@ internal enum class BlockingListContentType {
     QUARANTINED_MESSAGE_CARD,
     BLOCK_RULES_HEADER,
     BLOCK_RULE_CARD,
-    TRUSTED_SENDERS_ALLOWLIST,
-    SYSTEM_BLOCKLIST_SYNC,
 }
 
 @Suppress("LongParameterList")
@@ -1957,8 +1933,10 @@ private fun BlockRuleCard(
                 null
             } else {
                 {
-                    Column(
-                        horizontalAlignment = Alignment.End,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.testTag("block_rule_trailing_actions_${rule.ruleId}"),
                     ) {
                         PrivateSmsSwitch(
                             checked = rule.isEnabled,
@@ -1969,37 +1947,19 @@ private fun BlockRuleCard(
                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .testTag("toggle_block_rule_${rule.ruleId}"),
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(0.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        IconButton(
+                            onClick = onRemoveClick,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("remove_block_rule_${rule.ruleId}"),
                         ) {
-                            IconButton(
-                                onClick = onEditClick,
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .testTag("edit_block_rule_${rule.ruleId}"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = editCd,
-                                    tint = colors.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(
-                                onClick = onRemoveClick,
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .testTag("remove_block_rule_${rule.ruleId}"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription =
-                                        stringResource(R.string.blocking_remove_rule_cd_format, displayPattern),
-                                    tint = colors.error,
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription =
+                                    stringResource(R.string.blocking_remove_rule_cd_format, displayPattern),
+                                tint = colors.error,
+                            )
                         }
                     }
                 }
@@ -2542,20 +2502,11 @@ private fun BlockRulesFilteredEmptyContent(
     state: BlockingUiState,
     content: BlockingContentState.FilteredEmpty,
     effectiveSpamStats: SpamProtectionStats,
-    resolvedTrustedSenderError: String?,
-    onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
+    onOpenProtectionSheet: () -> Unit,
+    onOpenRuleKindPicker: () -> Unit,
     onRuleSearchQueryChange: (String) -> Unit,
     onClearRuleFilters: () -> Unit,
     onOpenAddRule: () -> Unit,
-    onToggleQuarantineUnknownSenders: (Boolean) -> Unit,
-    onSelectUnknownSenderQuarantineMode: ((UnknownSenderQuarantineMode) -> Unit)?,
-    onRequestContactsPermission: () -> Unit,
-    onTrustedSenderInputChanged: (String) -> Unit,
-    onAddTrustedSender: () -> Unit,
-    onRemoveTrustedSender: (String) -> Unit,
-    onPickTrustedSenderContactClick: () -> Unit,
-    onToggleSystemBlocklistSync: (Boolean) -> Unit,
-    onSyncSystemBlocklistNow: () -> Unit,
 ) {
     val locale = LocalLocale.current.platformLocale
     val activeFilter = content.activeFilter
@@ -2581,25 +2532,16 @@ private fun BlockRulesFilteredEmptyContent(
     BlockRulesScrollableStateContainer(
         state = state,
         effectiveSpamStats = effectiveSpamStats,
-        onSelectRuleKindFilter = onSelectRuleKindFilter,
-        onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-        onRequestContactsPermission = onRequestContactsPermission,
-        onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+        onOpenProtectionSheet = onOpenProtectionSheet,
+        onOpenRuleKindPicker = onOpenRuleKindPicker,
         onSearchQueryChange = onRuleSearchQueryChange,
         bottomPadding = 96.dp,
     ) {
-        BlockRulesEmptyStateWithAllowlist(
+        BlockRulesEmptyStateContent(
             state = state,
             title = emptyTitle,
             message = emptyBody,
             emptyStateTestTag = "blocking_filtered_empty_state",
-            resolvedTrustedSenderError = resolvedTrustedSenderError,
-            onTrustedSenderInputChanged = onTrustedSenderInputChanged,
-            onAddTrustedSender = onAddTrustedSender,
-            onRemoveTrustedSender = onRemoveTrustedSender,
-            onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
-            onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
-            onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
         ) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

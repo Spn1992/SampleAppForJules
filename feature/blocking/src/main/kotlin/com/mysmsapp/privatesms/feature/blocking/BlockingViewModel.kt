@@ -3238,23 +3238,45 @@ class BlockingViewModel(
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    repository.removeRule(ruleId)
+                    repository.removeRules(listOf(ruleId))
                 }
-            }.onSuccess {
-                _uiState.update {
-                    it.copy(
-                        statusBannerMessage = "Block rule removed.",
-                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_rule_removed),
+            }.onSuccess { result ->
+                val bannerText = "Block rule removed."
+                val bannerRes = BlockingTextResource.Plain(R.string.blocking_status_rule_removed)
+                _uiState.update { state ->
+                    state.copy(
+                        selectedRuleIds = state.selectedRuleIds - ruleId,
+                        statusBannerMessage = bannerText,
+                        statusBannerRes = bannerRes,
+                        statusBannerTransfer = null,
                         statusBannerIsError = false,
+                        pendingSenderBlockUndo = null,
+                        pendingStarterPackUndo = null,
+                        pendingBulkDeleteRulesUndo =
+                            if (result.deletedRules.isNotEmpty()) {
+                                PendingBulkDeleteRulesUndo(
+                                    deletedRules = result.deletedRules,
+                                    bannerMessage = bannerText,
+                                    bannerRes = bannerRes,
+                                )
+                            } else {
+                                null
+                            },
+                        isUndoingBulkDeleteRules = false,
                     )
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    state.copy(
                         statusBannerMessage = "Could not remove rule. Please try again.",
                         statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_remove_rule),
+                        statusBannerTransfer = null,
                         statusBannerIsError = true,
+                        pendingSenderBlockUndo = null,
+                        pendingStarterPackUndo = null,
+                        pendingBulkDeleteRulesUndo = null,
+                        isUndoingBulkDeleteRules = false,
                     )
                 }
             }

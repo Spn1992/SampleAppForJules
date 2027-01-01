@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.Trai1909ReportStatus
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -166,18 +167,13 @@ class BlockingFilterAndSpamStatsMemoizationTest {
             ),
         )
 
-        composeRule.setContent {
-            MySmsTheme {
-                BlockingScreen(state = uiState)
-            }
-        }
+        composeRule.setContent { MySmsTheme { BlockingScreen(state = uiState) } }
         composeRule.waitForIdle()
 
-        assertEquals(
-            "Fallback spam stats must be computed once across header and all visible rule rows",
-            1,
-            statsCalls.get(),
-        )
+        assertEquals(1, statsCalls.get())
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, statsCalls.get())
         composeRule.onNodeWithTag("blocking_stat_rule_blocked").assertTextContains("12")
         composeRule.onNodeWithTag("blocking_stat_active_rules").assertTextContains("6")
 

@@ -417,7 +417,8 @@ class BlockingValidationAndEmptyStateTest {
         composeRule.onNodeWithText("+919876543210").assertIsDisplayed()
 
         // Filtering by Keyword (0 matches) shows filtered-empty state, NOT global "No block rules yet".
-        composeRule.onNodeWithTag("blocking_filter_KEYWORD").performClick()
+        composeRule.onNodeWithTag("blocking_rule_kind_filter_chip").performClick()
+        composeRule.onNodeWithTag("blocking_filter_KEYWORD").performScrollTo().performClick()
         composeRule.onNodeWithTag("blocking_filtered_empty_state").assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_empty_state").assertDoesNotExist()
         composeRule.onNodeWithText("No keyword rules").assertIsDisplayed()
@@ -465,14 +466,17 @@ class BlockingValidationAndEmptyStateTest {
         }
 
         composeRule.onNodeWithTag("blocking_empty_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
         composeRule.onNodeWithTag("blocking_trusted_senders_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Enter a valid sender").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_protection_sheet_close_btn").performScrollTo().performClick()
 
         composeRule.runOnIdle {
             contentState = BlockingContentState.FilteredEmpty(BlockingRuleKind.KEYWORD)
         }
 
         composeRule.onNodeWithTag("blocking_filtered_empty_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_protection_summary_bar").performScrollTo().performClick()
         composeRule.onNodeWithTag("blocking_trusted_senders_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Enter a valid sender").performScrollTo().assertIsDisplayed()
     }

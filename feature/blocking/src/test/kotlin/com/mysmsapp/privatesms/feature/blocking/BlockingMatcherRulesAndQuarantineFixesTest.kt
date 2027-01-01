@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
@@ -623,16 +624,19 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
             }
             composeRule.waitForIdle()
 
+            composeRule.onNodeWithTag("blocking_protection_summary_bar").performClick()
+            composeRule.waitForIdle()
+
             // Tapping warning button requests READ_CONTACTS directly; denial keeps mode OFF
-            composeRule.onNodeWithTag("blocking_unknown_sender_grant_contacts_button").performClick()
+            composeRule.onNodeWithTag("blocking_unknown_sender_grant_contacts_button").performScrollTo().performClick()
             composeRule.waitForIdle()
             assertEquals(listOf(Manifest.permission.READ_CONTACTS), requestedPermissions)
             assertFalse(viewModel.uiState.value.quarantineUnknownSenders)
-            composeRule.onNodeWithTag("blocking_unknown_sender_mode_OFF").assertIsSelected()
+            composeRule.onNodeWithTag("blocking_unknown_sender_mode_OFF").performScrollTo().assertIsSelected()
 
             // Permanent denial fallback: next tap opens App Settings
-            composeRule.onNodeWithText("Open App Settings").assertIsDisplayed()
-            composeRule.onNodeWithTag("blocking_unknown_sender_grant_contacts_button").performClick()
+            composeRule.onNodeWithText("Open App Settings").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("blocking_unknown_sender_grant_contacts_button").performScrollTo().performClick()
             composeRule.waitForIdle()
             val startedIntent = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
             assertNotNull(startedIntent)
@@ -649,9 +653,9 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
             composeRule.onNodeWithTag("blocking_unknown_sender_contacts_warning").assertDoesNotExist()
 
             // Now selecting ALL enables and persists quarantine
-            composeRule.onNodeWithTag("blocking_unknown_sender_mode_ALL").performClick()
+            composeRule.onNodeWithTag("blocking_unknown_sender_mode_ALL").performScrollTo().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("blocking_unknown_sender_mode_ALL").assertIsSelected()
+            composeRule.onNodeWithTag("blocking_unknown_sender_mode_ALL").performScrollTo().assertIsSelected()
             assertTrue(viewModel.uiState.value.quarantineUnknownSenders)
             assertEquals(UnknownSenderQuarantineMode.ALL, viewModel.uiState.value.unknownSenderQuarantineMode)
         } finally {
