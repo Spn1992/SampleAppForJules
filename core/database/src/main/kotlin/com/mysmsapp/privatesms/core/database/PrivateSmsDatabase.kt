@@ -4136,6 +4136,26 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v78 -> v79 (Wave N1395): Non-destructive idempotent schema migration adding covering index
+     * `index_message_meta_storage_state_is_read_protocol_provider_message_id` on
+     * `message_meta(storage_state, is_read, protocol, provider_message_id)` so full telephony sync
+     * unread read-state reconciliation (`VaultTrashDao.getProviderBackedUnreadProviderIds`)
+     * satisfies SMS and MMS lookups via covering index seeks without scanning all provider-backed
+     * rows or interfering with `(storage_state, protocol)` query plans that do not filter on
+     * `is_read`.
+     */
+    val MIGRATION_78_79: Migration =
+        object : Migration(78, 79) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_message_meta_storage_state_is_read_protocol_provider_message_id` " +
+                        "ON `message_meta` (`storage_state`, `is_read`, `protocol`, `provider_message_id`)",
+                )
+            }
+        }
+
     private fun readTableColumns(
         db: SupportSQLiteDatabase,
         tableName: String,
@@ -4254,6 +4274,7 @@ object DatabaseMigrations {
             MIGRATION_75_76,
             MIGRATION_76_77,
             MIGRATION_77_78,
+            MIGRATION_78_79,
         )
 }
 
@@ -4314,7 +4335,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 78,
+    version = 79,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
