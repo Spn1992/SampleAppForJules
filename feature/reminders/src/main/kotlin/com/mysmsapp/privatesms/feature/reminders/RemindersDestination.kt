@@ -413,7 +413,10 @@ data class RemindersUiState(
     @StringRes val billPaymentErrorMessageRes: Int? = null,
     val billPaymentSettlementReminderId: String? = null,
     val billPaymentSettlementNextDueDate: String? = null,
-)
+) {
+    val shouldMaskBillAmounts: Boolean
+        get() = isFinanceLocked || hidePassbookBalances
+}
 
 @Composable
 fun RemindersRoute(
@@ -598,6 +601,7 @@ fun RemindersRoute(
                     amountPaise = reminder.amountPaise,
                     dueEpochMillis = reminder.eventEpochMillis,
                     referenceCode = reminder.referenceCode,
+                    hideAmount = state.shouldMaskBillAmounts,
                 )
             runCatching { context.startActivity(shareIntent) }
                 .onFailure { showLaunchFailure(noShareAppError) }
@@ -1168,7 +1172,7 @@ fun RemindersScreen(
                     }
                     ReminderDetailCard(
                         item = reminder,
-                        hideBalances = state.hidePassbookBalances,
+                        hideBalances = state.shouldMaskBillAmounts,
                         onMarkDoneClick = {
                             val useStagedCompletion = onStageReminderCompletionClick != null
                             if (useStagedCompletion) {
@@ -1404,7 +1408,7 @@ fun RemindersScreen(
                             AutoPayNoticeCard(
                                 item = notice,
                                 onOpenSourceSms = onOpen,
-                                hideBalances = state.hidePassbookBalances,
+                                hideBalances = state.shouldMaskBillAmounts,
                             )
                         },
                         unpaidBillsSummaryCard = {
@@ -1412,7 +1416,7 @@ fun RemindersScreen(
                                 unpaidBillsTotalPaise = state.unpaidBillsTotalPaise,
                                 unpaidBillsCount = state.unpaidBillsCount,
                                 overdueBillsCount = state.overdueBillsCount,
-                                hideBalances = state.hidePassbookBalances,
+                                hideBalances = state.shouldMaskBillAmounts,
                             )
                         },
                         overdueBillsHeader = {
@@ -1458,7 +1462,7 @@ fun RemindersScreen(
                         completedReminderCard = { completed ->
                             CompletedReminderCard(
                                 item = completed,
-                                hideBalances = state.hidePassbookBalances,
+                                hideBalances = state.shouldMaskBillAmounts,
                                 onReopenClick = {
                                     onReopenReminderClick(completed.reminderId)
                                     if (showImmediateActionSnackbars) {
@@ -3880,13 +3884,14 @@ internal fun BillPaymentLedgerDialog(
     val showAmountError = amountInput.isNotBlank() && parsedPaise == null
     val amountErrorMessage =
         if (showAmountError) stringResource(R.string.reminder_bill_payment_amount_error) else null
+    val shouldMaskAmounts = isFinanceLocked || hidePassbookBalances
     val showHiddenAmountHelper =
         selectedCandidate != null && hidePassbookBalances && amountInput.isBlank()
     val hiddenAmountLabel = stringResource(R.string.reminder_bill_payment_amount_hidden_cd)
     val summaryDisplay =
         formatBillPaymentSummaryDisplay(
             item = item,
-            hideBalances = hidePassbookBalances,
+            hideBalances = shouldMaskAmounts,
             hiddenAmountLabel = hiddenAmountLabel,
             summaryWithTotalFormat = stringResource(R.string.reminder_bill_payment_summary_with_total),
             summaryPaidOnlyFormat = stringResource(R.string.reminder_bill_payment_summary_paid_only),
@@ -3928,7 +3933,7 @@ internal fun BillPaymentLedgerDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier =
-                        if (hidePassbookBalances) {
+                        if (shouldMaskAmounts) {
                             Modifier.semantics { contentDescription = summaryDisplay.spokenText }
                         } else {
                             Modifier
@@ -4015,7 +4020,7 @@ internal fun BillPaymentLedgerDialog(
 
                 BillPaymentHistorySection(
                     payments = item.payments,
-                    hideBalances = hidePassbookBalances,
+                    hideBalances = shouldMaskAmounts,
                     onRequestDelete = { paymentId -> pendingDeletePaymentId = paymentId },
                     onOpenPassbookTransaction = onOpenPassbookTransaction,
                 )
@@ -4026,7 +4031,7 @@ internal fun BillPaymentLedgerDialog(
     pendingDeletePayment?.let { target ->
         BillPaymentDeleteConfirmDialog(
             payment = target,
-            hideBalances = hidePassbookBalances,
+            hideBalances = shouldMaskAmounts,
             onDismiss = { pendingDeletePaymentId = null },
             onConfirm = {
                 pendingDeletePaymentId = null

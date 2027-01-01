@@ -214,9 +214,15 @@ object SmartAssistActionHelper {
         amountPaise: Long?,
         dueEpochMillis: Long,
         referenceCode: String? = null,
+        hideAmount: Boolean = false,
     ): String {
         val biller = providerName?.takeIf { it.isNotBlank() } ?: title
-        val amountText = amountPaise?.let { InrCurrencyFormatter.formatRupeesFromPaise(it) }
+        val amountText =
+            if (hideAmount) {
+                null
+            } else {
+                amountPaise?.let { InrCurrencyFormatter.formatRupeesFromPaise(it) }
+            }
         val dueDateText = ScheduleTimeFormatter.formatDateTime(dueEpochMillis)
         return buildString {
             val header =
@@ -247,8 +253,18 @@ object SmartAssistActionHelper {
         amountPaise: Long?,
         dueEpochMillis: Long,
         referenceCode: String? = null,
+        hideAmount: Boolean = false,
     ): Intent {
-        val shareText = formatShareBillText(resources, title, providerName, amountPaise, dueEpochMillis, referenceCode)
+        val shareText =
+            formatShareBillText(
+                resources = resources,
+                title = title,
+                providerName = providerName,
+                amountPaise = amountPaise,
+                dueEpochMillis = dueEpochMillis,
+                referenceCode = referenceCode,
+                hideAmount = hideAmount,
+            )
         val sendIntent =
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
