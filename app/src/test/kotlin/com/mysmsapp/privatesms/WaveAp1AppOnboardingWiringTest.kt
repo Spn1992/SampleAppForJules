@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -186,12 +187,14 @@ class WaveAp1AppOnboardingWiringTest {
         // Month navigation callbacks
         composeRule.onNodeWithTag("passbook_prev_month_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             viewModel.uiState.value.selectedYearMonth == initialMonth.minusMonths(1)
         }
         assertEquals(initialMonth.minusMonths(1), viewModel.uiState.value.selectedYearMonth)
 
         composeRule.onNodeWithTag("passbook_next_month_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             viewModel.uiState.value.selectedYearMonth == initialMonth
         }
         assertEquals(initialMonth, viewModel.uiState.value.selectedYearMonth)

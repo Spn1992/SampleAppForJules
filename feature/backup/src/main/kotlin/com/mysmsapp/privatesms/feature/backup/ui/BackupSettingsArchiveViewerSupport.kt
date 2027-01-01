@@ -56,6 +56,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Runtime dependencies for opening an ephemeral archive viewer database.
@@ -84,6 +85,7 @@ internal class ActiveArchiveViewerSession(
     val handoffPreviewTemplate: PendingRestorePreview?,
     val displayName: String,
     ioDispatcher: CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO,
+    initialVaultUnlocked: Boolean = false,
 ) {
     private val closed = AtomicBoolean(false)
     private val resourcesClosed = AtomicBoolean(false)
@@ -93,6 +95,7 @@ internal class ActiveArchiveViewerSession(
                 store = indexed.store,
                 work = work,
                 ioDispatcher = ioDispatcher,
+                initialVaultUnlocked = initialVaultUnlocked,
             )
         }
     val previewCache: ArchiveMediaPreviewCache =
@@ -100,7 +103,7 @@ internal class ActiveArchiveViewerSession(
             store = indexed.store,
             ioDispatcher = ioDispatcher,
             awaitPendingMediaKey = previewCoordinator?.let { coordinator -> { key -> coordinator.awaitOrRetryMediaKey(key) } },
-            onCacheCleared = previewCoordinator?.let { coordinator -> coordinator::cancelInFlightRetries },
+            onCacheCleared = previewCoordinator?.let { coordinator -> coordinator::onVaultLocked },
         )
 
     val isClosed: Boolean
@@ -109,8 +112,24 @@ internal class ActiveArchiveViewerSession(
     internal val isDeferredPreviewCachingActiveForTesting: Boolean
         get() = previewCoordinator?.isActive == true
 
+    internal val isPublicPreviewCachingActiveForTesting: Boolean
+        get() = previewCoordinator?.isPublicActive == true
+
+    internal val isProtectedPreviewCachingActiveForTesting: Boolean
+        get() = previewCoordinator?.isProtectedActive == true
+
     internal suspend fun awaitDeferredPreviewCachingForTesting() {
         previewCoordinator?.awaitCompletion()
+    }
+
+    fun onVaultUnlocked() {
+        if (closed.get()) return
+        previewCoordinator?.onVaultUnlocked()
+    }
+
+    fun onVaultLocked() {
+        previewCoordinator?.onVaultLocked()
+        previewCache.clear()
     }
 
     fun invalidate(preserveHandoff: Boolean) {
@@ -141,61 +160,124 @@ internal class ActiveArchiveViewerSession(
     }
 }
 
+@Suppress("TooManyFunctions")
 internal class DeferredSidecarPreviewCoordinator(
     private val store: EphemeralArchiveViewerStore,
     private val work: DeferredSidecarPreviewWork,
     private val ioDispatcher: CoroutineDispatcher,
+    initialVaultUnlocked: Boolean = false,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val budget = ArchiveMediaPreviewSessionBudget(work.previewBudget)
-    private val request =
-        SidecarPreviewWorkRequest(
-            pendingBlobImages = work.pendingBlobImages,
-            blobTable = work.blobTable,
-            blobSource = work.blobSource,
-        )
-    private val pendingDeferreds = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val publicPendingDeferreds = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val protectedPendingDeferreds = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val waitingKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val retryLock = Any()
-    private val inFlightRetries = HashMap<String, Deferred<Boolean>>()
-    private val writeBuffer = SidecarPreviewWriteBuffer()
-    private val cachingJob: Job
+    private val stateLock = Any()
+    private val inFlightPublicRetries = HashMap<String, Deferred<Boolean>>()
+    private val inFlightProtectedRetries = HashMap<String, Deferred<Boolean>>()
+    private val publicWriteBuffer = SidecarPreviewWriteBuffer()
+    private val protectedWriteBuffer = SidecarPreviewWriteBuffer()
+    private val vaultUnlocked = AtomicBoolean(initialVaultUnlocked)
+    private val protectedGeneration = AtomicLong(0L)
+    private val protectedQueueCompleted = AtomicBoolean(false)
+    private val publicCachingJob: Job?
+
+    @Volatile
+    private var protectedCachingJob: Job? = null
 
     init {
-        for (sha in work.pendingBlobImages.keys) {
-            pendingDeferreds[sha] = CompletableDeferred()
+        for (sha in work.publicPendingBlobImages.keys) {
+            publicPendingDeferreds[sha] = CompletableDeferred()
         }
-        cachingJob =
-            scope.launch {
-                try {
-                    cachePendingSidecarImagePreviewsForViewer(
-                        store = store,
-                        request = request,
-                        budget = budget,
-                        options =
-                            SidecarPreviewCachingOptions(
-                                ioDispatcher = ioDispatcher,
-                                writeBuffer = writeBuffer,
-                                onKeysReady = ::markKeysReady,
-                                onKeyFailed = ::markKeyFailed,
-                                hasActiveWaiter = { key -> key in waitingKeys },
-                            ),
-                    )
-                } finally {
-                    completeAllPendingWaiters()
-                }
+        publicCachingJob =
+            if (work.publicPendingBlobImages.isEmpty()) {
+                null
+            } else {
+                launchPublicCachingJob()
             }
+        if (initialVaultUnlocked) {
+            onVaultUnlocked()
+        }
     }
 
     val isActive: Boolean
-        get() = cachingJob.isActive
+        get() = isPublicActive || isProtectedActive
+
+    val isPublicActive: Boolean
+        get() = publicCachingJob?.isActive == true
+
+    val isProtectedActive: Boolean
+        get() = protectedCachingJob?.isActive == true
+
+    fun onVaultUnlocked() {
+        synchronized(stateLock) {
+            if (store.isClosed) return
+            vaultUnlocked.set(true)
+            if (work.protectedPendingBlobImages.isEmpty() ||
+                protectedQueueCompleted.get() ||
+                protectedCachingJob?.isActive == true
+            ) {
+                return
+            }
+            val remainingProtected = LinkedHashMap<String, String>()
+            for ((sha, contentType) in work.protectedPendingBlobImages) {
+                if (budget.isCached(sha)) {
+                    protectedPendingDeferreds[sha] = CompletableDeferred(true)
+                } else {
+                    protectedPendingDeferreds[sha] = CompletableDeferred()
+                    remainingProtected[sha] = contentType
+                }
+            }
+            if (remainingProtected.isEmpty()) {
+                protectedQueueCompleted.set(true)
+                return
+            }
+            val generation = protectedGeneration.get()
+            protectedCachingJob = launchProtectedCachingJob(remainingProtected, generation)
+        }
+    }
+
+    fun onVaultLocked() {
+        val jobToCancel: Job?
+        val retriesToCancel: List<Deferred<Boolean>>
+        synchronized(stateLock) {
+            vaultUnlocked.set(false)
+            protectedGeneration.incrementAndGet()
+            jobToCancel = protectedCachingJob
+            protectedCachingJob = null
+            retriesToCancel = inFlightProtectedRetries.values.toList()
+            inFlightProtectedRetries.clear()
+        }
+        jobToCancel?.cancel()
+        for (deferred in retriesToCancel) {
+            deferred.cancel()
+        }
+        protectedWriteBuffer.drainAll()
+        completePendingWaiters(protectedPendingDeferreds)
+    }
 
     suspend fun awaitMediaKey(mediaKey: String) {
-        val deferred = pendingDeferreds[mediaKey] ?: return
+        val isProtected = isProtectedKey(mediaKey)
+        if (isProtected && (!vaultUnlocked.get() || store.isClosed)) return
+        val deferred =
+            if (isProtected) {
+                protectedPendingDeferreds[mediaKey]
+            } else {
+                publicPendingDeferreds[mediaKey]
+            } ?: return
         if (deferred.isCompleted) return
         waitingKeys += mediaKey
         try {
-            flushBufferedPreviewBatch(store, writeBuffer.drainAll(), ::markKeysReady)
+            if (isProtected) {
+                flushBufferedPreviewBatch(
+                    store = store,
+                    batch = protectedWriteBuffer.drainAll(),
+                    onKeysReady = ::markProtectedKeysReady,
+                    shouldFlush = { !store.isClosed && vaultUnlocked.get() },
+                )
+            } else {
+                flushBufferedPreviewBatch(store, publicWriteBuffer.drainAll(), ::markPublicKeysReady)
+            }
             deferred.await()
         } finally {
             waitingKeys -= mediaKey
@@ -204,39 +286,82 @@ internal class DeferredSidecarPreviewCoordinator(
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     suspend fun awaitOrRetryMediaKey(mediaKey: String): Boolean {
-        if (store.isClosed) return false
-        val deferred = pendingDeferreds[mediaKey] ?: return false
+        val isProtected = isProtectedKey(mediaKey)
+        if (!isKeyAccessAllowed(isProtected)) return false
+        val deferred =
+            pendingDeferredFor(mediaKey, isProtected)
+                ?: return isProtected && (flushIfCached(mediaKey, isProtected = true) || retryMediaKey(mediaKey))
         if (!deferred.isCompleted) {
             awaitMediaKey(mediaKey)
-            return !store.isClosed && deferred.isCompleted && !deferred.isCancelled && deferred.getCompleted()
+            return isKeyAccessAllowed(isProtected) && isCompletedSuccessfully(deferred)
         }
-        if (!deferred.isCancelled && deferred.getCompleted()) {
-            return true
+        if (isCompletedSuccessfully(deferred)) {
+            return isKeyAccessAllowed(isProtected)
         }
         return retryMediaKey(mediaKey)
     }
 
     suspend fun retryMediaKey(mediaKey: String): Boolean {
-        if (store.isClosed || !work.pendingBlobImages.containsKey(mediaKey)) return false
-        if (budget.isCached(mediaKey)) return true
-        val retryDeferred = getOrStartRetryDeferred(mediaKey)
+        val isProtected = isProtectedKey(mediaKey)
+        if (!isRetryEligible(mediaKey, isProtected)) return false
+        if (flushIfCached(mediaKey, isProtected)) return isKeyAccessAllowed(isProtected)
+        val retryDeferred = getOrStartRetryDeferred(mediaKey, isProtected) ?: return false
         return try {
             val succeeded = retryDeferred.await()
-            if (succeeded) {
-                pendingDeferreds[mediaKey] = CompletableDeferred(true)
+            val stillAuthorized = isKeyAccessAllowed(isProtected)
+            if (succeeded && stillAuthorized) {
+                pendingDeferredMapFor(isProtected)[mediaKey] = CompletableDeferred(true)
             }
-            succeeded && !store.isClosed
+            succeeded && stillAuthorized
         } catch (_: CancellationException) {
             currentCoroutineContext().ensureActive()
             false
         }
     }
 
+    private fun isKeyAccessAllowed(isProtected: Boolean): Boolean = !store.isClosed && (!isProtected || vaultUnlocked.get())
+
+    private fun isRetryEligible(
+        mediaKey: String,
+        isProtected: Boolean,
+    ): Boolean = isKeyAccessAllowed(isProtected) && (isProtected || work.publicPendingBlobImages.containsKey(mediaKey))
+
+    private fun pendingDeferredMapFor(isProtected: Boolean): ConcurrentHashMap<String, CompletableDeferred<Boolean>> =
+        if (isProtected) protectedPendingDeferreds else publicPendingDeferreds
+
+    private fun pendingDeferredFor(
+        mediaKey: String,
+        isProtected: Boolean,
+    ): CompletableDeferred<Boolean>? = pendingDeferredMapFor(isProtected)[mediaKey]
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun isCompletedSuccessfully(deferred: CompletableDeferred<Boolean>): Boolean =
+        deferred.isCompleted && !deferred.isCancelled && deferred.getCompleted()
+
+    private fun flushIfCached(
+        mediaKey: String,
+        isProtected: Boolean,
+    ): Boolean {
+        if (!budget.isCached(mediaKey)) return false
+        if (isProtected) {
+            flushBufferedPreviewBatch(
+                store = store,
+                batch = protectedWriteBuffer.drainAll(),
+                onKeysReady = ::markProtectedKeysReady,
+                shouldFlush = { !store.isClosed && vaultUnlocked.get() },
+            )
+        } else {
+            flushBufferedPreviewBatch(store, publicWriteBuffer.drainAll(), ::markPublicKeysReady)
+        }
+        return true
+    }
+
     fun cancelInFlightRetries() {
         val activeRetries =
-            synchronized(retryLock) {
-                val snapshot = inFlightRetries.values.toList()
-                inFlightRetries.clear()
+            synchronized(stateLock) {
+                val snapshot = inFlightPublicRetries.values.toList() + inFlightProtectedRetries.values.toList()
+                inFlightPublicRetries.clear()
+                inFlightProtectedRetries.clear()
                 snapshot
             }
         for (deferred in activeRetries) {
@@ -245,33 +370,124 @@ internal class DeferredSidecarPreviewCoordinator(
     }
 
     suspend fun awaitCompletion() {
-        cachingJob.join()
+        publicCachingJob?.join()
+        protectedCachingJob?.join()
     }
 
     fun cancel() {
+        onVaultLocked()
         cancelInFlightRetries()
         scope.cancel()
-        completeAllPendingWaiters()
+        completePendingWaiters(publicPendingDeferreds)
+        completePendingWaiters(protectedPendingDeferreds)
     }
 
-    private fun getOrStartRetryDeferred(mediaKey: String): Deferred<Boolean> =
-        synchronized(retryLock) {
-            inFlightRetries[mediaKey]?.takeIf { it.isActive } ?: run {
+    private fun launchPublicCachingJob(): Job =
+        scope.launch {
+            try {
+                cachePendingSidecarImagePreviewsForViewer(
+                    store = store,
+                    request =
+                        SidecarPreviewWorkRequest(
+                            pendingBlobImages = work.publicPendingBlobImages,
+                            blobTable = work.blobTable,
+                            blobSource = work.blobSource,
+                        ),
+                    budget = budget,
+                    options =
+                        SidecarPreviewCachingOptions(
+                            ioDispatcher = ioDispatcher,
+                            writeBuffer = publicWriteBuffer,
+                            onKeysReady = ::markPublicKeysReady,
+                            onKeyFailed = ::markPublicKeyFailed,
+                            hasActiveWaiter = { key -> key in waitingKeys },
+                        ),
+                )
+            } finally {
+                completePendingWaiters(publicPendingDeferreds)
+            }
+        }
+
+    private fun launchProtectedCachingJob(
+        remainingProtected: Map<String, String>,
+        generation: Long,
+    ): Job =
+        scope.launch {
+            try {
+                publicCachingJob?.join()
+                currentCoroutineContext().ensureActive()
+                if (!isProtectedWorkAuthorized(generation)) return@launch
+                cachePendingSidecarImagePreviewsForViewer(
+                    store = store,
+                    request =
+                        SidecarPreviewWorkRequest(
+                            pendingBlobImages = remainingProtected,
+                            blobTable = work.blobTable,
+                            blobSource = work.blobSource,
+                        ),
+                    budget = budget,
+                    options =
+                        SidecarPreviewCachingOptions(
+                            ioDispatcher = ioDispatcher,
+                            writeBuffer = protectedWriteBuffer,
+                            onKeysReady = ::markProtectedKeysReady,
+                            onKeyFailed = ::markProtectedKeyFailed,
+                            hasActiveWaiter = { key -> key in waitingKeys },
+                            shouldContinue = { isProtectedWorkAuthorized(generation) },
+                        ),
+                )
+                if (isProtectedWorkAuthorized(generation)) {
+                    protectedQueueCompleted.set(true)
+                }
+            } finally {
+                if (protectedGeneration.get() == generation) {
+                    completePendingWaiters(protectedPendingDeferreds)
+                }
+            }
+        }
+
+    private fun getOrStartRetryDeferred(
+        mediaKey: String,
+        isProtected: Boolean,
+    ): Deferred<Boolean>? =
+        synchronized(stateLock) {
+            if (isProtected && !vaultUnlocked.get()) return null
+            val retryMap = if (isProtected) inFlightProtectedRetries else inFlightPublicRetries
+            retryMap[mediaKey]?.takeIf { it.isActive } ?: run {
+                val generation = protectedGeneration.get()
+                val sourceMap = if (isProtected) work.protectedPendingBlobImages else work.publicPendingBlobImages
                 val created =
                     scope.async(ioDispatcher) {
+                        if (isProtected) {
+                            publicCachingJob?.join()
+                            currentCoroutineContext().ensureActive()
+                            if (!isProtectedWorkAuthorized(generation)) return@async false
+                        }
                         if (store.isClosed) return@async false
                         retrySingleSidecarImagePreviewForViewer(
                             store = store,
                             sha256Hex = mediaKey,
-                            request = request,
+                            request =
+                                SidecarPreviewWorkRequest(
+                                    pendingBlobImages = sourceMap,
+                                    blobTable = work.blobTable,
+                                    blobSource = work.blobSource,
+                                ),
                             budget = budget,
+                            shouldContinue = {
+                                if (isProtected) {
+                                    isProtectedWorkAuthorized(generation)
+                                } else {
+                                    !store.isClosed
+                                }
+                            },
                         )
                     }
-                inFlightRetries[mediaKey] = created
+                retryMap[mediaKey] = created
                 created.invokeOnCompletion {
-                    synchronized(retryLock) {
-                        if (inFlightRetries[mediaKey] === created) {
-                            inFlightRetries.remove(mediaKey)
+                    synchronized(stateLock) {
+                        if (retryMap[mediaKey] === created) {
+                            retryMap.remove(mediaKey)
                         }
                     }
                 }
@@ -279,18 +495,33 @@ internal class DeferredSidecarPreviewCoordinator(
             }
         }
 
-    private fun markKeysReady(keys: Collection<String>) {
+    private fun isProtectedKey(mediaKey: String): Boolean = work.protectedPendingBlobImages.containsKey(mediaKey)
+
+    private fun isProtectedWorkAuthorized(generation: Long): Boolean =
+        !store.isClosed && vaultUnlocked.get() && protectedGeneration.get() == generation
+
+    private fun markPublicKeysReady(keys: Collection<String>) {
         for (key in keys) {
-            pendingDeferreds[key]?.complete(true)
+            publicPendingDeferreds[key]?.complete(true)
         }
     }
 
-    private fun markKeyFailed(key: String) {
-        pendingDeferreds[key]?.complete(false)
+    private fun markPublicKeyFailed(key: String) {
+        publicPendingDeferreds[key]?.complete(false)
     }
 
-    private fun completeAllPendingWaiters() {
-        for (deferred in pendingDeferreds.values) {
+    private fun markProtectedKeysReady(keys: Collection<String>) {
+        for (key in keys) {
+            protectedPendingDeferreds[key]?.complete(true)
+        }
+    }
+
+    private fun markProtectedKeyFailed(key: String) {
+        protectedPendingDeferreds[key]?.complete(false)
+    }
+
+    private fun completePendingWaiters(deferreds: ConcurrentHashMap<String, CompletableDeferred<Boolean>>) {
+        for (deferred in deferreds.values) {
             deferred.complete(false)
         }
     }
@@ -563,6 +794,7 @@ internal suspend fun indexArchiveForViewerFromUnlock(
         handoffPreviewTemplate = handoffTemplate,
         displayName = pendingUnlock.displayName,
         ioDispatcher = ioDispatcher,
+        initialVaultUnlocked = includeProtectedVaultInPreview,
     )
 }
 
@@ -635,6 +867,7 @@ internal suspend fun indexArchiveForViewerFromPreview(
         handoffPreviewTemplate = pendingPreview,
         displayName = pendingPreview.displayName,
         ioDispatcher = ioDispatcher,
+        initialVaultUnlocked = includeProtectedVaultInPreview,
     )
 }
 
@@ -717,6 +950,7 @@ private suspend fun indexPreparedSessionForViewer(
                         includeProtected = includeProtectedVaultInPreview,
                     ),
                 verifiedPayloadSha256 = pendingPreview.verifiedPayloadSha256,
+                includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                 blobSource = blobSource,
                 deferSidecarPreviewCaching = true,
             )

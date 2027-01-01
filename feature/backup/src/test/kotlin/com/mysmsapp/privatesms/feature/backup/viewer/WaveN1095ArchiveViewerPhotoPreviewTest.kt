@@ -160,6 +160,7 @@ class WaveN1095ArchiveViewerPhotoPreviewTest {
                     openArchiveStream = { archiveFile.inputStream() },
                     credential = BackupUnlockCredential.Passphrase(passphrase.toCharArray()),
                     stagingDirectory = stagingDir,
+                    includeProtectedVaultInPreview = true,
                     blobSource = fixture.blobSource,
                 )
 

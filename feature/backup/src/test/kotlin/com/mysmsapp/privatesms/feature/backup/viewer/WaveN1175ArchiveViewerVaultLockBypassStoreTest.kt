@@ -146,6 +146,7 @@ class WaveN1175ArchiveViewerVaultLockBypassStoreTest {
                     openArchiveStream = { archiveFile.inputStream() },
                     credential = BackupUnlockCredential.Passphrase(passphrase.toCharArray()),
                     stagingDirectory = stagingDir,
+                    includeProtectedVaultInPreview = true,
                     blobSource = inMemoryBlobSource(encryptedBlobs),
                 ).use { indexed ->
                     assertNull(
