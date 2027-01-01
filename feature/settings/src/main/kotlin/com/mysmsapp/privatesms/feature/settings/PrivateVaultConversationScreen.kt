@@ -1403,7 +1403,7 @@ private fun PrivateVaultConversationBubble(
                     Text(
                         text = formattedTime,
                         style = MaterialTheme.typography.labelSmall,
-                        color = bubbleContentColor.copy(alpha = 0.78f),
+                        color = bubbleContentColor,
                     )
                     if (isOutbound) {
                         val statusLabel =

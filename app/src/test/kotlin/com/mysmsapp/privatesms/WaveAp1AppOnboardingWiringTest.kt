@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -103,6 +104,7 @@ class WaveAp1AppOnboardingWiringTest {
 
     private fun samplePassbookRecords(now: Long): List<PassbookSmsRecord> {
         val currentMonth = YearMonth.from(Instant.ofEpochMilli(now).atZone(indiaZone))
+        val latestTimestamp = now - 30_000L
         val prevMonthTimestamp =
             currentMonth
                 .minusMonths(1)
@@ -134,7 +136,7 @@ class WaveAp1AppOnboardingWiringTest {
                 body =
                     "Rs 1200.00 credited to A/c XX4821 on 06-12-25 by NEFT ACME PAYROLL. " +
                         "Avl Bal Rs 19,750.00.",
-                timestampEpochMillis = now - 30_000L,
+                timestampEpochMillis = latestTimestamp,
             ),
         )
     }
@@ -218,12 +220,14 @@ class WaveAp1AppOnboardingWiringTest {
         // Month navigation callbacks
         composeRule.onNodeWithTag("passbook_prev_month_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             viewModel.uiState.value.selectedYearMonth == initialMonth.minusMonths(1)
         }
         assertEquals(initialMonth.minusMonths(1), viewModel.uiState.value.selectedYearMonth)
 
         composeRule.onNodeWithTag("passbook_next_month_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             viewModel.uiState.value.selectedYearMonth == initialMonth
         }
         assertEquals(initialMonth, viewModel.uiState.value.selectedYearMonth)

@@ -331,6 +331,44 @@ class WaveN1290AmountRangeSearchTest {
 
         assertEquals(AmountBoundInputResult.Valid(1200.5), parseAmountBoundInput("1 200,50", Locale.FRANCE))
     }
+
+    @Test
+    fun search_matchesEuropeanDecimalCommaAndDotGroupedAmountsUnderGermanyAndUsLocales() =
+        runTest {
+            val baseTime = 1_767_200_000_000L
+            seedEuropeanAmountFixture(db, baseTime)
+            val originalLocale = Locale.getDefault()
+            try {
+                for (locale in listOf(Locale.GERMANY, Locale.US)) {
+                    Locale.setDefault(locale)
+                    val smallEurFlat =
+                        repository.searchFilteredInboxMessagesWithMetadata(
+                            rawQuery = "",
+                            filters = SearchFilterCriteria(minAmount = 10.0, maxAmount = 20.0, currencyCode = "EUR"),
+                            nowMillis = baseTime,
+                            pageSize = 20,
+                        )
+                    assertEquals(setOf(301L, 302L, 303L), smallEurFlat.records.map { it.providerMessageId }.toSet())
+
+                    val largeEurGrouped =
+                        repository.searchFilteredInboxMessagesWithMetadata(
+                            rawQuery = "",
+                            filters =
+                                SearchFilterCriteria(
+                                    minAmount = 1000.0,
+                                    maxAmount = 2000.0,
+                                    currencyCode = "EUR",
+                                    resultGrouping = SearchResultGrouping.CONVERSATIONS,
+                                ),
+                            nowMillis = baseTime,
+                            pageSize = 20,
+                        )
+                    assertEquals(setOf(404L, 405L), largeEurGrouped.conversationGroups.map { it.threadId }.toSet())
+                }
+            } finally {
+                Locale.setDefault(originalLocale)
+            }
+        }
 }
 
 private suspend fun seedMultiCurrencyFixture(
@@ -423,6 +461,50 @@ private suspend fun seedAmountFixture(
                 ),
             )
         }
+    }
+}
+
+private suspend fun seedEuropeanAmountFixture(
+    db: PrivateSmsDatabase,
+    baseTime: Long,
+) {
+    val rows =
+        listOf(
+            SeedRow(301L, 401L, "Card purchase €12,50 at Cafe", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(302L, 402L, "Receipt 12,50 € at Bakery", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(303L, 403L, "SEPA debit 12,50 EUR completed", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(304L, 404L, "Rent transfer €1.250,50 processed", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(305L, 405L, "Invoice 1 250,50 € paid", MessageStorageState.PROVIDER_BACKED),
+            SeedRow(306L, 406L, "Security code 1250 for login", MessageStorageState.PROVIDER_BACKED),
+        )
+    rows.forEachIndexed { index, row ->
+        val ts = baseTime - index * 1_000L
+        val address = "EU-BANK-${row.providerId}"
+        val title = "EU Bank ${row.providerId}"
+        val metaId =
+            db.vaultTrashDao().insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = row.threadId,
+                    address = address,
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = row.providerId,
+                    storageState = row.state,
+                    timestampMillis = ts,
+                    isRead = true,
+                    displayTitle = title,
+                    previewSummary = row.body,
+                    createdAtMillis = ts,
+                    updatedAtMillis = ts,
+                ),
+            )
+        db.vaultTrashDao().upsertFtsEntry(
+            MessageSearchFtsEntity(
+                rowId = metaId,
+                senderAddress = address,
+                displayTitle = title,
+                searchableBody = row.body,
+            ),
+        )
     }
 }
 

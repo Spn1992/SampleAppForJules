@@ -20,11 +20,25 @@
     <string name="offers_filter_saved">Saved</string>
     <string name="offers_filter_used">Used</string>
     <string name="offers_filter_expired">Expired</string>
-    <string name="offers_filter_expired_cd">Filter offers by Expired, %1$d expired</string>
+    <string name="offers_filter_expired_cd">Filter offers by Expired %1$d</string>
+    <string name="offers_filters_toggle_label">Filters</string>
+    <string name="offers_filters_toggle_expanded_state">Expanded</string>
+    <string name="offers_filters_toggle_collapsed_state">Collapsed</string>
+    <string name="offers_filters_toggle_expand_action">Show brand, category, and sort filters</string>
+    <string name="offers_filters_toggle_collapse_action">Hide brand, category, and sort filters</string>
+    <plurals name="offers_filters_toggle_active_cd">
+        <item quantity="one">Filters %1$d, active filter</item>
+        <item quantity="other">Filters %1$d, active filters</item>
+    </plurals>
     <string name="offers_filter_all_brands">All Brands</string>
     <string name="offers_filter_brand_chip">Brand</string>
     <string name="offers_filter_brand_selected">Brand: %1$s</string>
     <string name="offers_filter_brand_sheet_title">Filter by brand</string>
+    <string name="offers_sort_chip">Sort: %1$s</string>
+    <string name="offers_sort_sheet_title">Sort offers</string>
+    <string name="offers_sort_expiring_soonest">Expiring soonest</string>
+    <string name="offers_sort_newest_received">Newest received</string>
+    <string name="offers_sort_merchant_az">Merchant A–Z</string>
     <string name="offers_view_mode_grid">Grid</string>
     <string name="offers_view_mode_by_merchant">By merchant</string>
     <string name="offers_view_mode_toggle_cd">View offers as %1$s</string>

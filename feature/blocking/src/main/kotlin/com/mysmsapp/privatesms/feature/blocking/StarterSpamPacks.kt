@@ -32,7 +32,38 @@ enum class StarterSpamPackId(
 data class StarterSpamPackRuleSpec(
     val kind: BlockingRuleKind,
     val pattern: String,
+    @StringRes val noteRes: Int? = null,
 )
+
+enum class StarterSpamPackApplyState {
+    NOT_APPLIED,
+    PARTIALLY_APPLIED,
+    APPLIED,
+}
+
+data class StarterSpamPackStatus(
+    val packId: StarterSpamPackId,
+    val activeRuleCount: Int,
+    val totalRuleCount: Int,
+    val activeRuleKeys: Set<Pair<String, String>> = emptySet(),
+) {
+    val state: StarterSpamPackApplyState
+        get() =
+            when {
+                totalRuleCount > 0 && activeRuleCount >= totalRuleCount -> StarterSpamPackApplyState.APPLIED
+                activeRuleCount > 0 -> StarterSpamPackApplyState.PARTIALLY_APPLIED
+                else -> StarterSpamPackApplyState.NOT_APPLIED
+            }
+
+    val isFullyApplied: Boolean
+        get() = state == StarterSpamPackApplyState.APPLIED
+
+    val isPartiallyApplied: Boolean
+        get() = state == StarterSpamPackApplyState.PARTIALLY_APPLIED
+
+    val remainingRuleCount: Int
+        get() = (totalRuleCount - activeRuleCount).coerceAtLeast(0)
+}
 
 data class StarterSpamPack(
     val id: StarterSpamPackId,
@@ -62,8 +93,9 @@ internal object StarterSpamPacks {
                         StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "personal loan offer"),
                         StarterSpamPackRuleSpec(BlockingRuleKind.HEADER, "LOAN"),
                         StarterSpamPackRuleSpec(
-                            BlockingRuleKind.REGEX,
-                            """\b(loan|credit)\s+(approved|sanctioned|disbursed)\b""",
+                            kind = BlockingRuleKind.REGEX,
+                            pattern = """\b(avail|apply|get)\s+(instant|quick|pre-approved)\s+(loan|credit)\b""",
+                            noteRes = R.string.blocking_starter_pack_rule_note_safe_sender_regex,
                         ),
                     ),
             ),
@@ -76,8 +108,9 @@ internal object StarterSpamPacks {
                         StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "rummy cash"),
                         StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "fantasy jackpot"),
                         StarterSpamPackRuleSpec(
-                            BlockingRuleKind.REGEX,
-                            """\b(casino|jackpot|betting|poker)\s+(bonus|win|cash)\b""",
+                            kind = BlockingRuleKind.REGEX,
+                            pattern = """\b(casino|jackpot|betting|poker)\s+(bonus|win|cash)\b""",
+                            noteRes = R.string.blocking_starter_pack_rule_note_safe_sender_regex,
                         ),
                     ),
             ),
@@ -85,13 +118,18 @@ internal object StarterSpamPacks {
                 id = StarterSpamPackId.PROMOTIONAL_TEXTS,
                 rules =
                     listOf(
-                        StarterSpamPackRuleSpec(BlockingRuleKind.PREFIX, "140"),
+                        StarterSpamPackRuleSpec(
+                            kind = BlockingRuleKind.PREFIX,
+                            pattern = "140",
+                            noteRes = R.string.blocking_starter_pack_rule_note_trai_140,
+                        ),
                         StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "limited time offer"),
                         StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "flash sale"),
                         StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "exclusive discount"),
                         StarterSpamPackRuleSpec(
-                            BlockingRuleKind.REGEX,
-                            """\b(flat|upto|up to)\s+\d{1,2}%\s+off\b""",
+                            kind = BlockingRuleKind.REGEX,
+                            pattern = """\b(flat|upto|up to)\s+\d{1,2}%\s+off\b""",
+                            noteRes = R.string.blocking_starter_pack_rule_note_safe_sender_regex,
                         ),
                     ),
             ),
@@ -99,13 +137,14 @@ internal object StarterSpamPacks {
                 id = StarterSpamPackId.POLITICAL_SPAM,
                 rules =
                     listOf(
-                        StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "vote for"),
+                        StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "cast your vote"),
                         StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "election rally"),
                         StarterSpamPackRuleSpec(BlockingRuleKind.KEYWORD, "campaign donation"),
                         StarterSpamPackRuleSpec(BlockingRuleKind.HEADER, "VOTE"),
                         StarterSpamPackRuleSpec(
-                            BlockingRuleKind.REGEX,
-                            """\b(vote|elect|campaign)\s+(now|today|for)\b""",
+                            kind = BlockingRuleKind.REGEX,
+                            pattern = """\b(election|political)\s+(campaign|rally|manifesto|donation)\b""",
+                            noteRes = R.string.blocking_starter_pack_rule_note_safe_sender_regex,
                         ),
                     ),
             ),
@@ -114,6 +153,34 @@ internal object StarterSpamPacks {
     private val packsById: Map<StarterSpamPackId, StarterSpamPack> = allPacks.associateBy { it.id }
 
     fun findById(id: StarterSpamPackId): StarterSpamPack = requireNotNull(packsById[id])
+
+    fun normalizedRuleKey(spec: StarterSpamPackRuleSpec): Pair<String, String>? =
+        BlocklistTransferCodec.normalizeRule(spec.kind, spec.pattern)?.dedupKey
+
+    fun computeStatuses(sourceRules: List<BlockRuleItem>): Map<StarterSpamPackId, StarterSpamPackStatus> {
+        val enabledKeys =
+            sourceRules
+                .asSequence()
+                .filter { it.isEnabled }
+                .mapNotNull { rule -> BlocklistTransferCodec.normalizeRule(rule.kind, rule.pattern)?.dedupKey }
+                .toHashSet()
+        return allPacks.associate { pack ->
+            val matchedKeys = HashSet<Pair<String, String>>(pack.rules.size)
+            for (spec in pack.rules) {
+                val key = normalizedRuleKey(spec) ?: continue
+                if (key in enabledKeys) {
+                    matchedKeys.add(key)
+                }
+            }
+            pack.id to
+                StarterSpamPackStatus(
+                    packId = pack.id,
+                    activeRuleCount = matchedKeys.size,
+                    totalRuleCount = pack.ruleCount,
+                    activeRuleKeys = matchedKeys,
+                )
+        }
+    }
 
     fun toParsedBlocklistImport(pack: StarterSpamPack): ParsedBlocklistImport {
         val accumulator = ImportParseAccumulator()

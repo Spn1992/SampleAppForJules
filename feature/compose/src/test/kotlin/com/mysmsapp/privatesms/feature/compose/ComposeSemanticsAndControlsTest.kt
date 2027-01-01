@@ -1,7 +1,12 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -12,6 +17,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -20,7 +27,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.component.assertClickableNodesHaveRole
 import com.mysmsapp.privatesms.core.designsystem.component.assertNoNestedInteractiveNodes
 import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
@@ -35,6 +44,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileOutputStream
@@ -315,6 +325,133 @@ class ComposeSemanticsAndControlsTest {
             rootTag = ComposeTestTags.contactSuggestionRow(0),
             useUnmergedTree = true,
         )
+    }
+
+    @Test
+    fun composeScreen_focusesRecipientsOnEntryAndMovesFocusToBodyOnContactSelect() {
+        var showKeyboardCount = 0
+        var selectedContact: ContactSummary? = null
+        val fakeKeyboardController =
+            object : SoftwareKeyboardController {
+                override fun show() {
+                    showKeyboardCount += 1
+                }
+
+                override fun hide() = Unit
+            }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalSoftwareKeyboardController provides fakeKeyboardController) {
+                MySmsTheme {
+                    ComposeScreen(
+                        uiState =
+                            ComposeUiState(
+                                hasReadContactsPermission = true,
+                                recipients = "Aditi",
+                                contactSuggestions =
+                                    listOf(
+                                        ContactSummary(
+                                            displayName = "Aditi Sharma",
+                                            phoneNumber = "+919876543210",
+                                            phoneTypeLabel = "Mobile",
+                                        ),
+                                    ),
+                            ),
+                        onRecipientsChanged = {},
+                        onBodyChanged = {},
+                        onSendClick = {},
+                        onBackClick = {},
+                        onSelectContactSuggestion = { selectedContact = it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).assertIsFocused()
+        assertEquals(1, showKeyboardCount)
+
+        composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("+919876543210", selectedContact?.phoneNumber)
+        composeRule.onNodeWithTag(ComposeTestTags.BODY_INPUT).assertIsFocused()
+        assertEquals(2, showKeyboardCount)
+    }
+
+    @Test
+    fun composeScreen_movesFocusToBodyOnRecipientChipCommitAndSkipsEntryFocusWhenEditingScheduled() {
+        var committed = false
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState =
+                        ComposeUiState(
+                            recipientQuery = "+919876543210",
+                        ),
+                    onRecipientsChanged = {},
+                    onRecipientQueryChanged = {},
+                    onCommitRecipientQuery = { committed = true },
+                    onBodyChanged = {},
+                    onSendClick = {},
+                    onBackClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).assertIsFocused().performImeAction()
+        composeRule.waitForIdle()
+
+        assertTrue(committed)
+        composeRule.onNodeWithTag(ComposeTestTags.BODY_INPUT).assertIsFocused()
+    }
+
+    @Test
+    fun composeScreen_doesNotFocusRecipientsWhenEditingScheduledSmsAndSkipsKeyboardWithTalkBack() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val accessibilityManager =
+            context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val shadowA11y = shadowOf(accessibilityManager)
+        shadowA11y.setEnabled(true)
+        shadowA11y.setTouchExplorationEnabled(true)
+        try {
+            var showKeyboardCount = 0
+            val fakeKeyboardController =
+                object : SoftwareKeyboardController {
+                    override fun show() {
+                        showKeyboardCount += 1
+                    }
+
+                    override fun hide() = Unit
+                }
+
+            composeRule.setContent {
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides fakeKeyboardController) {
+                    MySmsTheme {
+                        ComposeScreen(
+                            uiState =
+                                ComposeUiState(
+                                    editingScheduleUuid = "sched-1",
+                                    selectedRecipients =
+                                        listOf(SelectedRecipientChip(phoneNumber = "+919876543210")),
+                                ),
+                            onRecipientsChanged = {},
+                            onBodyChanged = {},
+                            onSendClick = {},
+                            onBackClick = {},
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).assertIsNotFocused()
+            assertEquals(0, showKeyboardCount)
+        } finally {
+            shadowA11y.setTouchExplorationEnabled(false)
+            shadowA11y.setEnabled(false)
+        }
     }
 
     private fun assertHiddenAvatarNodeHasNoTextOrDescription(

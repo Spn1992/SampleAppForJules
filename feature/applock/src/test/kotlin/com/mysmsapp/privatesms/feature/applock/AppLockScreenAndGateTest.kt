@@ -555,10 +555,11 @@ class AppLockScreenAndGateTest {
             authSession.isPinConfigured.value && !authSession.isBiometricUnlockEnabled.value
         }
 
-        // Re-enable biometric unlock while App Lock is off (immediate), then enable App Lock
+        // Re-enable biometric unlock while App Lock is off (requires Vault PIN), then enable App Lock
         composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).performClick()
         composeRule.waitForIdle()
-        assertTrue(authSession.isBiometricUnlockEnabled.value)
+        composeRule.enterPinAndSubmit("7391")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.isBiometricUnlockEnabled.value }
 
         composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performClick()
         composeRule.waitForIdle()
@@ -589,7 +590,8 @@ class AppLockScreenAndGateTest {
 
         composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertTrue(authSession.isBiometricUnlockEnabled.value)
+        composeRule.enterPinAndSubmit("7391")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.isBiometricUnlockEnabled.value }
     }
 
     @Test
@@ -635,6 +637,136 @@ class AppLockScreenAndGateTest {
 
         assertEquals(0, biometricPromptCount)
         assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.GATE_OVERLAY).fetchSemanticsNodes().size)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class AppLockBiometricOptOutRegressionTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = FragmentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<FragmentActivity>()
+
+    @Test
+    fun biometricUnlockSwitch_whenLockedWithPin_rejectsWrongPinShowsErrorAndEnablesOnValidPin() {
+        var nowMillis = 40_000L
+        val authSession =
+            VaultAuthSessionManager(clockMillis = { nowMillis }, pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("7391".toCharArray(), hasExistingProtectedVaultItems = false)
+                setBiometricUnlockEnabled(false)
+                lockSession()
+            }
+        var biometricPromptCount = 0
+        val fakeBiometric =
+            createAvailableBiometric(
+                onAuthenticate = { biometricPromptCount += 1 },
+                resultProvider = { VaultBiometricAuthResult.Succeeded },
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockRoute(authSessionManager = authSession, biometricAuthenticator = fakeBiometric, onBackClick = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertFalse(authSession.isBiometricUnlockEnabled.value)
+        assertEquals(0, biometricPromptCount)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_key_biometric").fetchSemanticsNodes().size)
+
+        composeRule.enterPinAndSubmit("1111")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.failedAttempts.value == 1 }
+        composeRule.onNodeWithText("Incorrect Vault PIN. Try again.").assertIsDisplayed()
+        assertFalse(authSession.isBiometricUnlockEnabled.value)
+
+        nowMillis += authSession.remainingThrottleMillis(nowMillis) + 2_000L
+        composeRule.enterPinAndSubmit("7391")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.isBiometricUnlockEnabled.value }
+        assertTrue(authSession.isBiometricUnlockEnabled.value)
+        assertEquals(0, biometricPromptCount)
+    }
+
+    @Test
+    fun biometricUnlockSwitch_whenVaultUnlockedReal_enablesDirectlyWithoutPinSheet() {
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("7391".toCharArray(), hasExistingProtectedVaultItems = false)
+                setBiometricUnlockEnabled(false)
+                assertTrue(unlockVaultWithPin("7391".toCharArray()))
+            }
+        var biometricPromptCount = 0
+        val fakeBiometric =
+            createAvailableBiometric(
+                onAuthenticate = { biometricPromptCount += 1 },
+                resultProvider = { VaultBiometricAuthResult.Succeeded },
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockRoute(authSessionManager = authSession, biometricAuthenticator = fakeBiometric, onBackClick = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(authSession.isBiometricUnlockEnabled.value)
+        assertEquals(0, biometricPromptCount)
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_sheet").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Biometric unlock enabled for App Lock.").assertIsDisplayed()
+    }
+
+    @Test
+    fun recoverHiddenVaultButton_whenBiometricDisabledWithPin_opensPinSheetWithZeroBiometricPrompts() {
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("2468".toCharArray(), hasExistingProtectedVaultItems = false)
+                setHideVaultEntryPoints(true)
+                setBiometricUnlockEnabled(false)
+                lockSession()
+            }
+        var biometricPromptCount = 0
+        val fakeBiometric =
+            createAvailableBiometric(
+                onAuthenticate = { biometricPromptCount += 1 },
+                resultProvider = { VaultBiometricAuthResult.Succeeded },
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockRoute(authSessionManager = authSession, biometricAuthenticator = fakeBiometric, onBackClick = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AppLockTestTags.RECOVER_HIDDEN_VAULT_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, biometricPromptCount)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_key_biometric").fetchSemanticsNodes().size)
+
+        composeRule.enterPinAndSubmit("2468")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { !authSession.isHideVaultEntryPointsEnabled.value }
+        assertEquals(0, biometricPromptCount)
+        assertFalse(authSession.isHideVaultEntryPointsEnabled.value)
     }
 }
 

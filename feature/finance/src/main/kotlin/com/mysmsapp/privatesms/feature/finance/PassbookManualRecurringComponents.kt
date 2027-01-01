@@ -24,6 +24,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -541,6 +543,18 @@ private fun ManualRecurringLifecycleSelector(
     }
 }
 
+private val LocalDateEpochDaySaver =
+    Saver<LocalDate, Long>(
+        save = { it.toEpochDay() },
+        restore = { LocalDate.ofEpochDay(it) },
+    )
+
+private val NullableLocalDateEpochDaySaver =
+    Saver<LocalDate?, Long>(
+        save = { it?.toEpochDay() ?: Long.MIN_VALUE },
+        restore = { if (it == Long.MIN_VALUE) null else LocalDate.ofEpochDay(it) },
+    )
+
 @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 @Composable
 internal fun PassbookManualRecurringTemplateSheet(
@@ -571,40 +585,44 @@ internal fun PassbookManualRecurringTemplateSheet(
         } else {
             TransactionDirection.DEBIT
         }
-    var selectedDirection by remember(stateKey) { mutableStateOf(initialDirection) }
+    var selectedDirection by rememberSaveable(stateKey) { mutableStateOf(initialDirection) }
     val initialMerchant = existingTemplate?.merchantName.orEmpty()
-    var merchantText by remember(stateKey) { mutableStateOf(initialMerchant) }
+    var merchantText by rememberSaveable(stateKey) { mutableStateOf(initialMerchant) }
     val initialCategoryKey = existingTemplate?.categoryKey
-    var selectedCategoryKey by remember(stateKey) { mutableStateOf(initialCategoryKey) }
+    var selectedCategoryKey by rememberSaveable(stateKey) { mutableStateOf(initialCategoryKey) }
     val initialCadence = existingTemplate?.cadence ?: PassbookRecurringCadence.MONTHLY
-    var selectedCadence by remember(stateKey) { mutableStateOf(initialCadence) }
-    var startDate by remember(stateKey, defaultStartDate) { mutableStateOf(defaultStartDate) }
-    var endDate by remember(stateKey) { mutableStateOf(existingTemplate?.endDate) }
+    var selectedCadence by rememberSaveable(stateKey) { mutableStateOf(initialCadence) }
+    var startDate by rememberSaveable(stateKey, defaultStartDate, stateSaver = LocalDateEpochDaySaver) {
+        mutableStateOf(defaultStartDate)
+    }
+    var endDate by rememberSaveable(stateKey, stateSaver = NullableLocalDateEpochDaySaver) {
+        mutableStateOf(existingTemplate?.endDate)
+    }
     val initialRemainingText = existingTemplate?.remainingCount?.toString().orEmpty()
-    var remainingCountText by remember(stateKey) { mutableStateOf(initialRemainingText) }
+    var remainingCountText by rememberSaveable(stateKey) { mutableStateOf(initialRemainingText) }
     val initialPostingMode =
         existingTemplate?.postingMode ?: PassbookManualRecurringPostingMode.CONFIRM_ON_DUE
-    var selectedPostingMode by remember(stateKey) { mutableStateOf(initialPostingMode) }
+    var selectedPostingMode by rememberSaveable(stateKey) { mutableStateOf(initialPostingMode) }
     val initialReminderEnabled = existingTemplate?.reminderEnabled ?: true
-    var reminderEnabled by remember(stateKey) { mutableStateOf(initialReminderEnabled) }
+    var reminderEnabled by rememberSaveable(stateKey) { mutableStateOf(initialReminderEnabled) }
     val initialReminderLeadDays = existingTemplate?.reminderLeadDays
-    var selectedReminderLeadDays by remember(stateKey) { mutableStateOf(initialReminderLeadDays) }
+    var selectedReminderLeadDays by rememberSaveable(stateKey) { mutableStateOf(initialReminderLeadDays) }
     val initialLifecycle = existingTemplate?.lifecycleState ?: PassbookCommitmentLifecycleState.ACTIVE
-    var selectedLifecycle by remember(stateKey) { mutableStateOf(initialLifecycle) }
+    var selectedLifecycle by rememberSaveable(stateKey) { mutableStateOf(initialLifecycle) }
     val initialNote = existingTemplate?.note.orEmpty()
-    var noteText by remember(stateKey) { mutableStateOf(initialNote) }
+    var noteText by rememberSaveable(stateKey) { mutableStateOf(initialNote) }
     val initialTags = remember(stateKey) { existingTemplate?.tags.orEmpty() }
-    var tagsText by remember(stateKey) {
+    var tagsText by rememberSaveable(stateKey) {
         mutableStateOf(existingTemplate?.let { formatTransactionTags(it.tags) }.orEmpty())
     }
 
-    var showStartDatePicker by remember { mutableStateOf(false) }
-    var showEndDatePicker by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showDiscardConfirm by remember { mutableStateOf(false) }
-    var showAmountError by remember(stateKey, hideBalances) { mutableStateOf(false) }
-    var showMerchantError by remember(stateKey) { mutableStateOf(false) }
-    var showRemainingError by remember(stateKey) { mutableStateOf(false) }
+    var showStartDatePicker by rememberSaveable(stateKey) { mutableStateOf(false) }
+    var showEndDatePicker by rememberSaveable(stateKey) { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(stateKey) { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable(stateKey) { mutableStateOf(false) }
+    var showAmountError by rememberSaveable(stateKey, hideBalances) { mutableStateOf(false) }
+    var showMerchantError by rememberSaveable(stateKey) { mutableStateOf(false) }
+    var showRemainingError by rememberSaveable(stateKey) { mutableStateOf(false) }
     val showEndDateError = endDate?.isBefore(startDate) == true
 
     val hasUnsavedChanges =

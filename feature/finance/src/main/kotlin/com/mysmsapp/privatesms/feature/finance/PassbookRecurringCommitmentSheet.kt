@@ -21,7 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -92,24 +92,24 @@ internal fun PassbookRecurringCommitmentSheet(
     val showInstallmentsField =
         item.commitmentKind == PassbookCommitmentKind.EMI || item.remainingInstallments != null
 
-    var selectedLifecycle by remember(item.merchantKey, item.lifecycleState) {
+    var selectedLifecycle by rememberSaveable(item.merchantKey, item.lifecycleState) {
         mutableStateOf(initialLifecycle)
     }
-    var selectedCadenceOverride by remember(item.merchantKey, initialCadenceOverride) {
+    var selectedCadenceOverride by rememberSaveable(item.merchantKey, initialCadenceOverride) {
         mutableStateOf(initialCadenceOverride)
     }
-    var reminderEnabled by remember(item.merchantKey, initialReminderEnabled) {
+    var reminderEnabled by rememberSaveable(item.merchantKey, initialReminderEnabled) {
         mutableStateOf(initialReminderEnabled)
     }
-    var selectedReminderLeadDays by remember(item.merchantKey, initialReminderLeadDays) {
+    var selectedReminderLeadDays by rememberSaveable(item.merchantKey, initialReminderLeadDays) {
         mutableStateOf(initialReminderLeadDays)
     }
-    var installmentsText by remember(item.merchantKey, item.remainingInstallments) {
+    var installmentsText by rememberSaveable(item.merchantKey, item.remainingInstallments) {
         mutableStateOf(initialInstallmentsText)
     }
-    var inputError by remember(item.merchantKey) { mutableStateOf(false) }
-    var showDiscardConfirm by remember(item.merchantKey) { mutableStateOf(false) }
-    var showResetConfirm by remember(item.merchantKey) { mutableStateOf(false) }
+    var inputError by rememberSaveable(item.merchantKey) { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable(item.merchantKey) { mutableStateOf(false) }
+    var showResetConfirm by rememberSaveable(item.merchantKey) { mutableStateOf(false) }
 
     val hasUnsavedChanges =
         selectedLifecycle != initialLifecycle ||

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -136,58 +137,69 @@ internal fun PassbookRecurringBillsCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SectionHeader(
-                    title = stringResource(R.string.passbook_insights_recurring_title),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                if (effectiveOnSetAlertsEnabled != null || effectiveOnSetDefaultLeadDays != null) {
-                    val alertsLabel = stringResource(R.string.passbook_recurring_alerts_action)
-                    val alertsCd = stringResource(R.string.passbook_recurring_alerts_action_cd)
-                    TextButton(
-                        onClick = { showRenewalAlertsSettingsDialog = true },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_SETTINGS_BUTTON)
-                                .accessibleLabelWithContext(
-                                    visibleLabel = alertsLabel,
-                                    supplementalContext = alertsCd,
-                                ),
-                    ) {
-                        Text(
-                            text = alertsLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+            val hasAlertsAction =
+                effectiveOnSetAlertsEnabled != null || effectiveOnSetDefaultLeadDays != null
+            val hasHeaderActions = hasAlertsAction || onAddManualRecurring != null
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
+                    SectionHeader(
+                        title = stringResource(R.string.passbook_insights_recurring_title),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = titleModifier,
+                    )
+                },
+                trailingContent = {
+                    if (hasHeaderActions) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hasAlertsAction) {
+                                val alertsLabel = stringResource(R.string.passbook_recurring_alerts_action)
+                                val alertsCd = stringResource(R.string.passbook_recurring_alerts_action_cd)
+                                TextButton(
+                                    onClick = { showRenewalAlertsSettingsDialog = true },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_SETTINGS_BUTTON)
+                                            .accessibleLabelWithContext(
+                                                visibleLabel = alertsLabel,
+                                                supplementalContext = alertsCd,
+                                            ),
+                                ) {
+                                    Text(
+                                        text = alertsLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                            if (onAddManualRecurring != null) {
+                                val addLabel = stringResource(R.string.passbook_manual_recurring_add_action)
+                                val addCd = stringResource(R.string.passbook_manual_recurring_add_cd)
+                                TextButton(
+                                    onClick = onAddManualRecurring,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(PassbookManualRecurringTestTags.ADD_BUTTON)
+                                            .accessibleLabelWithContext(
+                                                visibleLabel = addLabel,
+                                                supplementalContext = addCd,
+                                            ),
+                                ) {
+                                    Text(
+                                        text = addLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-                if (onAddManualRecurring != null) {
-                    val addLabel = stringResource(R.string.passbook_manual_recurring_add_action)
-                    val addCd = stringResource(R.string.passbook_manual_recurring_add_cd)
-                    TextButton(
-                        onClick = onAddManualRecurring,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookManualRecurringTestTags.ADD_BUTTON)
-                                .accessibleLabelWithContext(
-                                    visibleLabel = addLabel,
-                                    supplementalContext = addCd,
-                                ),
-                    ) {
-                        Text(
-                            text = addLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-            }
+                },
+            )
             if (summary.isEmpty && manualIncomeTemplates.isEmpty()) {
                 Text(
                     text = stringResource(R.string.passbook_insights_recurring_empty),

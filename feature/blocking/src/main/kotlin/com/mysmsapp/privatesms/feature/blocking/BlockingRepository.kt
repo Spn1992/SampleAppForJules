@@ -1584,6 +1584,8 @@ class BlockingRepository internal constructor(
         parsed: ParsedBlocklistImport,
         mode: BlocklistImportMode,
         nowEpochMillis: Long = System.currentTimeMillis(),
+        reEnableDisabledDuplicates: Boolean = false,
+        deferDerivedArtifactPurge: Boolean = false,
     ): BlocklistImportApplyResult {
         val previousEnabledNumericSenders = loadEnabledNumericSenderRules()
         val applier =
@@ -1592,14 +1594,22 @@ class BlockingRepository internal constructor(
                 trustedSenderStore = trustedSenderStore,
                 database = database,
             )
-        val result = applier.apply(parsed = parsed, mode = mode, nowEpochMillis = nowEpochMillis)
+        val result =
+            applier.apply(
+                parsed = parsed,
+                mode = mode,
+                nowEpochMillis = nowEpochMillis,
+                reEnableDisabledDuplicates = reEnableDisabledDuplicates,
+            )
         latestPreviewSnapshot = null
-        purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
+        if (!deferDerivedArtifactPurge) {
+            purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
+        }
         mirrorBlocklistImportToSystemIfEnabled(previousEnabledNumericSenders)
         return result
     }
 
-    private suspend fun purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis: Long) {
+    internal suspend fun purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis: Long = System.currentTimeMillis()) {
         BlockedDerivedArtifactPurger.purgeForActiveBlockRules(
             blockRuleMatcher = blockRuleMatcher,
             extractedOfferDao = resolvedExtractedOfferDao,

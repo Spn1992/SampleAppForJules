@@ -145,6 +145,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -243,6 +244,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -1002,6 +1004,7 @@ class MainActivity : FragmentActivity() {
         val recipients: String,
         val body: String,
         val attachmentUris: List<String> = emptyList(),
+        val directShareShortcutId: String = "",
     )
 
     private val pendingComposeDraft = MutableStateFlow<PendingComposeLaunchDraft?>(null)
@@ -1133,7 +1136,22 @@ class MainActivity : FragmentActivity() {
                 val vaultLockPinSetupHandoff by pendingVaultLockPinSetupHandoff.collectAsStateWithLifecycle()
                 val authSessionManager = remember { vaultAuthSessionManager.get() }
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+                val vaultSessionMode by authSessionManager.vaultSessionMode.collectAsStateWithLifecycle()
                 val hideVaultEntryPoints by authSessionManager.isHideVaultEntryPointsEnabled.collectAsStateWithLifecycle()
+                val activeLauncherIconPreset by
+                    produceState(initialValue = LauncherIconPreset.DEFAULT) {
+                        val presetFlow =
+                            withContext(Dispatchers.IO) {
+                                runCatchingNonCancellation {
+                                    launcherAliasManager.get().selectedPreset
+                                }.getOrNull()
+                            }
+                        presetFlow?.collect { nextPreset ->
+                            if (nextPreset != value) {
+                                value = nextPreset
+                            }
+                        }
+                    }
                 val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
                 val otpClipboardAutoClearSeconds by securityPreferencesStore.otpClipboardAutoClearSeconds.collectAsStateWithLifecycle()
                 val databaseRecoveryState by databaseRecoveryController.recoveryState.collectAsStateWithLifecycle()
@@ -1378,13 +1396,49 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
 
-                        LaunchedEffect(composeDraft, onboardingState, isAppLocked) {
-                            if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                        LaunchedEffect(composeDraft, onboardingState, isAuthStateHydrated, isAppLocked) {
+                            if (onboardingState != OnboardingCompletionState.Completed || !isAuthStateHydrated || isAppLocked) {
                                 return@LaunchedEffect
                             }
                             val draft = composeDraft ?: return@LaunchedEffect
                             pendingComposeDraft.value = null
                             clearComposeExtras(intent)
+                            val resolvedRecipients =
+                                if (draft.recipients.isNotBlank() || draft.directShareShortcutId.isBlank()) {
+                                    draft.recipients
+                                } else {
+                                    withContext(composeGrantIoDispatcher) {
+                                        val isDisguisedAlias =
+                                            runCatchingNonCancellation {
+                                                launcherAliasManager.get().selectedPreset.value != LauncherIconPreset.DEFAULT
+                                            }.getOrDefault(true)
+                                        resolveDirectShareShortcutRecipient(
+                                            shortcutId = draft.directShareShortcutId,
+                                            policy =
+                                                DirectShareResolutionPolicy(
+                                                    isAuthStateHydrated = isAuthStateHydrated,
+                                                    isAppLocked = isAppLocked,
+                                                    isAppLockEnabled = securityState.isAppLockEnabled,
+                                                    hasPinStorageReadError = securityState.hasPinStorageReadError,
+                                                    isDecoyVaultActive =
+                                                        authSessionManager.vaultSessionMode.value == VaultSessionMode.UNLOCKED_DECOY,
+                                                    isDisguisedLauncherAliasActive = isDisguisedAlias,
+                                                ),
+                                            sources =
+                                                DirectShareLookupSources(
+                                                    inboxThreadSummaryDaoProvider = {
+                                                        privateSmsDatabase.get().inboxThreadSummaryDao()
+                                                    },
+                                                    vaultTrashDaoProvider = { privateSmsDatabase.get().vaultTrashDao() },
+                                                    blockRuleMatcherProvider = { blockRuleMatcher.get() },
+                                                    vaultMembershipResolverProvider = {
+                                                        val db = privateSmsDatabase.get()
+                                                        VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+                                                    },
+                                                ),
+                                        )
+                                    }
+                                }
                             if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
                                 navController.navigate(AppRoutes.Inbox) {
                                     popUpTo<AppRoutes.Onboarding> { inclusive = true }
@@ -1392,7 +1446,7 @@ class MainActivity : FragmentActivity() {
                             }
                             navController.navigate(
                                 AppRoutes.composeRouteWithAttachments(
-                                    recipients = draft.recipients,
+                                    recipients = resolvedRecipients,
                                     body = draft.body,
                                     attachmentUris = draft.attachmentUris,
                                 ),
@@ -2162,8 +2216,13 @@ class MainActivity : FragmentActivity() {
                                         visibleDisplayThreads,
                                         isAppLockRequired,
                                         isAuthStateHydrated,
+                                        activeLauncherIconPreset,
+                                        vaultSessionMode,
                                     ) {
-                                        if (isAuthStateHydrated && !isAppLockRequired) {
+                                        val isDisguisedAlias = activeLauncherIconPreset != LauncherIconPreset.DEFAULT
+                                        val isDecoyVaultActive = vaultSessionMode == VaultSessionMode.UNLOCKED_DECOY
+                                        val isPrivacyModeActive = isDisguisedAlias || isDecoyVaultActive
+                                        if (isAuthStateHydrated && !isAppLockRequired && !isPrivacyModeActive) {
                                             delay(LAUNCHER_SHORTCUT_SYNC_DEBOUNCE_MS)
                                         }
                                         withContext(Dispatchers.IO) {
@@ -2171,6 +2230,8 @@ class MainActivity : FragmentActivity() {
                                                 threads = visibleDisplayThreads,
                                                 isAppLockEnabled = isAppLockRequired,
                                                 isAuthStateHydrated = isAuthStateHydrated,
+                                                isDisguisedLauncherAliasActive = isDisguisedAlias,
+                                                isDecoyVaultActive = isDecoyVaultActive,
                                             )
                                         }
                                     }
@@ -3166,6 +3227,19 @@ class MainActivity : FragmentActivity() {
                                         onMessageSent = exitComposeWithConfirmation,
                                         onMessageScheduled = exitComposeWithConfirmation,
                                         onMessageSentWithConfirmation = exitComposeWithConfirmation,
+                                        onMessageSentCompletion = { completion ->
+                                            handleComposeSendCompletion(
+                                                navController = navController,
+                                                completion = completion,
+                                            )
+                                        },
+                                        onOpenExistingConversation = { target ->
+                                            openExistingConversationFromCompose(
+                                                navController = navController,
+                                                senderAddress = target.senderAddress,
+                                                threadId = target.threadId,
+                                            )
+                                        },
                                     )
                                 }
 
@@ -4251,6 +4325,8 @@ class MainActivity : FragmentActivity() {
         target?.removeExtra(ComposeDestination.EXTRA_RECIPIENTS)
         target?.removeExtra(ComposeDestination.EXTRA_BODY)
         target?.removeExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS)
+        target?.removeExtra(ComposeDestination.EXTRA_DIRECT_SHARE_SHORTCUT_ID)
+        target?.removeExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
         target?.removeExtra(Intent.EXTRA_STREAM)
         target?.clipData = null
         ComposeAttachmentHandoff.clearToken(target)
@@ -4296,6 +4372,8 @@ class MainActivity : FragmentActivity() {
         threads: List<InboxThreadSummary>,
         isAppLockEnabled: Boolean,
         isAuthStateHydrated: Boolean,
+        isDisguisedLauncherAliasActive: Boolean = false,
+        isDecoyVaultActive: Boolean = false,
     ) {
         syncLauncherShortcuts(
             context = this,
@@ -4309,6 +4387,8 @@ class MainActivity : FragmentActivity() {
                 val db = privateSmsDatabase.get()
                 VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
             },
+            isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
+            isDecoyVaultActive = isDecoyVaultActive,
         )
     }
 
@@ -4353,7 +4433,7 @@ internal data class LauncherShortcutSyncSignature(
     val revokedSenderAddresses: Set<String>,
 )
 
-private data class ShortcutFilterInputs(
+internal data class ShortcutFilterInputs(
     val matcher: BlockRuleMatcher,
     val blockSnapshot: com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot,
     val vaultedIds: Set<Long>,
@@ -4362,7 +4442,7 @@ private data class ShortcutFilterInputs(
     val trashedAddresses: Set<String>,
 )
 
-private suspend fun loadShortcutFilterInputs(
+internal suspend fun loadShortcutFilterInputs(
     vaultTrashDaoProvider: () -> VaultTrashDao,
     blockRuleMatcherProvider: () -> BlockRuleMatcher,
     vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
@@ -4442,13 +4522,18 @@ internal suspend fun syncLauncherShortcuts(
         )
     },
     vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
+    isDisguisedLauncherAliasActive: Boolean = false,
+    isDecoyVaultActive: Boolean = false,
 ): Boolean {
     fun failClosed(): Boolean {
         lastSyncedSignature.set(null)
         onClearAllShortcuts(context)
         return false
     }
-    if (!isAuthStateHydrated || isAppLockEnabled) return failClosed()
+    val isPrivacySuppressed = isDisguisedLauncherAliasActive || isDecoyVaultActive
+    if (!isAuthStateHydrated || isAppLockEnabled || isPrivacySuppressed) {
+        return failClosed()
+    }
     val inputs =
         loadShortcutFilterInputs(
             vaultTrashDaoProvider = vaultTrashDaoProvider,
@@ -4539,6 +4624,7 @@ internal data class RawComposeIntentSnapshot(
     val body: String,
     val rawAttachmentUris: List<String>,
     val shouldTakePersistableReadGrants: Boolean,
+    val directShareShortcutId: String = "",
 )
 
 internal fun snapshotComposeIntentForValidation(source: Intent?): RawComposeIntentSnapshot? {
@@ -4577,11 +4663,21 @@ internal fun snapshotComposeIntentForValidation(source: Intent?): RawComposeInte
         hasAuthorizedAttachments &&
             (source.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 &&
             (source.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+    val directShareShortcutId =
+        source
+            .getStringExtra(ComposeDestination.EXTRA_DIRECT_SHARE_SHORTCUT_ID)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: source
+                .getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
+                ?.trim()
+                .orEmpty()
     return RawComposeIntentSnapshot(
         recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
         body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
         rawAttachmentUris = rawAttachmentUris,
         shouldTakePersistableReadGrants = shouldPersistGrants,
+        directShareShortcutId = directShareShortcutId,
     )
 }
 
@@ -4605,6 +4701,7 @@ internal fun validateComposeIntentSnapshot(
         recipients = snapshot.recipients,
         body = snapshot.body,
         attachmentUris = attachmentUris,
+        directShareShortcutId = snapshot.directShareShortcutId,
     )
 }
 

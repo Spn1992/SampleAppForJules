@@ -715,6 +715,7 @@ class RemindersViewModel(
         }
     }
 
+    @Suppress("LongParameterList")
     fun onCreateReminder(
         title: String,
         reminderType: ReminderType,
@@ -722,10 +723,17 @@ class RemindersViewModel(
         providerName: String? = null,
         recurrenceRule: String? = null,
         alertOffsetsMillis: List<Long> = listOf(0L),
+        amountPaise: Long? = null,
     ) {
         val trimmedTitle = title.trim()
         if (trimmedTitle.isEmpty()) return
         val normalizedRecurrenceRule = ReminderRecurrencePreset.normalizeRule(recurrenceRule)
+        val effectiveAmountPaise =
+            if (reminderType == ReminderType.BILL) {
+                amountPaise?.takeIf { it > 0L }
+            } else {
+                null
+            }
         val resolvedTriggers =
             ReminderAlertOffsetMath.computeTriggerEpochMillisList(
                 eventEpochMillis = triggerEpochMillis,
@@ -743,6 +751,7 @@ class RemindersViewModel(
                 providerName = providerName?.trim()?.takeIf { it.isNotBlank() },
                 eventEpochMillis = triggerEpochMillis,
                 triggerEpochMillis = primaryTrigger,
+                amountPaise = effectiveAmountPaise,
                 nowEpochMillis = now,
                 recurrenceRule = normalizedRecurrenceRule,
             )
@@ -1323,6 +1332,7 @@ class RemindersViewModel(
         }
     }
 
+    @Suppress("LongParameterList")
     fun onEditReminder(
         reminderId: String,
         title: String,
@@ -1330,11 +1340,15 @@ class RemindersViewModel(
         triggerEpochMillis: Long,
         recurrenceRule: String? = null,
         alertOffsetsMillis: List<Long>? = null,
+        providerName: String? = null,
+        amountPaise: Long? = null,
+        updateBillMetadata: Boolean = false,
     ) {
         val trimmedTitle = title.trim()
         if (trimmedTitle.isEmpty()) return
         pendingSnoozeFlow.update { it - reminderId }
         val normalizedRecurrenceRule = ReminderRecurrencePreset.normalizeRule(recurrenceRule)
+        val shouldUpdateBillMetadata = updateBillMetadata || providerName != null || amountPaise != null
         runMutation(R.string.reminders_error_update) {
             val existingBundle =
                 withContext(dispatcherProvider.io) {
@@ -1359,12 +1373,15 @@ class RemindersViewModel(
                         )
                     } ?: listOf(0L)
                 }
-            coordinator.updateReminder(
+            dispatchCoordinatorReminderUpdate(
                 reminderId = reminderId,
-                title = trimmedTitle,
+                trimmedTitle = trimmedTitle,
                 reminderType = reminderType,
-                eventEpochMillis = triggerEpochMillis,
-                recurrenceRule = normalizedRecurrenceRule,
+                triggerEpochMillis = triggerEpochMillis,
+                normalizedRecurrenceRule = normalizedRecurrenceRule,
+                shouldUpdateBillMetadata = shouldUpdateBillMetadata,
+                providerName = providerName,
+                amountPaise = amountPaise,
             )
             val resolvedTriggers =
                 ReminderAlertOffsetMath.computeTriggerEpochMillisList(
@@ -1382,6 +1399,38 @@ class RemindersViewModel(
                     previouslyFiredTriggers = previouslyFiredTriggers,
                 )
             }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun dispatchCoordinatorReminderUpdate(
+        reminderId: String,
+        trimmedTitle: String,
+        reminderType: ReminderType,
+        triggerEpochMillis: Long,
+        normalizedRecurrenceRule: String?,
+        shouldUpdateBillMetadata: Boolean,
+        providerName: String?,
+        amountPaise: Long?,
+    ) {
+        if (shouldUpdateBillMetadata) {
+            coordinator.updateReminder(
+                reminderId = reminderId,
+                title = trimmedTitle,
+                reminderType = reminderType,
+                eventEpochMillis = triggerEpochMillis,
+                recurrenceRule = normalizedRecurrenceRule,
+                providerName = providerName,
+                amountPaise = amountPaise,
+            )
+        } else {
+            coordinator.updateReminder(
+                reminderId = reminderId,
+                title = trimmedTitle,
+                reminderType = reminderType,
+                eventEpochMillis = triggerEpochMillis,
+                recurrenceRule = normalizedRecurrenceRule,
+            )
         }
     }
 

@@ -196,6 +196,7 @@
     <string name="passbook_budget_rollover_breakdown_masked_cd">Base limit %1$s, carryover hidden, effective limit %2$s</string>
     <string name="passbook_budget_progress_with_rollover_cd">%1$s. %2$s</string>
     <string name="passbook_budget_pace_line">Day %1$d/%2$d · %3$s/day left · Est. %4$s</string>
+    <string name="passbook_budget_pace_line_ahead">Ahead of pace · Day %1$d/%2$d · %3$s/day left · Est. %4$s</string>
     <string name="passbook_budget_pace_line_ahead_cd">Day %1$d of %2$d, pacing ahead of budget. %3$s per day safe to spend. Projected month-end spend %4$s</string>
     <string name="passbook_budget_pace_line_on_track_cd">Day %1$d of %2$d, on pace. %3$s per day safe to spend. Projected month-end spend %4$s</string>
     <string name="passbook_budget_progress_with_pace_cd">%1$s. %2$s</string>
@@ -1774,6 +1775,7 @@
     <string name="passbook_reconcile_last_checkpoint_masked">Last reconciled %1$s · Hidden</string>
     <string name="passbook_reconcile_cleared_balance_label">Cleared balance</string>
     <string name="passbook_reconcile_statement_input_label">Statement balance</string>
+    <string name="passbook_reconcile_statement_input_label_currency">Statement balance (%1$s)</string>
     <string name="passbook_reconcile_statement_input_placeholder">Enter statement balance</string>
     <string name="passbook_reconcile_statement_input_invalid">Enter a valid amount.</string>
     <string name="passbook_reconcile_difference_label">Difference</string>
@@ -1784,7 +1786,7 @@
     <string name="passbook_reconcile_unlocked_empty">All transactions in this account are already reconciled.</string>
     <string name="passbook_reconcile_lock_cta">Lock Reconciled</string>
     <string name="passbook_reconcile_adjustment_cta">Create Adjustment</string>
-    <string name="passbook_reconcile_adjustment_helper">Creates a local manual cash adjustment entry without modifying or deleting SMS records.</string>
+    <string name="passbook_reconcile_adjustment_helper">Creates a local manual adjustment entry without modifying or deleting SMS records.</string>
     <string name="passbook_reconcile_adjustment_privacy_guard_helper">Disable Privacy Mode to review the difference before creating a reconciliation adjustment.</string>
     <string name="passbook_reconcile_adjustment_confirm_title">Create reconciliation adjustment?</string>
     <string name="passbook_reconcile_adjustment_confirm_body">Add a cleared %1$s adjustment of %2$s to %3$s? Bank SMS records will not be modified.</string>
@@ -1820,6 +1822,11 @@
     <string name="passbook_amount_calc_evaluate_cd">Calculate amount</string>
     <string name="passbook_amount_calc_preview">= %1$s</string>
     <string name="passbook_amount_calc_preview_cd">Calculated total %1$s</string>
+    <string name="passbook_amount_calc_error_division_by_zero">Cannot divide by zero</string>
+    <string name="passbook_amount_calc_error_non_positive">Result must be greater than zero</string>
+    <string name="passbook_amount_calc_error_negative">Result must be 0 or greater</string>
+    <string name="passbook_amount_calc_error_out_of_range">Calculated amount is too large</string>
+    <string name="passbook_amount_calc_error_malformed">Enter a valid calculation</string>
     <string name="passbook_linked_transaction_unavailable_notice">This linked transaction is no longer available in Passbook. It may have been deleted or moved to Trash.</string>
 
     <!-- Recurring Renewal Reminder Alerts -->
@@ -1862,4 +1869,6 @@
     <string name="passbook_saved_preset_skipped_account">Applied \"%1$s\" (saved account is hidden or unavailable).</string>
     <string name="passbook_saved_preset_skipped_category">Applied \"%1$s\" (saved category was deleted).</string>
     <string name="passbook_saved_preset_skipped_account_and_category">Applied \"%1$s\" (saved account and category are no longer available).</string>
+    <string name="passbook_saved_preset_updated_snackbar">Updated \"%1$s\" with current filters.</string>
+    <string name="passbook_saved_preset_feedback_dismiss_cd">Dismiss preset notice</string>
 </resources>

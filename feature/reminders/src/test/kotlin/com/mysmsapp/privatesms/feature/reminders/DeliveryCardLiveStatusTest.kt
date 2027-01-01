@@ -408,11 +408,7 @@ class DeliveryCardLiveStatusTest {
             .assertIsDisplayed()
         composeRule.onNodeWithText("Out for delivery").assertIsDisplayed()
 
-        composeRule
-            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
-            .performScrollToNode(hasTestTag("reminders_filter_${ReminderFilterCategory.COMPLETED.name}"))
-        composeRule.onNodeWithTag("reminders_filter_${ReminderFilterCategory.COMPLETED.name}").performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
 
         composeRule.onNodeWithTag("completed_reminder_card_ui-del-completed").assertIsDisplayed()
         composeRule.onNodeWithText("Blue Dart Package Delivery").assertIsDisplayed()

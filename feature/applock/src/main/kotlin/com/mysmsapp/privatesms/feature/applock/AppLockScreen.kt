@@ -91,6 +91,7 @@ object AppLockTestTags {
     const val BIOMETRIC_UNLOCK_SWITCH = "app_lock_biometric_unlock_switch"
     const val BIOMETRIC_UNLOCK_PLACEHOLDER = "app_lock_biometric_unlock_placeholder"
     const val TIMEOUT_CARD = "app_lock_timeout_card"
+    const val BACKGROUND_GRACE_CARD = "app_lock_background_grace_card"
     const val SETUP_PIN_BUTTON = "app_lock_setup_pin_button"
     const val RECOVER_HIDDEN_VAULT_CARD = "app_lock_recover_hidden_vault_card"
     const val RECOVER_HIDDEN_VAULT_BUTTON = "app_lock_recover_hidden_vault_button"
@@ -106,6 +107,16 @@ object AppLockTestTags {
     const val GATE_FEEDBACK = "app_lock_gate_feedback"
 
     fun timeoutOption(timeoutMillis: Long): String = "app_lock_timeout_${timeoutMillis / 60_000L}m"
+
+    fun backgroundGraceOption(timeoutMillis: Long): String =
+        when {
+            timeoutMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS ->
+                "app_lock_background_grace_immediate"
+            timeoutMillis < 60_000L ->
+                "app_lock_background_grace_${timeoutMillis / 1_000L}s"
+            else ->
+                "app_lock_background_grace_${timeoutMillis / 60_000L}m"
+        }
 }
 
 enum class AppLockFeedbackSeverity {
@@ -173,7 +184,17 @@ private class AppLockRouteController(
             updateFeedback(resources.getString(R.string.applock_enable_requires_auth), AppLockFeedbackSeverity.ERROR)
         } else {
             authSessionManager.setAppLockEnabled(true)
-            updateFeedback(resources.getString(R.string.applock_enabled_feedback))
+            val graceMillis = authSessionManager.backgroundGraceTimeoutMillis.value
+            val enabledFeedback =
+                if (graceMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                    resources.getString(R.string.applock_enabled_feedback)
+                } else {
+                    resources.getString(
+                        R.string.applock_enabled_with_grace_feedback_format,
+                        formatBackgroundGraceLabel(resources, graceMillis),
+                    )
+                }
+            updateFeedback(enabledFeedback)
         }
     }
 
@@ -184,10 +205,7 @@ private class AppLockRouteController(
         isVaultUnlocked: Boolean,
     ) {
         if (enable) {
-            if (!isAppLockEnabled) {
-                authSessionManager.setBiometricUnlockEnabled(true)
-                updateFeedback(resources.getString(R.string.applock_biometric_unlock_enabled_feedback))
-            } else {
+            if (isPinConfigured && !isVaultUnlocked) {
                 viewModel.updateRouteState { state ->
                     state.copy(
                         activePinPurpose = AppLockPinSheetPurpose.ENABLE_BIOMETRIC_UNLOCK,
@@ -197,6 +215,9 @@ private class AppLockRouteController(
                         pinError = null,
                     )
                 }
+            } else {
+                authSessionManager.setBiometricUnlockEnabled(true)
+                updateFeedback(resources.getString(R.string.applock_biometric_unlock_enabled_feedback))
             }
             return
         }
@@ -289,7 +310,7 @@ private class AppLockRouteController(
                 pendingDisableBiometricUnlock = false,
             )
         }
-        if (!isBiometricAvailable && isPinConfigured) {
+        if (!isAppLockBiometricActive && isPinConfigured) {
             viewModel.openPinSheet(
                 purpose = AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT,
                 clearFeedback = true,
@@ -342,6 +363,16 @@ private class AppLockRouteController(
     }
 
     fun authenticateToRecoverHiddenVault(isPinConfigured: Boolean) {
+        if (!isAppLockBiometricActive) {
+            applyPinFallback(
+                purpose = AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT,
+                isPinConfigured = isPinConfigured,
+                fallbackPrompt =
+                    resources.getString(R.string.applock_recover_vault_biometrics_unavailable_pin_prompt),
+                fallbackFeedback = resources.getString(R.string.applock_recover_vault_verification_unavailable),
+            )
+            return
+        }
         orchestrator.authenticateWithBiometrics(
             request =
                 VaultBiometricPromptRequest(
@@ -453,9 +484,13 @@ private class AppLockRouteController(
                 }
 
             AppLockPinSheetPurpose.ENABLE_BIOMETRIC_UNLOCK ->
-                submitActionPin(pin) {
-                    authSessionManager.setBiometricUnlockEnabled(true)
-                    updateFeedback(resources.getString(R.string.applock_biometric_unlock_enabled_feedback))
+                submitPinWithFeedback(
+                    pin = pin,
+                    verify = authSessionManager::enableBiometricUnlockWithPin,
+                ) {
+                    viewModel.completeWithFeedback(
+                        resources.getString(R.string.applock_biometric_unlock_enabled_feedback),
+                    )
                 }
 
             else ->
@@ -774,6 +809,7 @@ fun AppLockRoute(
     val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
+    val backgroundGraceTimeoutMillis by authSessionManager.backgroundGraceTimeoutMillis.collectAsStateWithLifecycle()
     val isHideVaultEntryPointsEnabled by authSessionManager.isHideVaultEntryPointsEnabled.collectAsStateWithLifecycle()
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -809,6 +845,21 @@ fun AppLockRoute(
                     currentResources.getString(R.string.applock_timeout_updated_format, timeoutLabel),
                 )
             },
+            backgroundGraceTimeoutMillis = backgroundGraceTimeoutMillis,
+            onSelectBackgroundGraceTimeout = { timeoutMillis ->
+                authSessionManager.setBackgroundGraceTimeoutMillis(timeoutMillis)
+                val currentResources = latestResources.value
+                val feedbackText =
+                    if (timeoutMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                        currentResources.getString(R.string.applock_background_grace_updated_immediate_feedback)
+                    } else {
+                        currentResources.getString(
+                            R.string.applock_background_grace_updated_format,
+                            formatBackgroundGraceLabel(currentResources, timeoutMillis),
+                        )
+                    }
+                controller.updateFeedback(feedbackText)
+            },
             isHideVaultEntryPointsEnabled = isHideVaultEntryPointsEnabled,
             onRecoverHiddenVaultAccessClick = {
                 controller.onRecoverHiddenVaultAccessClick(isPinConfigured)
@@ -823,12 +874,6 @@ fun AppLockRoute(
         val purpose = routeUiState.activePinPurpose
         if (purpose != null) {
             key(purpose) {
-                val sheetBiometricAvailable =
-                    if (purpose == AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT) {
-                        controller.isBiometricAvailable
-                    } else {
-                        controller.isAppLockBiometricActive
-                    }
                 AppLockPinSheetOverlay(
                     purpose = purpose,
                     isPinConfigured = isPinConfigured,
@@ -836,7 +881,9 @@ fun AppLockRoute(
                     pinPrompt = routeUiState.pinPrompt,
                     pinError = routeUiState.pinError,
                     isBusy = controller.isBusy,
-                    isBiometricAvailable = sheetBiometricAvailable,
+                    isBiometricAvailable =
+                        purpose != AppLockPinSheetPurpose.ENABLE_BIOMETRIC_UNLOCK &&
+                            controller.isAppLockBiometricActive,
                     hasHardwareBiometrics = controller.isBiometricAvailable,
                     onClose = controller::dismissPinSheet,
                     onRequestBiometricAuth = {
@@ -993,6 +1040,8 @@ fun AppLockScreen(
     onToggleBiometricUnlock: (Boolean) -> Unit = {},
     inactivityTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
     onSelectInactivityTimeout: (Long) -> Unit = {},
+    backgroundGraceTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS,
+    onSelectBackgroundGraceTimeout: (Long) -> Unit = {},
     isHideVaultEntryPointsEnabled: Boolean = false,
     onRecoverHiddenVaultAccessClick: () -> Unit = {},
     feedbackSeverity: AppLockFeedbackSeverity = AppLockFeedbackSeverity.INFO,
@@ -1038,17 +1087,11 @@ fun AppLockScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     val appLockStatusText =
-                        if (isAppLockEnabled) {
-                            stringResource(
-                                R.string.applock_status_active_format,
-                                stringResource(
-                                    R.string.applock_timeout_minutes_format,
-                                    (inactivityTimeoutMillis / 60_000L).coerceAtLeast(1L),
-                                ),
-                            )
-                        } else {
-                            stringResource(R.string.applock_status_off)
-                        }
+                        formatAppLockStatusText(
+                            isAppLockEnabled = isAppLockEnabled,
+                            inactivityTimeoutMillis = inactivityTimeoutMillis,
+                            backgroundGraceTimeoutMillis = backgroundGraceTimeoutMillis,
+                        )
                     PrivateSmsToggleRow(
                         title = stringResource(R.string.applock_require_unlock_title),
                         subtitle = appLockStatusText,
@@ -1122,6 +1165,11 @@ fun AppLockScreen(
             InactivityTimeoutSelectorCard(
                 selectedTimeoutMillis = inactivityTimeoutMillis,
                 onSelectTimeout = onSelectInactivityTimeout,
+            )
+
+            BackgroundGraceSelectorCard(
+                selectedGraceMillis = backgroundGraceTimeoutMillis,
+                onSelectGrace = onSelectBackgroundGraceTimeout,
             )
 
             Surface(

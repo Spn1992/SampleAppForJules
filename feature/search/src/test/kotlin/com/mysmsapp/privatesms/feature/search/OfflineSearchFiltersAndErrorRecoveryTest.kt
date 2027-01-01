@@ -7,13 +7,18 @@ import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -416,6 +421,97 @@ class OfflineSearchFiltersAndErrorRecoveryTest {
         }
         composeRule.waitForIdle()
         saveViewScreenshot(checkNotNull(hostView), "/tmp/offline_search_dual_sim_filters.png")
+    }
+
+    @Test
+    fun offlineSearchTab_errorPlaceholderReflowsAt200PercentFontScaleOn320dpWidth_with48dpActions() {
+        var retryClicks = 0
+        var clearFilterClicks = 0
+        var hostView: View? = null
+
+        composeRule.setContent {
+            hostView = LocalView.current
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp).height(640.dp)) {
+                        OfflineSearchTab(
+                            results = emptyList(),
+                            query = "invoice",
+                            onQueryChange = {},
+                            onOpenConversation = {},
+                            errorMessage = OfflineSearchViewModel.SEARCH_ERROR_MESSAGE,
+                            filters = SearchFilterCriteria(category = SmsCategory.TRANSACTIONS),
+                            onClearFilters = { clearFilterClicks++ },
+                            onRetrySearch = { retryClicks++ },
+                            onSetResultGrouping = {},
+                            onToggleSortOrder = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        saveViewScreenshot(checkNotNull(hostView), "/tmp/offline_search_error_placeholder_200pct_320dp.png")
+
+        composeRule.onNodeWithTag("offline_search_error_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("offline_search_retry_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag("offline_search_error_clear_filters")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, retryClicks)
+        assertEquals(1, clearFilterClicks)
+    }
+
+    @Test
+    fun offlineSearchTab_capturesVisualScreenshotForErrorAndRefinementLoadingStates() {
+        val sample =
+            sampleTransactionRecord(
+                id = 1L,
+                sender = "HDFCBK-T",
+                preview = "Rs. 2,450.00 debited from a/c XX4821 via UPI Ref 634910284112.",
+                timestamp = 1_765_840_320_000L,
+            )
+        val isRefining = androidx.compose.runtime.mutableStateOf(false)
+        var hostView: View? = null
+
+        composeRule.setContent {
+            hostView = LocalView.current
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    OfflineSearchTab(
+                        results = if (isRefining.value) listOf(sample) else emptyList(),
+                        query = "debited",
+                        onQueryChange = {},
+                        onOpenConversation = {},
+                        isLoading = isRefining.value,
+                        errorMessage = if (isRefining.value) null else OfflineSearchViewModel.SEARCH_ERROR_MESSAGE,
+                        filters = SearchFilterCriteria(category = SmsCategory.TRANSACTIONS),
+                        onClearFilters = {},
+                        onRetrySearch = {},
+                        onSetResultGrouping = {},
+                        onToggleSortOrder = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        saveViewScreenshot(checkNotNull(hostView), "/tmp/offline_search_error_placeholder.png")
+
+        composeRule.runOnUiThread { isRefining.value = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_refining_indicator").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_results_controls").assertIsDisplayed()
+        saveViewScreenshot(checkNotNull(hostView), "/tmp/offline_search_refinement_loading.png")
     }
 
     private fun saveViewScreenshot(

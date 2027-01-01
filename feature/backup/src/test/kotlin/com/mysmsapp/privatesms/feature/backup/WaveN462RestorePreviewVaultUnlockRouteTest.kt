@@ -126,7 +126,7 @@ class WaveN462RestorePreviewVaultUnlockRouteTest {
 
         composeRule.onNodeWithTag("restore_preview_sheet").assertIsDisplayed()
         composeRule
-            .onNodeWithText("1 items · 1 new · 0 already on device (skipped)")
+            .onNodeWithText(expectedSmsBreakdown(total = 1, newCount = 1, duplicateCount = 0))
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG).performScrollTo().assertIsDisplayed()
@@ -266,12 +266,24 @@ class WaveN462RestorePreviewVaultUnlockRouteTest {
 
         composeRule.onNodeWithTag("restore_preview_sheet").assertIsDisplayed()
         composeRule
-            .onNodeWithText("1 items · 1 new · 0 already on device (skipped)")
+            .onNodeWithText(expectedSmsBreakdown(total = 1, newCount = 1, duplicateCount = 0))
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onAllNodesWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG).assertCountEquals(0)
         composeRule.onAllNodesWithTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG).assertCountEquals(0)
     }
+
+    private fun expectedSmsBreakdown(
+        total: Int,
+        newCount: Int,
+        duplicateCount: Int,
+    ): String =
+        composeRule.activity.getString(
+            R.string.backup_restore_preview_sms_breakdown,
+            total,
+            newCount,
+            duplicateCount,
+        )
 
     private fun openRestorePreview(
         viewModel: BackupSettingsViewModel,

@@ -131,6 +131,7 @@
     <string name="offline_search_category_spam">Spam</string>
     <string name="offline_search_category_general">General</string>
     <string name="offline_search_category_custom">Custom</string>
+    <string name="offline_search_error_title">Couldn’t complete search</string>
     <string name="offline_search_error_search">Could not complete offline search. Tap Retry to try again.</string>
     <string name="offline_search_error_delete_recent">Could not delete recent search. Tap Retry to try again.</string>
     <string name="offline_search_error_clear_recents">Could not clear recent searches. Tap Retry to try again.</string>

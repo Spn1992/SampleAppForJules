@@ -19,6 +19,7 @@ object NotificationActionContract {
 
     const val ACTION_REPLY = "com.mysmsapp.privatesms.action.NOTIFICATION_REPLY"
     const val ACTION_MARK_AS_READ = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_AS_READ"
+    const val ACTION_MARK_ALL_AS_READ = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_ALL_AS_READ"
     const val ACTION_DELETE = "com.mysmsapp.privatesms.action.NOTIFICATION_DELETE"
     const val ACTION_DISMISS_NOTIFICATION = "com.mysmsapp.privatesms.action.NOTIFICATION_DISMISS"
     const val ACTION_COPY_OTP = "com.mysmsapp.privatesms.action.NOTIFICATION_COPY_OTP"
@@ -32,6 +33,7 @@ object NotificationActionContract {
     const val ACTION_MARK_BILL_PAID = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_BILL_PAID"
     const val ACTION_PAY_BILL = "com.mysmsapp.privatesms.action.NOTIFICATION_PAY_BILL"
     const val ACTION_RETRY_SCHEDULED_SMS = "com.mysmsapp.privatesms.action.NOTIFICATION_RETRY_SCHEDULED_SMS"
+    const val ACTION_RETRY_FAILED_SMS = "com.mysmsapp.privatesms.action.NOTIFICATION_RETRY_FAILED_SMS"
 
     const val KEY_TEXT_REPLY = "com.mysmsapp.privatesms.extra.KEY_TEXT_REPLY"
 
@@ -50,6 +52,9 @@ object NotificationActionContract {
     const val EXTRA_REMINDER_TYPE = "com.mysmsapp.privatesms.extra.NOTIFICATION_REMINDER_TYPE"
     const val EXTRA_SNOOZE_DURATION_MILLIS = "com.mysmsapp.privatesms.extra.NOTIFICATION_SNOOZE_DURATION_MILLIS"
     const val EXTRA_MUTE_DURATION_MILLIS = "com.mysmsapp.privatesms.extra.NOTIFICATION_MUTE_DURATION_MILLIS"
+    const val EXTRA_MARK_ALL_THREAD_IDS = "com.mysmsapp.privatesms.extra.NOTIFICATION_MARK_ALL_THREAD_IDS"
+    const val EXTRA_MARK_ALL_SENDERS = "com.mysmsapp.privatesms.extra.NOTIFICATION_MARK_ALL_SENDERS"
+    const val EXTRA_MARK_ALL_NOTIFICATION_IDS = "com.mysmsapp.privatesms.extra.NOTIFICATION_MARK_ALL_NOTIFICATION_IDS"
 
     const val EXTRA_OPEN_CONVERSATION = "com.mysmsapp.privatesms.extra.OPEN_CONVERSATION"
     const val EXTRA_CONVERSATION_SENDER = "com.mysmsapp.privatesms.extra.CONVERSATION_SENDER"
@@ -87,16 +92,6 @@ object NotificationActionContract {
             requestedDurationMillis
         } else {
             NotificationShadeMuteDuration.DEFAULT.durationMillis
-        }
-
-    fun resolveShadeSnoozeDurationMillis(requestedDurationMillis: Long): Long =
-        if (
-            requestedDurationMillis in
-            NotificationShadeSnoozeDuration.MIN_DURATION_MILLIS..NotificationShadeSnoozeDuration.MAX_DURATION_MILLIS
-        ) {
-            requestedDurationMillis
-        } else {
-            NotificationShadeSnoozeDuration.DEFAULT.durationMillis
         }
 
     const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"

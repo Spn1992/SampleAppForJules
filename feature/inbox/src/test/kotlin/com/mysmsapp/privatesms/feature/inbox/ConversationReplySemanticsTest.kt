@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -23,6 +26,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -362,7 +367,7 @@ class ConversationReplySemanticsTest {
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
                 .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
-                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Details collapsed"))
             val actionLabels = node.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
             assertTrue("Expected Select message action on $tag", "Select message" in actionLabels)
             assertTrue("Expected Reply action on $tag", "Reply" in actionLabels)
@@ -410,6 +415,97 @@ class ConversationReplySemanticsTest {
         assertTrue(
             "Reply" in unselectedBubble.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label },
         )
+    }
+
+    @Test
+    fun conversationReplyBar_hidesDeadSingleSimChipAndEmptyCounterWhenIdleAndRevealsOnFocusOrTyping() {
+        var draft by androidx.compose.runtime.mutableStateOf("")
+        val singleSim =
+            ActiveSimSlot(
+                subscriptionId = 1,
+                simSlotIndex = 0,
+                carrierName = "Airtel",
+                displayName = "Airtel",
+                isDefaultSms = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = sampleHeader,
+                            messages = emptyList(),
+                            selectedMessageId = null,
+                            activeSheetMode = ActiveSheetMode.NONE,
+                            replyDraft = draft,
+                            availableSims = listOf(singleSim),
+                            selectedSubscriptionId = 1,
+                            hasReadPhoneStatePermission = true,
+                        ),
+                    onReplyDraftChanged = { draft = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Idle single-SIM 1:1 thread hides inert SIM chip, empty-draft counter, and collapses metadata row.
+        composeRule.onNodeWithTag("conversation_sim_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_segment_counter").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_quick_reply_toggle_button").assertDoesNotExist()
+
+        // Focusing the reply input reveals the quick-reply trigger while keeping single-SIM chip hidden.
+        composeRule.onNodeWithTag("conversation_reply_input").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_quick_reply_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_sim_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_segment_counter").assertDoesNotExist()
+
+        // Typing a non-blank draft reveals the live SMS segment counter.
+        composeRule.onNodeWithTag("conversation_reply_input").performTextInput("Hello")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_segment_counter").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_sim_chip").assertDoesNotExist()
+    }
+
+    @Test
+    fun conversationReplyBar_showsGroupMmsStatusEvenWhenDraftEmpty() {
+        val singleSim =
+            ActiveSimSlot(
+                subscriptionId = 1,
+                simSlotIndex = 0,
+                carrierName = "Airtel",
+                displayName = "Airtel",
+                isDefaultSms = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = sampleHeader,
+                            messages = emptyList(),
+                            selectedMessageId = null,
+                            activeSheetMode = ActiveSheetMode.NONE,
+                            replyDraft = "",
+                            isGroupMmsThread = true,
+                            groupParticipants =
+                                listOf(
+                                    GroupParticipantUiModel("+919876543210", "Aditi"),
+                                    GroupParticipantUiModel("+919876543211", "Rohan"),
+                                ),
+                            availableSims = listOf(singleSim),
+                            selectedSubscriptionId = 1,
+                            hasReadPhoneStatePermission = true,
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_sim_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_segment_counter").assertIsDisplayed()
     }
 
     private fun sampleEvaluatedMessage(

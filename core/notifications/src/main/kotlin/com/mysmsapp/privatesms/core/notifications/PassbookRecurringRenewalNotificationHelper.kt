@@ -46,10 +46,7 @@ data class PassbookRecurringRenewalNotificationPayload(
 @Singleton
 class PassbookRecurringRenewalNotificationHelper private constructor(
     private val context: Context,
-    private val vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
-    private val financeAuthSessionManagerProvider: (() -> FinanceAuthSessionManager?)?,
-    private val previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)?,
-    private val passbookPrivacyPreferencesStoreProvider: (() -> PassbookPrivacyPreferencesStore?)?,
+    private val privacyProviders: PassbookPrivacyProviders,
 ) {
     @Inject
     constructor(
@@ -60,10 +57,13 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
         passbookPrivacyPreferencesStore: Lazy<PassbookPrivacyPreferencesStore>,
     ) : this(
         context = context,
-        vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
-        financeAuthSessionManagerProvider = { financeAuthSessionManager.get() },
-        previewPreferencesStoreProvider = { previewPreferencesStore.get() },
-        passbookPrivacyPreferencesStoreProvider = { passbookPrivacyPreferencesStore.get() },
+        privacyProviders =
+            PassbookPrivacyProviders.fromLazy(
+                vaultAuthSessionManager = vaultAuthSessionManager,
+                financeAuthSessionManager = financeAuthSessionManager,
+                previewPreferencesStore = previewPreferencesStore,
+                passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
+            ),
     )
 
     constructor(
@@ -74,10 +74,13 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
         passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
     ) : this(
         context = context,
-        vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
-        financeAuthSessionManagerProvider = financeAuthSessionManager?.let { manager -> { manager } },
-        previewPreferencesStoreProvider = previewPreferencesStore?.let { store -> { store } },
-        passbookPrivacyPreferencesStoreProvider = passbookPrivacyPreferencesStore?.let { store -> { store } },
+        privacyProviders =
+            PassbookPrivacyProviders.fromNullable(
+                vaultAuthSessionManager = vaultAuthSessionManager,
+                financeAuthSessionManager = financeAuthSessionManager,
+                previewPreferencesStore = previewPreferencesStore,
+                passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
+            ),
     )
 
     fun ensureChannelsRegistered() {
@@ -87,43 +90,16 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
     suspend fun postRenewalNotification(payload: PassbookRecurringRenewalNotificationPayload): Boolean {
         val normalizedKey = payload.commitmentKey.trim()
         if (normalizedKey.isEmpty()) return false
-        ensureChannelsRegistered()
-        if (!NotificationChannelSupport.canPostNotifications(context)) return false
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-
-        val shouldRedact =
-            NotificationPrivacyLockSupport.shouldRedactFinancialAlertDetails(
-                vaultAuthSessionManagerProvider = vaultAuthSessionManagerProvider,
-                financeAuthSessionManagerProvider = financeAuthSessionManagerProvider,
-                previewPreferencesStoreProvider = previewPreferencesStoreProvider,
-                passbookPrivacyPreferencesStoreProvider = passbookPrivacyPreferencesStoreProvider,
-            )
-
-        val redactedTitle = context.getString(R.string.notification_recurring_renewal_redacted_title)
-        val redactedBody = context.getString(R.string.notification_recurring_renewal_redacted_body)
-
-        val (contentTitle, contentBody) =
-            if (shouldRedact) {
-                redactedTitle to redactedBody
-            } else {
-                buildUnlockedCopy(payload)
-            }
-
-        val notificationId = notificationIdFor(normalizedKey)
-        val notificationTag = notificationTagFor(normalizedKey)
-        val notification =
-            PassbookNotificationSupport.buildPrivatePassbookReminderNotification(
-                context = context,
-                channelId = ScheduleNotificationHelper.CHANNEL_BILLS,
-                notificationId = notificationId,
-                contentTitle = contentTitle,
-                contentBody = contentBody,
-                redactedTitle = redactedTitle,
-                redactedBody = redactedBody,
-            )
-
-        manager.notify(notificationTag, notificationId, notification)
-        return true
+        return PassbookNotificationSupport.postPrivatePassbookReminderNotification(
+            context = context,
+            privacyProviders = privacyProviders,
+            channelId = ScheduleNotificationHelper.CHANNEL_BILLS,
+            notificationId = notificationIdFor(normalizedKey),
+            redactedTitleRes = R.string.notification_recurring_renewal_redacted_title,
+            redactedBodyRes = R.string.notification_recurring_renewal_redacted_body,
+            notificationTag = notificationTagFor(normalizedKey),
+            buildUnlockedCopy = { buildUnlockedCopy(payload) },
+        )
     }
 
     fun cancelRenewalNotification(commitmentKey: String) {
@@ -210,16 +186,11 @@ class PassbookRecurringRenewalNotificationHelper private constructor(
             )
 
         fun cancelAllRenewalNotifications(context: Context) {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            val activeRenewals =
-                runCatching {
-                    manager.activeNotifications
-                        .filter { sbn ->
-                            sbn.tag?.startsWith(NOTIFICATION_TAG_PREFIX) == true
-                        }.map { sbn -> sbn.tag to sbn.id }
-                }.getOrDefault(emptyList())
-            for ((tag, id) in activeRenewals) {
-                manager.cancel(tag, id)
+            PassbookNotificationSupport.cancelActiveNotifications(
+                context = context,
+                useTag = true,
+            ) { sbn ->
+                sbn.tag?.startsWith(NOTIFICATION_TAG_PREFIX) == true
             }
         }
     }

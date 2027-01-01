@@ -231,6 +231,11 @@ class EphemeralArchiveViewerStore private constructor(
             }
         }
 
+    internal fun queryProtectedOnlyMediaKeys(): Set<String> =
+        withOpenReadLock {
+            ArchiveMediaBlobQueries.queryProtectedOnlyMediaKeys(helper.readableDatabase)
+        }
+
     internal fun stripUncachedPreviewMediaKeys(uncachedKeys: Set<String>) {
         if (uncachedKeys.isEmpty()) return
         withOpenReadLock {
@@ -1271,6 +1276,15 @@ private const val SELECT_MEDIA_KEY_PROTECTED_ONLY_SQL =
         END AS is_protected_only
     """
 
+private const val SELECT_PROTECTED_ONLY_MEDIA_KEYS_SQL =
+    """
+    SELECT r.media_key
+    FROM viewer_media_refs r
+    INNER JOIN viewer_messages m ON m.id = r.message_id
+    GROUP BY r.media_key
+    HAVING MAX(CASE WHEN m.storage_scope = 'INBOX' THEN 1 ELSE 0 END) = 0
+    """
+
 private object ArchiveMediaBlobQueries {
     fun queryMediaPreviewBlob(
         db: SupportSQLiteDatabase,
@@ -1305,6 +1319,19 @@ private object ArchiveMediaBlobQueries {
         db.query(SELECT_MEDIA_KEY_PROTECTED_ONLY_SQL, arrayOf(mediaKey, mediaKey)).use { cursor ->
             cursor.moveToFirst() && cursor.getInt(0) == 1
         }
+
+    fun queryProtectedOnlyMediaKeys(db: SupportSQLiteDatabase): Set<String> {
+        val protectedKeys = HashSet<String>()
+        db.query(SELECT_PROTECTED_ONLY_MEDIA_KEYS_SQL).use { cursor ->
+            while (cursor.moveToNext()) {
+                val key = cursor.getString(0)
+                if (!key.isNullOrBlank()) {
+                    protectedKeys += key
+                }
+            }
+        }
+        return protectedKeys
+    }
 }
 
 private const val POPULATE_LOCKED_CONVERSATION_SUMMARIES_SQL =

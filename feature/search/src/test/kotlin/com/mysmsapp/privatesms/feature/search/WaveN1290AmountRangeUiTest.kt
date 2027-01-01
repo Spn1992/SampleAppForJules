@@ -8,9 +8,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -278,6 +284,52 @@ class WaveN1290AmountRangeUiTest {
         assertNull(filters.currencyCode)
         assertNull(filters.minAmount)
         assertNull(filters.maxAmount)
+    }
+
+    @Test
+    fun currencyChips_exposeSelectableGroupAndRadioButtonSemanticsAcrossAllOptions() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+
+        val hasSelectableGroup = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+        val hasRadioRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        composeRule
+            .onNodeWithTag("search_filter_amount_currency_group")
+            .performScrollTo()
+            .assert(hasSelectableGroup)
+
+        val options =
+            listOf(
+                "search_filter_amount_currency_any" to null,
+                "search_filter_amount_currency_inr" to "INR",
+                "search_filter_amount_currency_usd" to "USD",
+                "search_filter_amount_currency_eur" to "EUR",
+                "search_filter_amount_currency_gbp" to "GBP",
+            )
+        for ((tag, _) in options) {
+            composeRule.onNodeWithTag(tag).performScrollTo().assert(hasRadioRole)
+        }
+        composeRule.onNodeWithTag("search_filter_amount_currency_any").assertIsSelected()
+
+        for ((selectedTag, expectedCode) in options.drop(1) + options.first()) {
+            composeRule.onNodeWithTag(selectedTag).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertEquals(expectedCode, filters.currencyCode)
+            for ((tag, _) in options) {
+                val node = composeRule.onNodeWithTag(tag)
+                if (tag == selectedTag) {
+                    node.assertIsSelected()
+                } else {
+                    node.assertIsNotSelected()
+                }
+            }
+        }
     }
 
     @Test

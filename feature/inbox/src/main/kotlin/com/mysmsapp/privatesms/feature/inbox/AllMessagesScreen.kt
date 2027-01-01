@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -202,8 +203,11 @@ fun AllMessagesScreen(
     var persistenceNotice by remember { mutableStateOf<String?>(null) }
     var persistenceNoticeIsError by remember { mutableStateOf(false) }
     var retryableDelete by remember { mutableStateOf<AllMessagesRetryableDelete?>(null) }
-    var isSelectionMode by remember { mutableStateOf(false) }
-    val selectedSmsIdsState = remember { mutableStateOf<Set<String>>(emptySet()) }
+    var isSelectionMode by rememberSaveable { mutableStateOf(false) }
+    val selectedSmsIdsState =
+        rememberSaveable(stateSaver = InboxStringSetSaver) {
+            mutableStateOf<Set<String>>(emptySet())
+        }
     val selectionState = rememberSelectionStateHolder(selectedSmsIdsState)
     val onToggleSmsSelection =
         remember(selectedSmsIdsState) {
@@ -212,8 +216,8 @@ fun AllMessagesScreen(
                 selectedSmsIdsState.value = if (selected) current + smsId else current - smsId
             }
         }
-    var showEmptySpamDialog by remember { mutableStateOf(false) }
-    var showBulkDeleteDialog by remember { mutableStateOf(false) }
+    var showEmptySpamDialog by rememberSaveable { mutableStateOf(false) }
+    var showBulkDeleteDialog by rememberSaveable { mutableStateOf(false) }
     val deleteUnavailableText = stringResource(R.string.inbox_all_messages_delete_unavailable)
     val genericDeleteFailedText = stringResource(R.string.inbox_all_messages_delete_failed)
 

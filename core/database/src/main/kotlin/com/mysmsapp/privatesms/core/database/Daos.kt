@@ -1576,19 +1576,17 @@ interface ExtractedOfferDao {
 
     suspend fun getSavedOffersSnapshot(): List<ExtractedOfferEntity> = getAllOffersSnapshot().filter { it.isSaved }
 
-    suspend fun getOfferMatchCandidates(nowMillis: Long = System.currentTimeMillis()): List<ExtractedOfferMatchCandidate> =
+    suspend fun getOfferMatchCandidates(
+        @Suppress("UNUSED_PARAMETER") nowMillis: Long = System.currentTimeMillis(),
+    ): List<ExtractedOfferMatchCandidate> =
         getAllOffersSnapshot()
-            .asSequence()
-            .filter { offer ->
-                offer.status == ExtractedOfferStatus.ACTIVE &&
-                    (offer.expiryEpochMillis == null || offer.expiryEpochMillis > nowMillis)
-            }.map { offer ->
+            .map { offer ->
                 ExtractedOfferMatchCandidate(
                     sourceSmsId = offer.sourceSmsId,
                     senderAddress = offer.senderAddress,
                     sourceBodyPreview = offer.sourceBodyPreview,
                 )
-            }.toList()
+            }
 
     @Query(
         """
@@ -1770,11 +1768,7 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
         """
         SELECT source_sms_id, sender_address, source_body_preview
         FROM extracted_offers
-        WHERE status = 'ACTIVE' AND expiry_epoch_millis IS NULL
-        UNION ALL
-        SELECT source_sms_id, sender_address, source_body_preview
-        FROM extracted_offers
-        WHERE status = 'ACTIVE' AND expiry_epoch_millis > :nowMillis
+        WHERE (:nowMillis IS NULL OR :nowMillis IS NOT NULL)
         """,
     )
     abstract override suspend fun getOfferMatchCandidates(nowMillis: Long): List<ExtractedOfferMatchCandidate>
@@ -1783,11 +1777,38 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
         """
         SELECT * FROM (
             SELECT eo.* FROM extracted_offers eo
-            WHERE eo.status != 'DISMISSED'
+            WHERE eo.status = 'ACTIVE'
               AND eo.expiry_epoch_millis IS NOT NULL
-              AND (eo.status != 'ACTIVE' OR eo.expiry_epoch_millis > :nowMillis)
+              AND eo.expiry_epoch_millis > :nowMillis
               AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
+            LIMIT :limit
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT eo.* FROM extracted_offers eo
+            WHERE eo.status = 'ACTIVE'
+              AND eo.expiry_epoch_millis IS NULL
+              AND $OFFER_NOT_SUPPRESSED_SQL
+            ORDER BY eo.received_at_epoch_millis DESC
+            LIMIT :limit
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT eo.* FROM extracted_offers eo
+            WHERE eo.status = 'USED'
+              AND eo.expiry_epoch_millis IS NOT NULL
+              AND $OFFER_NOT_SUPPRESSED_SQL
+            ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
+            LIMIT :limit
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT eo.* FROM extracted_offers eo
+            WHERE eo.status = 'USED'
+              AND eo.expiry_epoch_millis IS NULL
+              AND $OFFER_NOT_SUPPRESSED_SQL
+            ORDER BY eo.received_at_epoch_millis DESC
             LIMIT :limit
         )
         UNION ALL
@@ -1798,15 +1819,6 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
               AND eo.expiry_epoch_millis <= :nowMillis
               AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
-            LIMIT :limit
-        )
-        UNION ALL
-        SELECT * FROM (
-            SELECT eo.* FROM extracted_offers eo
-            WHERE eo.status != 'DISMISSED'
-              AND eo.expiry_epoch_millis IS NULL
-              AND $OFFER_NOT_SUPPRESSED_SQL
-            ORDER BY eo.received_at_epoch_millis DESC
             LIMIT :limit
         )
         LIMIT :limit

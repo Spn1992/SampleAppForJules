@@ -219,8 +219,7 @@ class WaveN57BillReconciliationRemindersTest {
             }
         }
 
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
 
         composeRule
             .onNodeWithTag(RemindersTestTags.COMPLETED_SECTION_HEADER)

@@ -150,9 +150,16 @@ class WaveN1051PinnedBackupRestoreVaultIsolationTest {
                     attachmentCrypto = null,
                     createdAtEpochMs = now,
                 )
+            val thrown =
+                try {
+                    dataSource.pinnedMessages().toList()
+                    null
+                } catch (e: java.io.IOException) {
+                    e
+                }
             assertTrue(
-                "Pinned backup export must fail closed on corrupted pre-registered Vault JSON",
-                dataSource.pinnedMessages().toList().isEmpty(),
+                "Pinned backup export must abort with IOException on corrupted pre-registered Vault JSON",
+                thrown is java.io.IOException,
             )
 
             database.pinnedMessageDao().unpinThread(201L)

@@ -180,23 +180,33 @@ class WaveN1249ArchiveViewerPhotoRetryCoordinatorTest {
 
             EphemeralArchiveViewerStore.open(context, cacheRoot, testFactoryProvider).use { store ->
                 insertTestPhotoMessage(store, fixture.sha, ArchiveMessageScope.VAULT)
-                val coordinator = DeferredSidecarPreviewCoordinator(store, buildDeferredWork(fixture, gatedSource), Dispatchers.IO)
+                val coordinator =
+                    DeferredSidecarPreviewCoordinator(
+                        store = store,
+                        work = buildDeferredWork(fixture, gatedSource, isProtected = true),
+                        ioDispatcher = Dispatchers.IO,
+                    )
                 val cache =
                     ArchiveMediaPreviewCache(
                         store = store,
                         ioDispatcher = Dispatchers.IO,
                         awaitPendingMediaKey = { key -> coordinator.awaitOrRetryMediaKey(key) },
-                        onCacheCleared = coordinator::cancelInFlightRetries,
+                        onCacheCleared = coordinator::onVaultLocked,
                     )
                 try {
                     withTimeout(5_000L) { coordinator.awaitCompletion() }
-                    shouldFail.set(false)
+                    assertEquals("Locked Vault must not download protected-only blobs", 0, openCount.get())
 
                     assertNull(
                         "Locked Vault must reject protected-only retry without touching sidecar source",
                         cache.loadPreviewBitmap(fixture.sha, includeProtected = false),
                     )
+                    assertEquals(0, openCount.get())
+
+                    coordinator.onVaultUnlocked()
+                    withTimeout(5_000L) { coordinator.awaitCompletion() }
                     assertEquals(1, openCount.get())
+                    shouldFail.set(false)
 
                     val inFlight = async(Dispatchers.IO) { cache.loadPreviewBitmap(fixture.sha, includeProtected = true) }
                     withTimeout(5_000L) { retryEntered.await() }
@@ -259,9 +269,11 @@ private fun buildDeferredWork(
     fixture: SingleBlobFixture,
     blobSource: SidecarBlobSource,
     budget: ArchiveMediaPreviewBudget = ArchiveMediaPreviewBudget(),
+    isProtected: Boolean = false,
 ): DeferredSidecarPreviewWork =
     DeferredSidecarPreviewWork(
-        pendingBlobImages = mapOf(fixture.sha to "image/jpeg"),
+        publicPendingBlobImages = if (isProtected) emptyMap() else mapOf(fixture.sha to "image/jpeg"),
+        protectedPendingBlobImages = if (isProtected) mapOf(fixture.sha to "image/jpeg") else emptyMap(),
         blobTable = mapOf(fixture.sha to fixture.blobRef),
         blobSource = blobSource,
         previewBudget = budget,

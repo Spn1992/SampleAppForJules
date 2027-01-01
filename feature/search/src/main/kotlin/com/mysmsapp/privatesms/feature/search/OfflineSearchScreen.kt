@@ -2,25 +2,30 @@
 
 package com.mysmsapp.privatesms.feature.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -29,6 +34,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -47,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -56,9 +64,12 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
@@ -405,7 +416,7 @@ fun OfflineSearchTab(
 
             OfflineSearchInputField(
                 query = query,
-                isLoading = isLoading && resultsState != OfflineSearchResultsState.Loading,
+                isLoading = false,
                 onQueryChange = onQueryChange,
                 onClearQuery = onClearQuery,
                 onSubmitSearch = onSubmitSearch,
@@ -434,7 +445,8 @@ fun OfflineSearchTab(
                 matchingContactSuggestions.isNotEmpty() && effectiveSelectLiveContactSuggestion != null
             val showPermissionDeniedLiveHint =
                 matchingContactSuggestionsScopeHint == ContactSuggestionScopeHint.CONTACTS_PERMISSION_DENIED
-            if (isTypingUnfilteredQuery && (hasSelectableLiveContacts || showPermissionDeniedLiveHint)) {
+            val hasLiveContactStripContent = hasSelectableLiveContacts || showPermissionDeniedLiveHint
+            if (resultsState != OfflineSearchResultsState.Error && isTypingUnfilteredQuery && hasLiveContactStripContent) {
                 LiveContactSuggestionsStrip(
                     suggestions = if (hasSelectableLiveContacts) matchingContactSuggestions else emptyList(),
                     onSelectContact = effectiveSelectLiveContactSuggestion ?: {},
@@ -444,19 +456,30 @@ fun OfflineSearchTab(
                 )
             }
 
-            if (errorMessage != null) {
+            if (errorMessage != null && resultsState != OfflineSearchResultsState.Error) {
                 OfflineSearchErrorBanner(
                     errorMessage = errorMessage,
                     onRetry = onRetrySearch,
                 )
             }
 
-            if (showSearchResultsMode && (onSetResultGrouping != null || onToggleSortOrder != null)) {
+            if (resultsState == OfflineSearchResultsState.Results && (onSetResultGrouping != null || onToggleSortOrder != null)) {
                 OfflineSearchResultsControlRow(
                     resultGrouping = filters.resultGrouping,
                     sortOrder = filters.sortOrder,
                     onSetResultGrouping = onSetResultGrouping,
                     onToggleSortOrder = onToggleSortOrder,
+                )
+            }
+
+            if (isLoading && resultsState == OfflineSearchResultsState.Results) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.offline_search_loading_cd),
+                    variant = AccessibleProgressIndicatorVariant.Linear,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("offline_search_refining_indicator"),
                 )
             }
 
@@ -467,6 +490,8 @@ fun OfflineSearchTab(
                 expandedThreadIds = expandedThreadIds,
                 expandedThreadStates = expandedThreadStates,
                 query = query,
+                errorMessage = errorMessage,
+                onRetrySearch = onRetrySearch,
                 categoriesByMetaId = categoriesByMetaId,
                 archivedMetaIds = archivedMetaIds,
                 filters = filters,
@@ -629,6 +654,8 @@ private fun OfflineSearchBodyContent(
     expandedThreadIds: Set<Long>,
     expandedThreadStates: Map<Long, ConversationGroupExpansionState>,
     query: String,
+    errorMessage: String?,
+    onRetrySearch: () -> Unit,
     categoriesByMetaId: Map<Long, SmsCategory>,
     archivedMetaIds: Set<Long>,
     filters: SearchFilterCriteria,
@@ -677,7 +704,13 @@ private fun OfflineSearchBodyContent(
         OfflineSearchResultsState.Loading ->
             OfflineSearchLoadingState(modifier = modifier)
         OfflineSearchResultsState.Error ->
-            Spacer(modifier = modifier)
+            OfflineSearchErrorPlaceholder(
+                errorMessage = errorMessage ?: stringResource(R.string.offline_search_error_search),
+                hasActiveFilters = filters.hasActiveFilters && onClearFilters != null,
+                onRetry = onRetrySearch,
+                onClearFilters = { onClearFilters?.invoke() },
+                modifier = modifier,
+            )
         OfflineSearchResultsState.Empty -> {
             val missingCustomFolderName =
                 filters.customFolderName
@@ -725,20 +758,132 @@ private fun OfflineSearchBodyContent(
 
 @Composable
 private fun OfflineSearchLoadingState(modifier: Modifier = Modifier) {
-    Box(
+    Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(vertical = 32.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 8.dp)
                 .testTag("offline_search_loading_state"),
-        contentAlignment = Alignment.Center,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         AccessibleProgressIndicator(
             contentDescription = stringResource(R.string.offline_search_loading_cd),
-            variant = AccessibleProgressIndicatorVariant.Circular,
-            modifier = Modifier.testTag("offline_search_loading_indicator"),
+            variant = AccessibleProgressIndicatorVariant.Linear,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("offline_search_loading_indicator"),
         )
+        repeat(3) {
+            OfflineSearchLoadingSkeletonCard()
+        }
     }
+}
+
+@Composable
+private fun OfflineSearchLoadingSkeletonCard() {
+    val barColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clearAndSetSemantics {},
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .width(120.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(barColor),
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .width(56.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(barColor),
+                )
+            }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth(0.92f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(barColor),
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth(0.68f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(barColor),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineSearchErrorPlaceholder(
+    errorMessage: String,
+    hasActiveFilters: Boolean,
+    onRetry: () -> Unit,
+    onClearFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AccessibleStatePlaceholder(
+        kind = AccessibleStatePlaceholderKind.Error,
+        title = stringResource(R.string.offline_search_error_title),
+        titleIsHeading = true,
+        message = errorMessage,
+        icon = Icons.Outlined.ErrorOutline,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag("offline_search_error_state"),
+        actionContent = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PrivateSmsPrimaryButton(
+                    onClick = onRetry,
+                    modifier = Modifier.testTag("offline_search_retry_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.offline_search_retry_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                if (hasActiveFilters) {
+                    TextButton(
+                        onClick = onClearFilters,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("offline_search_error_clear_filters"),
+                    ) {
+                        Text(stringResource(R.string.offline_search_empty_results_clear_filters))
+                    }
+                }
+            }
+        },
+    )
 }
 
 private fun dispatchOpenResult(

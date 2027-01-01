@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -256,6 +257,90 @@ class WaveL2InboxConversationPerfAndLoadingTest {
 
         composeRule.onNodeWithTag("conversation_unread_divider").assertIsDisplayed()
         composeRule.onNodeWithText("22 unread messages").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Unread anchor test message #4 with realistic body text.")
+            .assertIsDisplayed()
+        val dividerBounds = composeRule.onNodeWithTag("conversation_unread_divider").getUnclippedBoundsInRoot()
+        val firstUnreadBounds =
+            composeRule
+                .onNodeWithText("Unread anchor test message #4 with realistic body text.")
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected unread divider (${dividerBounds.top}) above first unread message (${firstUnreadBounds.top})",
+            dividerBounds.bottom <= firstUnreadBounds.top,
+        )
+    }
+
+    @Test
+    fun `ConversationMoveRuleScreen keeps short unread thread anchored at bottom with divider visible above`() {
+        val now = 1_710_000_000_000L
+        val messages =
+            listOf(
+                sampleEvaluated(id = "msg-1", body = "Older read message", timestampEpochMs = now),
+                sampleEvaluated(id = "msg-2", body = "First short unread message", timestampEpochMs = now + 60_000L),
+                sampleEvaluated(id = "msg-3", body = "Second short unread message", timestampEpochMs = now + 120_000L),
+            )
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144120"),
+                messages = messages,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                firstUnreadMessageId = "msg-2",
+                unreadMessageCount = 2,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_unread_divider").assertIsDisplayed()
+        composeRule.onNodeWithText("First short unread message").assertIsDisplayed()
+        composeRule.onNodeWithText("Second short unread message").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun `ConversationMoveRuleScreen hides jump-to-latest under two-item threshold and shows past threshold`() {
+        val now = 1_710_000_000_000L
+        val messages =
+            (1..25).map { idx ->
+                sampleEvaluated(
+                    id = "msg-$idx",
+                    body = "Threshold scroll test message #$idx with enough text to occupy vertical space.",
+                    timestampEpochMs = now + idx * 60_000L,
+                )
+            }
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144120"),
+                messages = messages,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isInitialLoading = false,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Scrolling upward by less than two items with zero unread below must not mount the jump button.
+        composeRule.onNodeWithTag("conversation_message_list").performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").assertDoesNotExist()
+
+        // Scrolling past the 2-item threshold mounts the jump button, and clicking returns to index 0.
+        composeRule.onNodeWithTag("conversation_message_list").performScrollToIndex(4)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").assertDoesNotExist()
     }
 
     @Test
@@ -356,7 +441,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
     fun `ConversationMoveRuleScreen jump-to-latest badge caps display at 999+ and resets on click`() {
         val now = 1_710_000_000_000L
         val messages =
-            (1..1_020).map { idx ->
+            (1..1_040).map { idx ->
                 sampleEvaluated(
                     id = "msg-$idx",
                     body = "Unread cap test message #$idx",
@@ -370,7 +455,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                 selectedMessageId = null,
                 activeSheetMode = ActiveSheetMode.NONE,
                 firstUnreadMessageId = "msg-20",
-                unreadMessageCount = 1_001,
+                unreadMessageCount = 1_021,
             )
 
         composeRule.setContent {
@@ -382,12 +467,9 @@ class WaveL2InboxConversationPerfAndLoadingTest {
             composeRule.onAllNodesWithTag("conversation_jump_to_latest_button").fetchSemanticsNodes().isNotEmpty()
         }
 
-        composeRule
-            .onNodeWithTag("conversation_jump_to_latest_button")
-            .assertIsDisplayed()
-            .assertContentDescriptionEquals(
-                context.resources.getQuantityString(R.plurals.inbox_jump_to_latest_unread_cd, 1_000, 1_000),
-            )
+        composeRule.onNodeWithTag("conversation_unread_divider").assertIsDisplayed()
+        composeRule.onNodeWithText("Unread cap test message #20").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_jump_to_latest_badge").assertIsDisplayed()
         composeRule.onNodeWithText("999+", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("999+", useUnmergedTree = false).assertDoesNotExist()

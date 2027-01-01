@@ -136,6 +136,14 @@ enum class OffersViewMode(
     BY_MERCHANT(R.string.offers_view_mode_by_merchant),
 }
 
+enum class OfferSortOption(
+    @StringRes val labelRes: Int,
+) {
+    EXPIRING_SOONEST(R.string.offers_sort_expiring_soonest),
+    NEWEST_RECEIVED(R.string.offers_sort_newest_received),
+    MERCHANT_AZ(R.string.offers_sort_merchant_az),
+}
+
 data class OfferMerchantGroup(
     val merchantKey: String,
     val displayName: String,
@@ -153,6 +161,7 @@ data class OffersUiState(
     val selectedFilter: OfferFilterTab = OfferFilterTab.ALL_ACTIVE,
     val selectedBrand: String? = null,
     val selectedCategory: OfferCategory? = null,
+    val selectedSort: OfferSortOption = OfferSortOption.EXPIRING_SOONEST,
     val availableBrands: List<OfferBrandOption> = emptyList(),
     val availableCategories: List<OfferCategory> = emptyList(),
     val expiringTonightFeatured: OfferCardItem? = null,
@@ -180,7 +189,16 @@ data class OffersUiState(
         get() = query.isNotBlank() || selectedBrand != null || selectedCategory != null
 
     val showSecondaryFilters: Boolean
-        get() = !isLoading && !hasLoadError && (availableBrands.isNotEmpty() || availableCategories.isNotEmpty())
+        get() =
+            !isLoading &&
+                !hasLoadError &&
+                (
+                    availableBrands.isNotEmpty() ||
+                        availableCategories.isNotEmpty() ||
+                        visibleOffers.isNotEmpty() ||
+                        expiringTonightFeatured != null ||
+                        merchantGroups.isNotEmpty()
+                )
 }
 
 private data class FailedStatusMutation(
@@ -440,6 +458,7 @@ private sealed interface FilteredOffersStreamState {
         val selectedFilter: OfferFilterTab,
         val selectedBrand: String?,
         val selectedCategory: OfferCategory?,
+        val selectedSort: OfferSortOption,
     ) : FilteredOffersStreamState
 
     data class Loaded(
@@ -452,6 +471,7 @@ private sealed interface FilteredOffersStreamState {
         val selectedFilter: OfferFilterTab,
         val selectedBrand: String?,
         val selectedCategory: OfferCategory?,
+        val selectedSort: OfferSortOption,
     ) : FilteredOffersStreamState
 }
 
@@ -479,6 +499,7 @@ private fun buildOffersUiState(
                 selectedFilter = filteredState.selectedFilter,
                 selectedBrand = filteredState.selectedBrand,
                 selectedCategory = filteredState.selectedCategory,
+                selectedSort = filteredState.selectedSort,
                 viewMode = presentationState.viewMode,
                 collapsedMerchantKeys = presentationState.collapsedMerchantKeys,
                 autoRemindBookmarkedOffers = autoRemindEnabled,
@@ -495,6 +516,7 @@ private fun buildOffersUiState(
                 selectedFilter = filteredState.selectedFilter,
                 selectedBrand = filteredState.selectedBrand,
                 selectedCategory = filteredState.selectedCategory,
+                selectedSort = filteredState.selectedSort,
                 viewMode = presentationState.viewMode,
                 collapsedMerchantKeys = presentationState.collapsedMerchantKeys,
                 autoRemindBookmarkedOffers = autoRemindEnabled,
@@ -543,6 +565,7 @@ private fun buildLoadedOffersUiState(
         selectedFilter = filtered.selectedFilter,
         selectedBrand = filtered.selectedBrand,
         selectedCategory = filtered.selectedCategory,
+        selectedSort = filtered.selectedSort,
         availableBrands = filtered.availableBrands,
         availableCategories = filtered.snapshot.availableCategories,
         expiringTonightFeatured = filtered.expiringTonightFeatured,
@@ -651,6 +674,7 @@ class OffersViewModel
         private val selectedFilterFlow = MutableStateFlow(OfferFilterTab.ALL_ACTIVE)
         private val selectedBrandFlow = MutableStateFlow<String?>(null)
         private val selectedCategoryFlow = MutableStateFlow<OfferCategory?>(null)
+        private val selectedSortFlow = MutableStateFlow(OfferSortOption.EXPIRING_SOONEST)
         private val selectedOfferIdFlow = MutableStateFlow<String?>(null)
         private val viewModeFlow = MutableStateFlow(initialViewMode)
         private val viewModeLock = Any()
@@ -860,19 +884,24 @@ class OffersViewModel
 
         private val filterCriteriaFlow: Flow<OffersFilterCriteria> =
             combine(
-                queryFlow,
-                selectedFilterFlow,
-                selectedBrandFlow,
-                selectedCategoryFlow,
+                combine(
+                    queryFlow,
+                    selectedFilterFlow,
+                    selectedBrandFlow,
+                    selectedCategoryFlow,
+                    selectedSortFlow,
+                ) { query, selectedFilter, selectedBrand, selectedCategory, selectedSort ->
+                    OffersFilterCriteria(
+                        query = query,
+                        selectedFilter = selectedFilter,
+                        selectedBrand = selectedBrand,
+                        selectedCategory = selectedCategory,
+                        selectedSort = selectedSort,
+                    )
+                },
                 bookmarkStore.bookmarkedOfferIds,
-            ) { query, selectedFilter, selectedBrand, selectedCategory, bookmarkedIds ->
-                OffersFilterCriteria(
-                    query = query,
-                    selectedFilter = selectedFilter,
-                    selectedBrand = selectedBrand,
-                    selectedCategory = selectedCategory,
-                    bookmarkedOfferIds = bookmarkedIds,
-                )
+            ) { criteria, bookmarkedIds ->
+                criteria.copy(bookmarkedOfferIds = bookmarkedIds)
             }.distinctUntilChanged()
 
         private val filteredOffersFlow: Flow<FilteredOffersStreamState> =
@@ -887,6 +916,7 @@ class OffersViewModel
                             selectedFilter = criteria.selectedFilter,
                             selectedBrand = criteria.selectedBrand,
                             selectedCategory = criteria.selectedCategory,
+                            selectedSort = criteria.selectedSort,
                         )
 
                     MappedOffersStreamState.Failed ->
@@ -895,6 +925,7 @@ class OffersViewModel
                             selectedFilter = criteria.selectedFilter,
                             selectedBrand = criteria.selectedBrand,
                             selectedCategory = criteria.selectedCategory,
+                            selectedSort = criteria.selectedSort,
                         )
 
                     is MappedOffersStreamState.Loaded ->
@@ -1022,6 +1053,10 @@ class OffersViewModel
             selectedCategoryFlow.update { current ->
                 if (category != null && current == category) null else category
             }
+        }
+
+        fun onSelectSort(option: OfferSortOption) {
+            selectedSortFlow.value = option
         }
 
         fun onClearFilters() {
@@ -1227,6 +1262,7 @@ class OffersViewModel
                         selectedFilter = OfferFilterTab.EXPIRED,
                         selectedBrand = selectedBrandFlow.value,
                         selectedCategory = selectedCategoryFlow.value,
+                        selectedSort = selectedSortFlow.value,
                         bookmarkedOfferIds = bookmarkStore.bookmarkedOfferIds.value,
                     ),
                 currentState = uiState.value,

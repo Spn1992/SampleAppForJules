@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupSimSubscriptionsSnapshot
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
+import com.mysmsapp.privatesms.feature.backup.BackupVaultIsolationPolicy
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
@@ -79,6 +80,7 @@ import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingReport
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SettingsAndRulesTransferVaultPolicy
 import com.mysmsapp.privatesms.feature.backup.SimSubscriptionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SimSubscriptionRemapper
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
@@ -603,11 +605,28 @@ interface SmsRestoreStore {
 
     suspend fun restoreAppSettings(settings: Map<String, String>): Int = 0
 
+    suspend fun restoreAppSettings(
+        settings: Map<String, String>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int = restoreAppSettings(settings)
+
+    suspend fun replaceSenderRules(
+        rules: List<SenderRuleRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ) = replaceSenderRules(rules)
+
     suspend fun replaceScopedSenderRules(rules: List<ScopedSenderRuleBackupRecord>) {
         replaceSenderRules(rules.map { it.toLegacySenderRuleRecord() })
     }
 
+    suspend fun replaceScopedSenderRules(
+        rules: List<ScopedSenderRuleBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ) = replaceScopedSenderRules(rules)
+
     suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int = 0
+
+    suspend fun purgeDerivedArtifactsForActiveBlockRules(): Unit = Unit
 
     suspend fun restoreKeywordSortingRulesBatch(rules: List<KeywordSortingRuleBackupRecord>): Int = 0
 
@@ -1302,6 +1321,7 @@ class BackupRestoreManager(
                 )
             }
         if (completed.organizationCounts.customSmsParserRulesRestored > 0) runPostRestoreCustomRuleBackfill(store, logger)
+        if (completed.organizationCounts.blockRulesRestored > 0) runPostRestoreBlockedDerivedArtifactPurge(store, logger)
         return completed
     }
 
@@ -1485,8 +1505,7 @@ class BackupRestoreManager(
         when (record) {
             is NdjsonArchiveRecord.BlockRule -> {
                 if (!contentSelection.includeRules) return
-                acc.blockRulesRestored +=
-                    bufferAndFlushOrgBatch(acc.blockRuleBuffer, record.record, store::restoreBlockRulesBatch)
+                acc.blockRuleBuffer.add(record.record)
             }
             is NdjsonArchiveRecord.KeywordSortingRule -> {
                 if (!contentSelection.includeRules) return
@@ -1657,6 +1676,7 @@ private suspend fun applyLegacyPayloadWithStore(
             )
         if (preflightOutcome != null) return@use preflightOutcome
 
+        val vaultGate = resolveLegacyLockedVaultMetadataGate(store, contentSelection)
         val smsStats =
             applyFilteredLegacyMessages(
                 messages = payload.messages,
@@ -1664,6 +1684,7 @@ private suspend fun applyLegacyPayloadWithStore(
                 conflictPolicy = conflictPolicy,
                 session = session,
                 batchSize = batchSize,
+                vaultGate = vaultGate,
             )
         val auxCounts =
             mergeAuxiliaryRecords(
@@ -1677,30 +1698,47 @@ private suspend fun applyLegacyPayloadWithStore(
                     },
                 incomingFinance = if (contentSelection.includeFinance) payload.financeTransactions else emptyList(),
                 resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
+                vaultGate = vaultGate,
             )
-        logger.info(
-            event = "restore_completed",
-            attributes =
-                mapOf(
-                    "insertedCount" to smsStats.inserted.toString(),
-                    "duplicatesSkipped" to smsStats.duplicatesSkipped.toString(),
-                    "schemaVersion" to payload.schemaVersion.toString(),
-                ),
-        )
-        RestoreOutcome.Completed(
-            RestoreSummary(
-                totalInArchive = payload.messages.size,
-                messagesInserted = smsStats.inserted,
-                duplicatesSkipped = smsStats.duplicatesSkipped,
-                conflictsPreserved = smsStats.conflictsPreserved,
-                conflictsOverwritten = smsStats.conflictsOverwritten,
-                rulesMerged = auxCounts.rulesAdded,
-                remindersMerged = auxCounts.remindersAdded,
-                financeRecordsMerged = auxCounts.financeAdded,
-                verifiedPayloadSha256 = verifiedPayloadSha256,
-            ),
+        buildLegacyRestoreCompleted(
+            logger = logger,
+            payload = payload,
+            smsStats = smsStats,
+            auxCounts = auxCounts,
+            verifiedPayloadSha256 = verifiedPayloadSha256,
         )
     }
+
+private fun buildLegacyRestoreCompleted(
+    logger: PrivacySafeLogger,
+    payload: BackupPayload,
+    smsStats: SmsBatchMergeStats,
+    auxCounts: AuxMergeCounts,
+    verifiedPayloadSha256: String,
+): RestoreOutcome.Completed {
+    logger.info(
+        event = "restore_completed",
+        attributes =
+            mapOf(
+                "insertedCount" to smsStats.inserted.toString(),
+                "duplicatesSkipped" to smsStats.duplicatesSkipped.toString(),
+                "schemaVersion" to payload.schemaVersion.toString(),
+            ),
+    )
+    return RestoreOutcome.Completed(
+        RestoreSummary(
+            totalInArchive = payload.messages.size,
+            messagesInserted = smsStats.inserted,
+            duplicatesSkipped = smsStats.duplicatesSkipped,
+            conflictsPreserved = smsStats.conflictsPreserved,
+            conflictsOverwritten = smsStats.conflictsOverwritten,
+            rulesMerged = auxCounts.rulesAdded,
+            remindersMerged = auxCounts.remindersAdded,
+            financeRecordsMerged = auxCounts.financeAdded,
+            verifiedPayloadSha256 = verifiedPayloadSha256,
+        ),
+    )
+}
 
 private fun logStreamingRestoreCompleted(
     logger: PrivacySafeLogger,
@@ -1875,19 +1913,20 @@ private suspend fun processFilteredVaultStreamingRecord(
     )
 }
 
+@Suppress("LongParameterList")
 private suspend fun applyFilteredLegacyMessages(
     messages: List<SmsMessageRecord>,
     contentSelection: RestoreContentSelection,
     conflictPolicy: ConflictResolutionPolicy,
     session: SmsRestoreSession,
     batchSize: Int,
+    vaultGate: LockedVaultMetadataGate? = null,
 ): SmsBatchMergeStats {
-    if (!contentSelection.includeSms) return SmsBatchMergeStats()
+    if (!contentSelection.includeSms || vaultGate?.failClosed == true) return SmsBatchMergeStats()
     val filtered =
-        if (contentSelection.hasMessageFilter) {
-            messages.filter { matchesSmsSelection(it, contentSelection) }
-        } else {
-            messages
+        messages.filter { record ->
+            (!contentSelection.hasMessageFilter || matchesSmsSelection(record, contentSelection)) &&
+                (vaultGate == null || vaultGate.isSmsRecordAllowed(record, session))
         }
     return if (filtered.isNotEmpty()) {
         applyLegacySmsBatches(filtered, conflictPolicy, session, batchSize)
@@ -3106,12 +3145,42 @@ private suspend fun flushAppSettings(
                 } else {
                     allowed.filterKeys { it !in BackupSettingsAllowlist.VAULT_METADATA_KEYS }
                 }
+            }.let { allowed ->
+                if (vaultGate == null) {
+                    allowed
+                } else {
+                    filterSettingsForLockedVault(allowed, vaultGate)
+                }
             }
     return if (remappedSettings.isNotEmpty()) {
-        store.restoreAppSettings(remappedSettings)
+        store.restoreAppSettings(
+            settings = remappedSettings,
+            isAddressVaulted = vaultGate?.let { gate -> gate::isAddressVaulted },
+        )
     } else {
         0
     }
+}
+
+private fun filterSettingsForLockedVault(
+    settings: Map<String, String>,
+    vaultGate: LockedVaultMetadataGate,
+): Map<String, String> {
+    val resolved = LinkedHashMap<String, String>(settings.size)
+    for ((key, value) in settings) {
+        val filteredValue =
+            BackupVaultIsolationPolicy.resolveMetadataEntryForVault(
+                key = key,
+                value = value,
+                existingValue = null,
+                failClosed = vaultGate.failClosed,
+                isVaultedAddress = vaultGate::isAddressVaulted,
+            )
+        if (filteredValue != null) {
+            resolved[key] = filteredValue
+        }
+    }
+    return resolved
 }
 
 @Suppress("LongParameterList")
@@ -3125,7 +3194,7 @@ private suspend fun flushOrganizationRecords(
     blobSource: SidecarBlobSource? = null,
     vaultGate: LockedVaultMetadataGate? = null,
 ): RestoredOrganizationCounts {
-    flushImmediateOrganizationBuffers(store, acc)
+    flushImmediateOrganizationBuffers(store, acc, vaultGate)
     flushRelinkedOrganizationBuffers(store, acc, session, contentSelection, blobTable, blobSource, vaultGate)
     val settingsRestored = flushAppSettings(store, acc, contentSelection, vaultGate)
     flushPassbookOverrideBuffers(
@@ -3134,6 +3203,7 @@ private suspend fun flushOrganizationRecords(
         session = session,
         contentSelection = contentSelection,
         overwriteExisting = conflictPolicy == ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+        vaultGate = vaultGate,
     )
     return RestoredOrganizationCounts(
         blockRulesRestored = acc.blockRulesRestored,
@@ -3180,10 +3250,27 @@ private suspend fun flushOrganizationRecords(
 private suspend fun flushImmediateOrganizationBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
+    vaultGate: LockedVaultMetadataGate? = null,
 ) {
     if (acc.blockRuleBuffer.isNotEmpty()) {
-        acc.blockRulesRestored += store.restoreBlockRulesBatch(acc.blockRuleBuffer)
-        acc.blockRuleBuffer.clear()
+        if (vaultGate?.failClosed == true) {
+            acc.blockRuleBuffer.clear()
+        } else {
+            if (vaultGate != null) {
+                acc.blockRuleBuffer.retainAll { record ->
+                    SettingsAndRulesTransferVaultPolicy.isNonContactBlockRuleType(record.ruleType) ||
+                        !BackupVaultIsolationPolicy.isBlockRuleVaulted(
+                            pattern = record.pattern,
+                            normalizedPattern = record.normalizedPattern,
+                            isVaultedAddress = vaultGate::isAddressVaulted,
+                        )
+                }
+            }
+            acc.blockRulesRestored +=
+                flushChunkedOrgBuffer(acc.blockRuleBuffer) { chunk ->
+                    store.restoreBlockRulesBatch(chunk)
+                }
+        }
     }
     if (acc.keywordSortingRuleBuffer.isNotEmpty()) {
         acc.keywordSortingRulesRestored += store.restoreKeywordSortingRulesBatch(acc.keywordSortingRuleBuffer)
@@ -3239,6 +3326,12 @@ private class LockedVaultMetadataGate(
 ) {
     fun isConversationAllowed(conversationKey: String): Boolean =
         !failClosed && !RestoreMetadataKeyNormalizer.isBlockedByVaultKeys(conversationKey, blockedConversationKeys)
+
+    fun isAddressVaulted(address: String): Boolean {
+        if (failClosed) return true
+        val normalized = RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(address) ?: return false
+        return !isConversationAllowed(normalized)
+    }
 
     fun isSmsRecordAllowed(
         record: SmsMessageRecord,
@@ -3329,6 +3422,19 @@ private suspend fun resolveLockedVaultMetadataGate(
         blockedConversationKeys = blockedKeys,
         blockedThreadIds = onDeviceScope?.threadIds.orEmpty(),
         failClosed = failClosed,
+    )
+}
+
+private suspend fun resolveLegacyLockedVaultMetadataGate(
+    store: SmsRestoreStore,
+    contentSelection: RestoreContentSelection,
+): LockedVaultMetadataGate? {
+    if (contentSelection.includeProtectedVault) return null
+    val onDeviceScope = store.currentOnDeviceVaultScope()
+    return LockedVaultMetadataGate(
+        blockedConversationKeys = onDeviceScope?.conversationKeys.orEmpty(),
+        blockedThreadIds = onDeviceScope?.threadIds.orEmpty(),
+        failClosed = onDeviceScope == null,
     )
 }
 
@@ -3624,7 +3730,29 @@ private suspend inline fun <T> flushChunkedOrgBuffer(
 private suspend fun flushRuleLedgerBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
+    vaultGate: LockedVaultMetadataGate? = null,
 ) {
+    if (vaultGate?.failClosed == true) {
+        acc.trustedSenderBuffer.clear()
+        acc.trai1909ReportBuffer.clear()
+        return
+    }
+    if (vaultGate != null) {
+        acc.trustedSenderBuffer.retainAll { record ->
+            !BackupVaultIsolationPolicy.isTrustedSenderVaulted(
+                normalizedAddress = record.normalizedAddress,
+                displayAddress = record.displayAddress,
+                isVaultedAddress = vaultGate::isAddressVaulted,
+            )
+        }
+        acc.trai1909ReportBuffer.retainAll { record ->
+            !BackupVaultIsolationPolicy.isTrai1909ReportVaulted(
+                senderAddress = record.senderAddress,
+                normalizedSender = record.normalizedSender,
+                isVaultedAddress = vaultGate::isAddressVaulted,
+            )
+        }
+    }
     acc.trustedSendersRestored +=
         flushChunkedOrgBuffer(acc.trustedSenderBuffer) { chunk ->
             store.restoreTrustedSendersBatch(chunk)
@@ -3635,12 +3763,14 @@ private suspend fun flushRuleLedgerBuffers(
         }
 }
 
+@Suppress("LongParameterList")
 private suspend fun flushPassbookOverrideBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
     session: SmsRestoreSession,
     contentSelection: RestoreContentSelection = RestoreContentSelection(),
     overwriteExisting: Boolean = false,
+    vaultGate: LockedVaultMetadataGate? = null,
 ) {
     acc.passbookTransactionOverridesRestored +=
         flushChunkedOrgBuffer(acc.passbookTransactionOverrideBuffer) { chunk ->
@@ -3650,7 +3780,7 @@ private suspend fun flushPassbookOverrideBuffers(
         flushChunkedOrgBuffer(acc.passbookCategoryOverrideBuffer) { chunk ->
             store.restorePassbookCategoryOverridesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
-    flushRuleLedgerBuffers(store, acc)
+    flushRuleLedgerBuffers(store, acc, vaultGate)
     acc.passbookMonthlyBudgetsRestored +=
         flushChunkedOrgBuffer(acc.passbookMonthlyBudgetBuffer) { chunk ->
             store.restorePassbookMonthlyBudgetsBatch(chunk)
@@ -3823,6 +3953,23 @@ private suspend fun runPostRestoreCustomRuleBackfill(
     }
 }
 
+@Suppress("TooGenericExceptionCaught")
+private suspend fun runPostRestoreBlockedDerivedArtifactPurge(
+    store: SmsRestoreStore,
+    logger: PrivacySafeLogger,
+) {
+    try {
+        store.purgeDerivedArtifactsForActiveBlockRules()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        logger.warn(
+            event = "post_restore_blocked_artifact_purge_failed",
+            attributes = mapOf("errorType" to (t::class.simpleName ?: "Throwable")),
+        )
+    }
+}
+
 private suspend fun flushPassbookReceiptAttachmentBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
@@ -3848,7 +3995,7 @@ private suspend fun mergeAuxiliaryRecords(
     vaultGate: LockedVaultMetadataGate? = null,
     isLinkedMessageBlocked: (fingerprint: String?, protocol: String?, sourceMessageId: Long?) -> Boolean = { _, _, _ -> false },
 ): AuxMergeCounts {
-    val rulesAdded = mergeIncomingSenderRules(store, incomingScopedRules, incomingRules)
+    val rulesAdded = mergeIncomingSenderRules(store, incomingScopedRules, incomingRules, vaultGate)
     val filteredReminders = filterIncomingRemindersByVault(incomingReminders, vaultGate, isLinkedMessageBlocked)
     val filteredFinance = filterIncomingFinanceByVault(incomingFinance, vaultGate, isLinkedMessageBlocked)
     val remindersAdded = mergeFilteredReminders(store, filteredReminders, resolveSmsProviderId)
@@ -3873,25 +4020,64 @@ private suspend fun mergeIncomingSenderRules(
     store: SmsRestoreStore,
     incomingScopedRules: List<ScopedSenderRuleBackupRecord>,
     incomingRules: List<SenderRuleRecord>,
+    vaultGate: LockedVaultMetadataGate? = null,
 ): Int {
+    if (vaultGate?.failClosed == true) return 0
+    val filteredScopedRules = filterScopedSenderRulesByVault(incomingScopedRules, vaultGate)
+    val filteredLegacyRules = filterLegacySenderRulesByVault(incomingRules, vaultGate)
+    if (filteredScopedRules.isEmpty() && filteredLegacyRules.isEmpty()) return 0
     val existingRules = store.currentSenderRules()
     var rulesAdded = 0
-    if (incomingScopedRules.isNotEmpty()) {
-        store.replaceScopedSenderRules(incomingScopedRules)
+    val isAddressVaulted = vaultGate?.let { gate -> gate::isAddressVaulted }
+    if (filteredScopedRules.isNotEmpty()) {
+        store.replaceScopedSenderRules(filteredScopedRules, isAddressVaulted)
         val afterRulesCount = store.currentSenderRules().size
         rulesAdded += (afterRulesCount - existingRules.size).coerceAtLeast(0)
     }
-    if (incomingRules.isNotEmpty()) {
-        val currentBeforeLegacy = if (incomingScopedRules.isNotEmpty()) store.currentSenderRules() else existingRules
+    if (filteredLegacyRules.isNotEmpty()) {
+        val currentBeforeLegacy = if (filteredScopedRules.isNotEmpty()) store.currentSenderRules() else existingRules
+        val currentPublicRules = filterLegacySenderRulesByVault(currentBeforeLegacy, vaultGate)
         val mergedRules =
-            (currentBeforeLegacy + incomingRules)
+            (currentPublicRules + filteredLegacyRules)
                 .groupBy { it.senderPattern }
                 .map { (_, candidates) -> candidates.maxBy { it.updatedAtEpochMs } }
-        rulesAdded += (mergedRules.size - currentBeforeLegacy.size).coerceAtLeast(0)
-        store.replaceSenderRules(mergedRules)
+        rulesAdded += (mergedRules.size - currentPublicRules.size).coerceAtLeast(0)
+        store.replaceSenderRules(mergedRules, isAddressVaulted)
     }
     return rulesAdded
 }
+
+private fun filterScopedSenderRulesByVault(
+    rules: List<ScopedSenderRuleBackupRecord>,
+    vaultGate: LockedVaultMetadataGate?,
+): List<ScopedSenderRuleBackupRecord> =
+    if (vaultGate == null) {
+        rules
+    } else {
+        rules.filterNot { rule ->
+            BackupVaultIsolationPolicy.isSenderRuleVaulted(
+                normalizedSender = rule.normalizedSender,
+                displaySender = rule.displaySender,
+                isVaultedAddress = vaultGate::isAddressVaulted,
+            )
+        }
+    }
+
+private fun filterLegacySenderRulesByVault(
+    rules: List<SenderRuleRecord>,
+    vaultGate: LockedVaultMetadataGate?,
+): List<SenderRuleRecord> =
+    if (vaultGate == null) {
+        rules
+    } else {
+        rules.filterNot { rule ->
+            BackupVaultIsolationPolicy.isSenderRuleVaulted(
+                normalizedSender = rule.senderPattern,
+                displaySender = rule.senderPattern,
+                isVaultedAddress = vaultGate::isAddressVaulted,
+            )
+        }
+    }
 
 private fun filterIncomingRemindersByVault(
     incomingReminders: List<RestorableReminderRecord>,

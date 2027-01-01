@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,7 +38,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -433,6 +437,47 @@ class WaveJm0EmojiPickerAndForwardSheetA11yTest {
             .performClick()
         assertEquals(1, editDismissed)
         assertEquals(1, quoteDismissed)
+    }
+
+    @Test
+    fun forwardDispatchInFlightWarning_meetsBorderContrastAndMinTouchTargetAcrossThemes() {
+        var activeTheme by mutableStateOf(ThemePreference.LIGHT)
+        var capturedScheme: ColorScheme? = null
+        var dismissedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = activeTheme) {
+                capturedScheme = MaterialTheme.colorScheme
+                ForwardDispatchProgressStep(
+                    progress = ForwardProgressUiState(completedCount = 3, totalCount = 8),
+                    showInFlightDismissWarning = true,
+                    onKeepOpen = {},
+                    onDismissAnyway = { dismissedCount += 1 },
+                )
+            }
+        }
+
+        listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED).forEachIndexed { index, theme ->
+            activeTheme = theme
+            composeRule.waitForIdle()
+
+            val scheme = requireNotNull(capturedScheme) { "Expected colorScheme for $theme" }
+            val borderContrast = SimColorResolver.contrastRatio(scheme.onSecondaryContainer, scheme.secondaryContainer)
+            assertTrue(
+                "Expected onSecondaryContainer border on secondaryContainer >= 3.0:1 in $theme, was ${"%.2f".format(borderContrast)}:1",
+                borderContrast >= 3.0,
+            )
+
+            composeRule
+                .onNodeWithTag(ConversationForwardSheetTestTags.IN_FLIGHT_DISMISS_ANYWAY_BUTTON)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHasClickAction()
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+            composeRule.waitForIdle()
+            assertEquals(index + 1, dismissedCount)
+        }
     }
 
     private fun sampleForwardChats(groupLabel: String): List<ForwardRecentChatItem> =

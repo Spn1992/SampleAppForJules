@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -56,8 +57,16 @@ class WaveN795RemindersChipReflowTest {
         }
         composeRule.waitForIdle()
 
-        val tags = ReminderFilterCategory.entries.map { "reminders_filter_${it.name}" }
-        assertAllWrappedWithinRoot(tags)
+        val compactTags =
+            compactReminderFilterCategories(ReminderFilterCategory.ALL).map { "reminders_filter_${it.name}" } +
+                RemindersTestTags.FILTER_MORE_BUTTON
+        assertAllWrappedWithinRoot(compactTags)
+
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        val sheetTags = ReminderFilterCategory.entries.map { RemindersTestTags.filterSheetOption(it) }
+        assertAllWrappedWithinRoot(sheetTags, containerTag = RemindersTestTags.FILTER_SHEET)
     }
 
     @Test
@@ -78,10 +87,18 @@ class WaveN795RemindersChipReflowTest {
         assertAllWrappedWithinRoot(tags)
     }
 
-    private fun assertAllWrappedWithinRoot(tags: List<String>) {
+    private fun assertAllWrappedWithinRoot(
+        tags: List<String>,
+        containerTag: String? = null,
+    ) {
         composeRule.onNodeWithTag(tags.last()).performScrollTo()
         composeRule.waitForIdle()
-        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val rootBounds =
+            if (containerTag != null) {
+                composeRule.onNodeWithTag(containerTag).fetchSemanticsNode().boundsInRoot
+            } else {
+                composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+            }
         val chipBounds =
             tags.map { tag ->
                 val node =

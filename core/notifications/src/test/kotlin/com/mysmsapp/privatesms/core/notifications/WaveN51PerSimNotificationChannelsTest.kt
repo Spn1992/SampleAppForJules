@@ -14,11 +14,13 @@ import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -342,6 +344,91 @@ class WaveN51PerSimNotificationChannelsTest {
                 NotificationChannelRouter.CHANNEL_PERSONAL,
                 latestPostedNotificationForThread(invalidSubDispatcher, threadId = 403L, sender = "+15550008888").channelId,
             )
+        }
+
+    @Test
+    fun `dual-SIM incoming notifications set sanitized SIM subText and omit invalid subId`() =
+        runBlocking {
+            val dispatcher =
+                createDispatcher { subId ->
+                    when (subId) {
+                        10 -> SimSlotChannelDescriptor(slotNumber = 1, carrierLabel = "Jio")
+                        20 -> SimSlotChannelDescriptor(slotNumber = 2, carrierLabel = "+15551234567")
+                        else -> null
+                    }
+                }
+            dispatcher.ensureChannelsRegistered()
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/501"),
+                sender = "+15550009001",
+                body = "Arriving on SIM 1",
+                subId = 10,
+                threadId = 501L,
+                senderDisplayName = "Alex",
+                category = SmsCategory.PERSONAL,
+            )
+            val sim1Notif = latestPostedNotificationForThread(dispatcher, threadId = 501L, sender = "+15550009001")
+            assertEquals("SIM 1 · Jio", sim1Notif.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+            assertNull(sim1Notif.publicVersion?.extras?.getCharSequence(Notification.EXTRA_SUB_TEXT))
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/502"),
+                sender = "+15550009002",
+                body = "Arriving on SIM 2 with phone-like carrier",
+                subId = 20,
+                threadId = 502L,
+                senderDisplayName = "Sam",
+                category = SmsCategory.PERSONAL,
+            )
+            val sim2Notif = latestPostedNotificationForThread(dispatcher, threadId = 502L, sender = "+15550009002")
+            assertEquals("SIM 2", sim2Notif.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/503"),
+                sender = "+15550009003",
+                body = "Invalid subId",
+                subId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                threadId = 503L,
+                senderDisplayName = "Pat",
+                category = SmsCategory.PERSONAL,
+            )
+            val invalidSubNotif = latestPostedNotificationForThread(dispatcher, threadId = 503L, sender = "+15550009003")
+            assertNull(invalidSubNotif.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        }
+
+    @Test
+    fun `locked incoming notifications never expose SIM subText`() =
+        runBlocking {
+            val lockManager =
+                VaultAuthSessionManager().apply {
+                    setAppLockEnabled(true)
+                    lockSession()
+                }
+            val lockedDispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    vaultAuthSessionManager = lockManager,
+                    routingStores =
+                        NotificationRoutingStores(
+                            appMetadataDao = db.appMetadataDao(),
+                            conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                        ),
+                    simSlotResolver = { SimSlotChannelDescriptor(slotNumber = 1, carrierLabel = "Jio") },
+                )
+            lockedDispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/504"),
+                sender = "+15550009004",
+                body = "Locked message",
+                subId = 10,
+                threadId = 504L,
+                senderDisplayName = "Secret",
+                category = SmsCategory.PERSONAL,
+            )
+            val lockedNotif = latestPostedNotificationForThread(lockedDispatcher, threadId = 504L, sender = "+15550009004")
+            assertNull(lockedNotif.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
         }
 
     private fun createDispatcher(simSlotResolver: ((Int) -> SimSlotChannelDescriptor?)?): AndroidSmsNotificationDispatcher =

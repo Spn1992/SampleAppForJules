@@ -118,7 +118,7 @@ internal fun ReminderRecurrenceChipRow(
     selectedPreset: ReminderRecurrencePreset?,
     onSelectPreset: (ReminderRecurrencePreset) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = stringResource(R.string.reminder_repeat_label),
             style = MaterialTheme.typography.labelLarge,
@@ -126,6 +126,7 @@ internal fun ReminderRecurrenceChipRow(
         )
         PrivateSmsSingleSelectChipGroup(
             layout = SingleSelectChipLayout.FlowWrap,
+            verticalSpacing = 4.dp,
         ) {
             ReminderRecurrencePreset.entries.forEach { preset ->
                 val selected = selectedPreset == preset

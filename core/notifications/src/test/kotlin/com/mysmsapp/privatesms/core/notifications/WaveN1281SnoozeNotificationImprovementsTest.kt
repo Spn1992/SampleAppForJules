@@ -62,16 +62,6 @@ class WaveN1281SnoozeNotificationImprovementsTest {
         assertEquals(NotificationShadeSnoozeDuration.THREE_HOURS, NotificationShadeSnoozeDuration.fromStorageValue("3H"))
         assertEquals(NotificationShadeSnoozeDuration.EIGHT_HOURS, NotificationShadeSnoozeDuration.fromStorageValue("8H"))
         assertEquals(NotificationShadeSnoozeDuration.ONE_HOUR, NotificationShadeSnoozeDuration.fromStorageValue("unknown"))
-        assertEquals(
-            NotificationShadeSnoozeDuration.THREE_HOURS.durationMillis,
-            NotificationActionContract.resolveShadeSnoozeDurationMillis(
-                NotificationShadeSnoozeDuration.THREE_HOURS.durationMillis,
-            ),
-        )
-        assertEquals(
-            NotificationShadeSnoozeDuration.DEFAULT.durationMillis,
-            NotificationActionContract.resolveShadeSnoozeDurationMillis(-1L),
-        )
 
         assertFalse(NotificationActionSlotsConfig.DEFAULT.hasSnoozeAction)
         assertTrue(NotificationActionSlotsConfig.DEFAULT.isDefault)

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,6 +16,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -35,8 +39,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -121,6 +127,138 @@ internal fun OffersEventEffect(
 }
 
 @Composable
+@Suppress("LongParameterList")
+internal fun OffersSecondaryFiltersSection(
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    brands: List<OfferBrandOption>,
+    selectedBrand: String?,
+    onOpenBrandPicker: () -> Unit,
+    categories: List<OfferCategory>,
+    selectedCategory: OfferCategory?,
+    onSelectCategory: (OfferCategory?) -> Unit,
+    modifier: Modifier = Modifier,
+    selectedSort: OfferSortOption = OfferSortOption.EXPIRING_SOONEST,
+    onOpenSortPicker: () -> Unit = {},
+) {
+    val activeFilterCount =
+        (if (selectedBrand != null) 1 else 0) + (if (selectedCategory != null) 1 else 0)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OffersSecondaryFiltersToggleChip(
+            expanded = expanded,
+            activeFilterCount = activeFilterCount,
+            onToggleExpanded = onToggleExpanded,
+        )
+        if (expanded) {
+            OffersSecondaryFilterRow(
+                brands = brands,
+                selectedBrand = selectedBrand,
+                onOpenBrandPicker = onOpenBrandPicker,
+                categories = categories,
+                selectedCategory = selectedCategory,
+                onSelectCategory = onSelectCategory,
+                selectedSort = selectedSort,
+                onOpenSortPicker = onOpenSortPicker,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OffersSecondaryFiltersToggleChip(
+    expanded: Boolean,
+    activeFilterCount: Int,
+    onToggleExpanded: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val filtersLabel = stringResource(R.string.offers_filters_toggle_label)
+    val stateLabel =
+        if (expanded) {
+            stringResource(R.string.offers_filters_toggle_expanded_state)
+        } else {
+            stringResource(R.string.offers_filters_toggle_collapsed_state)
+        }
+    val toggleActionLabel =
+        if (expanded) {
+            stringResource(R.string.offers_filters_toggle_collapse_action)
+        } else {
+            stringResource(R.string.offers_filters_toggle_expand_action)
+        }
+    val activeCountCd =
+        if (activeFilterCount > 0) {
+            pluralStringResource(
+                R.plurals.offers_filters_toggle_active_cd,
+                activeFilterCount,
+                activeFilterCount,
+            )
+        } else {
+            null
+        }
+    val filterIcon: @Composable () -> Unit = {
+        Icon(
+            imageVector = Icons.Outlined.Tune,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+    PrivateSmsFilterChip(
+        selected = expanded || activeFilterCount > 0,
+        onClick = onToggleExpanded,
+        role = Role.Button,
+        shape = CircleShape,
+        leadingIcon = filterIcon,
+        selectedLeadingIcon = filterIcon,
+        trailingIcon = {
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+        },
+        label = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = filtersLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                )
+                if (activeFilterCount > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                    ) {
+                        Text(
+                            text = activeFilterCount.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    .testTag(OffersTestTags.SECONDARY_FILTERS_BADGE),
+                        )
+                    }
+                }
+            }
+        },
+        modifier =
+            modifier
+                .semantics {
+                    stateDescription = stateLabel
+                    if (activeCountCd != null) {
+                        contentDescription = activeCountCd
+                    }
+                    onClick(label = toggleActionLabel, action = null)
+                }.testTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE),
+    )
+}
+
+@Composable
+@Suppress("LongParameterList")
 internal fun OffersSecondaryFilterRow(
     brands: List<OfferBrandOption>,
     selectedBrand: String?,
@@ -129,15 +267,34 @@ internal fun OffersSecondaryFilterRow(
     selectedCategory: OfferCategory?,
     onSelectCategory: (OfferCategory?) -> Unit,
     modifier: Modifier = Modifier,
+    selectedSort: OfferSortOption = OfferSortOption.EXPIRING_SOONEST,
+    onOpenSortPicker: () -> Unit = {},
 ) {
     val selectedBrandDisplayName =
         brands.firstOrNull { it.normalizedKey == selectedBrand }?.displayName
     PrivateSmsSingleSelectChipGroup(
         layout = SingleSelectChipLayout.FlowWrap,
         modifier = modifier.testTag(OffersTestTags.CATEGORY_FILTERS_ROW),
-        leadingAccessory =
-            if (brands.isNotEmpty()) {
-                {
+        leadingAccessory = {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                val sortChipLabel =
+                    stringResource(
+                        R.string.offers_sort_chip,
+                        stringResource(selectedSort.labelRes),
+                    )
+                PrivateSmsFilterChip(
+                    selected = selectedSort != OfferSortOption.EXPIRING_SOONEST,
+                    onClick = onOpenSortPicker,
+                    label = { Text(text = sortChipLabel) },
+                    role = Role.Button,
+                    modifier = Modifier.testTag(OffersTestTags.SORT_CHIP),
+                )
+                if (brands.isNotEmpty()) {
                     val brandChipLabel =
                         if (selectedBrandDisplayName != null) {
                             stringResource(R.string.offers_filter_brand_selected, selectedBrandDisplayName)
@@ -152,9 +309,8 @@ internal fun OffersSecondaryFilterRow(
                         modifier = Modifier.testTag(OffersTestTags.BRAND_FILTER_CHIP),
                     )
                 }
-            } else {
-                null
-            },
+            }
+        },
     ) {
         categories.forEach { category ->
             val isSelected = selectedCategory == category
@@ -165,6 +321,51 @@ internal fun OffersSecondaryFilterRow(
                 label = { Text(text = label) },
                 modifier = Modifier.testTag(OffersTestTags.categoryFilterChip(category)),
             )
+        }
+    }
+}
+
+@Composable
+internal fun OffersSortSheet(
+    selectedSort: OfferSortOption,
+    onSelectSort: (OfferSortOption) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = OffersTestTags.SORT_SHEET,
+        scrollable = false,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.offers_sort_sheet_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .testTag(OffersTestTags.SORT_OPTIONS_GROUP),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OfferSortOption.entries.forEach { option ->
+                    PickerSheetOptionRow(
+                        label = stringResource(option.labelRes),
+                        selected = selectedSort == option,
+                        onClick = { onSelectSort(option) },
+                        testTag = OffersTestTags.sortOptionRow(option),
+                    )
+                }
+            }
         }
     }
 }
@@ -202,14 +403,14 @@ internal fun OffersBrandFilterSheet(
                         .testTag("offers_brand_filter_options_group"),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                BrandSheetOptionRow(
+                PickerSheetOptionRow(
                     label = stringResource(R.string.offers_filter_all_brands),
                     selected = selectedBrand == null,
                     onClick = { onSelectBrand(null) },
                     testTag = OffersTestTags.brandFilterChip("all"),
                 )
                 brands.forEach { brand ->
-                    BrandSheetOptionRow(
+                    PickerSheetOptionRow(
                         label = brand.displayName,
                         selected = selectedBrand == brand.normalizedKey,
                         onClick = { onSelectBrand(brand.normalizedKey) },
@@ -225,7 +426,7 @@ internal fun OffersBrandFilterSheet(
 
 @Composable
 @Suppress("LongParameterList")
-private fun BrandSheetOptionRow(
+private fun PickerSheetOptionRow(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,

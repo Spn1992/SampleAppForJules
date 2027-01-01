@@ -51,6 +51,7 @@ android {
         unitTests.all { test ->
             test.maxHeapSize = "256m"
             test.forkEvery = backupUnitTestForkEvery
+            test.maxParallelForks = 2
         }
     }
 

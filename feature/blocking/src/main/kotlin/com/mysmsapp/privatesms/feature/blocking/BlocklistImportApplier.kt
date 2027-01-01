@@ -16,30 +16,46 @@ internal class BlocklistImportApplier(
         parsed: ParsedBlocklistImport,
         mode: BlocklistImportMode,
         nowEpochMillis: Long,
+        reEnableDisabledDuplicates: Boolean = false,
     ): BlocklistImportApplyResult =
         when (mode) {
-            BlocklistImportMode.MERGE -> applyMerge(parsed, nowEpochMillis)
+            BlocklistImportMode.MERGE -> applyMerge(parsed, nowEpochMillis, reEnableDisabledDuplicates)
             BlocklistImportMode.REPLACE -> applyReplace(parsed, nowEpochMillis)
         }
 
     private suspend fun applyMerge(
         parsed: ParsedBlocklistImport,
         nowEpochMillis: Long,
+        reEnableDisabledDuplicates: Boolean,
     ): BlocklistImportApplyResult {
         var appliedRules = 0
         var existingDuplicateRules = 0
         var appliedTrusted = 0
         var insertedRuleIds: List<String> = emptyList()
+        var reEnabledRuleIds: List<String> = emptyList()
         val executeMerge: suspend () -> Unit = {
             val existingRules = blockRuleDao.getAllRules()
-            val (newRuleEntities, duplicateCount) =
-                selectNewMergeEntities(parsed, existingRules, nowEpochMillis)
-            existingDuplicateRules = duplicateCount
-            if (newRuleEntities.isNotEmpty()) {
-                blockRuleDao.upsertRules(newRuleEntities)
+            val selection =
+                selectNewMergeEntities(
+                    parsed = parsed,
+                    existingRules = existingRules,
+                    nowEpochMillis = nowEpochMillis,
+                    reEnableDisabledDuplicates = reEnableDisabledDuplicates,
+                )
+            existingDuplicateRules = selection.duplicateCount
+            if (selection.newRuleEntities.isNotEmpty()) {
+                blockRuleDao.upsertRules(selection.newRuleEntities)
             }
-            appliedRules = newRuleEntities.size
-            insertedRuleIds = newRuleEntities.map { it.ruleId }
+            if (selection.reEnabledRuleIds.isNotEmpty()) {
+                blockRuleDao.updateRulesEnabled(
+                    ruleIds = selection.reEnabledRuleIds,
+                    isEnabled = true,
+                    updatedAtEpochMillis = nowEpochMillis,
+                )
+            }
+            appliedRules = selection.newRuleEntities.size
+            insertedRuleIds = selection.newRuleEntities.map { it.ruleId }
+            reEnabledRuleIds = selection.reEnabledRuleIds
             appliedTrusted =
                 trustedSenderStore.mergeTrustedSenders(
                     senders = parsed.trustedSenders.map { it.displayAddress },
@@ -60,17 +76,29 @@ internal class BlocklistImportApplier(
             duplicateCount = parsed.inFileDuplicateCount + existingDuplicateRules + existingDuplicateTrusted,
             skippedInvalidCount = parsed.skippedInvalidCount,
             insertedRuleIds = insertedRuleIds,
+            reEnabledRuleIds = reEnabledRuleIds,
         )
     }
+
+    private data class MergeRuleSelection(
+        val newRuleEntities: List<BlockRuleEntity>,
+        val reEnabledRuleIds: List<String>,
+        val duplicateCount: Int,
+    )
 
     private fun selectNewMergeEntities(
         parsed: ParsedBlocklistImport,
         existingRules: List<BlockRuleEntity>,
         nowEpochMillis: Long,
-    ): Pair<List<BlockRuleEntity>, Int> {
-        val existingKeys = existingRules.mapTo(HashSet(existingRules.size)) { it.ruleType to it.normalizedPattern }
+        reEnableDisabledDuplicates: Boolean,
+    ): MergeRuleSelection {
+        val existingByKey = HashMap<Pair<String, String>, MutableList<BlockRuleEntity>>(existingRules.size)
+        for (rule in existingRules) {
+            existingByKey.getOrPut(rule.ruleType to rule.normalizedPattern) { mutableListOf() }.add(rule)
+        }
         val existingSenderDedupKeys = collectMergeSenderDedupKeys(parsed.format, existingRules)
         val newRuleEntities = mutableListOf<BlockRuleEntity>()
+        val reEnabledRuleIds = LinkedHashSet<String>()
         var duplicateCount = 0
         for (candidate in parsed.rules) {
             val candidateSenderKeys =
@@ -79,18 +107,43 @@ internal class BlocklistImportApplier(
                 } else {
                     emptySet()
                 }
-            val isDuplicate =
-                candidate.dedupKey in existingKeys ||
-                    (existingSenderDedupKeys != null && candidateSenderKeys.any { it in existingSenderDedupKeys })
-            if (isDuplicate) {
-                duplicateCount++
+            val matchingExisting = existingByKey[candidate.dedupKey]
+            val matchesSenderDedup =
+                existingSenderDedupKeys != null && candidateSenderKeys.any { it in existingSenderDedupKeys }
+            if (matchingExisting != null || matchesSenderDedup) {
+                val disabledRuleId =
+                    findDisabledDuplicateToReEnable(
+                        matchingExisting = matchingExisting,
+                        candidateEnabled = candidate.isEnabled,
+                        reEnableDisabledDuplicates = reEnableDisabledDuplicates,
+                    )
+                if (disabledRuleId != null) {
+                    reEnabledRuleIds.add(disabledRuleId)
+                } else {
+                    duplicateCount++
+                }
             } else {
-                existingKeys.add(candidate.dedupKey)
+                val entity = candidate.toEntity(nowEpochMillis)
+                existingByKey.getOrPut(candidate.dedupKey) { mutableListOf() }.add(entity)
                 existingSenderDedupKeys?.addAll(candidateSenderKeys)
-                newRuleEntities.add(candidate.toEntity(nowEpochMillis))
+                newRuleEntities.add(entity)
             }
         }
-        return newRuleEntities to duplicateCount
+        return MergeRuleSelection(
+            newRuleEntities = newRuleEntities,
+            reEnabledRuleIds = reEnabledRuleIds.toList(),
+            duplicateCount = duplicateCount,
+        )
+    }
+
+    private fun findDisabledDuplicateToReEnable(
+        matchingExisting: List<BlockRuleEntity>?,
+        candidateEnabled: Boolean,
+        reEnableDisabledDuplicates: Boolean,
+    ): String? {
+        if (!reEnableDisabledDuplicates || !candidateEnabled || matchingExisting == null) return null
+        if (matchingExisting.any { it.isEnabled }) return null
+        return matchingExisting.firstOrNull { !it.isEnabled }?.ruleId
     }
 
     private fun collectMergeSenderDedupKeys(

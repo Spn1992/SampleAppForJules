@@ -121,9 +121,11 @@ class WaveN1273BlockingMutationQueryPlanAndBatchingTest {
             seedOffer("sms:3", "AD-PROMO-P", ExtractedOfferStatus.ACTIVE, expiryEpochMillis = now - 1_000L)
             seedOffer("sms:4", "AD-PROMO-P", ExtractedOfferStatus.DISMISSED, expiryEpochMillis = now + 60_000L)
             seedOffer("sms:5", "AD-PROMO-P", ExtractedOfferStatus.USED, expiryEpochMillis = now + 60_000L)
+            seedOffer("sms:6", "AD-OTHER-P", ExtractedOfferStatus.ACTIVE, expiryEpochMillis = now + 60_000L)
 
+            // Wave N1319 returns all statuses (ACTIVE, expired, DISMISSED, USED) for redemption reconciliation and full purging.
             val candidates = database.extractedOfferDao().getOfferMatchCandidates(now)
-            assertEquals(setOf("sms:1", "sms:2"), candidates.map { it.sourceSmsId }.toSet())
+            assertEquals(setOf("sms:1", "sms:2", "sms:3", "sms:4", "sms:5", "sms:6"), candidates.map { it.sourceSmsId }.toSet())
 
             val plan =
                 explainQueryPlan(
@@ -143,7 +145,7 @@ class WaveN1273BlockingMutationQueryPlanAndBatchingTest {
             )
             assertFalse("Expected no full table scan in plan: $plan", plan.any { it.contains("SCAN extracted_offers") })
 
-            // Blocking the sender should prune only active non-expired offers, leaving dismissed/expired/used rows untouched.
+            // Blocking the sender should prune all matching offers for that sender across statuses while leaving other senders untouched.
             val repository =
                 BlockingRepository(
                     blockRuleDao = database.blockRuleDao(),
@@ -162,7 +164,14 @@ class WaveN1273BlockingMutationQueryPlanAndBatchingTest {
                     .getAllOffersSnapshot()
                     .map { it.sourceSmsId }
                     .toSet()
-            assertEquals(setOf("sms:3", "sms:4", "sms:5"), remainingIds)
+            assertEquals(setOf("sms:6"), remainingIds)
+            val remainingCandidateIds =
+                database
+                    .extractedOfferDao()
+                    .getOfferMatchCandidates(now)
+                    .map { it.sourceSmsId }
+                    .toSet()
+            assertEquals(setOf("sms:6"), remainingCandidateIds)
         }
 
     @Test

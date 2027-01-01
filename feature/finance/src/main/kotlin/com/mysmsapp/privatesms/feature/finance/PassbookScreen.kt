@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -115,6 +116,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
@@ -127,7 +129,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
@@ -145,6 +149,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipGroupScope
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
@@ -377,6 +384,7 @@ fun PassbookScreen(
     val savedFilterPresetController = rememberPassbookSavedFilterPresetUiController(state.isFinanceLocked)
     val context = LocalContext.current
     val resources = LocalResources.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showBulkCategorySheet by rememberSaveable { mutableStateOf(false) }
@@ -896,7 +904,7 @@ fun PassbookScreen(
     }
     var pendingDeleteManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var showManageAccountsSheet by remember { mutableStateOf(false) }
-    var reconcileAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    val accountsFxModalState = rememberPassbookAccountsFxModalState(isFinanceLocked = state.isFinanceLocked)
     var openManageAccountsInCashEditMode by remember { mutableStateOf(false) }
     var openManageAccountsInManualAddMode by remember { mutableStateOf(false) }
     var openManageAccountsInitialSide by remember { mutableStateOf(PassbookManualAccountSide.ASSET) }
@@ -904,8 +912,6 @@ fun PassbookScreen(
     var showDebtPayoffPlannerSheet by remember { mutableStateOf(false) }
     var debtPlannerDraftState by remember { mutableStateOf(PassbookDebtPlannerDraftState()) }
     var returnToDebtPlannerOnManageAccountsDismiss by remember { mutableStateOf(false) }
-    var showOfflineFxRatesSheet by remember { mutableStateOf(false) }
-    var offlineFxInitialCurrencyCode by remember { mutableStateOf<String?>(null) }
     var showMerchantRulesSheet by remember { mutableStateOf(false) }
     var merchantRulesInitialPattern by remember { mutableStateOf("") }
     var historySheetAccountId by remember { mutableStateOf<String?>(null) }
@@ -1442,7 +1448,6 @@ fun PassbookScreen(
             localSelectedTransactionIds = emptySet()
             localSelectionModeActive = false
             activeIouSheet = null
-            reconcileAccountId = null
         }
     }
 
@@ -2108,8 +2113,7 @@ fun PassbookScreen(
                                                         }
                                                     },
                                                     onOpenOfflineFxRates = { code ->
-                                                        offlineFxInitialCurrencyCode = code
-                                                        showOfflineFxRatesSheet = true
+                                                        accountsFxModalState.openOfflineFxRates(code)
                                                     },
                                                 )
                                             }
@@ -2391,7 +2395,7 @@ fun PassbookScreen(
                                     },
                                 onApplySavedFilterPreset =
                                     if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onApplyPreset != null) {
-                                        { preset -> savedFilterPresetController.callbacks.onApplyPreset.invoke(preset.id) }
+                                        { preset -> savedFilterPresetController.callbacks.onApplyPreset?.invoke(preset.id) }
                                     } else {
                                         null
                                     },
@@ -2403,13 +2407,28 @@ fun PassbookScreen(
                                     },
                                 onOverwriteSavedFilterPreset =
                                     if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onOverwritePreset != null) {
-                                        { preset -> savedFilterPresetController.callbacks.onOverwritePreset.invoke(preset.id) }
+                                        { preset ->
+                                            handleOverwriteSavedFilterPreset(
+                                                preset = preset,
+                                                callbacks = savedFilterPresetController.callbacks,
+                                                coroutineScope = coroutineScope,
+                                                snackbarHostState = snackbarHostState,
+                                                accessibilityManager = accessibilityManager,
+                                                resources = resources,
+                                            )
+                                        }
                                     } else {
                                         null
                                     },
                                 onRequestDeleteSavedFilterPreset =
                                     if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onDeletePreset != null) {
                                         savedFilterPresetController::openDeleteDialog
+                                    } else {
+                                        null
+                                    },
+                                onDismissSavedFilterPresetFeedback =
+                                    if (!state.isFinanceLocked) {
+                                        savedFilterPresetController.callbacks.onDismissFeedback
                                     } else {
                                         null
                                     },
@@ -3091,7 +3110,7 @@ fun PassbookScreen(
             )
         }
 
-        val showAccountsOrFxModal = showManageAccountsSheet || showOfflineFxRatesSheet || reconcileAccountId != null
+        val showAccountsOrFxModal = showManageAccountsSheet || accountsFxModalState.hasActiveModal
         if (showAccountsOrFxModal && !state.isFinanceLocked) {
             PassbookManageAccountsAndFxModalsHost(
                 state = effectiveState,
@@ -3102,16 +3121,8 @@ fun PassbookScreen(
                 openInManualAddMode = openManageAccountsInManualAddMode,
                 initialManualAccountSide = openManageAccountsInitialSide,
                 editManualAccountId = openManageAccountsEditManualAccountId,
-                showOfflineFxRatesSheet = showOfflineFxRatesSheet,
-                offlineFxInitialCurrencyCode = offlineFxInitialCurrencyCode,
-                reconcileAccountId = reconcileAccountId,
+                accountsFxModalState = accountsFxModalState,
                 snackbarHostState = snackbarHostState,
-                onReconcileAccountIdChange = { accountId ->
-                    if (accountId != null) {
-                        showManageAccountsSheet = false
-                    }
-                    reconcileAccountId = accountId
-                },
                 onDismissManageAccounts = {
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
@@ -3123,19 +3134,13 @@ fun PassbookScreen(
                         showDebtPayoffPlannerSheet = true
                     }
                 },
-                onOpenOfflineFxRates = { initialCurrencyCode ->
+                onCloseManageAccountsForSubModal = {
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = false
                     openManageAccountsInitialSide = PassbookManualAccountSide.ASSET
                     openManageAccountsEditManualAccountId = null
                     returnToDebtPlannerOnManageAccountsDismiss = false
-                    offlineFxInitialCurrencyCode = initialCurrencyCode
-                    showOfflineFxRatesSheet = true
-                },
-                onDismissOfflineFxRates = {
-                    showOfflineFxRatesSheet = false
-                    offlineFxInitialCurrencyCode = null
                 },
                 onSetAccountHidden = effectiveOnSetAccountHidden,
                 onRestoreAllHiddenAccounts = effectiveOnRestoreAllHiddenAccounts,
@@ -3208,8 +3213,7 @@ fun PassbookScreen(
                 effectiveOnSaveTransactionCategorySplitsAnnotation = effectiveOnSaveTransactionCategorySplitsAnnotation,
                 effectiveOnSaveTransactionBilledInrOverride = effectiveOnSaveTransactionBilledInrOverride,
                 onOpenOfflineFxRates = { currencyCode ->
-                    offlineFxInitialCurrencyCode = currencyCode
-                    showOfflineFxRatesSheet = true
+                    accountsFxModalState.openOfflineFxRates(currencyCode)
                 },
                 onEditManualCash = { expenseToEdit ->
                     onSelectTransaction(null)
@@ -5406,8 +5410,23 @@ internal fun ActivityTransactionRow(
                 onClick = onClick,
             )
         }
-    Row(
-        modifier =
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val availableWidth = maxWidth
+        val fontScale = LocalDensity.current.fontScale
+        val reflow =
+            shouldReflowAdaptiveLayout(
+                maxWidth = availableWidth,
+                fontScale = fontScale,
+                minWidthForInline = 288.dp,
+            )
+        val merchantMaxLines =
+            adaptiveMaxLines(fontScale = fontScale, availableWidth = availableWidth, standardMaxLines = 2)
+        val subtitleMaxLines =
+            adaptiveMaxLines(fontScale = fontScale, availableWidth = availableWidth, standardMaxLines = 2)
+        val balanceMaxLines =
+            adaptiveMaxLines(fontScale = fontScale, availableWidth = availableWidth, standardMaxLines = 1)
+        val textOverflow = adaptiveTextOverflow(fontScale = fontScale, availableWidth = availableWidth)
+        val rowContainerModifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
@@ -5421,197 +5440,259 @@ internal fun ActivityTransactionRow(
                         stateDescription = selectionStateLabel
                     }
                 }.padding(horizontal = 16.dp, vertical = 12.dp)
-                .testTag("txn_row_${txn.sourceSmsId}"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (isSelectionMode) {
-            Icon(
-                imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                contentDescription = null,
-                tint =
-                    if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                modifier =
-                    Modifier
-                        .padding(end = 12.dp)
-                        .size(22.dp)
-                        .testTag(PassbookBulkSelectionTestTags.rowSelectionIndicatorTag(txn.sourceSmsId)),
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                .testTag("txn_row_${txn.sourceSmsId}")
+
+        val detailsContent: @Composable (Modifier) -> Unit = { detailsModifier ->
+            Column(
+                modifier = detailsModifier,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(
-                    text = txn.merchantDisplayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                if (isManualCashTransaction(txn)) {
-                    StateBadgePill(
-                        text = stringResource(R.string.passbook_badge_cash),
-                        backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        textColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.testTag("txn_cash_badge_${txn.id}"),
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = txn.merchantDisplayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = merchantMaxLines,
+                        overflow = textOverflow,
                     )
-                }
 
-                if (isImportedCsvTransaction(txn)) {
-                    StateBadgePill(
-                        text = stringResource(R.string.passbook_badge_imported),
-                        backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-                        textColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.testTag("txn_imported_badge_${txn.id}"),
-                    )
-                }
-
-                when {
-                    txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
+                    if (isManualCashTransaction(txn)) {
                         StateBadgePill(
-                            text = stringResource(R.string.passbook_badge_internal_transfer),
-                            backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
-                            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = stringResource(R.string.passbook_badge_cash),
+                            backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            textColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.testTag("txn_cash_badge_${txn.id}"),
                         )
                     }
-                    txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
+
+                    if (isImportedCsvTransaction(txn)) {
                         StateBadgePill(
-                            text = stringResource(R.string.passbook_badge_rupay_credit_upi),
+                            text = stringResource(R.string.passbook_badge_imported),
                             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                             textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.testTag("txn_imported_badge_${txn.id}"),
                         )
                     }
-                    txn.isAutoPayMatched -> {
-                        StateBadgePill(
-                            text = stringResource(R.string.passbook_badge_autopay_matched),
-                            backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-                            textColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                    txn.state == FinancialTransactionState.MANDATE_REGISTRATION -> {
-                        StateBadgePill(
-                            text = stringResource(R.string.passbook_badge_mandate_cap),
-                            backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
-                            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
 
-                if (txn.userOverridden) {
-                    StateBadgePill(
-                        text = stringResource(R.string.passbook_badge_edited),
-                        backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        textColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                }
+                    when {
+                        txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
+                            StateBadgePill(
+                                text = stringResource(R.string.passbook_badge_internal_transfer),
+                                backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
+                                textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
+                            StateBadgePill(
+                                text = stringResource(R.string.passbook_badge_rupay_credit_upi),
+                                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                                textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        txn.isAutoPayMatched -> {
+                            StateBadgePill(
+                                text = stringResource(R.string.passbook_badge_autopay_matched),
+                                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                                textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        txn.state == FinancialTransactionState.MANDATE_REGISTRATION -> {
+                            StateBadgePill(
+                                text = stringResource(R.string.passbook_badge_mandate_cap),
+                                backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
+                                textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
 
-                val hasActiveCategorySplits =
-                    txn.direction == TransactionDirection.DEBIT &&
-                        annotation?.excludedFromSpend != true &&
-                        annotation?.categorySplits.orEmpty().isNotEmpty() &&
-                        splitAllocations.isNotEmpty()
-                if (hasActiveCategorySplits) {
-                    CategorySplitBadge(
+                    if (txn.userOverridden) {
+                        StateBadgePill(
+                            text = stringResource(R.string.passbook_badge_edited),
+                            backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            textColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+
+                    val hasActiveCategorySplits =
+                        txn.direction == TransactionDirection.DEBIT &&
+                            annotation?.excludedFromSpend != true &&
+                            annotation?.categorySplits.orEmpty().isNotEmpty() &&
+                            splitAllocations.isNotEmpty()
+                    if (hasActiveCategorySplits) {
+                        CategorySplitBadge(
+                            txn = txn,
+                            splitAllocations = splitAllocations,
+                            selectedCategoryKey = selectedCategoryKey,
+                            hideBalances = hideBalances,
+                        )
+                    } else {
+                        val resolvedCategoryBadgeText =
+                            customCategoryLabel ?: categoryOverride?.let { stringResource(it.labelResId) }
+                        if (resolvedCategoryBadgeText != null) {
+                            val badgeIconKey =
+                                categoryIconKey
+                                    ?: categoryOverride?.defaultIconKey
+                                    ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+                            val badgeColorToken =
+                                categoryColorToken
+                                    ?: categoryOverride?.defaultColorToken
+                                    ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN
+                            PassbookCategoryPillBadge(
+                                label = resolvedCategoryBadgeText,
+                                iconKey = badgeIconKey,
+                                colorToken = badgeColorToken,
+                                modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
+                            )
+                        }
+                    }
+
+                    SpendAdjustmentBadge(
                         txn = txn,
-                        splitAllocations = splitAllocations,
-                        selectedCategoryKey = selectedCategoryKey,
+                        annotation = annotation,
                         hideBalances = hideBalances,
                     )
-                } else {
-                    val resolvedCategoryBadgeText =
-                        customCategoryLabel ?: categoryOverride?.let { stringResource(it.labelResId) }
-                    if (resolvedCategoryBadgeText != null) {
-                        val badgeIconKey =
-                            categoryIconKey
-                                ?: categoryOverride?.defaultIconKey
-                                ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY
-                        val badgeColorToken =
-                            categoryColorToken
-                                ?: categoryOverride?.defaultColorToken
-                                ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN
-                        PassbookCategoryPillBadge(
-                            label = resolvedCategoryBadgeText,
-                            iconKey = badgeIconKey,
-                            colorToken = badgeColorToken,
-                            modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
+
+                    RefundStatusBadge(
+                        txn = txn,
+                        refundDisplayInfo = refundDisplayInfo,
+                        hideBalances = hideBalances,
+                    )
+                }
+
+                Text(
+                    text = subtitleDisplay.visualText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = subtitleMaxLines,
+                    overflow = textOverflow,
+                )
+
+                ActivityTransactionAnnotationSection(
+                    transactionId = txn.id,
+                    annotation = annotation,
+                    availableWidth = availableWidth,
+                )
+            }
+        }
+
+        val amountBlock: @Composable (Alignment.Horizontal, TextAlign, Modifier) -> Unit =
+            { horizontalAlignment, textAlign, amountModifier ->
+                Column(
+                    modifier = amountModifier,
+                    horizontalAlignment = horizontalAlignment,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = visualAmountText,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = amountColor,
+                        textAlign = textAlign,
+                    )
+                    if (postTxnBalanceVisualText != null && postTxnBalanceSpokenText != null) {
+                        Text(
+                            text = postTxnBalanceVisualText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = balanceMaxLines,
+                            overflow = textOverflow,
+                            textAlign = textAlign,
+                            modifier =
+                                Modifier
+                                    .testTag("txn_balance_${txn.sourceSmsId}")
+                                    .semantics {
+                                        contentDescription = postTxnBalanceSpokenText
+                                    },
                         )
                     }
                 }
-
-                SpendAdjustmentBadge(
-                    txn = txn,
-                    annotation = annotation,
-                    hideBalances = hideBalances,
-                )
-
-                RefundStatusBadge(
-                    txn = txn,
-                    refundDisplayInfo = refundDisplayInfo,
-                    hideBalances = hideBalances,
-                )
             }
 
-            Text(
-                text = subtitleDisplay.visualText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            ActivityTransactionAnnotationSection(
-                transactionId = txn.id,
-                annotation = annotation,
-            )
-        }
-
-        Spacer(modifier = Modifier.width(10.dp))
-
-        val isLargeFont = LocalDensity.current.fontScale >= 1.3f
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = visualAmountText,
-                style = MaterialTheme.typography.titleMedium,
-                color = amountColor,
-                textAlign = TextAlign.End,
-            )
-            if (postTxnBalanceVisualText != null && postTxnBalanceSpokenText != null) {
-                Text(
-                    text = postTxnBalanceVisualText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (isLargeFont) 2 else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                    modifier =
-                        Modifier
-                            .testTag("txn_balance_${txn.sourceSmsId}")
-                            .semantics {
-                                contentDescription = postTxnBalanceSpokenText
+        if (reflow) {
+            Column(
+                modifier = rowContainerModifier,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (isSelectionMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                            contentDescription = null,
+                            tint =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            modifier =
+                                Modifier
+                                    .padding(end = 12.dp, top = 2.dp)
+                                    .size(22.dp)
+                                    .testTag(PassbookBulkSelectionTestTags.rowSelectionIndicatorTag(txn.sourceSmsId)),
+                        )
+                        detailsContent(Modifier.weight(1f))
+                    }
+                } else {
+                    detailsContent(Modifier.fillMaxWidth())
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    amountBlock(Alignment.Start, TextAlign.Start, Modifier.weight(1f))
+                    if (!isSelectionMode) {
+                        ActivityReconciliationStatusControl(
+                            sourceSmsId = txn.sourceSmsId,
+                            status = annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                            onToggleCleared = onToggleCleared,
+                            merchantDisplayName = txn.merchantDisplayName,
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = rowContainerModifier,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isSelectionMode) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                )
+                        modifier =
+                            Modifier
+                                .padding(end = 12.dp)
+                                .size(22.dp)
+                                .testTag(PassbookBulkSelectionTestTags.rowSelectionIndicatorTag(txn.sourceSmsId)),
+                    )
+                }
+                detailsContent(Modifier.weight(1f))
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                amountBlock(Alignment.End, TextAlign.End, Modifier)
+                if (!isSelectionMode) {
+                    ActivityReconciliationStatusControl(
+                        sourceSmsId = txn.sourceSmsId,
+                        status = annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                        onToggleCleared = onToggleCleared,
+                        merchantDisplayName = txn.merchantDisplayName,
+                    )
+                }
             }
-        }
-        if (!isSelectionMode) {
-            ActivityReconciliationStatusControl(
-                sourceSmsId = txn.sourceSmsId,
-                status = annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
-                onToggleCleared = onToggleCleared,
-                merchantDisplayName = txn.merchantDisplayName,
-            )
         }
     }
 }
@@ -7699,7 +7780,7 @@ private fun TransactionDetailSourceSmsCard(
 }
 
 @Composable
-private fun TransactionDetailStickyFooter(
+internal fun TransactionDetailStickyFooter(
     enabled: Boolean,
     onSave: () -> Unit,
     onDuplicate: (() -> Unit)? = null,
@@ -7708,37 +7789,54 @@ private fun TransactionDetailStickyFooter(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onDuplicate != null) {
-                PrivateSmsOutlinedButton(
-                    onClick = onDuplicate,
+        val footerModifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        if (onDuplicate != null) {
+            AdaptiveActionRow(
+                primaryAction = { actionModifier ->
+                    Button(
+                        onClick = onSave,
+                        enabled = enabled,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier =
+                            actionModifier
+                                .heightIn(min = 48.dp)
+                                .testTag("save_override_button"),
+                    ) {
+                        Text(stringResource(R.string.passbook_save_override_button))
+                    }
+                },
+                secondaryAction = { actionModifier ->
+                    PrivateSmsOutlinedButton(
+                        onClick = onDuplicate,
+                        modifier =
+                            actionModifier
+                                .heightIn(min = 48.dp)
+                                .testTag("detail_duplicate_transaction_button"),
+                    ) {
+                        Text(stringResource(R.string.passbook_detail_duplicate_button))
+                    }
+                },
+                modifier = footerModifier,
+            )
+        } else {
+            Box(modifier = footerModifier) {
+                Button(
+                    onClick = onSave,
+                    enabled = enabled,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier =
                         Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("detail_duplicate_transaction_button"),
+                            .testTag("save_override_button"),
                 ) {
-                    Text(stringResource(R.string.passbook_detail_duplicate_button))
+                    Text(stringResource(R.string.passbook_save_override_button))
                 }
-            }
-            Button(
-                onClick = onSave,
-                enabled = enabled,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("save_override_button"),
-            ) {
-                Text(stringResource(R.string.passbook_save_override_button))
             }
         }
     }
@@ -8731,15 +8829,17 @@ private fun DebitSpendAdjustmentControls(
 private fun ActivityTransactionAnnotationSection(
     transactionId: String,
     annotation: TransactionAnnotation?,
+    availableWidth: Dp = AdaptiveLayoutDefaults.REFLOW_MIN_WIDTH,
 ) {
     if (annotation == null || annotation.isEmpty) return
+    val fontScale = LocalDensity.current.fontScale
     if (annotation.note.isNotBlank()) {
         Text(
             text = annotation.note,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = adaptiveMaxLines(fontScale = fontScale, availableWidth = availableWidth, standardMaxLines = 2),
+            overflow = adaptiveTextOverflow(fontScale = fontScale, availableWidth = availableWidth),
             modifier = Modifier.testTag("txn_note_$transactionId"),
         )
     }
@@ -9202,14 +9302,10 @@ private fun PassbookManageAccountsAndFxModalsHost(
     openInManualAddMode: Boolean,
     initialManualAccountSide: PassbookManualAccountSide,
     editManualAccountId: String?,
-    showOfflineFxRatesSheet: Boolean,
-    offlineFxInitialCurrencyCode: String?,
-    reconcileAccountId: String? = null,
+    accountsFxModalState: PassbookAccountsFxModalState,
     snackbarHostState: SnackbarHostState? = null,
-    onReconcileAccountIdChange: (String?) -> Unit = {},
     onDismissManageAccounts: () -> Unit,
-    onOpenOfflineFxRates: (String?) -> Unit,
-    onDismissOfflineFxRates: () -> Unit,
+    onCloseManageAccountsForSubModal: () -> Unit,
     onSetAccountHidden: (String, Boolean) -> Unit,
     onRestoreAllHiddenAccounts: () -> Unit,
     onSetAccountNickname: (String, String) -> Unit,
@@ -9231,7 +9327,6 @@ private fun PassbookManageAccountsAndFxModalsHost(
     val accessibilityManager = LocalAccessibilityManager.current
     val coroutineScope = rememberCoroutineScope()
     val reconciliationCallbacks = LocalPassbookReconciliationCallbacks.current
-    var returnToReconcileAccountIdOnFxDismiss by remember { mutableStateOf<String?>(null) }
     if (showManageAccountsSheet) {
         PassbookManageAccountsSheet(
             visibleAccounts = visibleAccounts,
@@ -9312,19 +9407,25 @@ private fun PassbookManageAccountsAndFxModalsHost(
             },
             offlineFxRateCount = state.offlineFxRates.size,
             onOpenOfflineFxRates = {
-                returnToReconcileAccountIdOnFxDismiss = null
-                onOpenOfflineFxRates(null)
+                onCloseManageAccountsForSubModal()
+                accountsFxModalState.returnToReconcileAccountIdOnFxDismiss = null
+                accountsFxModalState.reconciliationDraft = null
+                accountsFxModalState.openOfflineFxRates(null)
             },
             reconciliationCheckpoints = state.reconciliationCheckpoints,
-            onReconcileAccount = { account -> onReconcileAccountIdChange(account.accountId) },
+            onReconcileAccount = { account ->
+                onCloseManageAccountsForSubModal()
+                accountsFxModalState.selectReconcileAccount(account.accountId)
+            },
         )
     }
 
-    if (reconcileAccountId != null) {
+    val activeReconcileAccountId = accountsFxModalState.reconcileAccountId
+    if (activeReconcileAccountId != null) {
         val targetAccount =
-            remember(reconcileAccountId, visibleAccounts, state.hiddenAccounts) {
-                visibleAccounts.firstOrNull { it.accountId == reconcileAccountId }
-                    ?: state.hiddenAccounts.firstOrNull { it.accountId == reconcileAccountId }
+            remember(activeReconcileAccountId, visibleAccounts, state.hiddenAccounts) {
+                visibleAccounts.firstOrNull { it.accountId == activeReconcileAccountId }
+                    ?: state.hiddenAccounts.firstOrNull { it.accountId == activeReconcileAccountId }
             }
         if (targetAccount != null) {
             val checkpoint = state.reconciliationCheckpoints[targetAccount.accountId]
@@ -9360,6 +9461,8 @@ private fun PassbookManageAccountsAndFxModalsHost(
                 summary = summary,
                 accountDisplayName = resolveAccountDisplayName(targetAccount, state.accountNicknames),
                 hideBalances = hideBalances,
+                draft = accountsFxModalState.reconciliationDraft,
+                onDraftChange = { accountsFxModalState.reconciliationDraft = it },
                 onToggleTransactionCleared = onToggleTransactionCleared,
                 onLockReconciled = { statementBalancePaise ->
                     if (summary.hasBlockedClearedForeignTransactions) return@PassbookAccountReconciliationSheet
@@ -9370,7 +9473,8 @@ private fun PassbookManageAccountsAndFxModalsHost(
                         statementBalancePaise = statementBalancePaise,
                         callback = reconciliationCallbacks.onCompleteAccountReconciliation,
                     )
-                    onReconcileAccountIdChange(null)
+                    accountsFxModalState.reconciliationDraft = null
+                    accountsFxModalState.selectReconcileAccount(null)
                     snackbarHostState?.let { host ->
                         coroutineScope.launch {
                             host.showSnackbar(
@@ -9409,32 +9513,36 @@ private fun PassbookManageAccountsAndFxModalsHost(
                         }
                     }
                 },
-                onDismiss = { onReconcileAccountIdChange(null) },
+                onDismiss = {
+                    accountsFxModalState.reconciliationDraft = null
+                    accountsFxModalState.selectReconcileAccount(null)
+                },
                 onOpenOfflineFxRates = { currencyCode ->
-                    returnToReconcileAccountIdOnFxDismiss = targetAccount.accountId
-                    onReconcileAccountIdChange(null)
-                    onOpenOfflineFxRates(currencyCode)
+                    accountsFxModalState.returnToReconcileAccountIdOnFxDismiss = targetAccount.accountId
+                    accountsFxModalState.selectReconcileAccount(null)
+                    onCloseManageAccountsForSubModal()
+                    accountsFxModalState.openOfflineFxRates(currencyCode)
                 },
             )
         }
     }
 
-    if (showOfflineFxRatesSheet) {
+    if (accountsFxModalState.showOfflineFxRatesSheet) {
         PassbookOfflineFxRatesSheet(
             offlineFxRates = state.offlineFxRates,
             detectedForeignCurrencies =
                 state.availableCurrencyCodes.filterNot {
                     it == InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
                 },
-            initialCurrencyCode = offlineFxInitialCurrencyCode,
+            initialCurrencyCode = accountsFxModalState.offlineFxInitialCurrencyCode,
             onSaveRate = onSaveOfflineFxRate,
             onRemoveRate = onRemoveOfflineFxRate,
             onDismiss = {
-                onDismissOfflineFxRates()
-                val resumeAccountId = returnToReconcileAccountIdOnFxDismiss
+                accountsFxModalState.dismissOfflineFxRates()
+                val resumeAccountId = accountsFxModalState.returnToReconcileAccountIdOnFxDismiss
                 if (resumeAccountId != null) {
-                    returnToReconcileAccountIdOnFxDismiss = null
-                    onReconcileAccountIdChange(resumeAccountId)
+                    accountsFxModalState.returnToReconcileAccountIdOnFxDismiss = null
+                    accountsFxModalState.selectReconcileAccount(resumeAccountId)
                 }
             },
         )

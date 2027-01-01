@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -393,12 +394,27 @@ class OffersLocalizationAndReflowTest {
             OffersTestTags.FILTER_SAVED,
             OffersTestTags.FILTER_USED,
             OffersTestTags.FILTER_EXPIRED,
+            OffersTestTags.SECONDARY_FILTERS_TOGGLE,
+        ).forEach { tag ->
+            val bounds = composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("Expected chip '$tag' not to clip past 320dp right edge", bounds.right <= screenRight)
+        }
+
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            .assertCountEquals(0)
+
+        listOf(
+            OffersTestTags.SORT_CHIP,
             OffersTestTags.BRAND_FILTER_CHIP,
             OffersTestTags.categoryFilterChip(OfferCategory.FOOD_AND_DINING),
             OffersTestTags.categoryFilterChip(OfferCategory.TRAVEL),
         ).forEach { tag ->
             val bounds = composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
-            assertTrue("Expected chip '$tag' not to clip past 320dp right edge", bounds.right <= screenRight)
+            assertTrue("Expected expanded chip '$tag' not to clip past 320dp right edge", bounds.right <= screenRight)
         }
     }
 

@@ -21,15 +21,12 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -204,19 +201,22 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
             }
         }
 
-        // Locked state hides discreet alert controls.
+        // Locked state hides discreet alert controls and Vault Settings trigger.
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_discreet_alerts_switch").assertDoesNotExist()
 
-        // Decoy mode hides discreet alert controls.
+        // Decoy mode hides discreet alert controls and Vault Settings trigger.
         isDecoyMode = true
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_discreet_alerts_switch").assertDoesNotExist()
 
         // Even if isUnlocked were true alongside isDecoyMode, Decoy mode still hides controls.
         isUnlocked = true
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_settings_btn").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
     }
 
@@ -243,9 +243,9 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
             }
         }
 
-        composeRule
-            .onNode(hasScrollAction())
-            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").performScrollTo()
         composeRule
             .onNodeWithTag("vault_discreet_alerts_switch")
             .assertIsOn()
@@ -255,17 +255,18 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertTrue(switchText.contains(context.getString(R.string.vault_discreet_alerts_toggle_title)))
         assertTrue(switchText.contains(context.getString(R.string.vault_discreet_alerts_toggle_subtitle)))
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().assertIsDisplayed()
         composeRule
             .onNodeWithText("Choose generic wording", substring = true)
+            .performScrollTo()
             .assertIsDisplayed()
 
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("System check")
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performClick()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performScrollTo().performClick()
         assertEquals("System check", savedLabel)
 
-        composeRule.onNodeWithTag("vault_discreet_alerts_switch").performClick()
+        composeRule.onNodeWithTag("vault_discreet_alerts_switch").performScrollTo().performClick()
         assertTrue(toggledTo == false)
     }
 
@@ -286,9 +287,9 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
             }
         }
 
-        composeRule
-            .onNode(hasScrollAction())
-            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").performScrollTo()
         composeRule.onNodeWithTag("vault_discreet_alerts_switch").assertIsOff()
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertDoesNotExist()
     }
@@ -314,24 +315,22 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
             }
         }
 
-        composeRule
-            .onNode(hasScrollAction())
-            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("Unsaved draft")
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertTextContains("Unsaved draft")
 
-        // Lock Vault, then unlock again -> unsaved draft must be cleared.
+        // Lock Vault, then unlock again -> sheet dismisses and unsaved draft must be cleared.
         isUnlocked = false
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
 
         isUnlocked = true
         composeRule.waitForIdle()
-        composeRule
-            .onNode(hasScrollAction())
-            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertTextContains("Sync complete")
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().assertTextContains("Sync complete")
 
         // Type another unsaved draft, transition to Decoy mode, then return to real unlock -> cleared.
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
@@ -344,10 +343,9 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
         isDecoyMode = false
         isUnlocked = true
         composeRule.waitForIdle()
-        composeRule
-            .onNode(hasScrollAction())
-            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertTextContains("Sync complete")
+        composeRule.onNodeWithTag("private_vault_settings_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().assertTextContains("Sync complete")
     }
 
     @OptIn(ExperimentalTestApi::class)

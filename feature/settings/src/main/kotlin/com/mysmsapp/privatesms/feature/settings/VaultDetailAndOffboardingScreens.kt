@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.SignatureSettings
@@ -91,6 +93,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
@@ -480,6 +483,7 @@ fun PrivateVaultManagementScreen(
     var activeThreadKey by remember { mutableStateOf<String?>(null) }
     var activeDraftContact by remember { mutableStateOf<VaultPreRegisteredContact?>(null) }
     var showNewChatSheet by remember { mutableStateOf(false) }
+    var showVaultSettingsSheet by remember { mutableStateOf(false) }
     var isSavingPrivateContact by remember { mutableStateOf(false) }
     var selectedSimSubId by remember { mutableIntStateOf(defaultSmsSubId) }
     var failureRefreshNonce by remember { mutableIntStateOf(0) }
@@ -581,6 +585,7 @@ fun PrivateVaultManagementScreen(
             activeThreadKey = null
             activeDraftContact = null
             showNewChatSheet = false
+            showVaultSettingsSheet = false
             isSavingPrivateContact = false
             readerTargetItem = null
             readerContent = null
@@ -757,6 +762,13 @@ fun PrivateVaultManagementScreen(
             !isLoading &&
             visibleVaultMessages.isNotEmpty() &&
             !isSelectionMode
+    val canShowVaultSettingsAction =
+        isRealUnlocked &&
+            activeThread == null &&
+            !showPinSheet &&
+            !showDecoyPinSheet &&
+            !isLoading &&
+            !isSelectionMode
     val canShowLockNowAction =
         isAnyVaultViewOpen &&
             onLockVaultNow != null &&
@@ -769,6 +781,12 @@ fun PrivateVaultManagementScreen(
             !showDecoyPinSheet &&
             !isLoading &&
             !isSelectionMode
+
+    LaunchedEffect(canShowVaultSettingsAction) {
+        if (!canShowVaultSettingsAction) {
+            showVaultSettingsSheet = false
+        }
+    }
 
     SearchFilterBackHandler(
         hasActiveQuery = isRealUnlocked && activeThread == null && effectiveSearchQuery.isNotBlank(),
@@ -1684,13 +1702,14 @@ fun PrivateVaultManagementScreen(
                     title = stringResource(R.string.private_vault_title),
                     onNavigateBack = onNavigateBack,
                     trailingAction =
-                        if (canShowSelectAction || canShowLockNowAction) {
+                        if (canShowSelectAction || canShowVaultSettingsAction || canShowLockNowAction) {
                             {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (canShowSelectAction) {
                                         TextButton(
                                             onClick = {
                                                 onUserInteraction()
+                                                showVaultSettingsSheet = false
                                                 isSelectionMode = true
                                             },
                                             modifier =
@@ -1704,9 +1723,31 @@ fun PrivateVaultManagementScreen(
                                             )
                                         }
                                     }
+                                    if (canShowVaultSettingsAction) {
+                                        IconButton(
+                                            onClick = {
+                                                onUserInteraction()
+                                                showVaultSettingsSheet = true
+                                            },
+                                            modifier =
+                                                Modifier
+                                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                    .testTag("private_vault_settings_btn"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Settings,
+                                                contentDescription =
+                                                    stringResource(R.string.private_vault_settings_cd),
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                    }
                                     if (canShowLockNowAction) {
                                         IconButton(
-                                            onClick = onLockVaultNow,
+                                            onClick = {
+                                                showVaultSettingsSheet = false
+                                                onLockVaultNow()
+                                            },
                                             modifier =
                                                 Modifier
                                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -1991,36 +2032,62 @@ fun PrivateVaultManagementScreen(
                             },
                         )
                     }
-                    if (isRealUnlocked && !isSelectionMode) {
-                        item(key = "vault_stealth_and_decoy_controls") {
-                            VaultStealthAndDecoyControlsCard(
-                                hideVaultEntryPoints = hideVaultEntryPoints,
-                                isPinConfigured = isPinConfigured && !hasPinStorageReadError,
-                                isDecoyPinConfigured = isDecoyPinConfigured,
-                                onToggleHideVaultEntryPoints = onToggleHideVaultEntryPoints,
-                                onConfigureDecoyPinClick = onOpenDecoyPinSheet,
-                                onRemoveDecoyPinClick = onRemoveDecoyPin,
-                                selectedLauncherIconPreset = selectedLauncherIconPreset,
-                                onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
-                                appName = appName,
-                            )
-                        }
-                        item(key = "vault_discreet_alerts_controls") {
-                            DiscreetVaultNotificationsCard(
-                                enabled = discreetVaultNotificationsEnabled,
-                                savedCustomLabel = discreetVaultNotificationLabel,
-                                onToggleEnabled = onToggleDiscreetVaultNotifications,
-                                onSaveCustomLabel = onSaveDiscreetVaultNotificationLabel,
-                                onUserInteraction = onUserInteraction,
-                            )
-                        }
-                        if (canShowNewChatAction) {
-                            item(key = "vault_fab_bottom_spacer") {
-                                Spacer(modifier = Modifier.height(72.dp))
-                            }
+                    if (isRealUnlocked && !isSelectionMode && canShowNewChatAction) {
+                        item(key = "vault_fab_bottom_spacer") {
+                            Spacer(modifier = Modifier.height(72.dp))
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (canShowVaultSettingsAction && showVaultSettingsSheet) {
+        MySmsModalBottomSheet(
+            onDismissRequest = {
+                onUserInteraction()
+                showVaultSettingsSheet = false
+            },
+            testTag = "private_vault_settings_sheet",
+            includeImeInsets = true,
+            securePolicy = SecureFlagPolicy.SecureOn,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SectionHeader(
+                    title = stringResource(R.string.private_vault_settings_sheet_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                VaultStealthAndDecoyControlsCard(
+                    hideVaultEntryPoints = hideVaultEntryPoints,
+                    isPinConfigured = isPinConfigured && !hasPinStorageReadError,
+                    isDecoyPinConfigured = isDecoyPinConfigured,
+                    onToggleHideVaultEntryPoints = onToggleHideVaultEntryPoints,
+                    onConfigureDecoyPinClick = {
+                        showVaultSettingsSheet = false
+                        onOpenDecoyPinSheet()
+                    },
+                    onRemoveDecoyPinClick = onRemoveDecoyPin,
+                    selectedLauncherIconPreset = selectedLauncherIconPreset,
+                    onOpenAppIconDisguiseClick = {
+                        showVaultSettingsSheet = false
+                        onOpenAppIconDisguiseClick()
+                    },
+                    appName = appName,
+                )
+                DiscreetVaultNotificationsCard(
+                    enabled = discreetVaultNotificationsEnabled,
+                    savedCustomLabel = discreetVaultNotificationLabel,
+                    onToggleEnabled = onToggleDiscreetVaultNotifications,
+                    onSaveCustomLabel = onSaveDiscreetVaultNotificationLabel,
+                    onUserInteraction = onUserInteraction,
+                )
             }
         }
     }
