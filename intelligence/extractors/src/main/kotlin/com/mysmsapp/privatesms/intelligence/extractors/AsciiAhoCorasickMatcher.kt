@@ -9,15 +9,14 @@ package com.mysmsapp.privatesms.intelligence.extractors
  * and single-pass exclusion rules.
  */
 internal class AsciiAhoCorasickMatcher private constructor(
-    private val charToSymbol: IntArray,
-    private val alphabetSize: Int,
-    private val transitions: IntArray,
+    private val table: TransitionTable,
     private val stateDirectPriority: IntArray,
+    private val stateDirectMask: LongArray?,
     private val values: Array<String>,
     private val specialOutputs: SpecialOutputs?,
 ) {
     fun findFirstMatch(text: String): String? {
-        if (text.isEmpty() || alphabetSize == 0) return null
+        if (text.isEmpty() || table.alphabetSize == 0) return null
         val special = specialOutputs
         return if (special == null) {
             findSimpleMatch(text)
@@ -26,13 +25,68 @@ internal class AsciiAhoCorasickMatcher private constructor(
         }
     }
 
+    fun scanMask(text: String): Long {
+        val direct = stateDirectMask ?: return 0L
+        if (text.isEmpty() || table.alphabetSize == 0) return 0L
+        val special = specialOutputs
+        return if (special == null) {
+            scanSimpleMask(text, direct)
+        } else {
+            scanSpecialMask(text, direct, special)
+        }
+    }
+
+    private fun scanSimpleMask(
+        text: String,
+        direct: LongArray,
+    ): Long {
+        var state = 0
+        var mask = 0L
+        val len = text.length
+        val symMap = table.charToSymbol
+        val trans = table.transitions
+        val width = table.alphabetSize
+        for (i in 0 until len) {
+            val code = text[i].code
+            val sym = if (code < ASCII_LIMIT) symMap[code] else -1
+            state = if (sym >= 0) trans[state * width + sym] else 0
+            mask = mask or direct[state]
+        }
+        return mask
+    }
+
+    private fun scanSpecialMask(
+        text: String,
+        direct: LongArray,
+        special: SpecialOutputs,
+    ): Long {
+        var state = 0
+        var mask = 0L
+        val len = text.length
+        val symMap = table.charToSymbol
+        val trans = table.transitions
+        val width = table.alphabetSize
+        val outStart = special.outputStart
+        val outEnd = special.outputEnd
+        for (i in 0 until len) {
+            val code = text[i].code
+            val sym = if (code < ASCII_LIMIT) symMap[code] else -1
+            state = if (sym >= 0) trans[state * width + sym] else 0
+            mask = mask or direct[state]
+            if (outStart[state] < outEnd[state]) {
+                mask = applyWordBoundaryOutputs(text, i, state, special, mask)
+            }
+        }
+        return mask
+    }
+
     private fun findSimpleMatch(text: String): String? {
         var state = 0
         var best = Int.MAX_VALUE
         val len = text.length
-        val symMap = charToSymbol
-        val trans = transitions
-        val width = alphabetSize
+        val symMap = table.charToSymbol
+        val trans = table.transitions
+        val width = table.alphabetSize
         val direct = stateDirectPriority
 
         for (i in 0 until len) {
@@ -57,9 +111,9 @@ internal class AsciiAhoCorasickMatcher private constructor(
         var matchedGuardedMask = 0L
         var excludedMask = 0L
         val len = text.length
-        val symMap = charToSymbol
-        val trans = transitions
-        val width = alphabetSize
+        val symMap = table.charToSymbol
+        val trans = table.transitions
+        val width = table.alphabetSize
         val direct = stateDirectPriority
         val outStart = special.outputStart
         val outEnd = special.outputEnd
@@ -123,6 +177,12 @@ internal class AsciiAhoCorasickMatcher private constructor(
         val afterOk = afterIdx == text.length || !isAsciiWordChar(text[afterIdx])
         return beforeOk && afterOk
     }
+
+    private class TransitionTable(
+        val charToSymbol: IntArray,
+        val alphabetSize: Int,
+        val transitions: IntArray,
+    )
 
     private class SpecialOutputs(
         val outputStart: IntArray,
@@ -206,15 +266,14 @@ internal class AsciiAhoCorasickMatcher private constructor(
             }
         }
 
-        fun build(): AsciiAhoCorasickMatcher {
+        fun build(enableBitmask: Boolean = false): AsciiAhoCorasickMatcher {
             val charToSymbol = IntArray(ASCII_LIMIT) { -1 }
             val alphabetSize = collectAlphabet(charToSymbol)
             if (alphabetSize == 0) {
                 return AsciiAhoCorasickMatcher(
-                    charToSymbol = charToSymbol,
-                    alphabetSize = 0,
-                    transitions = IntArray(0),
+                    table = TransitionTable(charToSymbol, 0, IntArray(0)),
                     stateDirectPriority = IntArray(0),
+                    stateDirectMask = if (enableBitmask) LongArray(0) else null,
                     values = values.toTypedArray(),
                     specialOutputs = null,
                 )
@@ -223,7 +282,7 @@ internal class AsciiAhoCorasickMatcher private constructor(
             val stateOutputs = ArrayList<ArrayList<OutputEntry>>()
             buildTrie(charToSymbol, alphabetSize, trieTransitions, stateOutputs)
             completeDfa(alphabetSize, trieTransitions, stateOutputs)
-            return compileMatcher(charToSymbol, alphabetSize, trieTransitions, stateOutputs)
+            return compileMatcher(charToSymbol, alphabetSize, trieTransitions, stateOutputs, enableBitmask)
         }
 
         private fun collectAlphabet(charToSymbol: IntArray): Int {
@@ -308,10 +367,12 @@ internal class AsciiAhoCorasickMatcher private constructor(
             alphabetSize: Int,
             trieTransitions: ArrayList<IntArray>,
             stateOutputs: ArrayList<ArrayList<OutputEntry>>,
+            enableBitmask: Boolean,
         ): AsciiAhoCorasickMatcher {
             val stateCount = trieTransitions.size
             val transitions = IntArray(stateCount * alphabetSize)
             val stateDirectPriority = IntArray(stateCount) { Int.MAX_VALUE }
+            val stateDirectMask = if (enableBitmask) LongArray(stateCount) else null
             val outputStart = IntArray(stateCount)
             val outputEnd = IntArray(stateCount)
             val flatSpecial = ArrayList<OutputEntry>()
@@ -319,14 +380,7 @@ internal class AsciiAhoCorasickMatcher private constructor(
             for (state in 0 until stateCount) {
                 trieTransitions[state].copyInto(transitions, destinationOffset = state * alphabetSize)
                 outputStart[state] = flatSpecial.size
-                val seenSpecial = LinkedHashSet<OutputEntry>()
-                for (entry in stateOutputs[state]) {
-                    if (entry.kind == KIND_UNCONDITIONAL) {
-                        stateDirectPriority[state] = minOf(stateDirectPriority[state], entry.priorityOrGroup)
-                    } else if (seenSpecial.add(entry)) {
-                        flatSpecial.add(entry)
-                    }
-                }
+                populateStateOutputs(state, stateOutputs[state], stateDirectPriority, stateDirectMask, flatSpecial)
                 outputEnd[state] = flatSpecial.size
             }
 
@@ -345,10 +399,9 @@ internal class AsciiAhoCorasickMatcher private constructor(
                 }
 
             return AsciiAhoCorasickMatcher(
-                charToSymbol = charToSymbol,
-                alphabetSize = alphabetSize,
-                transitions = transitions,
+                table = TransitionTable(charToSymbol, alphabetSize, transitions),
                 stateDirectPriority = stateDirectPriority,
+                stateDirectMask = stateDirectMask,
                 values = values.toTypedArray(),
                 specialOutputs = specialOutputs,
             )
@@ -371,5 +424,68 @@ internal class AsciiAhoCorasickMatcher private constructor(
                 }.build()
 
         private fun isAsciiWordChar(c: Char): Boolean = (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '_'
+
+        private fun validatedBitMask(bitIndex: Int): Long {
+            require(bitIndex in 0 until Long.SIZE_BITS) { "Bitmask index out of range: $bitIndex" }
+            return 1L shl bitIndex
+        }
+
+        private fun populateStateOutputs(
+            state: Int,
+            entries: List<OutputEntry>,
+            stateDirectPriority: IntArray,
+            stateDirectMask: LongArray?,
+            flatSpecial: ArrayList<OutputEntry>,
+        ) {
+            val seenSpecial = LinkedHashSet<OutputEntry>()
+            for (entry in entries) {
+                if (entry.kind == KIND_UNCONDITIONAL) {
+                    stateDirectPriority[state] = minOf(stateDirectPriority[state], entry.priorityOrGroup)
+                    if (stateDirectMask != null) {
+                        stateDirectMask[state] = stateDirectMask[state] or validatedBitMask(entry.priorityOrGroup)
+                    }
+                } else if (seenSpecial.add(entry)) {
+                    if (stateDirectMask != null && entry.kind == KIND_WORD_BOUNDARY) {
+                        validatedBitMask(entry.priorityOrGroup)
+                    }
+                    flatSpecial.add(entry)
+                }
+            }
+        }
+
+        private fun applyWordBoundaryOutputs(
+            text: String,
+            endIdx: Int,
+            state: Int,
+            special: SpecialOutputs,
+            initialMask: Long,
+        ): Long {
+            var mask = initialMask
+            val start = special.outputStart[state]
+            val end = special.outputEnd[state]
+            val outKind = special.outKind
+            val outRef = special.outPriorityOrGroup
+            val outLen = special.outPatternLength
+            for (k in start until end) {
+                if (outKind[k] != KIND_WORD_BOUNDARY) continue
+                val bit = 1L shl outRef[k]
+                if ((mask and bit) == 0L && isWordBoundaryAt(text, endIdx, outLen[k])) {
+                    mask = mask or bit
+                }
+            }
+            return mask
+        }
+
+        private fun isWordBoundaryAt(
+            text: String,
+            endIdx: Int,
+            patternLen: Int,
+        ): Boolean {
+            val startIdx = endIdx - patternLen + 1
+            val beforeOk = startIdx == 0 || !isAsciiWordChar(text[startIdx - 1])
+            val afterIdx = endIdx + 1
+            val afterOk = afterIdx == text.length || !isAsciiWordChar(text[afterIdx])
+            return beforeOk && afterOk
+        }
     }
 }
