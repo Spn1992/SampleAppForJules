@@ -48,6 +48,7 @@ class WaveN1297StarterSpamPacksTest {
                 appMetadataDao = database.appMetadataDao(),
                 trustedSenderDao = database.trustedSenderDao(),
                 database = database,
+                scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
             )
     }
 
