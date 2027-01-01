@@ -21,8 +21,8 @@ class WaveN1375ExpiredAppLockTimeoutsTest {
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("1234".toCharArray())
         session.setAppLockEnabled(true)
-        session.setBackgroundGraceTimeoutMillis(30_000L)
         assertTrue(session.unlockAppWithPin("1234".toCharArray()))
+        session.setBackgroundGraceTimeoutMillis(30_000L)
 
         session.lockSessionOnBackground()
 
@@ -54,8 +54,8 @@ class WaveN1375ExpiredAppLockTimeoutsTest {
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("1234".toCharArray())
         session.setAppLockEnabled(true)
-        session.setBackgroundGraceTimeoutMillis(30_000L)
         assertTrue(session.unlockAppWithPin("1234".toCharArray()))
+        session.setBackgroundGraceTimeoutMillis(30_000L)
 
         session.lockSessionOnBackground()
 
@@ -80,8 +80,8 @@ class WaveN1375ExpiredAppLockTimeoutsTest {
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("1234".toCharArray())
         session.setAppLockEnabled(true)
-        session.setBackgroundGraceTimeoutMillis(30_000L)
         assertTrue(session.unlockAppWithPin("1234".toCharArray()))
+        session.setBackgroundGraceTimeoutMillis(30_000L)
 
         session.lockSessionOnBackground()
 
@@ -107,8 +107,8 @@ class WaveN1375ExpiredAppLockTimeoutsTest {
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("1234".toCharArray())
         session.setAppLockEnabled(true)
-        session.setBackgroundGraceTimeoutMillis(30_000L)
         assertTrue(session.unlockAppWithPin("1234".toCharArray()))
+        session.setBackgroundGraceTimeoutMillis(30_000L)
 
         session.lockSessionOnBackground()
 
