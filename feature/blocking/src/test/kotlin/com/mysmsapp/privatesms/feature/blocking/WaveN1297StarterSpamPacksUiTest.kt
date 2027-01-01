@@ -174,14 +174,23 @@ class WaveN1297StarterSpamPacksUiTest {
                 .assertIsDisplayed()
                 .performClick()
 
-            advanceUntilIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                advanceUntilIdle()
+                val state = viewModel.uiState.value
+                state.applyingStarterPackId == null &&
+                    state.starterPackStatuses[StarterSpamPackId.POLITICAL_SPAM]?.isFullyApplied == true &&
+                    !state.starterPacksSheetFeedbackMessage.isNullOrBlank()
+            }
             composeRule.waitForIdle()
 
             val expectedTotal = 1 + StarterSpamPacks.findById(StarterSpamPackId.POLITICAL_SPAM).ruleCount
             assertEquals(expectedTotal, database.blockRuleDao().getAllRules().size)
             // Sheet stays open with inline feedback and disabled Applied button until Done is tapped
             composeRule.onNodeWithTag("blocking_starter_packs_sheet").assertIsDisplayed()
-            composeRule.onNodeWithTag("blocking_starter_packs_sheet_feedback").assertIsDisplayed()
+            composeRule
+                .onNodeWithTag("blocking_starter_packs_sheet_feedback")
+                .performScrollTo()
+                .assertIsDisplayed()
             composeRule
                 .onNodeWithTag("blocking_starter_pack_apply_political_spam")
                 .performScrollTo()
@@ -196,7 +205,13 @@ class WaveN1297StarterSpamPacksUiTest {
             composeRule.onNodeWithTag("blocking_status_banner").assertIsDisplayed()
             composeRule.onNodeWithTag("blocking_status_banner_undo").assertIsDisplayed().performClick()
 
-            advanceUntilIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                advanceUntilIdle()
+                val state = viewModel.uiState.value
+                !state.isUndoingStarterPack &&
+                    state.activeStarterPackUndo == null &&
+                    (state.contentState as? BlockingContentState.Populated)?.rules?.size == 1
+            }
             composeRule.waitForIdle()
 
             assertEquals(1, database.blockRuleDao().getAllRules().size)
