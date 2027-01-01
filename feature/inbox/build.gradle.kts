@@ -37,6 +37,7 @@ dependencies {
 
     testImplementation(testFixtures(project(":core:designsystem")))
     testImplementation(project(":core:logging"))
+    testImplementation(project(":core:security"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.compose.ui.test.junit4)
