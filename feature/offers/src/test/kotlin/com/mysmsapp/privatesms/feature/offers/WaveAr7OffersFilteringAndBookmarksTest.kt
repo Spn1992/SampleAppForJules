@@ -2,13 +2,20 @@ package com.mysmsapp.privatesms.feature.offers
 
 import android.app.Application
 import android.os.Build
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
@@ -172,6 +179,133 @@ class WaveAr7OffersFilteringAndBookmarksTest {
     }
 
     @Test
+    @Suppress("LongMethod")
+    fun `offers screen sort chip and sheet reorder grid and merchant views with 48dp touch targets`() {
+        runBlocking {
+            val smsRows =
+                listOf(
+                    sampleSms("sms:s1", "VM-ZOMATO-P", "Zomato 20% off", nowMillis - 30_000L),
+                    sampleSms("sms:s2", "VM-SWIGGY-P", "Swiggy 30% off", nowMillis - 10_000L),
+                    sampleSms("sms:s3", "VM-SWIGGY-P", "Swiggy 10% off", nowMillis - 40_000L),
+                    sampleSms("sms:s4", "AD-AMAZON-P", "Amazon 15% off", nowMillis - 20_000L),
+                )
+            database.passbookDao().upsertSmsMessages(smsRows)
+            database.extractedOfferDao().upsertAll(
+                listOf(
+                    sampleOffer(
+                        offerId = "offer-zomato-soon",
+                        smsId = "sms:s1",
+                        sender = "VM-ZOMATO-P",
+                        normalized = "zomato",
+                        displayName = "Zomato",
+                        code = "ZOM20",
+                        discount = "20% OFF",
+                        ts = nowMillis - 30_000L,
+                    ).copy(expiryEpochMillis = nowMillis + 2L * 86_400_000L),
+                    sampleOffer(
+                        offerId = "offer-swiggy-new",
+                        smsId = "sms:s2",
+                        sender = "VM-SWIGGY-P",
+                        normalized = "swiggy",
+                        displayName = "Swiggy",
+                        code = "SWIG30",
+                        discount = "30% OFF",
+                        ts = nowMillis - 10_000L,
+                    ).copy(expiryEpochMillis = nowMillis + 4L * 86_400_000L),
+                    sampleOffer(
+                        offerId = "offer-swiggy-no-expiry",
+                        smsId = "sms:s3",
+                        sender = "VM-SWIGGY-P",
+                        normalized = "swiggy",
+                        displayName = "Swiggy",
+                        code = "SWIG10",
+                        discount = "10% OFF",
+                        ts = nowMillis - 40_000L,
+                    ).copy(expiryEpochMillis = null),
+                    sampleOffer(
+                        offerId = "offer-amazon-mid",
+                        smsId = "sms:s4",
+                        sender = "AD-AMAZON-P",
+                        normalized = "amazon",
+                        displayName = "Amazon",
+                        code = "AMZ15",
+                        discount = "15% OFF",
+                        ts = nowMillis - 20_000L,
+                    ).copy(expiryEpochMillis = nowMillis + 3L * 86_400_000L),
+                ),
+            )
+        }
+
+        val viewModel = mountOffersRoute(expectedVisibleCount = 4)
+
+        // Default order is Expiring soonest with null expiry last
+        assertEquals(
+            listOf("offer-zomato-soon", "offer-amazon-mid", "offer-swiggy-new", "offer-swiggy-no-expiry"),
+            viewModel.uiState.value.visibleOffers
+                .map { it.offerId },
+        )
+
+        // Sort chip exposes Button role, >= 48dp touch target, and default label
+        composeRule
+            .onNodeWithTag(OffersTestTags.SORT_CHIP)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Sort sheet exposes SelectableGroup and 48dp minimum height on all option rows
+        composeRule.onNodeWithTag(OffersTestTags.SORT_SHEET).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(OffersTestTags.SORT_OPTIONS_GROUP)
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+        OfferSortOption.entries.forEach { option ->
+            composeRule
+                .onNodeWithTag(OffersTestTags.sortOptionRow(option))
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .assertHeightIsAtLeast(48.dp)
+        }
+        composeRule.onNodeWithTag(OffersTestTags.sortOptionRow(OfferSortOption.EXPIRING_SOONEST)).assertIsSelected()
+
+        // Select Newest received -> reorders grid offers and marks sort chip active
+        composeRule.onNodeWithTag(OffersTestTags.sortOptionRow(OfferSortOption.NEWEST_RECEIVED)).performClick()
+        waitUntilState { viewModel.uiState.value.selectedSort == OfferSortOption.NEWEST_RECEIVED }
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf("offer-swiggy-new", "offer-amazon-mid", "offer-zomato-soon", "offer-swiggy-no-expiry"),
+            viewModel.uiState.value.visibleOffers
+                .map { it.offerId },
+        )
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(OffersTestTags.SORT_CHIP)),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+
+        // Switch to merchant view and select Merchant A-Z -> orders groups alphabetically
+        viewModel.onSelectViewMode(OffersViewMode.BY_MERCHANT)
+        waitUntilState { viewModel.uiState.value.viewMode == OffersViewMode.BY_MERCHANT }
+        assertEquals(
+            listOf("swiggy", "amazon", "zomato"),
+            viewModel.uiState.value.merchantGroups
+                .map { it.merchantKey },
+        )
+
+        composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.sortOptionRow(OfferSortOption.MERCHANT_AZ)).performClick()
+        waitUntilState { viewModel.uiState.value.selectedSort == OfferSortOption.MERCHANT_AZ }
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf("amazon", "swiggy", "zomato"),
+            viewModel.uiState.value.merchantGroups
+                .map { it.merchantKey },
+        )
+        composeRule.onNodeWithText("Sort: Merchant A–Z").assertIsDisplayed()
+    }
+
+    @Test
     fun `unbookmarking on Saved tab emits undo snackbar and Undo restores bookmark`() {
         seedSampleOffers()
         val bookmarkStore = InMemoryOfferBookmarkStore(initialIds = setOf("offer-swiggy"))
@@ -235,7 +369,10 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         assertTrue("offer-swiggy" in flakyStore.bookmarkedOfferIds.value)
     }
 
-    private fun mountOffersRoute(bookmarkStore: OfferBookmarkStore = InMemoryOfferBookmarkStore()): OffersViewModel {
+    private fun mountOffersRoute(
+        bookmarkStore: OfferBookmarkStore = InMemoryOfferBookmarkStore(),
+        expectedVisibleCount: Int = 3,
+    ): OffersViewModel {
         val viewModel =
             OffersViewModel(
                 extractedOfferDao = database.extractedOfferDao(),
@@ -253,7 +390,7 @@ class WaveAr7OffersFilteringAndBookmarksTest {
             }
         }
         waitUntilState {
-            !viewModel.uiState.value.isLoading && viewModel.uiState.value.visibleOffers.size == 3
+            !viewModel.uiState.value.isLoading && viewModel.uiState.value.visibleOffers.size == expectedVisibleCount
         }
         composeRule.waitForIdle()
         return viewModel
