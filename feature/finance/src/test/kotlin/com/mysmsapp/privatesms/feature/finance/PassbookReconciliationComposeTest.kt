@@ -152,11 +152,15 @@ class PassbookReconciliationComposeTest {
 
         mountPassbookScreen(viewModel)
 
-        composeRule.onNodeWithTag(PassbookReconciliationTestTags.FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(PassbookReconciliationTestTags.filterOptionTag(PassbookReconciliationFilter.CLEARED))
             .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
         composeRule.waitForIdle()
 
         assertEquals(PassbookReconciliationFilter.CLEARED, viewModel.uiState.value.reconciliationFilter)
