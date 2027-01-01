@@ -1334,6 +1334,126 @@ class RuPayUpiBillReminderReconcilerTest {
     }
 }
 
+class CurrencyGuardBillReminderReconcilerTest {
+    private val reconciler = BillReminderReconciler()
+    private val dayMs = 24L * 60L * 60L * 1000L
+    private val billSmsTs = 1_795_000_000_000L
+    private val dueDateTs = billSmsTs + 10L * dayMs
+
+    @Test
+    fun `rejects USD, EUR, and JPY debits against INR bill reminders`() {
+        val cardBill =
+            OpenBillReminderCandidate(
+                reminderId = "fx-cc-bill-1",
+                status = ReminderStatus.ACTIVE,
+                title = "HDFC Bank Credit Card Bill",
+                providerName = "HDFC Bank",
+                referenceCode = "Card XX4821",
+                amountPaise = 100_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val utilityBill =
+            OpenBillReminderCandidate(
+                reminderId = "fx-util-bill-1",
+                status = ReminderStatus.ACTIVE,
+                title = "BESCOM Electricity Bill",
+                providerName = "BESCOM",
+                amountPaise = 100_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val foreignTransactions =
+            listOf(
+                settledPayment(
+                    id = "txn-usd-1",
+                    state = FinancialTransactionState.INTERNAL_TRANSFER,
+                    direction = TransactionDirection.NEUTRAL,
+                    counterpartyLast4 = "4821",
+                    merchantRaw = "HDFC Card Bill Settlement",
+                    merchantNormalized = "hdfccardbillsettlement",
+                    merchantDisplayName = "HDFC Card Bill Settlement",
+                    amountPaise = 100_000L,
+                    occurredAtEpochMillis = billSmsTs + dayMs,
+                    currencyCode = "USD",
+                ),
+                bescomDebit(id = "txn-eur-1", occurredAtEpochMillis = billSmsTs + 2L * dayMs, currencyCode = "EUR"),
+                bescomDebit(
+                    id = "txn-jpy-1",
+                    occurredAtEpochMillis = billSmsTs + 3L * dayMs,
+                    currencyCode = "JPY",
+                    state = FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                    accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                ),
+            )
+
+        val matches = reconciler.reconcile(listOf(cardBill, utilityBill), foreignTransactions)
+
+        assertTrue(matches.isEmpty())
+    }
+
+    private fun bescomDebit(
+        id: String,
+        occurredAtEpochMillis: Long,
+        currencyCode: String,
+        state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
+        accountKind: AccountKind = AccountKind.BANK_ACCOUNT,
+    ): FinancialTransaction =
+        settledPayment(
+            id = id,
+            state = state,
+            direction = TransactionDirection.DEBIT,
+            accountKind = accountKind,
+            paymentRail =
+                if (accountKind == AccountKind.RUPAY_CREDIT_CARD) {
+                    PaymentRail.RUPAY_CREDIT_UPI
+                } else {
+                    PaymentRail.UPI
+                },
+            merchantRaw = "BESCOM",
+            merchantNormalized = "bescom",
+            merchantDisplayName = "BESCOM",
+            amountPaise = 100_000L,
+            occurredAtEpochMillis = occurredAtEpochMillis,
+            currencyCode = currencyCode,
+        )
+
+    @Test
+    fun `matches INR, lowercase inr, whitespace-padded inr, and blank currency codes`() {
+        val variants = listOf("INR", "inr", "  inr  ", "", "   ")
+        variants.forEachIndexed { index, currencyCode ->
+            val bill =
+                OpenBillReminderCandidate(
+                    reminderId = "inr-variant-bill-$index",
+                    status = ReminderStatus.ACTIVE,
+                    title = "BESCOM Electricity Bill",
+                    providerName = "BESCOM",
+                    amountPaise = 184_000L,
+                    eventEpochMillis = dueDateTs,
+                    billSmsTimestampEpochMillis = billSmsTs,
+                )
+            val payment =
+                settledPayment(
+                    id = "txn-inr-variant-$index",
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    direction = TransactionDirection.DEBIT,
+                    merchantRaw = "BESCOM",
+                    merchantNormalized = "bescom",
+                    merchantDisplayName = "BESCOM",
+                    amountPaise = 184_000L,
+                    occurredAtEpochMillis = billSmsTs + dayMs,
+                    currencyCode = currencyCode,
+                )
+
+            val matches = reconciler.reconcile(listOf(bill), listOf(payment))
+
+            assertEquals("Expected currencyCode='$currencyCode' to match", 1, matches.size)
+            assertEquals("inr-variant-bill-$index", matches.single().reminderId)
+            assertEquals("txn-inr-variant-$index", matches.single().matchedTransactionId)
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 private fun settledPayment(
     id: String,
@@ -1349,6 +1469,7 @@ private fun settledPayment(
     last4: String = "1234",
     counterpartyLast4: String? = null,
     institution: String = "HDFC Bank",
+    currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
 ): FinancialTransaction =
     FinancialTransaction(
         id = id,
@@ -1366,4 +1487,5 @@ private fun settledPayment(
         occurredAtEpochMillis = occurredAtEpochMillis,
         paymentRail = paymentRail,
         direction = direction,
+        currencyCode = currencyCode,
     )
