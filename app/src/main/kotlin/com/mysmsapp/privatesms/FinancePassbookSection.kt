@@ -444,8 +444,10 @@ internal fun FinancePassbookSection(
                     onSaveCurrentFilters = passbookViewModel::saveCurrentFiltersAsPreset,
                     onRenamePreset = passbookViewModel::renameSavedFilterPreset,
                     onOverwritePreset = passbookViewModel::overwriteSavedFilterPresetWithCurrentFilters,
+                    onRestorePreset = { preset -> passbookViewModel.restoreSavedFilterPreset(preset) },
                     onDeletePreset = passbookViewModel::deleteSavedFilterPreset,
                     onApplyPreset = passbookViewModel::applySavedFilterPreset,
+                    onDismissFeedback = passbookViewModel::dismissSavedFilterPresetFeedback,
                 ),
         ) {
             PassbookScreen(

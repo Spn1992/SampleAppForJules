@@ -1868,4 +1868,6 @@
     <string name="passbook_saved_preset_skipped_account">Applied \"%1$s\" (saved account is hidden or unavailable).</string>
     <string name="passbook_saved_preset_skipped_category">Applied \"%1$s\" (saved category was deleted).</string>
     <string name="passbook_saved_preset_skipped_account_and_category">Applied \"%1$s\" (saved account and category are no longer available).</string>
+    <string name="passbook_saved_preset_updated_snackbar">Updated \"%1$s\" with current filters.</string>
+    <string name="passbook_saved_preset_feedback_dismiss_cd">Dismiss preset notice</string>
 </resources>

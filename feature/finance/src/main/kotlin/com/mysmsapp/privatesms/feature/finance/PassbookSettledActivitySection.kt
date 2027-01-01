@@ -149,6 +149,7 @@ private fun LazyListScope.savedFilterPresetStripItem(
     onRequestRenameSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)?,
     onOverwriteSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)?,
     onRequestDeleteSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)?,
+    onDismissSavedFilterPresetFeedback: (() -> Unit)? = null,
 ) {
     if (onApplySavedFilterPreset == null) return
     if (savedFilterPresets.isEmpty() && savedFilterPresetFeedback == null) return
@@ -165,6 +166,7 @@ private fun LazyListScope.savedFilterPresetStripItem(
             onRequestRenamePreset = { onRequestRenameSavedFilterPreset?.invoke(it) },
             onOverwritePreset = { onOverwriteSavedFilterPreset?.invoke(it) },
             onRequestDeletePreset = { onRequestDeleteSavedFilterPreset?.invoke(it) },
+            onDismissFeedback = onDismissSavedFilterPresetFeedback,
         )
     }
 }
@@ -260,6 +262,7 @@ internal fun LazyListScope.settledActivityItems(
     onRequestRenameSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)? = null,
     onOverwriteSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)? = null,
     onRequestDeleteSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)? = null,
+    onDismissSavedFilterPresetFeedback: (() -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     val toggleCategoryKey: (PassbookCategoryKey) -> Unit = { key ->
@@ -320,6 +323,7 @@ internal fun LazyListScope.settledActivityItems(
         onRequestRenameSavedFilterPreset = onRequestRenameSavedFilterPreset,
         onOverwriteSavedFilterPreset = onOverwriteSavedFilterPreset,
         onRequestDeleteSavedFilterPreset = onRequestDeleteSavedFilterPreset,
+        onDismissSavedFilterPresetFeedback = onDismissSavedFilterPresetFeedback,
     )
 
     if (hasActiveFilters) {

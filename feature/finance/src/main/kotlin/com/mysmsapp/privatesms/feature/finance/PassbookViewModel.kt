@@ -8500,6 +8500,14 @@ class PassbookViewModel(
         return PassbookSavedFilterPresetSaveResult.Saved(updated)
     }
 
+    fun restoreSavedFilterPreset(preset: PassbookSavedFilterPreset): Boolean {
+        if (isFinanceMutationBlocked()) return false
+        localMetadataStore.upsertSavedFilterPreset(preset)
+        val updatedPresets = localMetadataStore.savedFilterPresets.value
+        _uiState.update { it.copy(savedFilterPresets = updatedPresets) }
+        return true
+    }
+
     fun deleteSavedFilterPreset(presetId: String) {
         if (isFinanceMutationBlocked()) return
         localMetadataStore.deleteSavedFilterPreset(presetId)
