@@ -20,6 +20,36 @@ import javax.inject.Singleton
 private val EMPTY_WARNING_THRESHOLDS_FLOW: StateFlow<Map<String, Int>> =
     MutableStateFlow<Map<String, Int>>(emptyMap()).asStateFlow()
 
+internal const val PASSBOOK_BUDGET_MAX_LIMIT_PAISE: Long = 99_999_999_999_00L
+
+enum class PassbookBudgetReallocationError {
+    BLANK_YEAR_MONTH,
+    INVALID_SCOPE,
+    SAME_SOURCE_AND_TARGET,
+    NON_POSITIVE_AMOUNT,
+    MISSING_SOURCE_BUDGET,
+    SOURCE_LIMIT_NOT_POSITIVE,
+    TARGET_LIMIT_EXCEEDS_MAX,
+}
+
+sealed interface PassbookBudgetReallocationResult {
+    val isSuccess: Boolean
+        get() = this is Success
+
+    data class Success(
+        val sourceScopeKey: String,
+        val targetScopeKey: String,
+        val yearMonth: String,
+        val amountPaise: Long,
+        val newSourceLimitPaise: Long,
+        val newTargetLimitPaise: Long,
+    ) : PassbookBudgetReallocationResult
+
+    data class InvalidInput(
+        val reason: PassbookBudgetReallocationError,
+    ) : PassbookBudgetReallocationResult
+}
+
 /**
  * Local-only persistence for monthly spend budgets (overall and per-category) stored inside
  * SQLCipher (`passbook_monthly_budgets`) and budget alert preferences stored inside `app_metadata`.
@@ -58,6 +88,13 @@ interface PassbookBudgetStore {
         scopeKey: String,
         thresholdPercent: Int?,
     ) {}
+
+    fun reallocateCategoryBudget(
+        sourceScopeKey: String,
+        targetScopeKey: String,
+        yearMonth: String,
+        amountPaise: Long,
+    ): PassbookBudgetReallocationResult
 }
 
 class InMemoryPassbookBudgetStore(
@@ -65,6 +102,7 @@ class InMemoryPassbookBudgetStore(
     initialBudgetAlertNotificationsEnabled: Boolean = true,
     initialWarningThresholdsByScope: Map<String, Int> = emptyMap(),
 ) : PassbookBudgetStore {
+    private val lock = Any()
     private val _budgets = MutableStateFlow(initialBudgets.canonicalizeBudgetConfigs())
     override val budgets: StateFlow<List<PassbookBudgetConfig>> = _budgets.asStateFlow()
 
@@ -90,22 +128,24 @@ class InMemoryPassbookBudgetStore(
             } else {
                 null
             }
-        _budgets.update { current ->
-            val filtered =
-                current.filterNot {
-                    PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
-                        it.yearMonth == yearMonth
-                }
-            filtered +
-                PassbookBudgetConfig(
-                    scopeKey = canonicalScopeKey,
-                    yearMonth = yearMonth,
-                    limitPaise = limitPaise,
-                    dismissedAlertLevel = null,
-                    dismissedYearMonth = null,
-                    rolloverPolicy = rolloverPolicy,
-                    rolloverStartYearMonth = normalizedRolloverStart,
-                )
+        synchronized(lock) {
+            _budgets.update { current ->
+                val filtered =
+                    current.filterNot {
+                        PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
+                            it.yearMonth == yearMonth
+                    }
+                filtered +
+                    PassbookBudgetConfig(
+                        scopeKey = canonicalScopeKey,
+                        yearMonth = yearMonth,
+                        limitPaise = limitPaise,
+                        dismissedAlertLevel = null,
+                        dismissedYearMonth = null,
+                        rolloverPolicy = rolloverPolicy,
+                        rolloverStartYearMonth = normalizedRolloverStart,
+                    )
+            }
         }
     }
 
@@ -114,10 +154,12 @@ class InMemoryPassbookBudgetStore(
         yearMonth: String,
     ) {
         val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
-        _budgets.update { current ->
-            current.filterNot {
-                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
-                    it.yearMonth == yearMonth
+        synchronized(lock) {
+            _budgets.update { current ->
+                current.filterNot {
+                    PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
+                        it.yearMonth == yearMonth
+                }
             }
         }
     }
@@ -125,10 +167,12 @@ class InMemoryPassbookBudgetStore(
     override fun clearBudgetsForScope(scopeKey: String) {
         if (scopeKey.isBlank()) return
         val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
-        _budgets.update { current ->
-            current.filterNot { PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey }
+        synchronized(lock) {
+            _budgets.update { current ->
+                current.filterNot { PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey }
+            }
+            _warningThresholdsByScope.update { current -> current - canonicalScopeKey }
         }
-        _warningThresholdsByScope.update { current -> current - canonicalScopeKey }
     }
 
     override fun dismissAlert(
@@ -141,18 +185,20 @@ class InMemoryPassbookBudgetStore(
         val normalizedDismissedYearMonth =
             dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() }
                 ?: yearMonth.trim().takeIf { it.isNotEmpty() }
-        _budgets.update { current ->
-            current.map { cfg ->
-                if (PassbookMonthlyBudgetEntity.canonicalizeScopeKey(cfg.scopeKey) == canonicalScopeKey &&
-                    cfg.yearMonth == yearMonth
-                ) {
-                    cfg.copy(
-                        scopeKey = canonicalScopeKey,
-                        dismissedAlertLevel = level,
-                        dismissedYearMonth = normalizedDismissedYearMonth,
-                    )
-                } else {
-                    cfg
+        synchronized(lock) {
+            _budgets.update { current ->
+                current.map { cfg ->
+                    if (PassbookMonthlyBudgetEntity.canonicalizeScopeKey(cfg.scopeKey) == canonicalScopeKey &&
+                        cfg.yearMonth == yearMonth
+                    ) {
+                        cfg.copy(
+                            scopeKey = canonicalScopeKey,
+                            dismissedAlertLevel = level,
+                            dismissedYearMonth = normalizedDismissedYearMonth,
+                        )
+                    } else {
+                        cfg
+                    }
                 }
             }
         }
@@ -168,15 +214,44 @@ class InMemoryPassbookBudgetStore(
     ) {
         if (!isValidBudgetScopeKey(scopeKey)) return
         val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
-        _warningThresholdsByScope.update { current ->
-            updateWarningThresholdsMap(current, canonicalScopeKey, thresholdPercent)
+        synchronized(lock) {
+            _warningThresholdsByScope.update { current ->
+                updateWarningThresholdsMap(current, canonicalScopeKey, thresholdPercent)
+            }
         }
     }
 
+    override fun reallocateCategoryBudget(
+        sourceScopeKey: String,
+        targetScopeKey: String,
+        yearMonth: String,
+        amountPaise: Long,
+    ): PassbookBudgetReallocationResult =
+        synchronized(lock) {
+            when (
+                val plan =
+                    PassbookBudgetReallocationPlanner.plan(
+                        currentBudgets = _budgets.value,
+                        sourceScopeKey = sourceScopeKey,
+                        targetScopeKey = targetScopeKey,
+                        yearMonth = yearMonth,
+                        amountPaise = amountPaise,
+                    )
+            ) {
+                is CategoryBudgetReallocationPlan.Invalid -> PassbookBudgetReallocationResult.InvalidInput(plan.reason)
+                is CategoryBudgetReallocationPlan.Ready -> {
+                    _budgets.value = plan.updatedBudgets
+                    plan.result
+                }
+            }
+        }
+
     fun clearAllInMemory() {
-        _budgets.value = emptyList()
-        _budgetAlertNotificationsEnabled.value = true
-        _warningThresholdsByScope.value = emptyMap()
+        synchronized(lock) {
+            _budgets.value = emptyList()
+            _budgetAlertNotificationsEnabled.value = true
+            _warningThresholdsByScope.value = emptyMap()
+        }
     }
 }
 
@@ -412,6 +487,243 @@ class RoomPassbookBudgetStore(
                 )
             }
         }
+    }
+
+    override fun reallocateCategoryBudget(
+        sourceScopeKey: String,
+        targetScopeKey: String,
+        yearMonth: String,
+        amountPaise: Long,
+    ): PassbookBudgetReallocationResult =
+        coordinator.withLock {
+            when (
+                val plan =
+                    PassbookBudgetReallocationPlanner.plan(
+                        currentBudgets = _budgets.value,
+                        sourceScopeKey = sourceScopeKey,
+                        targetScopeKey = targetScopeKey,
+                        yearMonth = yearMonth,
+                        amountPaise = amountPaise,
+                    )
+            ) {
+                is CategoryBudgetReallocationPlan.Invalid -> PassbookBudgetReallocationResult.InvalidInput(plan.reason)
+                is CategoryBudgetReallocationPlan.Ready -> {
+                    _budgets.value = plan.updatedBudgets
+                    val now = clockMillis()
+                    val entities =
+                        listOf(
+                            PassbookBudgetReallocationPlanner.toEntity(plan.sourceConfig, now),
+                            PassbookBudgetReallocationPlanner.toEntity(plan.targetConfig, now),
+                        )
+                    coordinator.enqueuePersistLocked {
+                        dao.upsertAll(entities)
+                    }
+                    plan.result
+                }
+            }
+        }
+}
+
+private sealed interface CategoryBudgetReallocationPlan {
+    data class Invalid(
+        val reason: PassbookBudgetReallocationError,
+    ) : CategoryBudgetReallocationPlan
+
+    data class Ready(
+        val sourceConfig: PassbookBudgetConfig,
+        val targetConfig: PassbookBudgetConfig,
+        val updatedBudgets: List<PassbookBudgetConfig>,
+        val result: PassbookBudgetReallocationResult.Success,
+    ) : CategoryBudgetReallocationPlan
+}
+
+private object PassbookBudgetReallocationPlanner {
+    private data class ValidatedRequest(
+        val canonicalSource: String,
+        val canonicalTarget: String,
+        val normalizedYearMonth: String,
+        val amountPaise: Long,
+    )
+
+    fun toEntity(
+        config: PassbookBudgetConfig,
+        updatedAtEpochMillis: Long,
+    ): PassbookMonthlyBudgetEntity =
+        PassbookMonthlyBudgetEntity(
+            scopeKey = config.scopeKey,
+            yearMonth = config.yearMonth,
+            limitPaise = config.limitPaise,
+            dismissedAlertLevel = config.dismissedAlertLevel?.name,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+            dismissedYearMonth = config.dismissedYearMonth,
+            rolloverPolicy = config.rolloverPolicy.name,
+            rolloverStartYearMonth = config.rolloverStartYearMonth,
+        )
+
+    @Suppress("ReturnCount")
+    fun plan(
+        currentBudgets: List<PassbookBudgetConfig>,
+        sourceScopeKey: String,
+        targetScopeKey: String,
+        yearMonth: String,
+        amountPaise: Long,
+    ): CategoryBudgetReallocationPlan {
+        val request =
+            validateRequest(sourceScopeKey, targetScopeKey, yearMonth, amountPaise)
+                ?: return CategoryBudgetReallocationPlan.Invalid(
+                    classifyRequestError(sourceScopeKey, targetScopeKey, yearMonth),
+                )
+        val sourceEffective =
+            resolveEffectiveScopeConfig(currentBudgets, request.canonicalSource, request.normalizedYearMonth)
+                ?: return CategoryBudgetReallocationPlan.Invalid(PassbookBudgetReallocationError.MISSING_SOURCE_BUDGET)
+        val newSourceLimitPaise = sourceEffective.limitPaise - request.amountPaise
+        if (newSourceLimitPaise <= 0L) {
+            return CategoryBudgetReallocationPlan.Invalid(PassbookBudgetReallocationError.SOURCE_LIMIT_NOT_POSITIVE)
+        }
+        val targetEffective =
+            resolveEffectiveScopeConfig(currentBudgets, request.canonicalTarget, request.normalizedYearMonth)
+        val targetBaseLimitPaise = targetEffective?.limitPaise ?: 0L
+        if (request.amountPaise > PASSBOOK_BUDGET_MAX_LIMIT_PAISE - targetBaseLimitPaise) {
+            return CategoryBudgetReallocationPlan.Invalid(PassbookBudgetReallocationError.TARGET_LIMIT_EXCEEDS_MAX)
+        }
+        return buildReadyPlan(
+            currentBudgets = currentBudgets,
+            request = request,
+            sourceEffective = sourceEffective,
+            targetEffective = targetEffective,
+            newSourceLimitPaise = newSourceLimitPaise,
+            newTargetLimitPaise = targetBaseLimitPaise + request.amountPaise,
+        )
+    }
+
+    private fun validateRequest(
+        sourceScopeKey: String,
+        targetScopeKey: String,
+        yearMonth: String,
+        amountPaise: Long,
+    ): ValidatedRequest? {
+        val normalizedYearMonth = yearMonth.trim()
+        val trimmedSource = sourceScopeKey.trim()
+        val trimmedTarget = targetScopeKey.trim()
+        if (normalizedYearMonth.isEmpty() || amountPaise <= 0L) return null
+        if (!isValidCategoryBudgetScopeKey(trimmedSource) || !isValidCategoryBudgetScopeKey(trimmedTarget)) {
+            return null
+        }
+        val canonicalSource = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(trimmedSource)
+        val canonicalTarget = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(trimmedTarget)
+        if (canonicalSource == canonicalTarget) return null
+        return ValidatedRequest(canonicalSource, canonicalTarget, normalizedYearMonth, amountPaise)
+    }
+
+    private fun classifyRequestError(
+        sourceScopeKey: String,
+        targetScopeKey: String,
+        yearMonth: String,
+    ): PassbookBudgetReallocationError {
+        val trimmedSource = sourceScopeKey.trim()
+        val trimmedTarget = targetScopeKey.trim()
+        return when {
+            yearMonth.trim().isEmpty() -> PassbookBudgetReallocationError.BLANK_YEAR_MONTH
+            !isValidCategoryBudgetScopeKey(trimmedSource) || !isValidCategoryBudgetScopeKey(trimmedTarget) ->
+                PassbookBudgetReallocationError.INVALID_SCOPE
+            PassbookMonthlyBudgetEntity.canonicalizeScopeKey(trimmedSource) ==
+                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(trimmedTarget) ->
+                PassbookBudgetReallocationError.SAME_SOURCE_AND_TARGET
+            else -> PassbookBudgetReallocationError.NON_POSITIVE_AMOUNT
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun buildReadyPlan(
+        currentBudgets: List<PassbookBudgetConfig>,
+        request: ValidatedRequest,
+        sourceEffective: PassbookBudgetConfig,
+        targetEffective: PassbookBudgetConfig?,
+        newSourceLimitPaise: Long,
+        newTargetLimitPaise: Long,
+    ): CategoryBudgetReallocationPlan.Ready {
+        val updatedSource =
+            buildMonthOverrideConfig(
+                canonicalScopeKey = request.canonicalSource,
+                yearMonth = request.normalizedYearMonth,
+                newLimitPaise = newSourceLimitPaise,
+                existing = sourceEffective,
+            )
+        val updatedTarget =
+            buildMonthOverrideConfig(
+                canonicalScopeKey = request.canonicalTarget,
+                yearMonth = request.normalizedYearMonth,
+                newLimitPaise = newTargetLimitPaise,
+                existing = targetEffective,
+            )
+        val filtered =
+            currentBudgets.filterNot { cfg ->
+                val cfgScope = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(cfg.scopeKey)
+                cfg.yearMonth == request.normalizedYearMonth &&
+                    (cfgScope == request.canonicalSource || cfgScope == request.canonicalTarget)
+            }
+        return CategoryBudgetReallocationPlan.Ready(
+            sourceConfig = updatedSource,
+            targetConfig = updatedTarget,
+            updatedBudgets = filtered + updatedSource + updatedTarget,
+            result =
+                PassbookBudgetReallocationResult.Success(
+                    sourceScopeKey = request.canonicalSource,
+                    targetScopeKey = request.canonicalTarget,
+                    yearMonth = request.normalizedYearMonth,
+                    amountPaise = request.amountPaise,
+                    newSourceLimitPaise = newSourceLimitPaise,
+                    newTargetLimitPaise = newTargetLimitPaise,
+                ),
+        )
+    }
+
+    private fun isValidCategoryBudgetScopeKey(scopeKey: String): Boolean {
+        if (!scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)) return false
+        val rawCategory = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
+        return PassbookCategoryKey.fromPersistedOrNull(rawCategory) != null
+    }
+
+    private fun resolveEffectiveScopeConfig(
+        budgets: List<PassbookBudgetConfig>,
+        canonicalScopeKey: String,
+        yearMonth: String,
+    ): PassbookBudgetConfig? {
+        var recurring: PassbookBudgetConfig? = null
+        var monthOverride: PassbookBudgetConfig? = null
+        for (budget in budgets) {
+            if (budget.limitPaise <= 0L) continue
+            if (PassbookMonthlyBudgetEntity.canonicalizeScopeKey(budget.scopeKey) != canonicalScopeKey) continue
+            when (budget.yearMonth) {
+                yearMonth -> monthOverride = budget
+                PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH -> recurring = budget
+            }
+        }
+        return monthOverride ?: recurring
+    }
+
+    private fun buildMonthOverrideConfig(
+        canonicalScopeKey: String,
+        yearMonth: String,
+        newLimitPaise: Long,
+        existing: PassbookBudgetConfig?,
+    ): PassbookBudgetConfig {
+        val policy = existing?.rolloverPolicy ?: BudgetRolloverPolicy.NONE
+        val normalizedRolloverStart =
+            if (policy.isEnabled) {
+                existing?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        return PassbookBudgetConfig(
+            scopeKey = canonicalScopeKey,
+            yearMonth = yearMonth,
+            limitPaise = newLimitPaise,
+            dismissedAlertLevel = null,
+            dismissedYearMonth = null,
+            rolloverPolicy = policy,
+            rolloverStartYearMonth = normalizedRolloverStart,
+        )
     }
 }
 
