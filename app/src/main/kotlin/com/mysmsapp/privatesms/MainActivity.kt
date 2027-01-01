@@ -1440,6 +1440,14 @@ class MainActivity : FragmentActivity() {
                                                         val db = privateSmsDatabase.get()
                                                         VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
                                                     },
+                                                    threadParticipantsLoader = { threadId ->
+                                                        telephonyThreadRepository.get().loadThreadParticipants(threadId)
+                                                    },
+                                                    selfNumbersProvider = {
+                                                        activeSimProvider.get().getActiveSims().mapNotNull { slot ->
+                                                            slot.phoneNumber?.trim()?.takeIf(String::isNotEmpty)
+                                                        }
+                                                    },
                                                 ),
                                         )
                                     }
