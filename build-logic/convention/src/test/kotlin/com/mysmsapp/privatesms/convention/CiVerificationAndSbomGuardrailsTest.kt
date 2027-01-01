@@ -548,6 +548,18 @@ class CiVerificationAndSbomGuardrailsTest {
             agentsDoc.contains("app-and-core"),
             "AGENTS.md must not reference removed unit-test shard 'app-and-core'",
         )
+        assertFalse(
+            agentsDoc.contains("`backup-standard`"),
+            "AGENTS.md must not reference removed unit-test shard 'backup-standard'",
+        )
+        assertFalse(
+            agentsDoc.contains("backup-offline-and-security"),
+            "AGENTS.md must not reference removed unit-test shard 'backup-offline-and-security'",
+        )
+        assertFalse(
+            agentsDoc.contains("settings-and-features"),
+            "AGENTS.md must not reference removed unit-test shard 'settings-and-features'",
+        )
 
         val ciQuickJob = extractWorkflowJobBlock(File(repoRoot, ".github/workflows/ci.yml").readText(), "quick-checks")
         val releaseQuickJob =
@@ -1136,7 +1148,7 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
-    fun `verify_gradle_gates unit-test shards partition all 25 active modules with split app and backup flavors`() {
+    fun `verify_gradle_gates unit-test shards partition all 25 active modules with split app, backup, and settings flavors`() {
         val activeModules = parseActiveModules()
         assertEquals(25, activeModules.size, "Expected 25 active modules in settings.gradle.kts")
 
@@ -1146,14 +1158,17 @@ class CiVerificationAndSbomGuardrailsTest {
             listOf(
                 "app-standard",
                 "app-offline-and-features",
-                "backup-standard",
-                "backup-offline-and-security",
-                "settings-and-features",
+                "backup-standard-debug",
+                "backup-standard-release",
+                "backup-offline-debug",
+                "backup-offline-release",
+                "settings-standard",
+                "settings-offline",
                 "finance-and-design",
                 "telephony-and-messaging",
             ),
             shardNames,
-            "UNIT_TEST_SHARD_NAMES must define the 7 balanced unit-test shards",
+            "UNIT_TEST_SHARD_NAMES must define the 10 balanced unit-test shards",
         )
 
         val modulesByShard =
@@ -1167,6 +1182,7 @@ class CiVerificationAndSbomGuardrailsTest {
         assertShardPartitionCoverage(activeModules, modulesByShard)
         assertAppFlavorShardSplit(script)
         assertBackupFlavorShardSplit(script)
+        assertSettingsFlavorShardSplit(script)
 
         val shardedStageBody = extractShellFunctionBody(script, "run_sharded_test_stage")
         assertTrue(
@@ -1465,7 +1481,14 @@ class CiVerificationAndSbomGuardrailsTest {
         val flavorSplitModules =
             mapOf(
                 ":app" to setOf("app-standard", "app-offline-and-features"),
-                ":feature:backup" to setOf("backup-standard", "backup-offline-and-security"),
+                ":feature:backup" to
+                    setOf(
+                        "backup-standard-debug",
+                        "backup-standard-release",
+                        "backup-offline-debug",
+                        "backup-offline-release",
+                    ),
+                ":feature:settings" to setOf("settings-standard", "settings-offline"),
             )
 
         modulesByShard.forEach { (shard, modules) ->
@@ -1524,9 +1547,12 @@ class CiVerificationAndSbomGuardrailsTest {
             mapOf(
                 "app-standard" to 6,
                 "app-offline-and-features" to 3,
-                "backup-standard" to 3,
-                "backup-offline-and-security" to 7,
-                "settings-and-features" to 3,
+                "backup-standard-debug" to 3,
+                "backup-standard-release" to 5,
+                "backup-offline-debug" to 2,
+                "backup-offline-release" to 2,
+                "settings-standard" to 2,
+                "settings-offline" to 2,
                 "finance-and-design" to 3,
                 "telephony-and-messaging" to 2,
             )
@@ -1598,51 +1624,125 @@ class CiVerificationAndSbomGuardrailsTest {
                 ?.get(1)
                 ?: error("Unable to locate :feature:backup flavor split in resolve_shard_unit_test_tasks()")
 
-        val standardBranch =
-            Regex("""(?ms)^\s*backup-standard\)(.*?);;""")
+        val standardDebugBranch =
+            Regex("""(?ms)^\s*backup-standard-debug\)(.*?);;""")
                 .find(backupBranch)
                 ?.groupValues
                 ?.get(1)
-                ?: error("Unable to locate backup-standard case in :feature:backup flavor split")
-        val offlineBranch =
-            Regex("""(?ms)^\s*backup-offline-and-security\)(.*?);;""")
+                ?: error("Unable to locate backup-standard-debug case in :feature:backup split")
+        val standardReleaseBranch =
+            Regex("""(?ms)^\s*backup-standard-release\)(.*?);;""")
                 .find(backupBranch)
                 ?.groupValues
                 ?.get(1)
-                ?: error("Unable to locate backup-offline-and-security case in :feature:backup flavor split")
+                ?: error("Unable to locate backup-standard-release case in :feature:backup split")
+        val offlineDebugBranch =
+            Regex("""(?ms)^\s*backup-offline-debug\)(.*?);;""")
+                .find(backupBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate backup-offline-debug case in :feature:backup split")
+        val offlineReleaseBranch =
+            Regex("""(?ms)^\s*backup-offline-release\)(.*?);;""")
+                .find(backupBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate backup-offline-release case in :feature:backup split")
 
         assertTrue(
-            standardBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardDebugUnitTest")""") &&
-                standardBranch.contains(
-                    """SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS+=(":feature:backup:testStandardReleaseUnitTest")""",
-                ),
-            "backup-standard must map :feature:backup debug to SHARD_UNIT_TEST_TASKS and full-mode release to SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS",
+            standardDebugBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardDebugUnitTest")"""),
+            "backup-standard-debug must map :feature:backup to testStandardDebugUnitTest",
+        )
+        assertFalse(
+            standardDebugBranch.contains("Offline") || standardDebugBranch.contains("Release"),
+            "backup-standard-debug must not execute offline or release :feature:backup unit tests",
+        )
+
+        assertTrue(
+            standardReleaseBranch.contains("""PR_MODE" != "true"""") &&
+                standardReleaseBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardReleaseUnitTest")"""),
+            "backup-standard-release must map :feature:backup to testStandardReleaseUnitTest on full runs only",
+        )
+        assertFalse(
+            standardReleaseBranch.contains("Offline") || standardReleaseBranch.contains("Debug"),
+            "backup-standard-release must not execute offline or debug :feature:backup unit tests",
+        )
+
+        assertTrue(
+            offlineDebugBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineDebugUnitTest")"""),
+            "backup-offline-debug must map :feature:backup to testOfflineDebugUnitTest",
+        )
+        assertFalse(
+            offlineDebugBranch.contains("Standard") || offlineDebugBranch.contains("Release"),
+            "backup-offline-debug must not execute standard or release :feature:backup unit tests",
+        )
+
+        assertTrue(
+            offlineReleaseBranch.contains("""PR_MODE" != "true"""") &&
+                offlineReleaseBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineReleaseUnitTest")"""),
+            "backup-offline-release must map :feature:backup to testOfflineReleaseUnitTest on full runs only",
+        )
+        assertFalse(
+            offlineReleaseBranch.contains("Standard") || offlineReleaseBranch.contains("Debug"),
+            "backup-offline-release must not execute standard or debug :feature:backup unit tests",
+        )
+
+        assertFalse(
+            script.contains("SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS"),
+            "verify_gradle_gates.sh must not serialize backup release tests via SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS",
+        )
+        val shardedStageBody = extractShellFunctionBody(script, "run_sharded_test_stage")
+        val shardTaskInvocations =
+            Regex("""run_gradle[\s\\]+"\${'$'}\{SHARD_UNIT_TEST_TASKS\[@\]\}"""")
+                .findAll(shardedStageBody)
+                .count()
+        assertEquals(
+            1,
+            shardTaskInvocations,
+            "run_sharded_test_stage() must execute SHARD_UNIT_TEST_TASKS in a single run_gradle invocation",
+        )
+    }
+
+    private fun assertSettingsFlavorShardSplit(script: String) {
+        val resolveShardBody = extractShellFunctionBody(script, "resolve_shard_unit_test_tasks")
+        val settingsBranch =
+            Regex("""(?ms)if\s+\[\[\s+"\${'$'}module"\s*==\s*":feature:settings"\s*\]\];\s*then(.*?)\bcontinue\b""")
+                .find(resolveShardBody)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate :feature:settings flavor split in resolve_shard_unit_test_tasks()")
+
+        val standardBranch =
+            Regex("""(?ms)^\s*settings-standard\)(.*?);;""")
+                .find(settingsBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate settings-standard case in :feature:settings flavor split")
+        val offlineBranch =
+            Regex("""(?ms)^\s*settings-offline\)(.*?);;""")
+                .find(settingsBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate settings-offline case in :feature:settings flavor split")
+
+        assertTrue(
+            standardBranch.contains(":feature:settings:testStandardDebugUnitTest") &&
+                standardBranch.contains(":feature:settings:testStandardReleaseUnitTest"),
+            "settings-standard must map :feature:settings to standardDebug (PR) and standardDebug + standardRelease (full)",
         )
         assertFalse(
             standardBranch.contains("Offline"),
-            "backup-standard must not execute offline :feature:backup unit tests",
+            "settings-standard must not execute offline :feature:settings unit tests",
         )
 
         assertTrue(
-            offlineBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineDebugUnitTest")""") &&
-                offlineBranch.contains(
-                    """SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS+=(":feature:backup:testOfflineReleaseUnitTest")""",
-                ),
-            "backup-offline-and-security must map :feature:backup debug to SHARD_UNIT_TEST_TASKS and full-mode release to SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS",
+            offlineBranch.contains(":feature:settings:testOfflineDebugUnitTest") &&
+                offlineBranch.contains(":feature:settings:testOfflineReleaseUnitTest"),
+            "settings-offline must map :feature:settings to offlineDebug (PR) and offlineDebug + offlineRelease (full)",
         )
         assertFalse(
             offlineBranch.contains("Standard"),
-            "backup-offline-and-security must not execute standard :feature:backup unit tests",
-        )
-
-        val shardedStageBody = extractShellFunctionBody(script, "run_sharded_test_stage")
-        assertTrue(
-            shardedStageBody.contains("SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS") &&
-                shardedStageBody.contains("primary_rc") &&
-                shardedStageBody.contains("release_rc") &&
-                Regex("""run_gradle[\s\S]*SHARD_UNIT_TEST_TASKS[\s\S]*run_gradle[\s\S]*SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS""")
-                    .containsMatchIn(shardedStageBody),
-            "run_sharded_test_stage() must execute SHARD_UNIT_TEST_TASKS and SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS in separate sequential run_gradle calls with exit-code tracking",
+            "settings-offline must not execute standard :feature:settings unit tests",
         )
     }
 

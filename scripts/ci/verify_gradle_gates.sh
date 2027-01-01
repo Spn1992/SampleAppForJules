@@ -88,9 +88,10 @@ Options:
                     can also be enabled via SKIP_ROBORAZZI=true).
   --shard NAME      Run only the named unit-test shard during --stage test (can also be set
                     via UNIT_TEST_SHARD). Valid shards: app-standard,
-                    app-offline-and-features, backup-standard,
-                    backup-offline-and-security, settings-and-features, finance-and-design,
-                    telephony-and-messaging.
+                    app-offline-and-features, backup-standard-debug,
+                    backup-standard-release, backup-offline-debug,
+                    backup-offline-release, settings-standard, settings-offline,
+                    finance-and-design, telephony-and-messaging.
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.
@@ -149,7 +150,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --shard)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --shard (expected app-standard, app-offline-and-features, backup-standard, backup-offline-and-security, settings-and-features, finance-and-design, or telephony-and-messaging)" >&2
+        echo "Missing value for --shard (expected app-standard, app-offline-and-features, backup-standard-debug, backup-standard-release, backup-offline-debug, backup-offline-release, settings-standard, settings-offline, finance-and-design, or telephony-and-messaging)" >&2
         exit 2
       fi
       UNIT_TEST_SHARD="$2"
@@ -287,15 +288,19 @@ PR_UNIT_TEST_TASKS=(
 )
 
 # Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
-# Heavy modules (:app and :feature:backup split across standard/offline flavor shards,
-# :feature:settings, :feature:finance, :core:telephony) are isolated on distinct runners; :build-logic:convention:check
-# runs only on app-standard.
+# Heavy modules (:app and :feature:settings split across standard/offline flavor shards,
+# :feature:backup split across single-variant flavor/build-type shards, :feature:finance,
+# :core:telephony) are isolated on distinct runners; :build-logic:convention:check runs only on
+# app-standard.
 UNIT_TEST_SHARD_NAMES=(
   app-standard
   app-offline-and-features
-  backup-standard
-  backup-offline-and-security
-  settings-and-features
+  backup-standard-debug
+  backup-standard-release
+  backup-offline-debug
+  backup-offline-release
+  settings-standard
+  settings-offline
   finance-and-design
   telephony-and-messaging
 )
@@ -315,25 +320,37 @@ UNIT_TEST_SHARD_APP_OFFLINE_AND_FEATURES_MODULES=(
   :feature:offers
 )
 
-UNIT_TEST_SHARD_BACKUP_STANDARD_MODULES=(
+UNIT_TEST_SHARD_BACKUP_STANDARD_DEBUG_MODULES=(
   :feature:backup
   :feature:reminders
   :core:database
 )
 
-UNIT_TEST_SHARD_BACKUP_OFFLINE_AND_SECURITY_MODULES=(
+UNIT_TEST_SHARD_BACKUP_STANDARD_RELEASE_MODULES=(
   :feature:backup
-  :core:security
   :intelligence:extractors
   :intelligence:rules
   :intelligence:scam
-  :feature:search
   :feature:scheduler
 )
 
-UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES=(
+UNIT_TEST_SHARD_BACKUP_OFFLINE_DEBUG_MODULES=(
+  :feature:backup
+  :feature:search
+)
+
+UNIT_TEST_SHARD_BACKUP_OFFLINE_RELEASE_MODULES=(
+  :feature:backup
+  :core:security
+)
+
+UNIT_TEST_SHARD_SETTINGS_STANDARD_MODULES=(
   :feature:settings
   :feature:onboarding
+)
+
+UNIT_TEST_SHARD_SETTINGS_OFFLINE_MODULES=(
+  :feature:settings
   :feature:applock
 )
 
@@ -373,14 +390,23 @@ resolve_shard_unit_test_tasks() {
     app-offline-and-features)
       modules=("${UNIT_TEST_SHARD_APP_OFFLINE_AND_FEATURES_MODULES[@]}")
       ;;
-    backup-standard)
-      modules=("${UNIT_TEST_SHARD_BACKUP_STANDARD_MODULES[@]}")
+    backup-standard-debug)
+      modules=("${UNIT_TEST_SHARD_BACKUP_STANDARD_DEBUG_MODULES[@]}")
       ;;
-    backup-offline-and-security)
-      modules=("${UNIT_TEST_SHARD_BACKUP_OFFLINE_AND_SECURITY_MODULES[@]}")
+    backup-standard-release)
+      modules=("${UNIT_TEST_SHARD_BACKUP_STANDARD_RELEASE_MODULES[@]}")
       ;;
-    settings-and-features)
-      modules=("${UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES[@]}")
+    backup-offline-debug)
+      modules=("${UNIT_TEST_SHARD_BACKUP_OFFLINE_DEBUG_MODULES[@]}")
+      ;;
+    backup-offline-release)
+      modules=("${UNIT_TEST_SHARD_BACKUP_OFFLINE_RELEASE_MODULES[@]}")
+      ;;
+    settings-standard)
+      modules=("${UNIT_TEST_SHARD_SETTINGS_STANDARD_MODULES[@]}")
+      ;;
+    settings-offline)
+      modules=("${UNIT_TEST_SHARD_SETTINGS_OFFLINE_MODULES[@]}")
       ;;
     finance-and-design)
       modules=("${UNIT_TEST_SHARD_FINANCE_AND_DESIGN_MODULES[@]}")
@@ -395,7 +421,6 @@ resolve_shard_unit_test_tasks() {
   esac
 
   SHARD_UNIT_TEST_TASKS=()
-  SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS=()
   local module
   for module in "${modules[@]}"; do
     if [[ "$module" == ":app" ]]; then
@@ -426,16 +451,20 @@ resolve_shard_unit_test_tasks() {
 
     if [[ "$module" == ":feature:backup" ]]; then
       case "$shard" in
-        backup-standard)
+        backup-standard-debug)
           SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardDebugUnitTest")
+          ;;
+        backup-standard-release)
           if [[ "$PR_MODE" != "true" ]]; then
-            SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS+=(":feature:backup:testStandardReleaseUnitTest")
+            SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardReleaseUnitTest")
           fi
           ;;
-        backup-offline-and-security)
+        backup-offline-debug)
           SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineDebugUnitTest")
+          ;;
+        backup-offline-release)
           if [[ "$PR_MODE" != "true" ]]; then
-            SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS+=(":feature:backup:testOfflineReleaseUnitTest")
+            SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineReleaseUnitTest")
           fi
           ;;
         *)
@@ -446,16 +475,40 @@ resolve_shard_unit_test_tasks() {
       continue
     fi
 
+    if [[ "$module" == ":feature:settings" ]]; then
+      case "$shard" in
+        settings-standard)
+          if [[ "$PR_MODE" == "true" ]]; then
+            SHARD_UNIT_TEST_TASKS+=(":feature:settings:testStandardDebugUnitTest")
+          else
+            SHARD_UNIT_TEST_TASKS+=(
+              ":feature:settings:testStandardDebugUnitTest"
+              ":feature:settings:testStandardReleaseUnitTest"
+            )
+          fi
+          ;;
+        settings-offline)
+          if [[ "$PR_MODE" == "true" ]]; then
+            SHARD_UNIT_TEST_TASKS+=(":feature:settings:testOfflineDebugUnitTest")
+          else
+            SHARD_UNIT_TEST_TASKS+=(
+              ":feature:settings:testOfflineDebugUnitTest"
+              ":feature:settings:testOfflineReleaseUnitTest"
+            )
+          fi
+          ;;
+        *)
+          echo "Unexpected shard '$shard' for module ':feature:settings'" >&2
+          exit 2
+          ;;
+      esac
+      continue
+    fi
+
     if [[ "$PR_MODE" == "true" ]]; then
       case "$module" in
         :core:model|:domain)
           SHARD_UNIT_TEST_TASKS+=("${module}:test")
-          ;;
-        :feature:settings)
-          SHARD_UNIT_TEST_TASKS+=(
-            "${module}:testStandardDebugUnitTest"
-            "${module}:testOfflineDebugUnitTest"
-          )
           ;;
         *)
           SHARD_UNIT_TEST_TASKS+=("${module}:testDebugUnitTest")
@@ -476,33 +529,8 @@ run_sharded_test_stage() {
       :build-logic:convention:check
   fi
 
-  if [[ "${#SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS[@]}" -eq 0 ]]; then
-    run_gradle \
-      "${SHARD_UNIT_TEST_TASKS[@]}"
-    return
-  fi
-
-  # Run :feature:backup debug/sibling unit tests and release unit tests in separate
-  # sequential Gradle invocations on full runs so the two heavy Robolectric/Compose
-  # variants do not contend under --max-workers=2 and exceed the 20m per-task timeout.
-  local primary_rc=0
   run_gradle \
-    "${SHARD_UNIT_TEST_TASKS[@]}" || primary_rc=$?
-  if [[ "$primary_rc" -ne 0 ]]; then
-    echo "Sharded unit-test primary phase failed for '${shard}' (exit ${primary_rc}); continuing with serialized release test phase." >&2
-  fi
-
-  local release_rc=0
-  run_gradle \
-    "${SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS[@]}" || release_rc=$?
-
-  if [[ "$primary_rc" -ne 0 || "$release_rc" -ne 0 ]]; then
-    echo "Sharded unit-test stage failed for '${shard}' (primary exit=${primary_rc}, serialized release exit=${release_rc})." >&2
-    if [[ "$primary_rc" -ne 0 ]]; then
-      return "$primary_rc"
-    fi
-    return "$release_rc"
-  fi
+    "${SHARD_UNIT_TEST_TASKS[@]}"
 }
 
 run_test_stage() {
