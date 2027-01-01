@@ -38,6 +38,8 @@
     <string name="inbox_action_move_to_trash">Move to Trash</string>
     <string name="inbox_action_block">Block</string>
     <string name="inbox_action_block_unavailable_cd">No blockable single-sender conversations selected</string>
+    <string name="inbox_action_copy">Copy</string>
+    <string name="inbox_action_forward">Forward</string>
     <string name="inbox_selection_more_actions_cd">More selection actions</string>
 
     <!-- Inbox unread filter & badge -->
@@ -128,6 +130,10 @@
     <string name="inbox_starred_section_messages">Starred messages</string>
     <string name="inbox_starred_section_conversations">Starred conversations</string>
     <string name="inbox_starred_open_message_cd">Open starred message from %1$s</string>
+    <string name="inbox_starred_select_message_cd">Select starred message from %1$s</string>
+    <string name="inbox_starred_deselect_message_cd">Deselect starred message from %1$s</string>
+    <string name="inbox_starred_select_action">Select message</string>
+    <string name="inbox_starred_deselect_action">Deselect message</string>
     <string name="inbox_starred_unstar_message_cd">Remove star from message by %1$s</string>
     <string name="inbox_starred_timestamp_now">Now</string>
     <string name="inbox_starred_timestamp_yesterday">Yesterday</string>
@@ -139,6 +145,16 @@
     <string name="inbox_feedback_unstarred_message">Removed star from message.</string>
     <string name="inbox_feedback_unstar_message_failed">Could not remove star from message. Try again.</string>
     <string name="inbox_feedback_restar_message_failed">Could not restore star on message. Try again.</string>
+    <plurals name="inbox_feedback_unstarred_messages">
+        <item quantity="one">Removed star from 1 message.</item>
+        <item quantity="other">Removed star from %1$d messages.</item>
+    </plurals>
+    <string name="inbox_feedback_unstar_messages_failed">Could not remove star from messages. Try again.</string>
+    <string name="inbox_feedback_restar_messages_failed">Could not restore stars on messages. Try again.</string>
+    <plurals name="inbox_feedback_messages_copied">
+        <item quantity="one">Copied 1 message to clipboard.</item>
+        <item quantity="other">Copied %1$d messages to clipboard.</item>
+    </plurals>
     <string name="inbox_badge_otp">OTP</string>
     <string name="inbox_badge_autopay">AutoPay</string>
     <string name="inbox_badge_draft">Draft</string>
