@@ -3843,6 +3843,8 @@ class PassbookViewModel(
         val mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
         val dismissedDuplicatePairKeys: Set<String> = emptySet(),
         val inMemoryImportedTransactions: List<FinancialTransaction> = emptyList(),
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+        val billedInrOverrideAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     )
 
     private data class AdjustedLedgerProjection(
@@ -3861,7 +3863,17 @@ class PassbookViewModel(
         Set<String>,
         Long,
         String?,
-    ) -> Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> = { base, expenses, hiddenIds, refTime, monthLabel ->
+        Map<String, TransactionAnnotation>,
+        Map<String, OfflineFxRate>,
+    ) -> Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> = {
+        base,
+        expenses,
+        hiddenIds,
+        refTime,
+        monthLabel,
+        annotations,
+        offlineFxRates,
+        ->
         applyLocalAdjustmentsToSummary(
             baseSummary = base,
             manualExpenses = expenses,
@@ -3870,8 +3882,8 @@ class PassbookViewModel(
             monthLabelOverride = monthLabel,
             financialMonthStartDay = localMetadataStore.financialMonthStartDay.value,
             cashWalletOpeningBalance = localMetadataStore.cashWalletOpeningBalance.value,
-            annotations = localMetadataStore.annotations.value,
-            offlineFxRates = localMetadataStore.offlineFxRates.value,
+            annotations = annotations,
+            offlineFxRates = offlineFxRates,
         )
     }
 
@@ -3974,6 +3986,9 @@ class PassbookViewModel(
                 val initialRefundLinks = localMetadataStore.refundLinks.value
                 val initialMergedDuplicateLinks = localMetadataStore.mergedDuplicateLinks.value
                 val initialDismissedDuplicatePairKeys = localMetadataStore.dismissedDuplicatePairKeys.value
+                val initialOfflineFxRates = localMetadataStore.offlineFxRates.value
+                val initialBilledInrOverrideAnnotations =
+                    projectBilledInrOverrideAnnotations(localMetadataStore.annotations.value)
                 val (mergedSummary, hiddenAccounts) =
                     if (initialLocked) {
                         baseEmpty.summary to emptyList()
@@ -3985,6 +4000,8 @@ class PassbookViewModel(
                                 initialHiddenAccountIds,
                                 initialEffectiveRefTime,
                                 null,
+                                initialBilledInrOverrideAnnotations,
+                                initialOfflineFxRates,
                             )
                         val dedupedSummary =
                             excludeMergedDuplicatesFromSummary(
@@ -3994,6 +4011,8 @@ class PassbookViewModel(
                                 referenceTimeMillis = initialEffectiveRefTime,
                                 monthLabelOverride = null,
                                 financialMonthStartDay = initialFinancialMonthStartDay,
+                                annotations = initialBilledInrOverrideAnnotations,
+                                offlineFxRates = initialOfflineFxRates,
                             )
                         (dedupedSummary to rawHidden).also {
                             lastAppliedAdjustmentKey =
@@ -4006,6 +4025,8 @@ class PassbookViewModel(
                                     refundLinks = initialRefundLinks,
                                     mergedDuplicateLinks = initialMergedDuplicateLinks,
                                     dismissedDuplicatePairKeys = initialDismissedDuplicatePairKeys,
+                                    offlineFxRates = initialOfflineFxRates,
+                                    billedInrOverrideAnnotations = initialBilledInrOverrideAnnotations,
                                 )
                         }
                     }
@@ -4717,15 +4738,24 @@ class PassbookViewModel(
                     )
                 }.distinctUntilChanged()
 
+            val fxBilledInrOverridesFlow =
+                localMetadataStore.annotations
+                    .map(::projectBilledInrOverrideAnnotations)
+                    .distinctUntilChanged()
+
             val duplicateAwareLocalFlow =
                 combine(
                     baseLocalFlow,
                     localMetadataStore.mergedDuplicateLinks,
                     localMetadataStore.dismissedDuplicatePairKeys,
-                ) { local, mergedLinks, dismissedKeys ->
+                    localMetadataStore.offlineFxRates,
+                    fxBilledInrOverridesFlow,
+                ) { local, mergedLinks, dismissedKeys, offlineFxRates, billedInrOverrideAnnotations ->
                     local.copy(
                         mergedDuplicateLinks = mergedLinks,
                         dismissedDuplicatePairKeys = dismissedKeys,
+                        offlineFxRates = offlineFxRates,
+                        billedInrOverrideAnnotations = billedInrOverrideAnnotations,
                     )
                 }.distinctUntilChanged()
 
@@ -4768,6 +4798,8 @@ class PassbookViewModel(
                             referenceTimeMillis = base.referenceTimeMillis,
                             monthLabelOverride = base.monthLabelOverride,
                             financialMonthStartDay = local.financialMonthStartDay,
+                            annotations = local.billedInrOverrideAnnotations,
+                            offlineFxRates = local.offlineFxRates,
                         )
                     } else {
                         baseAdjusted
@@ -5490,6 +5522,8 @@ class PassbookViewModel(
                 local.hiddenAccountIds,
                 base.referenceTimeMillis,
                 base.monthLabelOverride,
+                local.billedInrOverrideAnnotations,
+                local.offlineFxRates,
             )
         val deduped =
             if (local.mergedDuplicateLinks.isEmpty()) {
@@ -5501,6 +5535,8 @@ class PassbookViewModel(
                     referenceTimeMillis = base.referenceTimeMillis,
                     monthLabelOverride = base.monthLabelOverride,
                     financialMonthStartDay = local.financialMonthStartDay,
+                    annotations = local.billedInrOverrideAnnotations,
+                    offlineFxRates = local.offlineFxRates,
                 )
             }
         val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(local.refundLinks)
@@ -5518,6 +5554,8 @@ class PassbookViewModel(
                             excludedIncomeSmsIds = base.excludedIncomeSmsIds,
                             linkedRefundCreditIds = linkedRefundCreditIds,
                         ),
+                    annotations = local.billedInrOverrideAnnotations,
+                    offlineFxRates = local.offlineFxRates,
                 )
             }
         return enriched to hidden
@@ -9147,6 +9185,9 @@ class PassbookViewModel(
                 refundLinks = localMetadataStore.refundLinks.value,
                 mergedDuplicateLinks = localMetadataStore.mergedDuplicateLinks.value,
                 dismissedDuplicatePairKeys = localMetadataStore.dismissedDuplicatePairKeys.value,
+                offlineFxRates = localMetadataStore.offlineFxRates.value,
+                billedInrOverrideAnnotations =
+                    projectBilledInrOverrideAnnotations(localMetadataStore.annotations.value),
             )
         val (mergedSummary, hiddenAccounts, precomputedPair) =
             computeIngestedSummaryAndAnalytics(nextBase, local, ingestedMessages)
@@ -10970,7 +11011,7 @@ private fun resolveEffectiveAdjustmentMonthLabel(
             monthLabelOverride
         }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 internal fun applyLocalAdjustmentsToSummary(
     baseSummary: MonthlyPassbookSummary,
     manualExpenses: List<ManualCashExpense>,
@@ -11021,11 +11062,13 @@ internal fun applyLocalAdjustmentsToSummary(
             mergedSummary to emptyList()
         } else {
             excludeHiddenAccountsFromSummary(
-                mergedSummary,
-                hiddenAccountIds,
-                referenceTimeMillis,
-                effectiveMonthLabelOverride,
-                normalizedStartDay,
+                baseSummary = mergedSummary,
+                hiddenAccountIds = hiddenAccountIds,
+                referenceTimeMillis = referenceTimeMillis,
+                monthLabelOverride = effectiveMonthLabelOverride,
+                financialMonthStartDay = normalizedStartDay,
+                annotations = annotations,
+                offlineFxRates = offlineFxRates,
             )
         }
     val hydratedSummary =
@@ -11039,8 +11082,26 @@ internal fun applyLocalAdjustmentsToSummary(
                     excludedIncomeSmsIds = excludedIncomeSmsIds,
                     linkedRefundCreditIds = linkedRefundCreditIds,
                 ),
+            annotations = annotations,
+            offlineFxRates = offlineFxRates,
         )
     return hydratedSummary to hiddenAccounts
+}
+
+private fun projectBilledInrOverrideAnnotations(annotations: Map<String, TransactionAnnotation>): Map<String, TransactionAnnotation> {
+    if (annotations.isEmpty()) return emptyMap()
+    val projected = LinkedHashMap<String, TransactionAnnotation>()
+    for ((transactionId, annotation) in annotations) {
+        val overridePaise = annotation.billedInrOverridePaise
+        if (overridePaise != null && overridePaise > 0L) {
+            projected[transactionId] =
+                TransactionAnnotation(
+                    transactionId = transactionId,
+                    billedInrOverridePaise = overridePaise,
+                )
+        }
+    }
+    return projected
 }
 
 private data class MonthlyIncomeExclusions(
@@ -11058,12 +11119,15 @@ private fun extractExcludedIncomeSmsIds(messages: List<PassbookSmsRecord>): Set<
             .mapTo(HashSet()) { it.smsId }
     }
 
+@Suppress("LongParameterList")
 private fun enrichMonthlyIncomeTotals(
     summary: MonthlyPassbookSummary,
     referenceTimeMillis: Long,
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     exclusions: MonthlyIncomeExclusions = MonthlyIncomeExclusions(),
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): MonthlyPassbookSummary {
     if (summary.settledActivity.isEmpty()) {
         val expectedNet = summary.totalIncomePaise - summary.netSpendPaise
@@ -11073,24 +11137,24 @@ private fun enrichMonthlyIncomeTotals(
             summary.copy(netCashflowPaise = expectedNet)
         }
     }
-    val effectiveMonthLabel =
-        monthLabelOverride?.takeIf { it.isNotBlank() }
-            ?: summary.monthLabel.takeIf { it.isNotBlank() }
-            ?: PassbookDateFormatters.formatMonthYear(referenceTimeMillis)
-    val targetYearMonth =
-        PassbookDateFormatters.parseMonthYearOrNull(effectiveMonthLabel)
-            ?: SmsDateFormatter.financialCycleYearMonthOf(referenceTimeMillis, financialMonthStartDay)
-    val (monthStart, monthEnd) = SmsDateFormatter.financialCycleEpochBounds(targetYearMonth, financialMonthStartDay)
+    val (monthStart, monthEnd) =
+        resolveIncomeCycleBounds(summary, referenceTimeMillis, monthLabelOverride, financialMonthStartDay)
     var totalIncome = 0L
     var incomeCount = 0
     for (txn in summary.settledActivity) {
-        if (txn.isInr &&
-            txn.occurredAtEpochMillis in monthStart until monthEnd &&
-            countsTowardPassbookIncome(txn, exclusions.excludedIncomeSmsIds, exclusions.linkedRefundCreditIds)
+        if (txn.occurredAtEpochMillis !in monthStart until monthEnd ||
+            !countsTowardPassbookIncome(txn, exclusions.excludedIncomeSmsIds, exclusions.linkedRefundCreditIds)
         ) {
-            totalIncome += txn.amountPaise
-            incomeCount += 1
+            continue
         }
+        val resolvedInrPaise =
+            PassbookOfflineFxResolver.resolveInrPaise(
+                transaction = txn,
+                annotation = annotations[txn.id],
+                offlineFxRates = offlineFxRates,
+            ) ?: continue
+        totalIncome += resolvedInrPaise
+        incomeCount += 1
     }
     val netCashflow = totalIncome - summary.netSpendPaise
     return if (summary.totalIncomePaise == totalIncome &&
@@ -11107,12 +11171,31 @@ private fun enrichMonthlyIncomeTotals(
     }
 }
 
+private fun resolveIncomeCycleBounds(
+    summary: MonthlyPassbookSummary,
+    referenceTimeMillis: Long,
+    monthLabelOverride: String?,
+    financialMonthStartDay: Int,
+): Pair<Long, Long> {
+    val effectiveMonthLabel =
+        monthLabelOverride?.takeIf { it.isNotBlank() }
+            ?: summary.monthLabel.takeIf { it.isNotBlank() }
+            ?: PassbookDateFormatters.formatMonthYear(referenceTimeMillis)
+    val targetYearMonth =
+        PassbookDateFormatters.parseMonthYearOrNull(effectiveMonthLabel)
+            ?: SmsDateFormatter.financialCycleYearMonthOf(referenceTimeMillis, financialMonthStartDay)
+    return SmsDateFormatter.financialCycleEpochBounds(targetYearMonth, financialMonthStartDay)
+}
+
+@Suppress("LongParameterList")
 private fun excludeHiddenAccountsFromSummary(
     baseSummary: MonthlyPassbookSummary,
     hiddenAccountIds: Set<String>,
     referenceTimeMillis: Long,
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> {
     val (hiddenAccounts, visibleAccounts) =
         baseSummary.accounts.partition { it.accountId in hiddenAccountIds }
@@ -11131,7 +11214,15 @@ private fun excludeHiddenAccountsFromSummary(
             ?: SmsDateFormatter.financialCycleYearMonthOf(referenceTimeMillis, financialMonthStartDay)
     val (monthStart, monthEnd) = SmsDateFormatter.financialCycleEpochBounds(targetYearMonth, financialMonthStartDay)
 
-    val totals = aggregateVisibleMonthTotals(visibleSettled, visibleMandates, monthStart, monthEnd)
+    val totals =
+        aggregateVisibleMonthTotals(
+            visibleSettled = visibleSettled,
+            visibleMandates = visibleMandates,
+            monthStart = monthStart,
+            monthEnd = monthEnd,
+            annotations = annotations,
+            offlineFxRates = offlineFxRates,
+        )
     val filteredSummary =
         baseSummary.copy(
             accounts = visibleAccounts,
@@ -11236,11 +11327,14 @@ private fun sumVisibleInrMandateCaps(
     return excludedCaps
 }
 
+@Suppress("LongParameterList")
 private fun aggregateVisibleMonthTotals(
     visibleSettled: List<FinancialTransaction>,
     visibleMandates: List<FinancialTransaction>,
     monthStart: Long,
     monthEnd: Long,
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): VisibleMonthTotals {
     var netSpend = 0L
     var expenseCount = 0
@@ -11252,20 +11346,26 @@ private fun aggregateVisibleMonthTotals(
     val foreignSpend = LinkedHashMap<String, Long>()
     for (txn in visibleSettled) {
         if (txn.occurredAtEpochMillis !in monthStart until monthEnd) continue
-        if (!txn.isInr) {
+        val resolvedInrPaise =
+            PassbookOfflineFxResolver.resolveInrPaise(
+                transaction = txn,
+                annotation = annotations[txn.id],
+                offlineFxRates = offlineFxRates,
+            )
+        if (resolvedInrPaise == null) {
             accumulateRawForeignSpend(txn, foreignSpend)
             continue
         }
         if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
-            excludedTransfers += txn.amountPaise
+            excludedTransfers += resolvedInrPaise
         } else if (txn.countsTowardMonthlySpend) {
-            netSpend += txn.amountPaise
+            netSpend += resolvedInrPaise
             expenseCount += 1
             when {
-                isManualCashTransaction(txn) -> manualCashPaise += txn.amountPaise
-                txn.isAutoPayMatched -> autoPayPaise += txn.amountPaise
-                txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> ruPayPaise += txn.amountPaise
-                else -> directPaise += txn.amountPaise
+                isManualCashTransaction(txn) -> manualCashPaise += resolvedInrPaise
+                txn.isAutoPayMatched -> autoPayPaise += resolvedInrPaise
+                txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> ruPayPaise += resolvedInrPaise
+                else -> directPaise += resolvedInrPaise
             }
         }
     }
@@ -11281,12 +11381,15 @@ private fun aggregateVisibleMonthTotals(
     )
 }
 
+@Suppress("LongParameterList")
 internal fun excludeMergedDuplicatesFromSummary(
     baseSummary: MonthlyPassbookSummary,
     mergedDroppedTransactionIds: Set<String>,
     referenceTimeMillis: Long,
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): MonthlyPassbookSummary {
     if (mergedDroppedTransactionIds.isEmpty()) return baseSummary
     val visibleSettled = baseSummary.settledActivity.filterNot { it.id in mergedDroppedTransactionIds }
@@ -11306,16 +11409,28 @@ internal fun excludeMergedDuplicatesFromSummary(
             ?: SmsDateFormatter.financialCycleYearMonthOf(referenceTimeMillis, financialMonthStartDay)
     val (monthStart, monthEnd) =
         SmsDateFormatter.financialCycleEpochBounds(targetYearMonth, financialMonthStartDay)
-    val totals = aggregateVisibleMonthTotals(visibleSettled, visibleMandates, monthStart, monthEnd)
-    val incomeCountAndTotal =
-        visibleSettled
-            .asSequence()
-            .filter {
-                it.occurredAtEpochMillis in monthStart until monthEnd &&
-                    it.countsTowardMonthlyIncome
-            }.fold(0L to 0) { (sum, count), txn -> (sum + txn.amountPaise) to (count + 1) }
-    val nextTotalIncome = incomeCountAndTotal.first
-    val nextIncomeCount = incomeCountAndTotal.second
+    val totals =
+        aggregateVisibleMonthTotals(
+            visibleSettled = visibleSettled,
+            visibleMandates = visibleMandates,
+            monthStart = monthStart,
+            monthEnd = monthEnd,
+            annotations = annotations,
+            offlineFxRates = offlineFxRates,
+        )
+    var nextTotalIncome = 0L
+    var nextIncomeCount = 0
+    for (txn in visibleSettled) {
+        if (txn.occurredAtEpochMillis !in monthStart until monthEnd || !txn.countsTowardMonthlyIncome) continue
+        val resolvedInrPaise =
+            PassbookOfflineFxResolver.resolveInrPaise(
+                transaction = txn,
+                annotation = annotations[txn.id],
+                offlineFxRates = offlineFxRates,
+            ) ?: continue
+        nextTotalIncome += resolvedInrPaise
+        nextIncomeCount += 1
+    }
     return baseSummary.copy(
         netSpendPaise = totals.netSpendPaise,
         settledExpenseCount = totals.settledExpenseCount,
@@ -11599,7 +11714,7 @@ internal fun mergeSynthesizedImportedAccounts(
     return if (synthesized.isEmpty()) existingAccounts else existingAccounts + synthesized.values
 }
 
-@Suppress("LongMethod", "LongParameterList")
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 internal fun mergeImportedCsvIntoSummary(
     baseSummary: MonthlyPassbookSummary,
     importedTransactions: List<FinancialTransaction>,
@@ -11607,6 +11722,8 @@ internal fun mergeImportedCsvIntoSummary(
     referenceTimeMillis: Long,
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    annotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): MonthlyPassbookSummary {
     val visibleImported = importedTransactions.filter { it.accountId !in hiddenAccountIds }
     if (visibleImported.isEmpty()) return baseSummary
@@ -11635,25 +11752,58 @@ internal fun mergeImportedCsvIntoSummary(
     var inMonthIncomePaise = 0L
     var inMonthIncomeCount = 0
     var inMonthTransferPaise = 0L
+    var inMonthAutoPayPaise = 0L
+    var inMonthRuPayPaise = 0L
+    var inMonthDirectPaise = 0L
+    var inMonthManualCashPaise = 0L
+    val foreignSpendAccumulator = LinkedHashMap(baseSummary.foreignCurrencySpendByCode)
     for (txn in visibleImported) {
         if (txn.occurredAtEpochMillis !in monthStartInclusive until nextMonthStartExclusive) continue
-        if (!txn.isInr) continue
+        val resolvedInrPaise =
+            PassbookOfflineFxResolver.resolveInrPaise(
+                transaction = txn,
+                annotation = annotations[txn.id],
+                offlineFxRates = offlineFxRates,
+            )
+        if (resolvedInrPaise == null) {
+            accumulateRawForeignSpend(txn, foreignSpendAccumulator)
+            continue
+        }
         when {
             txn.countsTowardMonthlySpend -> {
-                inMonthSpendPaise += txn.amountPaise
+                inMonthSpendPaise += resolvedInrPaise
                 inMonthExpenseCount += 1
+                when {
+                    isManualCashTransaction(txn) -> inMonthManualCashPaise += resolvedInrPaise
+                    txn.isAutoPayMatched -> inMonthAutoPayPaise += resolvedInrPaise
+                    txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> inMonthRuPayPaise += resolvedInrPaise
+                    else -> inMonthDirectPaise += resolvedInrPaise
+                }
             }
             txn.countsTowardMonthlyIncome -> {
-                inMonthIncomePaise += txn.amountPaise
+                inMonthIncomePaise += resolvedInrPaise
                 inMonthIncomeCount += 1
             }
             txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
-                inMonthTransferPaise += txn.amountPaise
+                inMonthTransferPaise += resolvedInrPaise
             }
         }
     }
     val nextNetSpendPaise = baseSummary.netSpendPaise + inMonthSpendPaise
     val nextTotalIncomePaise = baseSummary.totalIncomePaise + inMonthIncomePaise
+    val updatedBuckets =
+        if (inMonthSpendPaise > 0L) {
+            mergeImportedSpendBuckets(
+                baseBuckets = baseSummary.spendChartBuckets,
+                addedAutoPayPaise = inMonthAutoPayPaise,
+                addedRuPayPaise = inMonthRuPayPaise,
+                addedDirectPaise = inMonthDirectPaise,
+                addedManualCashPaise = inMonthManualCashPaise,
+                nextNetSpendPaise = nextNetSpendPaise,
+            )
+        } else {
+            baseSummary.spendChartBuckets
+        }
     val sortedImported = ensureDescendingByTimestamp(visibleImported)
     return baseSummary.copy(
         monthLabel = effectiveMonthLabel,
@@ -11663,10 +11813,43 @@ internal fun mergeImportedCsvIntoSummary(
         accounts = mergedAccounts,
         settledActivity = mergeDescendingByTimestamp(baseSummary.settledActivity, sortedImported),
         allTransactions = mergeDescendingByTimestamp(baseSummary.allTransactions, sortedImported),
+        spendChartBuckets = updatedBuckets,
         totalIncomePaise = nextTotalIncomePaise,
         settledIncomeCount = baseSummary.settledIncomeCount + inMonthIncomeCount,
         netCashflowPaise = nextTotalIncomePaise - nextNetSpendPaise,
+        foreignCurrencySpendByCode = sortForeignCurrencySpend(foreignSpendAccumulator),
     )
+}
+
+@Suppress("LongParameterList")
+private fun mergeImportedSpendBuckets(
+    baseBuckets: List<SpendBreakdownBucket>,
+    addedAutoPayPaise: Long,
+    addedRuPayPaise: Long,
+    addedDirectPaise: Long,
+    addedManualCashPaise: Long,
+    nextNetSpendPaise: Long,
+): List<SpendBreakdownBucket> {
+    if (nextNetSpendPaise <= 0L) return emptyList()
+    var autoPay = addedAutoPayPaise
+    var ruPay = addedRuPayPaise
+    var direct = addedDirectPaise
+    var manualCash = addedManualCashPaise
+    val extraBuckets = ArrayList<SpendBreakdownBucket>()
+    for (bucket in baseBuckets) {
+        if (bucket.amountPaise <= 0L) continue
+        when (bucket.key) {
+            "autopay_settled" -> autoPay += bucket.amountPaise
+            "rupay_credit_upi" -> ruPay += bucket.amountPaise
+            "direct_spend" -> direct += bucket.amountPaise
+            "manual_cash" -> manualCash += bucket.amountPaise
+            else -> extraBuckets.add(bucket)
+        }
+    }
+    val standardBuckets = buildPeriodSpendBuckets(nextNetSpendPaise, autoPay, ruPay, direct, manualCash)
+    if (extraBuckets.isEmpty()) return standardBuckets
+    val total = nextNetSpendPaise.toFloat()
+    return standardBuckets + extraBuckets.map { it.copy(shareFraction = it.amountPaise.toFloat() / total) }
 }
 
 private const val MAX_SESSION_MERGE_UNDO_STACK: Int = 20
