@@ -191,7 +191,8 @@ object PassbookRecurringCommitmentsEngine {
                 refundTotalsByDebitId = refundTotalsByDebitId,
                 offlineFxRates = offlineFxRates,
             )
-        val cadenceEpochsByMerchant = groupCadenceHistoryByMerchant(cadenceHistory, selectedAccountId)
+        val cadenceEpochsByMerchant =
+            groupCadenceHistoryByMerchant(cadenceHistory, selectedAccountId, annotations, refundTotalsByDebitId, offlineFxRates)
 
         val detectedItems =
             inputsByMerchant.values.mapNotNull { input ->
@@ -453,11 +454,15 @@ object PassbookRecurringCommitmentsEngine {
     private fun groupCadenceHistoryByMerchant(
         cadenceHistory: List<RecurringCadenceDebitProjection>,
         selectedAccountId: String?,
+        annotations: Map<String, TransactionAnnotation>,
+        refundTotalsByDebitId: Map<String, Long>,
+        offlineFxRates: Map<String, OfflineFxRate>,
     ): Map<String, List<Long>> {
         if (cadenceHistory.isEmpty()) return emptyMap()
         val grouped = LinkedHashMap<String, MutableList<Long>>()
         cadenceHistory.forEach { row ->
             if (selectedAccountId != null && row.accountId != selectedAccountId) return@forEach
+            if (!isRecurringCadenceHistoryRowEligible(row, annotations, refundTotalsByDebitId, offlineFxRates)) return@forEach
             val key = row.merchantKey.trim().lowercase(Locale.ROOT)
             if (key.isEmpty()) return@forEach
             grouped.getOrPut(key) { mutableListOf() }.add(row.occurredAtEpochMillis)
@@ -635,7 +640,7 @@ object PassbookRecurringCommitmentsEngine {
             accountId = anchorTxn.accountId,
             reminderEnabled = override?.reminderEnabled ?: true,
             reminderLeadDays = override?.reminderLeadDays,
-            currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(anchorTxn.currencyCode),
+            currencyCode = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
         )
     }
 

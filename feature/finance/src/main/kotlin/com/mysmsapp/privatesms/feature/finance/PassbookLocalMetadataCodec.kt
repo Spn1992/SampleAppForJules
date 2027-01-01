@@ -176,6 +176,35 @@ internal object PassbookLocalMetadataCodec {
                 ),
         )
 
+    fun decodeForRecurringRenewalEvaluation(valuesByKey: Map<String, String>): PersistedPassbookLocalMetadata =
+        PersistedPassbookLocalMetadata(
+            expenses = emptyList(),
+            annotations =
+                decodeAnnotations(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
+                ),
+            hiddenAccountIds =
+                decodeHiddenAccountIds(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS],
+                ),
+            refundLinks =
+                decodeRefundLinks(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS],
+                ),
+            financialMonthStartDay =
+                PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY],
+                ),
+            offlineFxRates =
+                decodeOfflineFxRates(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES],
+                ),
+            mergedDuplicateLinks =
+                decodeMergedDuplicateLinks(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS],
+                ),
+        )
+
     fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookLocalMetadata =
         decodeSnapshotFromValues(
             valuesByKey = entities.associate { it.metadataKey to it.metadataValue },

@@ -23,7 +23,11 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+import com.mysmsapp.privatesms.core.model.PassbookOfflineFxRateWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
@@ -31,6 +35,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.PassbookRecurringRenewalNotificationHelper
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.feature.finance.MANUAL_CASH_ACCOUNT_ID
 import com.mysmsapp.privatesms.feature.finance.PassbookManualRecurringScheduleEngine
 import com.mysmsapp.privatesms.feature.finance.PassbookRecurringRenewalAlertKeys
 import kotlinx.coroutines.flow.Flow
@@ -50,7 +55,7 @@ import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
-@Suppress("LongMethod")
+@Suppress("LongMethod", "LargeClass")
 class WaveN1240RecurringRenewalWorkerTest {
     private lateinit var app: Application
     private lateinit var db: PrivateSmsDatabase
@@ -224,6 +229,7 @@ class WaveN1240RecurringRenewalWorkerTest {
         merchantName: String,
         amountPaise: Long,
         paymentRail: PaymentRail = PaymentRail.UPI_AUTOPAY,
+        currencyCode: String = "INR",
     ) {
         seedDetectedMonthlyDebitsDueIn2Days(
             repository = repository,
@@ -234,6 +240,7 @@ class WaveN1240RecurringRenewalWorkerTest {
             merchantName = merchantName,
             amountPaise = amountPaise,
             paymentRail = paymentRail,
+            currencyCode = currencyCode,
         )
     }
 
@@ -657,6 +664,272 @@ class WaveN1240RecurringRenewalWorkerTest {
             assertEquals(0, report.postedCount)
             assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
         }
+
+    @Test
+    fun `foreign-currency subscription with offline FX rate or billed INR override posts renewal alert using cadence history`() =
+        runTest {
+            // Non-AutoPay USD subscription (relies on multi-month cadence history) with offline FX rate 1 USD = Rs 85.
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "cloudhostusd",
+                merchantName = "CloudHost USD",
+                amountPaise = 1_000L, // $10.00
+                paymentRail = PaymentRail.CARD,
+                currencyCode = "USD",
+            )
+            // Non-AutoPay EUR subscription with per-transaction billedInrOverridePaise.
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "designsuiteeur",
+                merchantName = "DesignSuite EUR",
+                amountPaise = 2_000L, // EUR 20.00
+                paymentRail = PaymentRail.CARD,
+                currencyCode = "EUR",
+            )
+            // Unconverted GBP subscription with neither FX rate nor billed INR override should not alert.
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "unconvertedgbp",
+                merchantName = "Unconverted GBP",
+                amountPaise = 1_500L,
+                paymentRail = PaymentRail.CARD,
+                currencyCode = "GBP",
+            )
+
+            db.appMetadataDao().upsertAll(
+                listOf(
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_OFFLINE_FX_RATES,
+                        metadataValue =
+                            PassbookLocalMetadataJsonCodec.encodeOfflineFxRates(
+                                listOf(
+                                    PassbookOfflineFxRateWireRecord(
+                                        currencyCode = "USD",
+                                        rateMicroInrPerUnit = 85_000_000L,
+                                        updatedAtEpochMillis = nowMillis,
+                                    ),
+                                ),
+                            ),
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
+                        metadataValue =
+                            PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(
+                                listOf(
+                                    PassbookTransactionAnnotationWireRecord(
+                                        transactionId = "txn-designsuiteeur-1",
+                                        billedInrOverridePaise = 185_000L,
+                                        updatedAtEpochMillis = nowMillis,
+                                    ),
+                                    PassbookTransactionAnnotationWireRecord(
+                                        transactionId = "txn-designsuiteeur-2",
+                                        billedInrOverridePaise = 190_000L,
+                                        updatedAtEpochMillis = nowMillis,
+                                    ),
+                                ),
+                            ),
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                ),
+            )
+
+            val rawCadence =
+                repository.getRecurringCadenceHistoryInWindowSnapshot(
+                    startInclusiveMillis = 0L,
+                    endExclusiveMillis = nowMillis + 86_400_000L,
+                )
+            assertTrue(rawCadence.any { it.transactionId == "txn-cloudhostusd-1" && it.currencyCode == "USD" })
+            assertTrue(rawCadence.any { it.transactionId == "txn-designsuiteeur-1" && it.currencyCode == "EUR" })
+
+            val report = newCoordinator().runCheck()
+            assertEquals(2, report.evaluatedDetectedCount)
+            assertEquals(2, report.postedCount)
+            val posted = shadowOf(notificationManager).allNotifications
+            assertEquals(2, posted.size)
+            val copiesByTitle =
+                posted.associate { notification ->
+                    val title =
+                        notification.extras
+                            .getCharSequence(Notification.EXTRA_TITLE)
+                            ?.toString()
+                            .orEmpty()
+                    val text =
+                        notification.extras
+                            .getCharSequence(Notification.EXTRA_TEXT)
+                            ?.toString()
+                            .orEmpty()
+                    title to text
+                }
+            val usdEntry = copiesByTitle.entries.firstOrNull { it.key.contains("CloudHost USD") }
+            assertTrue("Expected CloudHost USD notification, got: $copiesByTitle", usdEntry != null)
+            assertTrue("Expected converted Rs 850 amount in body, got: ${usdEntry?.value}", usdEntry!!.value.contains("850"))
+
+            val eurEntry = copiesByTitle.entries.firstOrNull { it.key.contains("DesignSuite EUR") }
+            assertTrue("Expected DesignSuite EUR notification, got: $copiesByTitle", eurEntry != null)
+            assertTrue("Expected overridden Rs 1,900 amount in body, got: ${eurEntry?.value}", eurEntry!!.value.contains("1,900"))
+        }
+
+    @Test
+    fun `excludes excludedFromSpend and fully refunded debits from cadence and applies personalSharePaise to alerted amount`() =
+        runTest {
+            // Merchant 1: earlier debit excludedFromSpend -> remaining single non-AutoPay debit must not fabricate cadence.
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "excludedservice",
+                merchantName = "Excluded Service",
+                amountPaise = 79_900L,
+                paymentRail = PaymentRail.UPI,
+            )
+            // Merchant 2: earlier debit fully refunded -> remaining single non-AutoPay debit must not fabricate cadence.
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "refundedservice",
+                merchantName = "Refunded Service",
+                amountPaise = 59_900L,
+                paymentRail = PaymentRail.UPI,
+            )
+            // Merchant 3: active subscription with personalSharePaise split -> alerts with personal share (Rs 400).
+            seedDetectedMonthlySubscriptionDueIn2Days(
+                merchantKey = "sharedplan",
+                merchantName = "Shared Plan",
+                amountPaise = 100_000L,
+                paymentRail = PaymentRail.UPI_AUTOPAY,
+            )
+
+            db.appMetadataDao().upsertAll(
+                listOf(
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
+                        metadataValue =
+                            PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(
+                                listOf(
+                                    PassbookTransactionAnnotationWireRecord(
+                                        transactionId = "txn-excludedservice-1",
+                                        excludedFromSpend = true,
+                                        updatedAtEpochMillis = nowMillis,
+                                    ),
+                                    PassbookTransactionAnnotationWireRecord(
+                                        transactionId = "txn-sharedplan-2",
+                                        personalSharePaise = 40_000L,
+                                        updatedAtEpochMillis = nowMillis,
+                                    ),
+                                ),
+                            ),
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS,
+                        metadataValue =
+                            PassbookLocalMetadataJsonCodec.encodeRefundLinks(
+                                listOf(
+                                    PassbookRefundLinkWireRecord(
+                                        refundTransactionId = "txn-refund-credit-1",
+                                        debitTransactionId = "txn-refundedservice-1",
+                                        appliedAmountPaise = 59_900L,
+                                        updatedAtEpochMillis = nowMillis,
+                                    ),
+                                ),
+                            ),
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                ),
+            )
+
+            val report = newCoordinator().runCheck()
+            assertEquals(1, report.evaluatedDetectedCount)
+            assertEquals(1, report.postedCount)
+            val posted = shadowOf(notificationManager).allNotifications
+            assertEquals(1, posted.size)
+            val title =
+                posted
+                    .single()
+                    .extras
+                    .getCharSequence(Notification.EXTRA_TITLE)
+                    ?.toString()
+                    .orEmpty()
+            val text =
+                posted
+                    .single()
+                    .extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    ?.toString()
+                    .orEmpty()
+            assertTrue("Expected Shared Plan title, got: $title", title.contains("Shared Plan"))
+            assertTrue("Expected personal share Rs 400 in body, got: $text", text.contains("400"))
+            assertFalse("Expected full amount 1,000 not in body, got: $text", text.contains("1,000"))
+        }
+
+    @Test
+    fun `hiding Cash Wallet suppresses manual renewal alerts and cancels previously posted manual notifications`() =
+        runTest {
+            seedManualTemplateDueTomorrow(id = "tpl-cash-rent", merchantName = "Cash Rent", amountPaise = 1_500_000L)
+
+            val initial = newCoordinator().runCheck()
+            assertEquals(1, initial.postedCount)
+            assertEquals(1, shadowOf(notificationManager).allNotifications.size)
+
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS,
+                    metadataValue = PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(setOf(MANUAL_CASH_ACCOUNT_ID)),
+                    createdAtEpochMillis = nowMillis + 1_000L,
+                    updatedAtEpochMillis = nowMillis + 1_000L,
+                ),
+            )
+
+            val afterHide = newCoordinator().runCheck()
+            assertEquals(0, afterHide.postedCount)
+            assertTrue(afterHide.cancelledCount >= 1)
+            assertEquals(0, shadowOf(notificationManager).allNotifications.size)
+
+            // Add another due manual template while Cash Wallet remains hidden: zero alerts posted.
+            seedManualTemplateDueTomorrow(id = "tpl-cash-gym", merchantName = "Cash Gym", amountPaise = 200_000L)
+            val followUp = newCoordinator().runCheck()
+            assertEquals(0, followUp.postedCount)
+            assertEquals(0, shadowOf(notificationManager).allNotifications.size)
+        }
+
+    @Test
+    fun `reads Passbook local metadata and renewal alert settings in one batched AppMetadataDao query`() =
+        runTest {
+            seedManualTemplateDueTomorrow(id = "tpl-batch", merchantName = "Batch Rent", amountPaise = 500_000L)
+
+            val realMetadataDao = db.appMetadataDao()
+            var evaluationGetByKeysCalls = 0
+            var singleGetByKeyCalls = 0
+            val spyMetadataDao =
+                object : com.mysmsapp.privatesms.core.database.AppMetadataDao by realMetadataDao {
+                    override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        singleGetByKeyCalls++
+                        return realMetadataDao.getByKey(key)
+                    }
+
+                    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+                        if (PassbookRecurringRenewalAlertKeys.NOTIFICATIONS_ENABLED in keys ||
+                            PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS in keys ||
+                            PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS in keys
+                        ) {
+                            evaluationGetByKeysCalls++
+                        }
+                        return realMetadataDao.getByKeys(keys)
+                    }
+                }
+
+            val coordinator =
+                PassbookRecurringRenewalCoordinator(
+                    appMetadataDao = spyMetadataDao,
+                    recurringCommitmentDao = db.passbookRecurringCommitmentDao(),
+                    manualRecurringTemplateDao = db.passbookManualRecurringTemplateDao(),
+                    offlinePassbookRepository = repository,
+                    notificationHelper = notificationHelper,
+                    clock = java.time.Clock.fixed(java.time.Instant.ofEpochMilli(nowMillis), zoneId),
+                )
+
+            val report = coordinator.runCheck()
+            assertEquals(1, report.postedCount)
+            assertEquals(1, evaluationGetByKeysCalls)
+            assertEquals(0, singleGetByKeyCalls)
+        }
 }
 
 private suspend fun PrivateSmsDatabase.seedManualTemplateDueOnDate(
@@ -700,6 +973,7 @@ private suspend fun seedDetectedMonthlyDebitsDueIn2Days(
     merchantName: String,
     amountPaise: Long,
     paymentRail: PaymentRail,
+    currencyCode: String = "INR",
 ) {
     val twoMonthsAgo =
         today
@@ -726,8 +1000,8 @@ private suspend fun seedDetectedMonthlyDebitsDueIn2Days(
     )
     val txns =
         listOf(
-            buildDetectedMonthlyDebitTransaction(1, merchantKey, merchantName, amountPaise, paymentRail, twoMonthsAgo),
-            buildDetectedMonthlyDebitTransaction(2, merchantKey, merchantName, amountPaise, paymentRail, oneMonthAgo),
+            buildDetectedMonthlyDebitTransaction(1, merchantKey, merchantName, amountPaise, paymentRail, twoMonthsAgo, currencyCode),
+            buildDetectedMonthlyDebitTransaction(2, merchantKey, merchantName, amountPaise, paymentRail, oneMonthAgo, currencyCode),
         )
     val account =
         FinancialAccountRef(
@@ -744,6 +1018,7 @@ private suspend fun seedDetectedMonthlyDebitsDueIn2Days(
     repository.persistDerivedLedgerOnly(
         summary = buildDetectedMonthlySummary(txns, account, amountPaise),
         nowMillis = nowMillis,
+        clearExistingDerived = false,
     )
 }
 
@@ -776,6 +1051,7 @@ private fun buildDetectedMonthlyDebitTransaction(
     amountPaise: Long,
     paymentRail: PaymentRail,
     occurredAtEpochMillis: Long,
+    currencyCode: String = "INR",
 ): FinancialTransaction =
     FinancialTransaction(
         id = "txn-$merchantKey-$index",
@@ -788,6 +1064,7 @@ private fun buildDetectedMonthlyDebitTransaction(
         mandateStatus = MandateLifecycleStatus.NONE,
         direction = TransactionDirection.DEBIT,
         amountPaise = amountPaise,
+        currencyCode = currencyCode,
         merchantRaw = merchantName,
         merchantNormalized = merchantKey,
         merchantDisplayName = merchantName,
