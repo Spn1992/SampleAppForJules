@@ -16,4 +16,11 @@
                 android:value="passbook_add_cash" />
         </intent>
     </shortcut>
+    <share-target android:targetClass="com.mysmsapp.privatesms.ComposeSmsEntryActivity">
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <category android:name="com.mysmsapp.privatesms.category.DIRECT_SHARE_TARGET" />
+    </share-target>
 </shortcuts>

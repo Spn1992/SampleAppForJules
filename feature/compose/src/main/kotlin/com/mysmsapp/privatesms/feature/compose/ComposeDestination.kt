@@ -21,6 +21,7 @@ data class ComposeDestination(
         const val EXTRA_RECIPIENTS = "com.mysmsapp.privatesms.extra.COMPOSE_RECIPIENTS"
         const val EXTRA_BODY = "com.mysmsapp.privatesms.extra.COMPOSE_BODY"
         const val EXTRA_ATTACHMENT_URIS = "com.mysmsapp.privatesms.extra.COMPOSE_ATTACHMENT_URIS"
+        const val EXTRA_DIRECT_SHARE_SHORTCUT_ID = "com.mysmsapp.privatesms.extra.COMPOSE_DIRECT_SHARE_SHORTCUT_ID"
 
         fun encodeAttachmentUris(uris: List<String>): String =
             uris
