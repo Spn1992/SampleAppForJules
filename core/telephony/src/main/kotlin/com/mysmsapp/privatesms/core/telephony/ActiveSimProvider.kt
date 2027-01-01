@@ -196,90 +196,166 @@ object EmptyActiveSimProvider : ActiveSimProvider {
 }
 
 @Singleton
-class AndroidActiveSimProvider
+class AndroidActiveSimProvider internal constructor(
+    private val context: Context,
+    private val cacheTtlNanos: Long,
+    private val nanoTimeProvider: () -> Long,
+) : ActiveSimProvider {
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
-    ) : ActiveSimProvider {
-        override fun hasReadPhoneStatePermission(): Boolean =
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_PHONE_STATE,
-            ) == PackageManager.PERMISSION_GRANTED
+        @ApplicationContext context: Context,
+    ) : this(
+        context = context,
+        cacheTtlNanos = DEFAULT_CACHE_TTL_NANOS,
+        nanoTimeProvider = System::nanoTime,
+    )
 
-        @SuppressLint("MissingPermission")
-        override fun getActiveSims(): List<ActiveSimSlot> {
-            if (!hasReadPhoneStatePermission()) {
-                return emptyList()
-            }
-            val subscriptionManager =
-                context.getSystemService(SubscriptionManager::class.java)
-                    ?: return emptyList()
-            val defaultSubId = getDefaultSmsSubscriptionId()
-            return runCatching {
-                subscriptionManager.activeSubscriptionInfoList
-                    .orEmpty()
-                    .sortedBy { it.simSlotIndex }
-                    .map { info ->
-                        ActiveSimSlot(
-                            subscriptionId = info.subscriptionId,
-                            simSlotIndex = info.simSlotIndex,
-                            carrierName =
-                                info.carrierName
-                                    ?.toString()
-                                    .orEmpty()
-                                    .trim(),
-                            displayName =
-                                info.displayName
-                                    ?.toString()
-                                    .orEmpty()
-                                    .trim(),
-                            isDefaultSms = info.subscriptionId == defaultSubId,
-                            phoneNumber = readSimPhoneNumber(subscriptionManager, info),
-                            iconTintArgb = runCatching { info.iconTint }.getOrNull()?.takeIf { it != 0 },
-                            countryIso =
-                                runCatching { info.countryIso }
-                                    .getOrNull()
-                                    ?.trim()
-                                    ?.takeIf { it.isNotEmpty() }
-                                    ?.uppercase(Locale.ROOT),
-                            isEmbedded =
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                    runCatching { info.isEmbedded }.getOrDefault(false)
-                                } else {
-                                    false
-                                },
-                            iccId =
-                                runCatching { info.iccId }
-                                    .getOrNull()
-                                    ?.trim()
-                                    ?.takeIf { it.isNotEmpty() },
-                        )
-                    }
-            }.getOrDefault(emptyList())
-        }
+    private data class CachedSimsSnapshot(
+        val sims: List<ActiveSimSlot>,
+        val cachedAtNanos: Long,
+    )
 
-        override fun getDefaultSmsSubscriptionId(): Int =
-            runCatching {
-                SubscriptionManager.getDefaultSmsSubscriptionId()
-            }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+    private data class CachedDefaultSubId(
+        val subId: Int,
+        val cachedAtNanos: Long,
+    )
 
-        @SuppressLint("MissingPermission")
-        @Suppress("DEPRECATION")
-        private fun readSimPhoneNumber(
-            subscriptionManager: SubscriptionManager,
-            info: SubscriptionInfo,
-        ): String? {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val modernNumber =
-                    runCatching {
-                        subscriptionManager.getPhoneNumber(info.subscriptionId)
-                    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-                if (modernNumber != null) return modernNumber
-            }
-            return runCatching { info.number }
-                .getOrNull()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+    private val cacheLock = Any()
+
+    @Volatile
+    private var cachedSims: CachedSimsSnapshot? = null
+
+    @Volatile
+    private var cachedDefaultSubId: CachedDefaultSubId? = null
+
+    fun invalidateCache() {
+        synchronized(cacheLock) {
+            cachedSims = null
+            cachedDefaultSubId = null
         }
     }
+
+    override fun hasReadPhoneStatePermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_PHONE_STATE,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("MissingPermission")
+    override fun getActiveSims(): List<ActiveSimSlot> {
+        if (!hasReadPhoneStatePermission()) {
+            invalidateCache()
+            return emptyList()
+        }
+        val nowNanos = nanoTimeProvider()
+        if (cacheTtlNanos > 0L) {
+            cachedSims?.let { snapshot ->
+                if (nowNanos - snapshot.cachedAtNanos < cacheTtlNanos) {
+                    return snapshot.sims
+                }
+            }
+        }
+        val subscriptionManager =
+            context.getSystemService(SubscriptionManager::class.java)
+                ?: return emptyList()
+        val sims = queryActiveSimsFromPlatform(subscriptionManager, getDefaultSmsSubscriptionId()) ?: return emptyList()
+        if (cacheTtlNanos > 0L) {
+            synchronized(cacheLock) {
+                cachedSims = CachedSimsSnapshot(sims = sims, cachedAtNanos = nanoTimeProvider())
+            }
+        }
+        return sims
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun queryActiveSimsFromPlatform(
+        subscriptionManager: SubscriptionManager,
+        defaultSubId: Int,
+    ): List<ActiveSimSlot>? =
+        runCatching {
+            subscriptionManager.activeSubscriptionInfoList
+                .orEmpty()
+                .sortedBy { it.simSlotIndex }
+                .map { info ->
+                    ActiveSimSlot(
+                        subscriptionId = info.subscriptionId,
+                        simSlotIndex = info.simSlotIndex,
+                        carrierName =
+                            info.carrierName
+                                ?.toString()
+                                .orEmpty()
+                                .trim(),
+                        displayName =
+                            info.displayName
+                                ?.toString()
+                                .orEmpty()
+                                .trim(),
+                        isDefaultSms = info.subscriptionId == defaultSubId,
+                        phoneNumber = readSimPhoneNumber(subscriptionManager, info),
+                        iconTintArgb = runCatching { info.iconTint }.getOrNull()?.takeIf { it != 0 },
+                        countryIso =
+                            runCatching { info.countryIso }
+                                .getOrNull()
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                                ?.uppercase(Locale.ROOT),
+                        isEmbedded =
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                runCatching { info.isEmbedded }.getOrDefault(false)
+                            } else {
+                                false
+                            },
+                        iccId =
+                            runCatching { info.iccId }
+                                .getOrNull()
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() },
+                    )
+                }
+        }.getOrNull()
+
+    override fun getDefaultSmsSubscriptionId(): Int {
+        val nowNanos = nanoTimeProvider()
+        if (cacheTtlNanos > 0L) {
+            cachedDefaultSubId?.let { cached ->
+                if (nowNanos - cached.cachedAtNanos < cacheTtlNanos) {
+                    return cached.subId
+                }
+            }
+        }
+        val result =
+            runCatching {
+                SubscriptionManager.getDefaultSmsSubscriptionId()
+            }
+        val subId = result.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        if (result.isSuccess && cacheTtlNanos > 0L) {
+            synchronized(cacheLock) {
+                cachedDefaultSubId = CachedDefaultSubId(subId = subId, cachedAtNanos = nanoTimeProvider())
+            }
+        }
+        return subId
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun readSimPhoneNumber(
+        subscriptionManager: SubscriptionManager,
+        info: SubscriptionInfo,
+    ): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val modernNumber =
+                runCatching {
+                    subscriptionManager.getPhoneNumber(info.subscriptionId)
+                }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            if (modernNumber != null) return modernNumber
+        }
+        return runCatching { info.number }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    companion object {
+        internal const val DEFAULT_CACHE_TTL_NANOS: Long = 5_000_000_000L
+    }
+}

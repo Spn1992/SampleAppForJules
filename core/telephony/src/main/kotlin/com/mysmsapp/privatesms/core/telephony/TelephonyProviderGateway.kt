@@ -12,7 +12,6 @@ import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.RemoteException
 import android.provider.Telephony
-import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.MmsEnvelope
@@ -102,6 +101,34 @@ class PartialSmsBatchInsertException(
         "Failed to insert SMS batch at index $failedIndex after inserting ${insertedByIndex.size} row(s).",
         cause,
     )
+
+data class MmsBatchInsertItem(
+    val envelope: MmsEnvelope,
+    val writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+)
+
+class PartialMmsBatchInsertException(
+    val insertedByIndex: Map<Int, InsertedProviderMessage>,
+    val failedIndex: Int,
+    cause: Throwable,
+) : IOException(
+        "Failed to insert MMS batch at index $failedIndex after inserting ${insertedByIndex.size} row(s).",
+        cause,
+    )
+
+/**
+ * Session-scoped MMS insert context that reuses resolved active SIM phone numbers,
+ * canonical participant thread-ID lookups, and provider `applyBatch` capability detection
+ * across multiple sequential MMS inserts (such as streaming backup restore or XML/JSON import).
+ */
+interface MmsInsertSession : AutoCloseable {
+    fun insertMms(
+        envelope: MmsEnvelope,
+        writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+    ): InsertedProviderMessage
+
+    override fun close() = Unit
+}
 
 /**
  * Abstraction over Android's `TelephonyProvider` (`content://sms`, `content://mms`,
@@ -254,6 +281,17 @@ interface TelephonyProviderGateway {
         envelope: MmsEnvelope,
         writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
     ): InsertedProviderMessage
+
+    fun openMmsInsertSession(): MmsInsertSession =
+        object : MmsInsertSession {
+            override fun insertMms(
+                envelope: MmsEnvelope,
+                writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+            ): InsertedProviderMessage = this@TelephonyProviderGateway.insertMms(envelope, writeBinaryPart)
+        }
+
+    fun insertMmsBatch(items: List<MmsBatchInsertItem>): List<InsertedProviderMessage> =
+        executeMmsBatchInsert(items, ::openMmsInsertSession)
 
     fun canonicalUri(
         protocol: MessageProtocol,
@@ -585,105 +623,64 @@ class AndroidTelephonyProviderGateway(
         return envelopes.indices.map { index -> insertedByIndex.getValue(index) }
     }
 
+    override fun openMmsInsertSession(): MmsInsertSession {
+        val state = AndroidMmsInsertSessionState()
+        return object : MmsInsertSession {
+            override fun insertMms(
+                envelope: MmsEnvelope,
+                writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+            ): InsertedProviderMessage = insertMmsInternal(envelope, writeBinaryPart, state)
+
+            override fun close() {
+                state.clear()
+            }
+        }
+    }
+
+    override fun insertMmsBatch(items: List<MmsBatchInsertItem>): List<InsertedProviderMessage> {
+        if (items.isEmpty()) return emptyList()
+        if (items.size == 1) {
+            val single = items.first()
+            return listOf(insertMms(single.envelope, single.writeBinaryPart))
+        }
+        return super.insertMmsBatch(items)
+    }
+
     override fun insertMms(
         envelope: MmsEnvelope,
         writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+    ): InsertedProviderMessage = insertMmsInternal(envelope, writeBinaryPart, sessionState = null)
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun insertMmsInternal(
+        envelope: MmsEnvelope,
+        writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+        sessionState: AndroidMmsInsertSessionState?,
     ): InsertedProviderMessage {
-        val participantAddresses = resolveMmsThreadParticipants(envelope.addresses)
+        val selfNumbers = resolveSelfNumbersForSession(activeSimProvider, sessionState)
+        val participantAddresses = resolveMmsThreadParticipants(envelope.addresses, selfNumbers)
         val resolvedThreadId =
-            resolveThreadIdOrFallback(
-                recipients = participantAddresses,
+            resolveMmsThreadIdForSession(
+                participants = participantAddresses,
                 fallbackThreadId = envelope.pdu.originalThreadId,
+                sessionState = sessionState,
+                tryResolveThreadId = ::tryResolveThreadId,
             )
 
-        val pdu = envelope.pdu
-        val pduValues =
-            ContentValues().apply {
-                put(Telephony.Mms.THREAD_ID, resolvedThreadId)
-                put(Telephony.Mms.MESSAGE_BOX, pdu.msgBox)
-                put(Telephony.Mms.DATE, pdu.dateSeconds)
-                put(Telephony.Mms.DATE_SENT, pdu.dateSentSeconds)
-                put(Telephony.Mms.READ, if (pdu.read) 1 else 0)
-                put(Telephony.Mms.SEEN, if (pdu.seen) 1 else 0)
-                pdu.messageIdHeader?.let { put(Telephony.Mms.MESSAGE_ID, it) }
-                pdu.subject?.let { put(Telephony.Mms.SUBJECT, it) }
-                pdu.subjectCharset?.let { put(Telephony.Mms.SUBJECT_CHARSET, it) }
-                put(Telephony.Mms.CONTENT_TYPE, pdu.contentType)
-                pdu.contentLocation?.let { put(Telephony.Mms.CONTENT_LOCATION, it) }
-                pdu.expiry?.let { put(Telephony.Mms.EXPIRY, it) }
-                pdu.messageClass?.let { put(Telephony.Mms.MESSAGE_CLASS, it) }
-                put(Telephony.Mms.MESSAGE_TYPE, pdu.pduMessageType)
-                put(Telephony.Mms.MMS_VERSION, pdu.mmsVersion)
-                pdu.messageSize?.let { put(Telephony.Mms.MESSAGE_SIZE, it) }
-                put(Telephony.Mms.PRIORITY, pdu.priority)
-                pdu.readReport?.let { put(Telephony.Mms.READ_REPORT, it) }
-                pdu.reportAllowed?.let { put(Telephony.Mms.REPORT_ALLOWED, it) }
-                pdu.responseStatus?.let { put(Telephony.Mms.RESPONSE_STATUS, it) }
-                pdu.status?.let { put(Telephony.Mms.STATUS, it) }
-                pdu.transactionId?.let { put(Telephony.Mms.TRANSACTION_ID, it) }
-                pdu.retrieveStatus?.let { put(Telephony.Mms.RETRIEVE_STATUS, it) }
-                pdu.retrieveText?.let { put(Telephony.Mms.RETRIEVE_TEXT, it) }
-                pdu.retrieveTextCharset?.let { put(Telephony.Mms.RETRIEVE_TEXT_CHARSET, it) }
-                pdu.readStatus?.let { put(Telephony.Mms.READ_STATUS, it) }
-                pdu.contentClass?.let { put(Telephony.Mms.CONTENT_CLASS, it) }
-                pdu.responseText?.let { put(Telephony.Mms.RESPONSE_TEXT, it) }
-                pdu.deliveryTime?.let { put(Telephony.Mms.DELIVERY_TIME, it) }
-                pdu.deliveryReport?.let { put(Telephony.Mms.DELIVERY_REPORT, it) }
-                put(Telephony.Mms.LOCKED, if (pdu.locked) 1 else 0)
-                put(Telephony.Mms.SUBSCRIPTION_ID, pdu.subId)
-                put(Telephony.Mms.TEXT_ONLY, if (pdu.textOnly) 1 else 0)
-                pdu.creator?.let { put(Telephony.Mms.CREATOR, it) }
-            }
-
+        val pduValues = buildMmsPduContentValues(envelope.pdu, resolvedThreadId)
         val insertedPduUri =
             resolver.insert(Telephony.Mms.CONTENT_URI, pduValues)
                 ?: throw IOException("Failed to insert archived MMS PDU into TelephonyProvider.")
         val newPduId = ContentUris.parseId(insertedPduUri)
 
         try {
-            val addrUri = MmsUris.addrUriForMessage(newPduId)
-            envelope.addresses.sortedBy { it.seqOrder }.forEach { addr ->
-                val addrValues =
-                    contentValuesOf(
-                        Telephony.Mms.Addr.MSG_ID to newPduId,
-                        Telephony.Mms.Addr.ADDRESS to addr.address,
-                        Telephony.Mms.Addr.TYPE to addr.addrType,
-                        Telephony.Mms.Addr.CHARSET to addr.charset,
-                    )
-                resolver.insert(addrUri, addrValues)
-                    ?: throw IOException("Failed to insert MMS addr row for PDU $newPduId")
-            }
-
-            val partContainerUri = MmsUris.partUriForMessage(newPduId)
-            envelope.parts.sortedBy { it.seqOrder }.forEach { part ->
-                val partValues =
-                    ContentValues().apply {
-                        put(Telephony.Mms.Part.MSG_ID, newPduId)
-                        put(Telephony.Mms.Part.SEQ, part.seq)
-                        put(Telephony.Mms.Part.CONTENT_TYPE, part.contentType)
-                        part.name?.let { put(Telephony.Mms.Part.NAME, it) }
-                        part.charset?.let { put(Telephony.Mms.Part.CHARSET, it) }
-                        part.contentDisposition?.let { put(Telephony.Mms.Part.CONTENT_DISPOSITION, it) }
-                        part.fileName?.let { put(Telephony.Mms.Part.FILENAME, it) }
-                        part.contentId?.let { put(Telephony.Mms.Part.CONTENT_ID, it) }
-                        part.contentLocation?.let { put(Telephony.Mms.Part.CONTENT_LOCATION, it) }
-                        part.contentTransferEncoding?.let { put(Telephony.Mms.Part.CT_TYPE, it) }
-                        if (!part.isBinaryMediaPart && part.textContent != null) {
-                            put(Telephony.Mms.Part.TEXT, part.textContent)
-                        }
-                    }
-                val insertedPartUri =
-                    resolver.insert(partContainerUri, partValues)
-                        ?: throw IOException("Failed to insert MMS part row for PDU $newPduId")
-                if (part.isBinaryMediaPart) {
-                    val out =
-                        resolver.openOutputStream(insertedPartUri)
-                            ?: throw IOException("Failed to open OutputStream for MMS part $insertedPartUri")
-                    out.use { stream ->
-                        writeBinaryPart(part, stream)
-                    }
-                }
-            }
+            insertMmsChildrenAndStreamParts(
+                resolver = resolver,
+                newPduId = newPduId,
+                envelope = envelope,
+                writeBinaryPart = writeBinaryPart,
+                sessionState = sessionState,
+            )
         } catch (e: IOException) {
             // Roll back incomplete PDU row so no broken/partial message remains in TelephonyProvider
             runCatching { deleteMms(newPduId) }
@@ -701,40 +698,20 @@ class AndroidTelephonyProviderGateway(
         )
     }
 
-    private fun resolveMmsThreadParticipants(addresses: List<MmsAddressEntry>): Set<String> {
-        val rawParticipants =
-            addresses
-                .sortedBy { it.seqOrder }
-                .mapNotNull { entry ->
-                    entry.address
-                        .trim()
-                        .takeIf {
-                            it.isNotEmpty() && !it.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true)
-                        }
-                }
-        val selfNumbers =
-            if (activeSimProvider.hasReadPhoneStatePermission()) {
-                activeSimProvider.getActiveSimPhoneNumbers()
-            } else {
-                emptySet()
-            }
-        return ActiveSimProvider
-            .filterOutSelfNumbers(rawParticipants, selfNumbers)
-            .ifEmpty { rawParticipants.distinct() }
-            .toSet()
+    @Suppress("TooGenericExceptionCaught")
+    private fun tryResolveThreadId(recipients: Set<String>): Long? {
+        if (recipients.isEmpty()) return null
+        return try {
+            Telephony.Threads.getOrCreateThreadId(context, recipients)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun resolveThreadIdOrFallback(
         recipients: Set<String>,
         fallbackThreadId: Long,
-    ): Long {
-        if (recipients.isEmpty()) return fallbackThreadId
-        return try {
-            Telephony.Threads.getOrCreateThreadId(context, recipients)
-        } catch (_: Throwable) {
-            fallbackThreadId
-        }
-    }
+    ): Long = tryResolveThreadId(recipients) ?: fallbackThreadId
 
     private fun readMmsAddresses(pduId: Long): List<MmsAddressEntry> {
         val addrUri = MmsUris.addrUriForMessage(pduId)
@@ -912,7 +889,6 @@ class AndroidTelephonyProviderGateway(
     }
 
     companion object {
-        private const val INSERT_ADDRESS_TOKEN_SENTINEL = "insert-address-token"
         const val MAX_IN_CLAUSE_CHUNK_SIZE = 500
         const val MMS_STREAM_PREFETCH_BATCH_SIZE = 100
 
