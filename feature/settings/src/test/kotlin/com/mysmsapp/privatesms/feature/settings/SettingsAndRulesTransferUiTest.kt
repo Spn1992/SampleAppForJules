@@ -44,6 +44,7 @@ import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferGateway
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -318,6 +319,76 @@ class SettingsAndRulesTransferUiTest {
         exportGate.complete(Unit)
         assertFalse(viewModel.uiState.value.isSettingsRulesTransferInProgress)
         assertEquals(1, gateway.exportCalls)
+    }
+
+    @Test
+    fun viewModel_catchesStreamCloseExceptionsAndClearsTransferState() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gateway = FakeTransferGateway()
+        val viewModel = buildTransferViewModel(context = context, gateway = gateway)
+
+        val failingCloseOutputStream =
+            object : ByteArrayOutputStream() {
+                override fun close(): Unit = throw IOException("OutputStream close failed")
+            }
+        viewModel.onExportSettingsAndRulesToStream { failingCloseOutputStream }
+        assertFalse(viewModel.uiState.value.isSettingsRulesTransferInProgress)
+        assertEquals(
+            context.getString(R.string.settings_export_settings_rules_failed),
+            viewModel.uiState.value.snackbarEvent
+                ?.message,
+        )
+
+        // Seed a pending import preview first to verify close failure clears it
+        viewModel.onPrepareSettingsAndRulesImport { ByteArrayInputStream("{}".toByteArray()) }
+        assertNotNull(viewModel.uiState.value.pendingSettingsRulesImport)
+
+        val failingCloseInputStream =
+            object : ByteArrayInputStream("{}".toByteArray()) {
+                override fun close(): Unit = throw IOException("InputStream close failed")
+            }
+        viewModel.onPrepareSettingsAndRulesImport { failingCloseInputStream }
+        assertFalse(viewModel.uiState.value.isSettingsRulesTransferInProgress)
+        assertNull(viewModel.uiState.value.pendingSettingsRulesImport)
+        assertEquals(
+            context.getString(R.string.settings_import_settings_rules_io_failed),
+            viewModel.uiState.value.snackbarEvent
+                ?.message,
+        )
+
+        // Subsequent transfer succeeds because in-flight lock was released
+        viewModel.onExportSettingsAndRulesToStream { ByteArrayOutputStream() }
+        assertTrue(
+            viewModel.uiState.value.snackbarEvent
+                ?.message
+                ?.contains("Exported 3 settings") == true,
+        )
+    }
+
+    @Test
+    fun viewModel_resetsTransferProgressAndLockOnCancellationException() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gateway = FakeTransferGateway()
+        val viewModel = buildTransferViewModel(context = context, gateway = gateway)
+
+        viewModel.onExportSettingsAndRulesToStream { throw CancellationException("export cancelled") }
+        assertFalse(viewModel.uiState.value.isSettingsRulesTransferInProgress)
+        assertNull(viewModel.uiState.value.snackbarEvent)
+
+        viewModel.onPrepareSettingsAndRulesImport { throw CancellationException("import cancelled") }
+        assertFalse(viewModel.uiState.value.isSettingsRulesTransferInProgress)
+        assertNull(viewModel.uiState.value.pendingSettingsRulesImport)
+        assertNull(viewModel.uiState.value.snackbarEvent)
+
+        // Lock was released in finally so a subsequent transfer runs normally
+        viewModel.onExportSettingsAndRulesToStream { ByteArrayOutputStream() }
+        assertFalse(viewModel.uiState.value.isSettingsRulesTransferInProgress)
+        assertEquals(1, gateway.exportCalls)
+        assertTrue(
+            viewModel.uiState.value.snackbarEvent
+                ?.message
+                ?.contains("Exported 3 settings") == true,
+        )
     }
 }
 
