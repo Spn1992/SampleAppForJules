@@ -215,6 +215,8 @@ data class RecurringCadenceDebitProjection(
     val accountId: String,
     val occurredAtEpochMillis: Long,
     val transactionId: String = "",
+    val currencyCode: String = "INR",
+    val amountPaise: Long = 0L,
 )
 
 data class PassbookDeltaCandidateMessageProjection(
@@ -864,7 +866,9 @@ interface PassbookDao {
             END AS merchantKey,
             t.accountId AS accountId,
             t.occurredAtEpochMillis AS occurredAtEpochMillis,
-            t.id AS transactionId
+            t.id AS transactionId,
+            t.currencyCode AS currencyCode,
+            COALESCE(o.overriddenAmountPaise, t.amountPaise) AS amountPaise
         FROM financial_transactions AS t
         LEFT JOIN user_transaction_overrides AS o
             ON o.transactionId = t.id
@@ -873,7 +877,6 @@ interface PassbookDao {
           AND COALESCE(o.overriddenState, t.state) IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND')
           AND t.direction = 'DEBIT'
           AND t.amountPaise > 0
-          AND UPPER(t.currencyCode) = 'INR'
         ORDER BY t.occurredAtEpochMillis ASC
         """,
     )
@@ -905,7 +908,9 @@ interface PassbookDao {
             END AS merchantKey,
             t.accountId AS accountId,
             t.occurredAtEpochMillis AS occurredAtEpochMillis,
-            t.id AS transactionId
+            t.id AS transactionId,
+            t.currencyCode AS currencyCode,
+            COALESCE(o.overriddenAmountPaise, t.amountPaise) AS amountPaise
         FROM financial_transactions AS t
         LEFT JOIN user_transaction_overrides AS o
             ON o.transactionId = t.id
@@ -914,7 +919,6 @@ interface PassbookDao {
           AND COALESCE(o.overriddenState, t.state) IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND')
           AND t.direction = 'DEBIT'
           AND t.amountPaise > 0
-          AND UPPER(t.currencyCode) = 'INR'
         ORDER BY t.occurredAtEpochMillis ASC
         """,
     )

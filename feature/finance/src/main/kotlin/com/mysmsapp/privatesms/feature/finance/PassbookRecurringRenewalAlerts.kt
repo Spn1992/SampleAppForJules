@@ -99,6 +99,7 @@ object PassbookRecurringRenewalAlertEvaluator {
         globalEnabled: Boolean = true,
         globalDefaultLeadDays: Int = PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS,
         zoneId: ZoneId = PassbookManualRecurringScheduleEngine.INDIA_ZONE,
+        hiddenAccountIds: Set<String> = emptySet(),
     ): PassbookRecurringRenewalEvaluationResult {
         val today = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
         val alerts = ArrayList<PassbookRecurringRenewalAlertCandidate>()
@@ -138,6 +139,7 @@ object PassbookRecurringRenewalAlertEvaluator {
             processedOccurrenceKeys = processedOccurrenceKeys,
             today = today,
             globalDefaultLeadDays = resolvedDefaultLeadDays,
+            hiddenAccountIds = hiddenAccountIds,
             alerts = alerts,
             inactiveKeys = inactiveKeys,
         )
@@ -250,9 +252,17 @@ object PassbookRecurringRenewalAlertEvaluator {
         processedOccurrenceKeys: Set<String>,
         today: LocalDate,
         globalDefaultLeadDays: Int,
+        hiddenAccountIds: Set<String>,
         alerts: MutableList<PassbookRecurringRenewalAlertCandidate>,
         inactiveKeys: MutableSet<String>,
     ) {
+        if (MANUAL_CASH_ACCOUNT_ID in hiddenAccountIds) {
+            manualTemplates
+                .asSequence()
+                .filter { it.id.isNotBlank() }
+                .forEach { inactiveKeys += PassbookRecurringRenewalAlertKeys.commitmentKeyForManual(it.id) }
+            return
+        }
         for (template in manualTemplates) {
             if (template.id.isBlank()) continue
             val commitmentKey = PassbookRecurringRenewalAlertKeys.commitmentKeyForManual(template.id)
