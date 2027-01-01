@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.app.Application
-import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
@@ -20,6 +19,8 @@ import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
@@ -42,10 +43,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.lang.reflect.Proxy
 import java.time.ZoneId
 import java.util.UUID
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import javax.inject.Provider
 
 @RunWith(RobolectricTestRunner::class)
@@ -83,13 +84,13 @@ class RemindMeSourceMessageIdLeakRegressionTest {
                 val beforeVault = db.reminderScheduleDao().observeNonDismissedRemindersWithSchedules().first()
                 assertEquals(2, beforeVault.size)
                 assertTrue(beforeVault.all { it.reminder.sourceMessageId == 42L })
-                assertEquals(2, readDirectBootEntries(indexStore).size)
+                assertEquals(2, indexStore.readEntries().size)
 
                 markMessageVaultOwned(db, protocol = MessageProtocol.SMS, providerId = 42L, now = now)
                 val purgedCount = coordinator.purgeRemindersForSourceMessageIds(listOf(42L), now + 1_000L)
 
                 assertEquals(2, purgedCount)
-                assertTrue(readDirectBootEntries(indexStore).isEmpty())
+                assertTrue(indexStore.readEntries().isEmpty())
                 assertTrue(
                     db
                         .reminderScheduleDao()
@@ -104,7 +105,7 @@ class RemindMeSourceMessageIdLeakRegressionTest {
                     request = RemindMeScheduleRequest.forPreset(RemindMePreset.IN_ONE_HOUR),
                     nowMillis = now + 2_000L,
                 )
-                assertTrue(readDirectBootEntries(indexStore).isEmpty())
+                assertTrue(indexStore.readEntries().isEmpty())
                 assertTrue(
                     db
                         .reminderScheduleDao()
@@ -160,14 +161,11 @@ class RemindMeSourceMessageIdLeakRegressionTest {
                         .first()
                         .size,
                 )
-                assertEquals(1, readDirectBootEntries(indexStore).size)
+                assertEquals(1, indexStore.readEntries().size)
             } finally {
                 db.close()
             }
         }
-
-    private fun readDirectBootEntries(indexStore: Any): List<*> =
-        indexStore.javaClass.getMethod("readEntries").invoke(indexStore) as List<*>
 
     private suspend fun markMessageVaultOwned(
         db: PrivateSmsDatabase,
@@ -248,20 +246,18 @@ class RemindMeSourceMessageIdLeakRegressionTest {
     private fun createCoordinator(
         app: Application,
         db: PrivateSmsDatabase,
-    ): Pair<DirectBootScheduleCoordinator, Any> {
+    ): Pair<DirectBootScheduleCoordinator, DirectBootTriggerIndexStore> {
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val providerInterface = Class.forName("com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider")
         val wrappingKeyProvider =
-            Proxy.newProxyInstance(providerInterface.classLoader, arrayOf(providerInterface)) { _, _, _ ->
-                wrappingKey
+            object : DirectBootWrappingKeyProvider {
+                override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
             }
-        val storeClass = Class.forName("com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore")
-        val indexStore = storeClass.getConstructor(Context::class.java, providerInterface).newInstance(app, wrappingKeyProvider)
-        val coordinatorCtor = DirectBootScheduleCoordinator::class.java.constructors.first { it.parameterCount == 11 }
-        val notificationHelper =
-            ScheduleNotificationHelper::class.java.constructors
-                .first { it.parameterCount == 3 && it.parameterTypes[1].name.endsWith("VaultAuthSessionManager") }
-                .newInstance(app, null, null) as ScheduleNotificationHelper
+        val indexStore =
+            DirectBootTriggerIndexStore(
+                context = app,
+                wrappingKeyProvider = wrappingKeyProvider,
+            )
+        val notificationHelper = ScheduleNotificationHelper(context = app)
         val exactAlarmCapability =
             object : ExactAlarmCapability {
                 override fun canScheduleExactAlarms(): Boolean = true
@@ -282,19 +278,19 @@ class RemindMeSourceMessageIdLeakRegressionTest {
                 override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
             }
         val coordinator =
-            coordinatorCtor.newInstance(
-                app,
-                indexStore,
-                notificationHelper,
-                exactAlarmCapability,
-                userUnlockedChecker,
-                fallbackWorkScheduler,
-                Provider<ReminderScheduleDao> { db.reminderScheduleDao() },
-                Provider<ScheduledMessageLedgerDao> { db.scheduledMessageLedgerDao() },
-                Provider<ScheduledSmsRadioDispatcher> { error("Not used in RemindMe tests") },
-                Dispatchers.Unconfined,
-                { ZoneId.systemDefault() },
-            ) as DirectBootScheduleCoordinator
+            DirectBootScheduleCoordinator(
+                context = app,
+                directBootIndexStore = indexStore,
+                notificationHelper = notificationHelper,
+                exactAlarmCapability = exactAlarmCapability,
+                userUnlockedChecker = userUnlockedChecker,
+                fallbackWorkScheduler = fallbackWorkScheduler,
+                reminderDaoProvider = Provider<ReminderScheduleDao> { db.reminderScheduleDao() },
+                ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { db.scheduledMessageLedgerDao() },
+                radioDispatcherProvider = Provider<ScheduledSmsRadioDispatcher> { error("Not used in RemindMe tests") },
+                ioDispatcher = Dispatchers.Unconfined,
+                zoneIdProvider = { ZoneId.systemDefault() },
+            )
         return coordinator to indexStore
     }
 
