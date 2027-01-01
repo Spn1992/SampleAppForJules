@@ -4,13 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
-import android.database.ContentObserver
-import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
-import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -260,6 +255,7 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.SharedTelephonyContentObserver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
@@ -926,6 +922,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
+
+    @Inject
+    lateinit var sharedTelephonyContentObserver: Lazy<SharedTelephonyContentObserver>
 
     @Volatile
     internal var isVaultRouteActive: Boolean = false
@@ -2340,71 +2339,52 @@ class MainActivity : FragmentActivity() {
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
 
                                     DisposableEffect(onboardingState, isRoleHeld) {
-                                        val observerHandler = Handler(Looper.getMainLooper())
                                         val observerLock = Any()
                                         val uriBatcher = TelephonyObserverUriBatcher()
                                         var pendingObserverJob: Job? = null
-                                        val unifiedObserver =
+                                        val observerHandle =
                                             if (
                                                 onboardingState == OnboardingCompletionState.Completed &&
                                                 isRoleHeld
                                             ) {
-                                                object : ContentObserver(observerHandler) {
-                                                    override fun onChange(
-                                                        selfChange: Boolean,
-                                                        uri: Uri?,
-                                                    ) {
-                                                        uriBatcher.record(uri?.toString())
-                                                        synchronized(observerLock) {
-                                                            pendingObserverJob?.cancel()
-                                                            pendingObserverJob =
-                                                                resumeScope.launchGuarded(Dispatchers.IO) {
-                                                                    delay(CONTENT_OBSERVER_DEBOUNCE_MS)
-                                                                    val batch = uriBatcher.drain()
-                                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
-                                                                    val reconciler = telephonySyncReconciler.get()
-                                                                    when (batch) {
-                                                                        ObserverReconcileBatch.Empty -> Unit
-                                                                        ObserverReconcileBatch.FullCollection -> {
+                                                sharedTelephonyContentObserver.get().registerListener { uri ->
+                                                    uriBatcher.record(uri?.toString())
+                                                    synchronized(observerLock) {
+                                                        pendingObserverJob?.cancel()
+                                                        pendingObserverJob =
+                                                            resumeScope.launchGuarded(Dispatchers.IO) {
+                                                                delay(CONTENT_OBSERVER_DEBOUNCE_MS)
+                                                                val batch = uriBatcher.drain()
+                                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                                val reconciler = telephonySyncReconciler.get()
+                                                                when (batch) {
+                                                                    ObserverReconcileBatch.Empty -> Unit
+                                                                    ObserverReconcileBatch.FullCollection -> {
+                                                                        runSuspendCatching {
+                                                                            reconciler.reconcileWithProvider(triggeredUri = null)
+                                                                        }
+                                                                        resumeSyncCoordinator.recordExternalSync(
+                                                                            nowMs = System.currentTimeMillis(),
+                                                                            fingerprint =
+                                                                                readTelephonyProviderFingerprint(
+                                                                                    context.contentResolver,
+                                                                                ),
+                                                                        )
+                                                                    }
+                                                                    is ObserverReconcileBatch.TargetedUris -> {
+                                                                        for (targetUri in batch.uris) {
                                                                             runSuspendCatching {
-                                                                                reconciler.reconcileWithProvider(triggeredUri = null)
+                                                                                reconciler.reconcileWithProvider(
+                                                                                    triggeredUri = targetUri,
+                                                                                )
                                                                             }
-                                                                            resumeSyncCoordinator.recordExternalSync(
-                                                                                nowMs = System.currentTimeMillis(),
-                                                                                fingerprint =
-                                                                                    readTelephonyProviderFingerprint(
-                                                                                        context.contentResolver,
-                                                                                    ),
-                                                                            )
                                                                         }
-                                                                        is ObserverReconcileBatch.TargetedUris -> {
-                                                                            for (targetUri in batch.uris) {
-                                                                                runSuspendCatching {
-                                                                                    reconciler.reconcileWithProvider(
-                                                                                        triggeredUri = targetUri,
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                            resumeSyncCoordinator.recordExternalSyncWithoutFingerprint(
-                                                                                nowMs = System.currentTimeMillis(),
-                                                                            )
-                                                                        }
+                                                                        resumeSyncCoordinator.recordExternalSyncWithoutFingerprint(
+                                                                            nowMs = System.currentTimeMillis(),
+                                                                        )
                                                                     }
                                                                 }
-                                                        }
-                                                    }
-                                                }.also { obs ->
-                                                    runCatching {
-                                                        context.contentResolver.registerContentObserver(
-                                                            Telephony.Sms.CONTENT_URI,
-                                                            true,
-                                                            obs,
-                                                        )
-                                                        context.contentResolver.registerContentObserver(
-                                                            Telephony.Mms.CONTENT_URI,
-                                                            true,
-                                                            obs,
-                                                        )
+                                                            }
                                                     }
                                                 }
                                             } else {
@@ -2416,11 +2396,7 @@ class MainActivity : FragmentActivity() {
                                                 pendingObserverJob = null
                                             }
                                             uriBatcher.clear()
-                                            if (unifiedObserver != null) {
-                                                runCatching {
-                                                    context.contentResolver.unregisterContentObserver(unifiedObserver)
-                                                }
-                                            }
+                                            observerHandle?.close()
                                         }
                                     }
 

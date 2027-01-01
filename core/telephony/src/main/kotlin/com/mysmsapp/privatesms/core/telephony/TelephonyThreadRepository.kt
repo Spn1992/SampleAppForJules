@@ -3,12 +3,9 @@ package com.mysmsapp.privatesms.core.telephony
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
-import android.database.ContentObserver
 import android.database.Cursor
 import android.database.sqlite.SQLiteException
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.os.UserManager
 import android.provider.BaseColumns
 import android.provider.Telephony
@@ -33,7 +30,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -484,6 +485,15 @@ interface TelephonyThreadRepository {
 
     fun observeSmsChanges(): Flow<Unit> = emptyFlow()
 
+    fun observeTelephonyChanges(): Flow<TelephonyChangeBatch> = observeSmsChanges().map { TelephonyChangeBatch.Coarse }
+
+    suspend fun isChangeBatchRelevantToThread(
+        batch: TelephonyChangeBatch,
+        threadId: Long,
+        loadedSmsIds: Set<Long> = emptySet(),
+        loadedMmsIds: Set<Long> = emptySet(),
+    ): Boolean = true
+
     suspend fun findPendingMmsNotificationForThread(
         threadId: Long,
         fallbackAddress: String? = null,
@@ -545,6 +555,7 @@ class AndroidTelephonyThreadRepository(
     private val observerDebounceMs: Long = DEFAULT_OBSERVER_DEBOUNCE_MS,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
     private val isUserUnlocked: () -> Boolean = { isDeviceUserUnlocked(context) },
+    private val sharedContentObserver: SharedTelephonyContentObserver = SharedTelephonyContentObserver(context),
 ) : TelephonyThreadRepository {
     @Inject
     constructor(
@@ -552,6 +563,7 @@ class AndroidTelephonyThreadRepository(
         accessGuard: TelephonyAccessGuard,
         backgroundInboxSorter: BackgroundInboxSorter,
         vaultTrashDao: Lazy<VaultTrashDao>,
+        sharedContentObserver: SharedTelephonyContentObserver,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -559,6 +571,7 @@ class AndroidTelephonyThreadRepository(
         ioDispatcher = Dispatchers.IO,
         observerDebounceMs = DEFAULT_OBSERVER_DEBOUNCE_MS,
         vaultTrashDaoProvider = { vaultTrashDao.get() },
+        sharedContentObserver = sharedContentObserver,
     )
 
     internal var clockMs: () -> Long = System::currentTimeMillis
@@ -2562,59 +2575,187 @@ class AndroidTelephonyThreadRepository(
             ?.providerId
     }
 
+    override fun observeSmsChanges(): Flow<Unit> = observeTelephonyChanges().map { Unit }
+
     @OptIn(FlowPreview::class)
-    override fun observeSmsChanges(): Flow<Unit> {
-        val rawFlow =
-            callbackFlow {
+    override fun observeTelephonyChanges(): Flow<TelephonyChangeBatch> {
+        if (observerDebounceMs <= 0L) {
+            return callbackFlow {
                 if (!accessGuard.canReadHistoricalTelephony()) {
                     close()
                     return@callbackFlow
                 }
-                val observer =
-                    object : ContentObserver(Handler(Looper.getMainLooper())) {
-                        override fun onChange(selfChange: Boolean) {
-                            onChange(selfChange, null)
+                val handle =
+                    sharedContentObserver.registerListener { uri ->
+                        if (shouldIgnoreObserverChange(uri)) {
+                            return@registerListener
                         }
-
-                        override fun onChange(
-                            selfChange: Boolean,
-                            uri: Uri?,
-                        ) {
-                            if (shouldIgnoreObserverChange(uri)) {
-                                return
+                        val batch =
+                            when (val parsed = parseTelephonyChangeUri(uri?.toString())) {
+                                ParsedTelephonyChangeUri.Coarse -> TelephonyChangeBatch.Coarse
+                                is ParsedTelephonyChangeUri.SingleMessage ->
+                                    TelephonyChangeBatch.Targeted(listOf(parsed.rawUri))
+                                is ParsedTelephonyChangeUri.ThreadScoped ->
+                                    TelephonyChangeBatch.Targeted(listOf(parsed.rawUri))
                             }
+                        trySend(batch)
+                    }
+                awaitClose { handle.close() }
+            }
+        }
+        return flow {
+            val batcher = TelephonyChangeUriBatcher()
+            val rawSignals =
+                callbackFlow {
+                    if (!accessGuard.canReadHistoricalTelephony()) {
+                        close()
+                        return@callbackFlow
+                    }
+                    val handle =
+                        sharedContentObserver.registerListener { uri ->
+                            if (shouldIgnoreObserverChange(uri)) {
+                                return@registerListener
+                            }
+                            batcher.recordUri(uri?.toString())
                             trySend(Unit)
                         }
+                    awaitClose {
+                        handle.close()
+                        batcher.clear()
                     }
-                val smsRegistered =
-                    runCatching {
-                        context.contentResolver.registerContentObserver(
-                            Telephony.Sms.CONTENT_URI,
-                            true,
-                            observer,
-                        )
-                        true
-                    }.getOrDefault(false)
-                val mmsRegistered =
-                    runCatching {
-                        context.contentResolver.registerContentObserver(
-                            Telephony.Mms.CONTENT_URI,
-                            true,
-                            observer,
-                        )
-                        true
-                    }.getOrDefault(false)
+                }.conflate()
+            emitAll(rawSignals.debounce(observerDebounceMs).mapNotNull { batcher.drain() })
+        }
+    }
 
-                awaitClose {
-                    if (smsRegistered || mmsRegistered) {
-                        runCatching { context.contentResolver.unregisterContentObserver(observer) }
+    override suspend fun isChangeBatchRelevantToThread(
+        batch: TelephonyChangeBatch,
+        threadId: Long,
+        loadedSmsIds: Set<Long>,
+        loadedMmsIds: Set<Long>,
+    ): Boolean {
+        if (batch !is TelephonyChangeBatch.Targeted) return true
+        if (batch.uris.isEmpty()) return false
+        if (threadId <= 0L) return true
+
+        val classification = classifyTargetedChangeBatch(batch.uris, threadId, loadedSmsIds, loadedMmsIds)
+        if (classification.immediatelyRelevant) return true
+        if (classification.smsIdsToQuery.isEmpty() && classification.mmsIdsToQuery.isEmpty()) {
+            return false
+        }
+        return withContext(ioDispatcher) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return@withContext false
+            }
+            val smsRelevant =
+                classification.smsIdsToQuery.isNotEmpty() &&
+                    hasRelevantOrUnresolvedRow(
+                        contentUri = Telephony.Sms.CONTENT_URI,
+                        threadIdColumn = Telephony.Sms.THREAD_ID,
+                        rowIds = classification.smsIdsToQuery,
+                        targetThreadId = threadId,
+                    )
+            val mmsRelevant =
+                !smsRelevant &&
+                    classification.mmsIdsToQuery.isNotEmpty() &&
+                    hasRelevantOrUnresolvedRow(
+                        contentUri = Telephony.Mms.CONTENT_URI,
+                        threadIdColumn = Telephony.Mms.THREAD_ID,
+                        rowIds = classification.mmsIdsToQuery,
+                        targetThreadId = threadId,
+                    )
+            smsRelevant || mmsRelevant
+        }
+    }
+
+    private data class TargetedBatchClassification(
+        val immediatelyRelevant: Boolean,
+        val smsIdsToQuery: List<Long> = emptyList(),
+        val mmsIdsToQuery: List<Long> = emptyList(),
+    )
+
+    private fun classifyTargetedChangeBatch(
+        uris: List<String>,
+        threadId: Long,
+        loadedSmsIds: Set<Long>,
+        loadedMmsIds: Set<Long>,
+    ): TargetedBatchClassification {
+        val smsIdsToQuery = ArrayList<Long>()
+        val mmsIdsToQuery = ArrayList<Long>()
+        for (rawUri in uris) {
+            when (val parsed = parseTelephonyChangeUri(rawUri)) {
+                ParsedTelephonyChangeUri.Coarse -> return TargetedBatchClassification(immediatelyRelevant = true)
+                is ParsedTelephonyChangeUri.ThreadScoped -> {
+                    if (parsed.threadId == threadId) {
+                        return TargetedBatchClassification(immediatelyRelevant = true)
                     }
                 }
-            }.conflate()
-        return if (observerDebounceMs > 0L) {
-            rawFlow.debounce(observerDebounceMs)
-        } else {
-            rawFlow
+                is ParsedTelephonyChangeUri.SingleMessage -> {
+                    val isAlreadyLoaded =
+                        when (parsed.protocol) {
+                            TelephonyUriProtocol.SMS -> parsed.providerId in loadedSmsIds
+                            TelephonyUriProtocol.MMS -> parsed.providerId in loadedMmsIds
+                        }
+                    if (isAlreadyLoaded) {
+                        return TargetedBatchClassification(immediatelyRelevant = true)
+                    }
+                    when (parsed.protocol) {
+                        TelephonyUriProtocol.SMS -> smsIdsToQuery += parsed.providerId
+                        TelephonyUriProtocol.MMS -> mmsIdsToQuery += parsed.providerId
+                    }
+                }
+            }
+        }
+        return TargetedBatchClassification(
+            immediatelyRelevant = false,
+            smsIdsToQuery = smsIdsToQuery,
+            mmsIdsToQuery = mmsIdsToQuery,
+        )
+    }
+
+    private fun hasRelevantOrUnresolvedRow(
+        contentUri: Uri,
+        threadIdColumn: String,
+        rowIds: List<Long>,
+        targetThreadId: Long,
+    ): Boolean {
+        val distinctIds = rowIds.distinct()
+        val selection =
+            if (distinctIds.size == 1) {
+                "${BaseColumns._ID} = ?"
+            } else {
+                val placeholders = List(distinctIds.size) { "?" }.joinToString(",")
+                "${BaseColumns._ID} IN ($placeholders)"
+            }
+        val selectionArgs = Array(distinctIds.size) { idx -> distinctIds[idx].toString() }
+        val resolvedById = HashMap<Long, Long>(distinctIds.size)
+        val querySucceeded =
+            runCatching {
+                val cursor =
+                    context.contentResolver.query(
+                        contentUri,
+                        arrayOf(BaseColumns._ID, threadIdColumn),
+                        selection,
+                        selectionArgs,
+                        null,
+                    ) ?: return@runCatching false
+                cursor.use {
+                    while (it.moveToNext()) {
+                        val id = it.getLongOrDefault(BaseColumns._ID, -1L)
+                        val rowTid = it.getLongOrDefault(threadIdColumn, -1L)
+                        if (id > 0L) {
+                            resolvedById[id] = rowTid
+                        }
+                    }
+                }
+                true
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrDefault(false)
+        if (!querySucceeded) return true
+        return distinctIds.any { id ->
+            val resolvedThreadId = resolvedById[id]
+            resolvedThreadId == null || resolvedThreadId <= 0L || resolvedThreadId == targetThreadId
         }
     }
 
