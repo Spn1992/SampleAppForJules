@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookBudgetStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCategoryOverrideStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCustomCategoryStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookLocalMetadataStore
+import com.mysmsapp.privatesms.feature.finance.PassbookActivityFilterTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookTab
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -145,10 +146,12 @@ class FinancePassbookMerchantRulesWiringTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Open Merchant Rules sheet from FinancePassbookSection
+        // 1. Open Merchant Rules sheet from FinancePassbookSection overflow menu
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_open_merchant_rules_button"))
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON))
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_open_merchant_rules_button").performClick()
         composeRule.waitForIdle()
 
