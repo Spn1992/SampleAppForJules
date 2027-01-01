@@ -4,13 +4,26 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -271,6 +284,154 @@ class InboxThreadScanConsolidationTest {
         assertTrue("Consolidated pass should complete quickly (took ${consolidatedNanos / 1_000_000}ms)", consolidatedNanos >= 0L)
     }
 
+    private fun sampleFailedTestThreads(): List<InboxThreadSummary> =
+        listOf(
+            sampleThread(id = 1L, title = "Unread Draft Failed", unread = 2, draft = "Retry me", failedMessageCount = 1, folder = "Work"),
+            sampleThread(id = 2L, title = "Read Failed", unread = 0, failedMessageCount = 2, folder = "Work"),
+            sampleThread(id = 3L, title = "Unread Draft Healthy", unread = 1, draft = "Draft only", failedMessageCount = 0),
+            sampleThread(id = 4L, title = "Archived Failed", unread = 1, failedMessageCount = 1, archived = true, folder = "Work"),
+        )
+
+    private fun computeFailedVisible(
+        threads: List<InboxThreadSummary>,
+        tab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
+        folder: String? = null,
+        unreadOnly: Boolean = false,
+        draftsOnly: Boolean = false,
+    ): InboxVisibleThreadsAndDraftCount =
+        computeVisibleThreadsAndDraftCount(
+            threads = threads,
+            selectedTab = tab,
+            selectedCustomFolder = folder,
+            unreadOnly = unreadOnly,
+            draftsOnly = draftsOnly,
+            starredMessageIndex = StarredMessageThreadIndex.Empty,
+            sortMode = InboxSortMode.DEFAULT,
+            failedOnly = true,
+        )
+
+    @Test
+    fun `failedOnly filter and tabMatchingFailedCount intersect accurately with unreadOnly and draftsOnly across tabs and folders`() {
+        val threads = sampleFailedTestThreads()
+        val allFailed = computeFailedVisible(threads, tab = InboxFilterTab.ALL_MESSAGES)
+        assertEquals(3, allFailed.tabMatchingFailedCount)
+        assertEquals(listOf("thread:1", "thread:2", "thread:4"), allFailed.visibleThreads.map { it.threadKey })
+
+        val personalFailed = computeFailedVisible(threads, tab = InboxFilterTab.PERSONAL)
+        assertEquals(2, personalFailed.tabMatchingFailedCount)
+        assertEquals(listOf("thread:1", "thread:2"), personalFailed.visibleThreads.map { it.threadKey })
+
+        val unreadDraftFailed = computeFailedVisible(threads, unreadOnly = true, draftsOnly = true)
+        assertEquals(3, unreadDraftFailed.tabMatchingFailedCount)
+        assertEquals(listOf("thread:1"), unreadDraftFailed.visibleThreads.map { it.threadKey })
+
+        val archivedFailed = computeFailedVisible(threads, tab = InboxFilterTab.ARCHIVED)
+        assertEquals(1, archivedFailed.tabMatchingFailedCount)
+        assertEquals(listOf("thread:4"), archivedFailed.visibleThreads.map { it.threadKey })
+
+        val folderFailed = computeFailedVisible(threads, folder = " work ", unreadOnly = true)
+        assertEquals(2, folderFailed.tabMatchingFailedCount)
+        assertEquals(listOf("thread:1"), folderFailed.visibleThreads.map { it.threadKey })
+    }
+
+    @Test
+    fun `failedOnly consolidated helper matches threadMatchesInboxFilter across all flag combinations`() {
+        val threads = sampleFailedTestThreads()
+        val starred = StarredMessageThreadIndex.Empty
+        for (unreadOnly in listOf(false, true)) {
+            for (draftsOnly in listOf(false, true)) {
+                for (failedOnly in listOf(false, true)) {
+                    val expected =
+                        threads
+                            .filter {
+                                threadMatchesInboxFilter(
+                                    it,
+                                    InboxFilterTab.ALL_MESSAGES,
+                                    unreadOnly,
+                                    starred,
+                                    draftsOnly,
+                                    failedOnly,
+                                )
+                            }.sortedForInbox(InboxSortMode.DEFAULT)
+                    val actual =
+                        computeVisibleThreadsAndDraftCount(
+                            threads,
+                            InboxFilterTab.ALL_MESSAGES,
+                            null,
+                            unreadOnly,
+                            draftsOnly,
+                            starred,
+                            InboxSortMode.DEFAULT,
+                            failedOnly,
+                        )
+                    assertEquals(expected, actual.visibleThreads)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `InboxFailedFilterChip enforces 48dp checkbox semantics, stays visible while active at zero count, and resets cleanly`() {
+        var threads by mutableStateOf(
+            listOf(
+                sampleThread(id = 20L, title = "Alice", unread = 0, failedMessageCount = 1),
+                sampleThread(id = 21L, title = "Bob", unread = 1, failedMessageCount = 0),
+            ),
+        )
+        var resetToken by mutableIntStateOf(0)
+        composeRule.setContent {
+            MySmsTheme {
+                InboxHomeScreen(
+                    appName = "MySMSApp",
+                    isSmsRoleHeld = true,
+                    sortingState = InboxSortingState.UpToDate(threads.size),
+                    onOpenSettingsClick = {},
+                    threads = threads,
+                    filterResetToken = resetToken,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+            .assertIsOff()
+        composeRule.onNodeWithText("Failed (1)").assertIsDisplayed()
+
+        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).assertIsOn()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:20")).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:21")).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.EMPTY_STATE).assertIsDisplayed()
+        composeRule.onNodeWithTag("inbox_empty_view_all_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).assertIsOff()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:21")).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            threads = listOf(sampleThread(20L, "Alice"), sampleThread(21L, "Bob", unread = 1))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).assertIsDisplayed().assertIsOn()
+        composeRule.onNodeWithText("Failed").assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.EMPTY_STATE).assertIsDisplayed()
+
+        composeRule.runOnIdle { resetToken += 1 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:20")).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:21")).assertIsDisplayed()
+    }
+
     @Suppress("LongParameterList")
     private fun sampleThread(
         id: Long,
@@ -282,6 +443,7 @@ class InboxThreadScanConsolidationTest {
         archived: Boolean = false,
         folder: String? = null,
         simBadge: String? = null,
+        failedMessageCount: Int = 0,
         timestamp: Long = 1_765_500_000_000L - id * 1_000L,
     ): InboxThreadSummary =
         InboxThreadSummary(
@@ -302,5 +464,6 @@ class InboxThreadScanConsolidationTest {
             hasDraft = draft != null,
             draftPreview = draft,
             simBadgeLabel = simBadge,
+            failedMessageCount = failedMessageCount,
         )
 }

@@ -370,11 +370,18 @@ class OfflineSearchViewModel(
             _uiState
                 .map { state ->
                     val isActive = state.query.trim().isNotEmpty() || state.filters.hasActiveFilters
-                    isActive to (isActive && state.filters.draftsOnly)
+                    Triple(
+                        isActive,
+                        isActive && state.filters.draftsOnly,
+                        isActive && state.filters.failedOnly,
+                    )
                 }.distinctUntilChanged()
-                .flatMapLatest { (isActive, includeDrafts) ->
+                .flatMapLatest { (isActive, includeDrafts, includeFailed) ->
                     if (isActive) {
-                        repository.observeSearchInvalidations(includeDrafts = includeDrafts)
+                        repository.observeSearchInvalidations(
+                            includeDrafts = includeDrafts,
+                            includeFailed = includeFailed,
+                        )
                     } else {
                         emptyFlow()
                     }
@@ -863,6 +870,14 @@ class OfflineSearchViewModel(
         pendingRetryAction = null
         _uiState.update { current ->
             current.copy(filters = current.filters.copy(draftsOnly = !current.filters.draftsOnly))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun toggleFailedOnly() {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(failedOnly = !current.filters.failedOnly))
         }
         scheduleSearch(debounce = false, recordRecent = false)
     }

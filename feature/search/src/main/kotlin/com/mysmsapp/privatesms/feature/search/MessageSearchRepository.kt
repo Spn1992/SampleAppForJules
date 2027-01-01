@@ -126,6 +126,7 @@ data class SearchFilterCriteria(
     val amountOnly: Boolean = false,
     val unreadOnly: Boolean = false,
     val draftsOnly: Boolean = false,
+    val failedOnly: Boolean = false,
     val linksOnly: Boolean = false,
     val mediaFilter: SearchMediaFilter = SearchMediaFilter.ANY,
     val contactFilter: String = "",
@@ -198,6 +199,7 @@ data class SearchFilterCriteria(
             if (starredOnly) count++
             if (unreadOnly) count++
             if (draftsOnly) count++
+            if (failedOnly) count++
             if (linksOnly) count++
             if (hasAmountFilter) count++
             return count
@@ -713,7 +715,10 @@ class MessageSearchRepository private constructor(
      * back to [emptyFlow] when constructed without a Room database (e.g. isolated DAO-only unit
      * tests).
      */
-    fun observeSearchInvalidations(includeDrafts: Boolean = false): Flow<Unit> {
+    fun observeSearchInvalidations(
+        includeDrafts: Boolean = false,
+        includeFailed: Boolean = false,
+    ): Flow<Unit> {
         if (customInvalidationFlow != null) {
             return customInvalidationFlow.conflate()
         }
@@ -722,11 +727,15 @@ class MessageSearchRepository private constructor(
         val baseFlow: Flow<Unit>? =
             if (db != null) {
                 val tables =
-                    if (includeDrafts && metadataDao == null) {
-                        SEARCH_INVALIDATION_TABLES + APP_METADATA_TABLE
-                    } else {
-                        SEARCH_INVALIDATION_TABLES
-                    }
+                    buildList {
+                        addAll(SEARCH_INVALIDATION_TABLES)
+                        if (includeDrafts && metadataDao == null) {
+                            add(APP_METADATA_TABLE)
+                        }
+                        if (includeFailed) {
+                            add(INBOX_THREAD_SUMMARIES_TABLE)
+                        }
+                    }.toTypedArray()
                 db.invalidationTracker
                     .createFlow(*tables, emitInitialState = false)
                     .conflate()
@@ -1470,6 +1479,7 @@ class MessageSearchRepository private constructor(
         }
         val vaultSnapshot = loadVaultSnapshotOrNull() ?: return SearchQueryResults(emptyList())
         val draftThreadIndex = resolveDraftThreadIndexOrNull(normalizedFilters.draftsOnly) ?: return SearchQueryResults(emptyList())
+        val failedThreadIndex = resolveFailedThreadIndexOrNull(normalizedFilters.failedOnly) ?: return SearchQueryResults(emptyList())
         val archivedThreadIndex = loadArchivedThreadIndex()
         if (normalizedFilters.archiveFilter == SearchArchiveFilter.ARCHIVED_ONLY && archivedThreadIndex.isEmpty()) {
             return SearchQueryResults(emptyList())
@@ -1498,6 +1508,7 @@ class MessageSearchRepository private constructor(
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
@@ -1514,6 +1525,7 @@ class MessageSearchRepository private constructor(
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
@@ -1530,6 +1542,7 @@ class MessageSearchRepository private constructor(
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
@@ -1545,6 +1558,7 @@ class MessageSearchRepository private constructor(
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
@@ -1572,6 +1586,7 @@ class MessageSearchRepository private constructor(
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
@@ -1600,6 +1615,7 @@ class MessageSearchRepository private constructor(
         val vaultSnapshot = loadVaultSnapshotOrNull() ?: return SearchQueryResults(emptyList())
         if (threadId > 0L && threadId in vaultSnapshot.vaultedThreadIds) return SearchQueryResults(emptyList())
         val draftThreadIndex = resolveDraftThreadIndexOrNull(normalizedFilters.draftsOnly) ?: return SearchQueryResults(emptyList())
+        val failedThreadIndex = resolveFailedThreadIndexOrNull(normalizedFilters.failedOnly) ?: return SearchQueryResults(emptyList())
         val archivedThreadIndex =
             resolveArchivedThreadIndexOrNull(normalizedFilters.archiveFilter) ?: return SearchQueryResults(emptyList())
         val effectivePageSize = pageSize.coerceAtLeast(1)
@@ -1615,6 +1631,7 @@ class MessageSearchRepository private constructor(
             maxTimestampMillis = maxTimestampMillis,
             slotBySubId = slotBySubId,
             draftThreadIndex = draftThreadIndex,
+            failedThreadIndex = failedThreadIndex,
             archivedThreadIndex = archivedThreadIndex,
             vaultSnapshot = vaultSnapshot,
             pageSize = effectivePageSize,
@@ -1633,6 +1650,7 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot,
         pageSize: Int,
@@ -1648,6 +1666,7 @@ class MessageSearchRepository private constructor(
                 maxTimestampMillis = maxTimestampMillis,
                 slotBySubId = slotBySubId,
                 draftThreadIndex = draftThreadIndex,
+                failedThreadIndex = failedThreadIndex,
                 archivedThreadIndex = archivedThreadIndex,
                 vaultSnapshot = vaultSnapshot,
                 pageSize = pageSize,
@@ -1674,6 +1693,7 @@ class MessageSearchRepository private constructor(
                 maxTimestampMillis = maxTimestampMillis,
                 slotBySubId = slotBySubId,
                 draftThreadIndex = draftThreadIndex,
+                failedThreadIndex = failedThreadIndex,
                 archivedThreadIndex = archivedThreadIndex,
                 vaultSnapshot = vaultSnapshot,
                 pageSize = pageSize,
@@ -1703,6 +1723,12 @@ class MessageSearchRepository private constructor(
         return index.takeUnless { it.isEmpty() }
     }
 
+    private suspend fun resolveFailedThreadIndexOrNull(failedOnly: Boolean): FailedThreadIndex? {
+        if (!failedOnly) return FailedThreadIndex.Empty
+        val index = loadFailedThreadIndex()
+        return index.takeUnless { it.isEmpty() }
+    }
+
     private suspend fun resolveArchivedThreadIndexOrNull(archiveFilter: SearchArchiveFilter): ArchivedThreadIndex? {
         val index = loadArchivedThreadIndex()
         if (archiveFilter == SearchArchiveFilter.ARCHIVED_ONLY && index.isEmpty()) {
@@ -1725,6 +1751,7 @@ class MessageSearchRepository private constructor(
         return minTimestampMillis to null
     }
 
+    @Suppress("LongMethod")
     private suspend fun executeUnboundedSearch(
         ftsMatchExpression: String?,
         filters: SearchFilterCriteria,
@@ -1732,6 +1759,7 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
@@ -1778,6 +1806,7 @@ class MessageSearchRepository private constructor(
                         starredMessageIds = preloadedStarredIds,
                         savedStatusByAddress = savedStatusByAddress,
                         draftThreadIndex = draftThreadIndex,
+                        failedThreadIndex = failedThreadIndex,
                         archivedThreadIndex = archivedThreadIndex,
                     )
                 }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
@@ -3104,6 +3133,7 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
@@ -3145,6 +3175,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     savedStatusByAddress = savedStatusCache,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
                     pageSize = pageSize,
@@ -3187,6 +3218,7 @@ class MessageSearchRepository private constructor(
             filters.mediaFilter == SearchMediaFilter.VIDEOS ||
             filters.senderTypeFilter != SearchSenderTypeFilter.ANY ||
             filters.draftsOnly ||
+            filters.failedOnly ||
             (filters.contactFilter.isNotBlank() && params.contactFilterPattern == null) ||
             vaultSnapshot.vaultedNormalizedAddresses.size > BoundedMessageQueryDao.MAX_SQL_EXCLUDED_VAULT_ADDRESSES ||
             (filters.archiveFilter != SearchArchiveFilter.ALL && archivedThreadIndex.hasLegacySenderKeys)
@@ -3200,6 +3232,7 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
@@ -3253,6 +3286,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     savedStatusCache = savedStatusCache,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
                     pageSize = pageSize,
@@ -3308,6 +3342,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         savedStatusCache: MutableMap<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
@@ -3323,6 +3358,7 @@ class MessageSearchRepository private constructor(
                     filters = filters,
                     savedStatusCache = savedStatusCache,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                     vaultSnapshot = vaultSnapshot,
                 )
@@ -3347,7 +3383,10 @@ class MessageSearchRepository private constructor(
                         matchCount = row.matchCount,
                         isArchived = archivedThreadIndex.isArchived(threadId, row.representative.address),
                     )
-                } else if (isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex)) {
+                } else if (
+                    isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex) ||
+                    isExcludedByFailedOnlyFilter(filters, threadId, failedThreadIndex)
+                ) {
                     null
                 } else {
                     val batchedRows = batchedRowsByThreadId[threadId]
@@ -3361,6 +3400,7 @@ class MessageSearchRepository private constructor(
                             slotBySubId = slotBySubId,
                             savedStatusCache = savedStatusCache,
                             draftThreadIndex = draftThreadIndex,
+                            failedThreadIndex = failedThreadIndex,
                             archivedThreadIndex = archivedThreadIndex,
                             vaultSnapshot = vaultSnapshot,
                             accumulator = accumulator,
@@ -3378,6 +3418,7 @@ class MessageSearchRepository private constructor(
                             slotBySubId = slotBySubId,
                             savedStatusCache = savedStatusCache,
                             draftThreadIndex = draftThreadIndex,
+                            failedThreadIndex = failedThreadIndex,
                             archivedThreadIndex = archivedThreadIndex,
                             vaultSnapshot = vaultSnapshot,
                         )
@@ -3395,6 +3436,7 @@ class MessageSearchRepository private constructor(
         rawPage: List<ProviderBackedConversationSearchRow>,
         filters: SearchFilterCriteria,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): List<List<Long>> {
@@ -3404,7 +3446,17 @@ class MessageSearchRepository private constructor(
         val seenThreadIds = HashSet<Long>(rawPage.size)
 
         for (row in rawPage) {
-            if (!isEligibleForBatchedReconciliation(row, seenThreadIds, filters, draftThreadIndex, archivedThreadIndex, vaultSnapshot)) {
+            if (
+                !isEligibleForBatchedReconciliation(
+                    row = row,
+                    seenThreadIds = seenThreadIds,
+                    filters = filters,
+                    draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
+                    archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
+                )
+            ) {
                 continue
             }
             val threadId = row.representative.threadId
@@ -3428,6 +3480,7 @@ class MessageSearchRepository private constructor(
         seenThreadIds: MutableSet<Long>,
         filters: SearchFilterCriteria,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): Boolean {
@@ -3437,6 +3490,7 @@ class MessageSearchRepository private constructor(
         if (!seenThreadIds.add(threadId)) return false
         if (isExcludedByArchiveFilter(filters.archiveFilter, threadId, row.representative.address, archivedThreadIndex)) return false
         if (isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex)) return false
+        if (isExcludedByFailedOnlyFilter(filters, threadId, failedThreadIndex)) return false
         return row.matchCount <= BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT
     }
 
@@ -3448,10 +3502,19 @@ class MessageSearchRepository private constructor(
         filters: SearchFilterCriteria,
         savedStatusCache: MutableMap<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): Map<Long, List<ProviderBackedSearchRow>> {
-        val threadChunks = buildBatchedCandidateThreadChunks(rawPage, filters, draftThreadIndex, archivedThreadIndex, vaultSnapshot)
+        val threadChunks =
+            buildBatchedCandidateThreadChunks(
+                rawPage = rawPage,
+                filters = filters,
+                draftThreadIndex = draftThreadIndex,
+                failedThreadIndex = failedThreadIndex,
+                archivedThreadIndex = archivedThreadIndex,
+                vaultSnapshot = vaultSnapshot,
+            )
         if (threadChunks.isEmpty()) return emptyMap()
 
         val completedRowsByThreadId = HashMap<Long, MutableList<ProviderBackedSearchRow>>()
@@ -3510,6 +3573,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         savedStatusCache: Map<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         accumulator: ReconciledThreadAccumulator,
@@ -3529,6 +3593,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     savedStatusByAddress = savedStatusCache,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                 )
             if (!matched) continue
@@ -3548,6 +3613,15 @@ class MessageSearchRepository private constructor(
         return threadId !in draftThreadIndex.threadIds && draftThreadIndex.addressOnlyTargets.isEmpty()
     }
 
+    private fun isExcludedByFailedOnlyFilter(
+        filters: SearchFilterCriteria,
+        threadId: Long,
+        failedThreadIndex: FailedThreadIndex,
+    ): Boolean {
+        if (!filters.failedOnly || threadId <= 0L) return false
+        return threadId !in failedThreadIndex.threadIds && failedThreadIndex.addressOnlyTargets.isEmpty()
+    }
+
     @Suppress("LongMethod", "CyclomaticComplexMethod")
     private suspend fun reconcileGroupedThread(
         boundedDao: BoundedMessageQueryDao,
@@ -3560,10 +3634,14 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         savedStatusCache: MutableMap<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): ConversationSearchGroup? {
-        if (isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex)) {
+        if (
+            isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex) ||
+            isExcludedByFailedOnlyFilter(filters, threadId, failedThreadIndex)
+        ) {
             return null
         }
         var cursorTs: Long? = null
@@ -3594,6 +3672,7 @@ class MessageSearchRepository private constructor(
                 slotBySubId = slotBySubId,
                 savedStatusCache = savedStatusCache,
                 draftThreadIndex = draftThreadIndex,
+                failedThreadIndex = failedThreadIndex,
                 archivedThreadIndex = archivedThreadIndex,
                 vaultSnapshot = vaultSnapshot,
                 accumulator = accumulator,
@@ -3640,6 +3719,7 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
@@ -3656,6 +3736,7 @@ class MessageSearchRepository private constructor(
             maxTimestampMillis = maxTimestampMillis,
             slotBySubId = slotBySubId,
             draftThreadIndex = draftThreadIndex,
+            failedThreadIndex = failedThreadIndex,
             archivedThreadIndex = archivedThreadIndex,
             vaultSnapshot = vaultSnapshot,
             pageSize = pageSize,
@@ -3696,6 +3777,7 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
@@ -3713,6 +3795,7 @@ class MessageSearchRepository private constructor(
             maxTimestampMillis = maxTimestampMillis,
             slotBySubId = slotBySubId,
             draftThreadIndex = draftThreadIndex,
+            failedThreadIndex = failedThreadIndex,
             archivedThreadIndex = archivedThreadIndex,
             vaultSnapshot = vaultSnapshot,
             pageSize = pageSize,
@@ -3732,6 +3815,7 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
@@ -3791,6 +3875,7 @@ class MessageSearchRepository private constructor(
                     starredMessageIds = starredMessageIds,
                     savedStatusByAddress = savedStatusByAddress,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                 )
             if (!matched) continue
@@ -3902,6 +3987,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         savedStatusByAddress: Map<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex,
         vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
@@ -3926,6 +4012,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     savedStatusByAddress = savedStatusByAddress,
                     draftThreadIndex = draftThreadIndex,
+                    failedThreadIndex = failedThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
                 )
             if (!matched) continue
@@ -4161,6 +4248,7 @@ class MessageSearchRepository private constructor(
         starredMessageIds: Set<String> = emptySet(),
         savedStatusByAddress: Map<String, Boolean> = emptyMap(),
         draftThreadIndex: DraftThreadIndex = DraftThreadIndex.Empty,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
     ): Boolean {
         val normalizedFilters = filters.normalizedDestination()
@@ -4186,6 +4274,7 @@ class MessageSearchRepository private constructor(
             slotBySubId = slotBySubId,
             savedStatusByAddress = savedStatusByAddress,
             draftThreadIndex = draftThreadIndex,
+            failedThreadIndex = failedThreadIndex,
             archivedThreadIndex = archivedThreadIndex,
         )
     }
@@ -4200,6 +4289,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         savedStatusByAddress: Map<String, Boolean> = emptyMap(),
         draftThreadIndex: DraftThreadIndex = DraftThreadIndex.Empty,
+        failedThreadIndex: FailedThreadIndex = FailedThreadIndex.Empty,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
     ): Boolean {
         if (minTimestampMillis != null && record.timestampMillis < minTimestampMillis) return false
@@ -4215,6 +4305,7 @@ class MessageSearchRepository private constructor(
         if (filters.hasAmountFilter && !matchesAmountFilter(candidateBody, filters)) return false
         if (filters.unreadOnly && record.isRead) return false
         if (filters.draftsOnly && !draftThreadIndex.matches(record)) return false
+        if (filters.failedOnly && !failedThreadIndex.matches(record)) return false
         if (filters.linksOnly && !containsLink(candidateBody)) return false
         if (filters.mediaFilter != SearchMediaFilter.ANY && !matchesMediaFilter(record, candidateBody, filters.mediaFilter)) {
             return false
@@ -4355,6 +4446,36 @@ class MessageSearchRepository private constructor(
             SearchSimFilter.SIM_1 -> resolvedSlot == 1
             SearchSimFilter.SIM_2 -> resolvedSlot == 2
         }
+    }
+
+    private suspend fun loadFailedThreadIndex(): FailedThreadIndex {
+        val summaryDao = database?.inboxThreadSummaryDao() ?: return FailedThreadIndex.Empty
+        val summaries =
+            runCatching { summaryDao.getAll() }
+                .onFailure { error -> if (error is CancellationException) throw error }
+                .getOrDefault(emptyList())
+        if (summaries.isEmpty()) return FailedThreadIndex.Empty
+        val threadIds = HashSet<Long>()
+        val addressOnlyTargets = HashSet<String>()
+        val allAddresses = HashSet<String>()
+        for (summary in summaries) {
+            if (summary.failedMessageCount <= 0) continue
+            val normalizedAddress = summary.senderAddress.trim().lowercase(Locale.ROOT)
+            if (summary.threadId > 0L) {
+                threadIds += summary.threadId
+                if (normalizedAddress.isNotEmpty()) {
+                    allAddresses += normalizedAddress
+                }
+            } else if (normalizedAddress.isNotEmpty()) {
+                addressOnlyTargets += normalizedAddress
+                allAddresses += normalizedAddress
+            }
+        }
+        return FailedThreadIndex(
+            threadIds = threadIds,
+            addressOnlyTargets = addressOnlyTargets,
+            allAddresses = allAddresses,
+        )
     }
 
     private suspend fun loadActiveDraftThreadIndex(): DraftThreadIndex {
@@ -4582,6 +4703,29 @@ class MessageSearchRepository private constructor(
         }
     }
 
+    private data class FailedThreadIndex(
+        val threadIds: Set<Long> = emptySet(),
+        val addressOnlyTargets: Set<String> = emptySet(),
+        val allAddresses: Set<String> = emptySet(),
+    ) {
+        fun isEmpty(): Boolean = threadIds.isEmpty() && addressOnlyTargets.isEmpty() && allAddresses.isEmpty()
+
+        fun matches(record: MessageMetaRecord): Boolean {
+            if (record.threadId > 0L && record.threadId in threadIds) return true
+            val normalizedAddress = record.address.trim().lowercase(Locale.ROOT)
+            if (normalizedAddress.isEmpty()) return false
+            return if (record.threadId > 0L) {
+                normalizedAddress in addressOnlyTargets
+            } else {
+                normalizedAddress in allAddresses
+            }
+        }
+
+        companion object {
+            val Empty = FailedThreadIndex()
+        }
+    }
+
     companion object {
         const val DEFAULT_SEARCH_PAGE_LIMIT = 200
         const val DEFAULT_THREAD_DRILLDOWN_PAGE_LIMIT = 50
@@ -4616,6 +4760,7 @@ class MessageSearchRepository private constructor(
                 "vaulted_thread_rule",
             )
         private const val APP_METADATA_TABLE = "app_metadata"
+        private const val INBOX_THREAD_SUMMARIES_TABLE = "inbox_thread_summaries"
         private val CONTACT_POOL_INVALIDATION_TABLES =
             arrayOf(
                 "message_meta",

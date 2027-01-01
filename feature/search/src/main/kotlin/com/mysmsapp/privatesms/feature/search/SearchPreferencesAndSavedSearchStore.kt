@@ -226,6 +226,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 put("amountOnly", filters.amountOnly)
                 put("unreadOnly", filters.unreadOnly)
                 put("draftsOnly", filters.draftsOnly)
+                put("failedOnly", filters.failedOnly)
                 put("linksOnly", filters.linksOnly)
                 put("mediaFilter", filters.mediaFilter.name)
                 put("contactFilter", filters.contactFilter)
@@ -308,6 +309,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 amountOnly = obj.optBoolean("amountOnly", false),
                 unreadOnly = obj.optBoolean("unreadOnly", false),
                 draftsOnly = obj.optBoolean("draftsOnly", false),
+                failedOnly = obj.optBoolean("failedOnly", false),
                 linksOnly = obj.optBoolean("linksOnly", false),
                 mediaFilter = obj.optEnumOrDefault("mediaFilter", SearchMediaFilter.ANY),
                 contactFilter = obj.optString("contactFilter", ""),
@@ -392,6 +394,7 @@ private fun collectSavedSearchFilterTokens(
     if (filters.starredOnly) tokens += resources.getString(R.string.offline_search_filter_starred)
     if (filters.unreadOnly) tokens += resources.getString(R.string.offline_search_filter_unread)
     if (filters.draftsOnly) tokens += resources.getString(R.string.offline_search_filter_drafts)
+    if (filters.failedOnly) tokens += resources.getString(R.string.offline_search_filter_failed)
     if (filters.linksOnly) tokens += resources.getString(R.string.offline_search_filter_links)
     resolveMediaFilterToken(resources, filters)?.let { tokens += it }
     when (filters.senderTypeFilter) {
