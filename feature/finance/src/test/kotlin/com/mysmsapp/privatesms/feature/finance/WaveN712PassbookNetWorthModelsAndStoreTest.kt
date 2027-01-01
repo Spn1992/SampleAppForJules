@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -26,7 +27,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -99,6 +103,86 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
         assertEquals(15_000_000L, trend.points.last().deltaFromPreviousPaise)
         assertTrue(trend.points.last().isCurrentMonth)
         assertEquals(65_000_000L, trend.maxAbsNetWorthPaise)
+    }
+
+    @Test
+    fun `formatNetWorthMonthLabel reflects non-US locales and falls back to raw invalid keys`() {
+        val expectedUs = YearMonth.of(2026, 5).format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.US))
+        val expectedFrench = YearMonth.of(2026, 5).format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.FRENCH))
+        val expectedGerman = YearMonth.of(2026, 12).format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.GERMAN))
+
+        assertEquals(expectedUs, formatNetWorthMonthLabel("2026-05", Locale.US))
+        assertEquals(expectedFrench, formatNetWorthMonthLabel("2026-05", Locale.FRENCH))
+        assertEquals(expectedGerman, formatNetWorthMonthLabel("2026-12", Locale.GERMAN))
+        assertNotEquals(expectedUs, expectedFrench)
+
+        val previousDefault = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.FRENCH)
+            assertEquals(expectedFrench, formatNetWorthMonthLabel("2026-05"))
+            Locale.setDefault(Locale.GERMAN)
+            assertEquals(expectedGerman, formatNetWorthMonthLabel("2026-12"))
+        } finally {
+            Locale.setDefault(previousDefault)
+        }
+
+        assertEquals("not-a-month", formatNetWorthMonthLabel("not-a-month", Locale.FRENCH))
+        assertEquals("", formatNetWorthMonthLabel("", Locale.GERMAN))
+    }
+
+    @Test
+    fun `computeNetWorthTrendSummary formats month labels for non-US locales and preserves invalid snapshot keys`() {
+        val snapshots =
+            listOf(
+                PassbookNetWorthSnapshot(
+                    snapshotId = netWorthSnapshotIdForMonth("2026-05"),
+                    monthKey = "2026-05",
+                    liquidAssetsPaise = 10_000_000L,
+                    manualAssetsPaise = 0L,
+                    cardDuesPaise = 0L,
+                    manualLiabilitiesPaise = 0L,
+                    netWorthPaise = 10_000_000L,
+                    capturedAtEpochMillis = 1_000L,
+                ),
+                PassbookNetWorthSnapshot(
+                    snapshotId = netWorthSnapshotIdForMonth("invalid-key"),
+                    monthKey = "invalid-key",
+                    liquidAssetsPaise = 15_000_000L,
+                    manualAssetsPaise = 0L,
+                    cardDuesPaise = 0L,
+                    manualLiabilitiesPaise = 0L,
+                    netWorthPaise = 15_000_000L,
+                    capturedAtEpochMillis = 2_000L,
+                ),
+            )
+        val currentSummary =
+            PassbookNetWorthSummary.EMPTY.copy(
+                liquidAssetsPaise = 20_000_000L,
+                hasLiquidBalance = true,
+                totalAssetsPaise = 20_000_000L,
+                totalNetWorthPaise = 20_000_000L,
+            )
+
+        val trend =
+            computeNetWorthTrendSummary(
+                snapshots = snapshots,
+                currentSummary = currentSummary,
+                referenceTimeMillis = utcEpochMillis(2026, 12, 15),
+                maxMonths = 6,
+                zoneId = ZoneOffset.UTC,
+                locale = Locale.GERMAN,
+            )
+
+        val labelsByKey = trend.points.associate { it.monthKey to it.monthLabel }
+        assertEquals(
+            YearMonth.of(2026, 5).format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.GERMAN)),
+            labelsByKey["2026-05"],
+        )
+        assertEquals(
+            YearMonth.of(2026, 12).format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.GERMAN)),
+            labelsByKey["2026-12"],
+        )
+        assertEquals("invalid-key", labelsByKey["invalid-key"])
     }
 
     @Test

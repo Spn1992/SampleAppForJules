@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -41,12 +42,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.abs
-
-private val COUNTERPARTY_ENTRY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
 @StringRes
 internal fun passbookIouShareErrorResId(result: ActivityLaunchResult): Int? =
@@ -295,13 +292,14 @@ internal fun PassbookIouCounterpartyEntryCard(
         } else {
             remainingDisplay.spokenText
         }
+    val locale = LocalLocale.current.platformLocale
     val dueDateText =
         entry.dueDateEpochMillis?.let { dueDateMillis ->
-            Instant
-                .ofEpochMilli(dueDateMillis)
-                .atZone(ZoneId.systemDefault())
-                .toLocalDate()
-                .format(COUNTERPARTY_ENTRY_DATE_FORMATTER)
+            PassbookDateFormatters.formatCashDate(
+                epochMillis = dueDateMillis,
+                locale = locale,
+                zoneId = ZoneId.systemDefault(),
+            )
         }
     val actionDescriptions =
         passbookIouEntryActionDescriptions(
