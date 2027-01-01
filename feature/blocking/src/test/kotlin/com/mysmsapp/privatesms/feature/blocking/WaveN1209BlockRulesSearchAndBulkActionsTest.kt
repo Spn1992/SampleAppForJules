@@ -56,18 +56,21 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
                 .setTransactionExecutor(Runnable::run)
                 .build()
         systemProvider = RecordingSystemBlockedNumbersProvider()
-        repository =
-            BlockingRepository(
-                blockRuleDao = database.blockRuleDao(),
-                passbookDao = database.passbookDao(),
-                singleMessageOverrideDao = database.singleMessageOverrideDao(),
-                blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
-                appMetadataDao = database.appMetadataDao(),
-                trustedSenderDao = database.trustedSenderDao(),
-                database = database,
-                systemBlockedNumbersProvider = systemProvider,
-            )
+        repository = createRepository(Dispatchers.Unconfined)
     }
+
+    private fun createRepository(computeDispatcher: kotlinx.coroutines.CoroutineDispatcher): BlockingRepository =
+        BlockingRepository(
+            blockRuleDao = database.blockRuleDao(),
+            passbookDao = database.passbookDao(),
+            singleMessageOverrideDao = database.singleMessageOverrideDao(),
+            blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+            appMetadataDao = database.appMetadataDao(),
+            trustedSenderDao = database.trustedSenderDao(),
+            database = database,
+            systemBlockedNumbersProvider = systemProvider,
+            scanConfig = QuarantinedScanConfig(computeDispatcher = computeDispatcher),
+        )
 
     @After
     fun tearDown() {
@@ -102,6 +105,7 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
+            repository = createRepository(dispatcher)
             seedSampleRules()
             val viewModel = createViewModel(dispatcher, ruleSearchDebounceMillis = 200L)
             try {
@@ -144,6 +148,7 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
+            repository = createRepository(dispatcher)
             seedSampleRules()
             val viewModel = createViewModel(dispatcher)
             try {
@@ -169,6 +174,7 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
+            repository = createRepository(dispatcher)
             repository.setSystemBlocklistSyncEnabled(true)
             seedSampleRules()
             val viewModel = createViewModel(dispatcher)
@@ -218,6 +224,7 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
+            repository = createRepository(dispatcher)
             repository.setSystemBlocklistSyncEnabled(true)
             seedSampleRules()
             val viewModel = createViewModel(dispatcher)

@@ -67,6 +67,7 @@ class WaveN1297StarterSpamPacksUiTest {
                 appMetadataDao = database.appMetadataDao(),
                 trustedSenderDao = database.trustedSenderDao(),
                 database = database,
+                scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
             )
     }
 
@@ -174,7 +175,11 @@ class WaveN1297StarterSpamPacksUiTest {
                 .assertIsDisplayed()
                 .performClick()
 
-            advanceUntilIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                advanceUntilIdle()
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.POLITICAL_SPAM]
+                    ?.isFullyApplied == true
+            }
             composeRule.waitForIdle()
 
             val expectedTotal = 1 + StarterSpamPacks.findById(StarterSpamPackId.POLITICAL_SPAM).ruleCount
