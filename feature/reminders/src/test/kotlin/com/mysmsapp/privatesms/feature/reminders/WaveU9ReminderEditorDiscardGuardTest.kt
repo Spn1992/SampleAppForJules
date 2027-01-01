@@ -113,14 +113,14 @@ class WaveU9ReminderEditorDiscardGuardTest {
 
         // Changing reminder type marks editor dirty
         composeRule.onNodeWithTag("new_reminder_type_${ReminderType.BILL.name}").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_reminder_close_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_close_button").performClick()
         composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("reminder_editor_discard_keep_button").performClick()
         assertEquals(0, dismissCount)
 
         // Reverting back to initial type makes editor clean again
         composeRule.onNodeWithTag("new_reminder_type_${ReminderType.TRAVEL.name}").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_reminder_close_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_close_button").performClick()
         composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertDoesNotExist()
         assertEquals(1, dismissCount)
 
@@ -129,7 +129,7 @@ class WaveU9ReminderEditorDiscardGuardTest {
             .onNodeWithTag("new_reminder_preset_${ReminderTimePreset.IN_ONE_HOUR.name}")
             .performScrollTo()
             .performClick()
-        composeRule.onNodeWithTag("new_reminder_close_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_close_button").performClick()
         composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("reminder_editor_discard_confirm_button").performClick()
         assertEquals(2, dismissCount)

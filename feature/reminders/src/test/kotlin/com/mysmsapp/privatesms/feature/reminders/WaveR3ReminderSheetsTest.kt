@@ -251,7 +251,6 @@ class WaveR3ReminderSheetsTest {
 
         composeRule
             .onNodeWithTag("new_reminder_trigger_preview")
-            .performScrollTo()
             .assertTextContains(expectedFr, substring = true)
 
         composeRule.runOnIdle { overrideLocaleTag = "en-US" }
@@ -259,7 +258,6 @@ class WaveR3ReminderSheetsTest {
 
         composeRule
             .onNodeWithTag("new_reminder_trigger_preview")
-            .performScrollTo()
             .assertTextContains(expectedUs, substring = true)
     }
 

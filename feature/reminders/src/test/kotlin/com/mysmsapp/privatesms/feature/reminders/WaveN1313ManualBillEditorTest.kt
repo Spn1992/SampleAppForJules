@@ -125,7 +125,7 @@ class WaveN1313ManualBillEditorTest {
         // Switch back to BILL, save with blank biller and blank amount -> saves cleanly with nulls
         composeRule.onNodeWithTag("new_reminder_type_${ReminderType.BILL.name}").performScrollTo().performClick()
         composeRule.onNodeWithTag("new_reminder_title_input").performScrollTo().performTextInput("Internet Bill")
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
 
         assertEquals(1, savedPayloads.size)
         assertEquals("Internet Bill", savedPayloads[0].title)
@@ -136,7 +136,7 @@ class WaveN1313ManualBillEditorTest {
         // Fill biller and amount -> saves trimmed providerName and exact paise
         composeRule.onNodeWithTag("new_reminder_biller_input").performScrollTo().performTextInput("  ACT Fibernet  ")
         composeRule.onNodeWithTag("new_reminder_bill_amount_input").performScrollTo().performTextInput("1,499.50")
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
 
         assertEquals(2, savedPayloads.size)
         assertEquals("ACT Fibernet", savedPayloads[1].providerName)
@@ -169,7 +169,7 @@ class WaveN1313ManualBillEditorTest {
             .onNodeWithTag("new_reminder_bill_amount_error", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(assertiveMatcher)
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         assertEquals(0, saveCount)
 
         // Overflow amount blocks save
@@ -182,13 +182,13 @@ class WaveN1313ManualBillEditorTest {
             .onNodeWithTag("new_reminder_bill_amount_error", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(assertiveMatcher)
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         assertEquals(0, saveCount)
 
         // Clearing back to blank allows save
         composeRule.onNodeWithTag("new_reminder_bill_amount_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("new_reminder_bill_amount_error", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         assertEquals(1, saveCount)
     }
 
@@ -215,7 +215,7 @@ class WaveN1313ManualBillEditorTest {
 
         // Editing biller name triggers discard dialog on dismiss
         composeRule.onNodeWithTag("new_reminder_biller_input").performScrollTo().performTextInput(" Power")
-        composeRule.onNodeWithTag("new_reminder_close_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_close_button").performClick()
         composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("reminder_editor_discard_keep_button").performClick()
         assertEquals(0, dismissCount)
@@ -223,14 +223,14 @@ class WaveN1313ManualBillEditorTest {
         // Revert biller name -> clean dismiss
         composeRule.onNodeWithTag("new_reminder_biller_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("new_reminder_biller_input").performScrollTo().performTextInput("BESCOM")
-        composeRule.onNodeWithTag("new_reminder_close_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_close_button").performClick()
         composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertDoesNotExist()
         assertEquals(1, dismissCount)
 
         // Editing bill amount triggers discard dialog on dismiss
         composeRule.onNodeWithTag("new_reminder_bill_amount_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("new_reminder_bill_amount_input").performScrollTo().performTextInput("2000")
-        composeRule.onNodeWithTag("new_reminder_close_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_close_button").performClick()
         composeRule.onNodeWithTag("reminder_editor_discard_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("reminder_editor_discard_confirm_button").performClick()
         assertEquals(2, dismissCount)
@@ -264,7 +264,7 @@ class WaveN1313ManualBillEditorTest {
 
         // Switch away from BILL -> clears providerName and amountPaise
         composeRule.onNodeWithTag("new_reminder_type_${ReminderType.CUSTOM.name}").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
 
         assertEquals(1, savedPayloads.size)
         assertEquals(ReminderType.CUSTOM, savedPayloads[0].type)
@@ -307,7 +307,7 @@ class WaveN1313ManualBillEditorTest {
             .assertIsDisplayed()
 
         // Saving preserves the locked initialAmountPaise
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         assertEquals(1, savedPayloads.size)
         assertEquals(450_000L, savedPayloads[0].amountPaise)
     }
@@ -342,13 +342,13 @@ class WaveN1313ManualBillEditorTest {
             .assertIsDisplayed()
 
         // Leaving blank preserves existing amountPaise
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         assertEquals(1, savedPayloads.size)
         assertEquals(184_000L, savedPayloads[0].amountPaise)
 
         // Typing a new amount replaces it
         composeRule.onNodeWithTag("new_reminder_bill_amount_input").performScrollTo().performTextInput("2100.25")
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         assertEquals(2, savedPayloads.size)
         assertEquals(210_025L, savedPayloads[1].amountPaise)
     }
