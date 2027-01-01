@@ -662,6 +662,7 @@ internal fun ObserveComposeCompletionEffects(
     onMessageSent: (String) -> Unit,
     onMessageSentWithConfirmation: ((String) -> Unit)?,
     onMessageScheduled: (String) -> Unit,
+    onMessageSentCompletion: ((ComposeSendCompletion) -> Unit)? = null,
 ) {
     val resolvedSentConfirmation =
         uiState.sentConfirmationText?.asString()
@@ -678,7 +679,15 @@ internal fun ObserveComposeCompletionEffects(
 
     LaunchedEffect(uiState.sentSuccessfully) {
         if (uiState.sentSuccessfully) {
-            if (onMessageSentWithConfirmation != null) {
+            if (onMessageSentCompletion != null) {
+                val baseCompletion =
+                    uiState.sentCompletion
+                        ?: ComposeSendCompletion(
+                            confirmationMessage = resolvedSentConfirmation,
+                            recipientAddresses = uiState.parsedRecipients,
+                        )
+                onMessageSentCompletion(baseCompletion.copy(confirmationMessage = resolvedSentConfirmation))
+            } else if (onMessageSentWithConfirmation != null) {
                 onMessageSentWithConfirmation(resolvedSentConfirmation)
             } else {
                 onMessageSent(resolvedSentConfirmation)

@@ -184,4 +184,7 @@
         <item quantity="one">%1$d selected</item>
         <item quantity="other">%1$d selected</item>
     </plurals>
+    <string name="compose_open_existing_conversation_cta">Open existing conversation</string>
+    <string name="compose_open_existing_conversation_subtitle">View previous messages with %1$s</string>
+    <string name="compose_open_existing_conversation_cd">Open existing conversation with %1$s</string>
 </resources>

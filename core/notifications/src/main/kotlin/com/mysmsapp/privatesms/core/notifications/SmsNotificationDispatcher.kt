@@ -11,6 +11,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.UserManager
+import android.service.notification.StatusBarNotification
+import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.PendingIntentCompat
@@ -615,8 +618,25 @@ class AndroidSmsNotificationDispatcher private constructor(
         val allowBubble: Boolean,
     )
 
+    private data class SenderOnlySummaryState(
+        val channelId: String,
+        val threadId: Long?,
+        val sender: String,
+        val displayTitle: String,
+        val messageCount: Int,
+        val latestTimestampMs: Long,
+    )
+
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
+    private val senderOnlySummaryStates = ConcurrentHashMap<Int, SenderOnlySummaryState>()
     private val redactedRepeatContexts = ConcurrentHashMap<Int, RedactedRepeatContext>()
+
+    @Volatile
+    private var lastGroupSummaryPrivacyMode: NotificationPreviewPrivacyMode =
+        NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+
+    @Volatile
+    private var lastGroupSummaryChannelId: String = NotificationChannelRouter.CHANNEL_PERSONAL
     private val defaultRepeatAlertScheduler: RepeatingUnreadAlertScheduler by lazy {
         WorkManagerRepeatingUnreadAlertScheduler(context)
     }
@@ -1230,6 +1250,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     ) {
         val notificationId = dispatchContext.notificationId
         removeAndReleaseThreadState(notificationId)
+        senderOnlySummaryStates.remove(notificationId)
         val notification =
             buildRedactedLockedNotification(
                 notificationId = notificationId,
@@ -1237,8 +1258,11 @@ class AndroidSmsNotificationDispatcher private constructor(
                 redactedText = request.redactedText,
                 silentOverride = dispatchContext.silentOverride,
             )
-        postGroupSummaryNotification(channelId = dispatchContext.channelId)
         postSafely(notificationId, notification)
+        postGroupSummaryNotification(
+            channelId = dispatchContext.channelId,
+            previewPrivacyMode = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
+        )
         if (dispatchContext.repeatEligible) {
             redactedRepeatContexts[notificationId] =
                 RedactedRepeatContext(
@@ -1270,6 +1294,17 @@ class AndroidSmsNotificationDispatcher private constructor(
         removeAndReleaseThreadState(notificationId)
         val cleanDisplayName = request.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
         val displayTitle = cleanDisplayName ?: request.normalizedSender.ifBlank { request.fallbackDisplayTitle }
+        val nowEpochMs = clockMillis()
+        senderOnlySummaryStates.compute(notificationId) { _, existing ->
+            SenderOnlySummaryState(
+                channelId = dispatchContext.channelId,
+                threadId = request.threadId ?: existing?.threadId,
+                sender = request.normalizedSender.ifBlank { existing?.sender.orEmpty() },
+                displayTitle = displayTitle,
+                messageCount = (existing?.messageCount ?: 0) + 1,
+                latestTimestampMs = nowEpochMs,
+            )
+        }
         val notification =
             buildSenderOnlyNotification(
                 notificationId = notificationId,
@@ -1280,8 +1315,11 @@ class AndroidSmsNotificationDispatcher private constructor(
                 threadId = request.threadId,
                 silentOverride = dispatchContext.silentOverride,
             )
-        postGroupSummaryNotification(channelId = dispatchContext.channelId)
         postSafely(notificationId, notification)
+        postGroupSummaryNotification(
+            channelId = dispatchContext.channelId,
+            previewPrivacyMode = dispatchContext.previewPrivacyMode,
+        )
         if (dispatchContext.repeatEligible) {
             redactedRepeatContexts[notificationId] =
                 RedactedRepeatContext(
@@ -1537,8 +1575,12 @@ class AndroidSmsNotificationDispatcher private constructor(
                 allowBubble = display.allowBubble,
                 actionSlotsConfig = actionSlotsConfig,
             )
-        postGroupSummaryNotification(channelId = dispatchContext.channelId)
+        senderOnlySummaryStates.remove(dispatchContext.notificationId)
         postSafely(dispatchContext.notificationId, notification)
+        postGroupSummaryNotification(
+            channelId = dispatchContext.channelId,
+            previewPrivacyMode = dispatchContext.previewPrivacyMode,
+        )
         scheduleOrCancelRepeatingUnreadAlertSuspend(
             notificationId = dispatchContext.notificationId,
             threadId = request.threadId,
@@ -1701,13 +1743,14 @@ class AndroidSmsNotificationDispatcher private constructor(
 
     override fun cancelThreadNotification(notificationId: Int) {
         removeAndReleaseThreadState(notificationId)
+        senderOnlySummaryStates.remove(notificationId)
         redactedRepeatContexts.remove(notificationId)
         runCatching { resolveRepeatAlertScheduler().cancelRepeat(notificationId) }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (notificationId > 0) {
             runCatching { manager.cancel(notificationId) }
         }
-        cancelGroupSummaryIfNoChildrenRemaining(manager)
+        refreshOrCancelGroupSummary(manager)
     }
 
     override fun cancelConversationNotification(
@@ -1725,6 +1768,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val idsToCancel = collectConversationNotificationIdsBatch(keys = keys, manager = manager)
         for (id in idsToCancel) {
             removeAndReleaseThreadState(id)
+            senderOnlySummaryStates.remove(id)
             redactedRepeatContexts.remove(id)
             runCatching { resolveRepeatAlertScheduler().cancelRepeat(id) }
             if (id > 0 && manager != null) {
@@ -1732,7 +1776,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             }
         }
         if (manager != null) {
-            cancelGroupSummaryIfNoChildrenRemaining(manager)
+            refreshOrCancelGroupSummary(manager)
         }
     }
 
@@ -1798,6 +1842,11 @@ class AndroidSmsNotificationDispatcher private constructor(
                 destination.add(id)
             }
         }
+        for ((id, senderOnlyState) in senderOnlySummaryStates.entries) {
+            if (keys.any { key -> matchesConversationKey(senderOnlyState.threadId, senderOnlyState.sender, key) }) {
+                destination.add(id)
+            }
+        }
     }
 
     private fun matchesConversationKey(
@@ -1845,17 +1894,24 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
     }
 
-    private fun cancelGroupSummaryIfNoChildrenRemaining(manager: NotificationManager) {
-        val remainingGroupChildren =
-            runCatching {
-                manager.activeNotifications.count { sbn ->
-                    sbn.id != NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID &&
-                        sbn.notification.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES
-                }
-            }.getOrDefault(0)
-        if (remainingGroupChildren == 0) {
+    private fun refreshOrCancelGroupSummary(manager: NotificationManager) {
+        val remainingChildren = collectActiveGroupChildren(manager)
+        if (remainingChildren.isEmpty()) {
             runCatching { manager.cancel(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID) }
+            return
         }
+        val channelId =
+            remainingChildren
+                .firstOrNull()
+                ?.notification
+                ?.channelId
+                ?.takeIf { it.isNotBlank() }
+                ?: lastGroupSummaryChannelId
+        postGroupSummaryNotification(
+            channelId = channelId,
+            previewPrivacyMode = lastGroupSummaryPrivacyMode,
+            activeChildIdsOverride = remainingChildren.mapTo(LinkedHashSet()) { it.id },
+        )
     }
 
     override fun cancelAllActiveNotifications() {
@@ -1870,6 +1926,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         for (state in removedStates) {
             releaseThumbnailsForMessages(state.messages)
         }
+        senderOnlySummaryStates.clear()
         redactedRepeatContexts.clear()
         resolveRepeatAlertScheduler().cancelAllRepeats()
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -2178,8 +2235,11 @@ class AndroidSmsNotificationDispatcher private constructor(
                     )
                 }
             }
-        postGroupSummaryNotification(channelId = effectiveChannelId)
         postSafely(notificationId, notification)
+        postGroupSummaryNotification(
+            channelId = effectiveChannelId,
+            previewPrivacyMode = previewPrivacyMode,
+        )
 
         if (attemptIndex < effectiveMaxRepeats) {
             resolveRepeatAlertScheduler().scheduleNextRepeat(
@@ -2304,10 +2364,11 @@ class AndroidSmsNotificationDispatcher private constructor(
             threadId = effectiveThreadId,
             recipientDisplayName = effectiveDisplayName,
             failureReason = failureReason,
+            failedMessageUri = failedMessageUri,
             isRedacted = isRedacted,
         )
         context.getSystemService(NotificationManager::class.java)?.let { manager ->
-            cancelGroupSummaryIfNoChildrenRemaining(manager)
+            refreshOrCancelGroupSummary(manager)
         }
     }
 
@@ -2339,6 +2400,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         recipientDisplayName: String?,
         failureReason: String?,
+        failedMessageUri: Uri?,
         isRedacted: Boolean,
     ) {
         val channelId = NotificationChannelRouter.CHANNEL_FAILED
@@ -2380,6 +2442,16 @@ class AndroidSmsNotificationDispatcher private constructor(
                         threadId = if (isRedacted) null else threadId,
                     )?.let {
                         setContentIntent(it)
+                    }
+                    if (!isRedacted && failedMessageUri != null) {
+                        addAction(
+                            buildRetryFailedSmsAction(
+                                notificationId = targetNotificationId,
+                                messageUri = failedMessageUri,
+                                sender = recipient,
+                                threadId = threadId,
+                            ),
+                        )
                     }
                 }.build()
 
@@ -2436,6 +2508,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 channelId = channelId,
                 redactedText = failedTitle,
             )
+        val notificationId = notificationIdFor(messageUri, "failed")
         val notification =
             NotificationCompat
                 .Builder(context, channelId)
@@ -2454,15 +2527,25 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setAutoCancel(true)
                 .apply {
                     buildLaunchPendingIntent(
-                        requestCode = notificationIdFor(messageUri, "failed"),
+                        requestCode = notificationId,
                         sender = if (isRedacted) null else recipient.takeIf { it.isNotBlank() },
                         threadId = if (isRedacted) null else threadId,
                     )?.let {
                         setContentIntent(it)
                     }
+                    if (!isRedacted && messageUri != null) {
+                        addAction(
+                            buildRetryFailedSmsAction(
+                                notificationId = notificationId,
+                                messageUri = messageUri,
+                                sender = recipient,
+                                threadId = threadId,
+                            ),
+                        )
+                    }
                 }.build()
 
-        postSafely(notificationIdFor(messageUri, "failed"), notification)
+        postSafely(notificationId, notification)
     }
 
     private suspend fun reconcileChatSnoozeBeforeDispatchSuspend(
@@ -2584,15 +2667,49 @@ class AndroidSmsNotificationDispatcher private constructor(
                     .orEmpty()
                     .firstOrNull { it.subscriptionId == subId }
             }.getOrNull() ?: return null
+        return toSimSlotDescriptor(matchingInfo)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveIncomingSimSubText(subId: Int): String? {
+        if (subId < 0 || subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) return null
+        val descriptor =
+            if (simSlotResolver != null) {
+                simSlotResolver.invoke(subId)
+            } else {
+                val hasPermission =
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_PHONE_STATE,
+                    ) == PackageManager.PERMISSION_GRANTED
+                if (!hasPermission) return null
+                val subscriptionManager =
+                    context.getSystemService(SubscriptionManager::class.java) ?: return null
+                val activeSubs =
+                    runCatching {
+                        subscriptionManager.activeSubscriptionInfoList.orEmpty()
+                    }.getOrDefault(emptyList())
+                if (activeSubs.size < MIN_DUAL_SIM_SUBSCRIPTIONS) return null
+                val matchingInfo = activeSubs.firstOrNull { it.subscriptionId == subId } ?: return null
+                toSimSlotDescriptor(matchingInfo)
+            } ?: return null
+        return NotificationChannelSupport.buildSimSlotChannelDisplayName(
+            context = context,
+            slotNumber = descriptor.slotNumber,
+            carrierLabel = descriptor.carrierLabel,
+        )
+    }
+
+    private fun toSimSlotDescriptor(info: SubscriptionInfo): SimSlotChannelDescriptor? {
         val slotNumber =
-            (matchingInfo.simSlotIndex + 1).takeIf { it in 1..NotificationChannelRouter.MAX_PER_SIM_SLOTS }
+            (info.simSlotIndex + 1).takeIf { it in 1..NotificationChannelRouter.MAX_PER_SIM_SLOTS }
                 ?: return null
         val carrierLabel =
-            matchingInfo.carrierName
+            info.carrierName
                 ?.toString()
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
-                ?: matchingInfo.displayName
+                ?: info.displayName
                     ?.toString()
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
@@ -2804,6 +2921,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setAutoCancel(true)
                 .setSilent(silentOverride)
                 .setAllowSystemGeneratedContextualActions(allowSystemGeneratedContextualActions)
+
+        resolveIncomingSimSubText(subId)?.let { builder.setSubText(it) }
 
         buildLaunchPendingIntent(
             requestCode = notificationId,
@@ -3121,24 +3240,99 @@ class AndroidSmsNotificationDispatcher private constructor(
         )
     }
 
-    private fun postGroupSummaryNotification(channelId: String) {
-        val summaryText = context.getString(R.string.notification_group_summary_text)
+    private fun isDirectBootLocked(): Boolean {
+        val userManager = context.getSystemService(UserManager::class.java)
+        return userManager != null && !userManager.isUserUnlocked
+    }
+
+    private fun collectActiveGroupChildren(manager: NotificationManager?): List<StatusBarNotification> {
+        if (manager == null) return emptyList()
+        return runCatching {
+            manager.activeNotifications.filter { sbn ->
+                sbn.id != NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID &&
+                    sbn.id != NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID &&
+                    sbn.notification.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun collectTrackedGroupSummarySnapshots(): List<GroupSummaryThreadSnapshot> {
+        val snapshots = ArrayList<GroupSummaryThreadSnapshot>(threadStates.size + senderOnlySummaryStates.size)
+        for ((notificationId, state) in threadStates.entries) {
+            val latestEntry = state.messages.lastOrNull()
+            val displayTitle =
+                state.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: latestEntry?.senderName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: state.sender.trim()
+            snapshots +=
+                GroupSummaryThreadSnapshot(
+                    notificationId = notificationId,
+                    threadId = state.threadId,
+                    sender = state.sender,
+                    displayTitle = displayTitle,
+                    latestPreviewText = latestEntry?.text.orEmpty(),
+                    messageCount = state.messages.size.coerceAtLeast(1),
+                    latestTimestampMs = latestEntry?.timestampMs ?: 0L,
+                )
+        }
+        for ((notificationId, state) in senderOnlySummaryStates.entries) {
+            if (threadStates.containsKey(notificationId)) continue
+            snapshots +=
+                GroupSummaryThreadSnapshot(
+                    notificationId = notificationId,
+                    threadId = state.threadId,
+                    sender = state.sender,
+                    displayTitle = state.displayTitle,
+                    latestPreviewText = "",
+                    messageCount = state.messageCount.coerceAtLeast(1),
+                    latestTimestampMs = state.latestTimestampMs,
+                )
+        }
+        return snapshots
+    }
+
+    private fun postGroupSummaryNotification(
+        channelId: String,
+        previewPrivacyMode: NotificationPreviewPrivacyMode = lastGroupSummaryPrivacyMode,
+        activeChildIdsOverride: Set<Int>? = null,
+    ) {
+        lastGroupSummaryChannelId = channelId
+        lastGroupSummaryPrivacyMode = previewPrivacyMode
+        val activeChildIds =
+            activeChildIdsOverride
+                ?: collectActiveGroupChildren(context.getSystemService(NotificationManager::class.java))
+                    .mapTo(LinkedHashSet()) { it.id }
+        val presentation =
+            GroupSummaryNotificationSupport.buildPresentation(
+                context = context,
+                activeChildIds = activeChildIds,
+                trackedSnapshots = collectTrackedGroupSummarySnapshots(),
+                previewPrivacyMode = previewPrivacyMode,
+                isLocked = isDirectBootLocked() || isWholeAppLocked(),
+            )
+        val redactedSummaryText = context.getString(R.string.notification_group_summary_text)
         val publicRedacted =
             buildRedactedPublicNotification(
                 channelId = channelId,
-                redactedText = summaryText,
+                redactedText = redactedSummaryText,
             )
+        val inboxStyle =
+            NotificationCompat
+                .InboxStyle()
+                .setSummaryText(presentation.summaryText)
+                .also { style ->
+                    for (line in presentation.inboxLines) {
+                        style.addLine(line)
+                    }
+                }
         val summary =
             NotificationCompat
                 .Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.sym_action_chat)
                 .setContentTitle(AppBrandConfig.DEFAULT_APP_NAME)
-                .setContentText(summaryText)
-                .setStyle(
-                    NotificationCompat
-                        .InboxStyle()
-                        .setSummaryText(summaryText),
-                ).setGroup(NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES)
+                .setContentText(presentation.summaryText)
+                .setStyle(inboxStyle)
+                .setGroup(NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -3150,9 +3344,78 @@ class AndroidSmsNotificationDispatcher private constructor(
                     buildLaunchPendingIntent(
                         requestCode = NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID,
                     )?.let { setContentIntent(it) }
+                    presentation.markAllPayload?.let { payload ->
+                        addAction(buildMarkAllAsReadAction(payload))
+                    }
                 }.build()
 
         postSafely(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID, summary)
+    }
+
+    private fun buildMarkAllAsReadAction(payload: GroupSummaryMarkAllPayload): NotificationCompat.Action {
+        val markAllIntent =
+            Intent(NotificationActionContract.ACTION_MARK_ALL_AS_READ).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_MARK_ALL_THREAD_IDS, payload.threadIds)
+                putExtra(NotificationActionContract.EXTRA_MARK_ALL_SENDERS, payload.senders)
+                putExtra(NotificationActionContract.EXTRA_MARK_ALL_NOTIFICATION_IDS, payload.notificationIds)
+            }
+        val markAllPendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                NotificationChannelSupport.requestCodeForAction(
+                    NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID,
+                    ACTION_SALT_MARK_ALL_READ,
+                ),
+                markAllIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_menu_view,
+                context.getString(R.string.notification_action_mark_all_as_read),
+                markAllPendingIntent,
+            ).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    private fun buildRetryFailedSmsAction(
+        notificationId: Int,
+        messageUri: Uri,
+        sender: String,
+        threadId: Long?,
+    ): NotificationCompat.Action {
+        val retryIntent =
+            Intent(NotificationActionContract.ACTION_RETRY_FAILED_SMS).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_MESSAGE_URI, messageUri.toString())
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+            }
+        val retryPendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_RETRY_FAILED_SMS),
+                retryIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_popup_sync,
+                context.getString(R.string.notification_action_retry),
+                retryPendingIntent,
+            ).setShowsUserInterface(false)
+            .build()
     }
 
     private fun canAttachReplyAction(
@@ -3911,6 +4174,9 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_ARCHIVE_CONVERSATION = 8
         private const val ACTION_SALT_DISMISS_NOTIFICATION = 9
         private const val ACTION_SALT_SNOOZE_CONVERSATION = 10
+        private const val ACTION_SALT_RETRY_FAILED_SMS = 11
+        private const val ACTION_SALT_MARK_ALL_READ = 12
+        private const val MIN_DUAL_SIM_SUBSCRIPTIONS = 2
         private val NOTIFICATION_ACTION_SLOT_KEYS =
             listOf(
                 NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1,
