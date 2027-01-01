@@ -7907,10 +7907,11 @@ internal fun TransactionDetailStickyFooter(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier.fillMaxWidth(),
     ) {
+        val horizontalPadding = 16.dp
         val footerModifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = horizontalPadding, vertical = 12.dp)
         if (onDuplicate != null) {
             AdaptiveActionRow(
                 primaryAction = { actionModifier ->
@@ -7939,6 +7940,7 @@ internal fun TransactionDetailStickyFooter(
                     }
                 },
                 modifier = footerModifier,
+                minWidthForInline = 288.dp,
             )
         } else {
             Box(modifier = footerModifier) {
