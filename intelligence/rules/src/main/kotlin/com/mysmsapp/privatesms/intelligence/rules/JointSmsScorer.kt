@@ -36,13 +36,6 @@ class JointSmsScorer(
         val winningSummary: String? = null,
     )
 
-    private data class ContentEvaluation(
-        val txScoreDelta: Double = 0.0,
-        val promoScoreDelta: Double = 0.0,
-        val winningRuleId: String? = null,
-        val winningSummary: String? = null,
-    )
-
     private data class UserOverrideEvaluation(
         val category: SmsCategory,
         val customFolderName: String? = null,
@@ -176,6 +169,9 @@ class JointSmsScorer(
         return decisions
     }
 
+    val hasDiagnosticLogger: Boolean
+        get() = diagnosticLogger != null
+
     /**
      * Lightweight Passbook gate checking whether [sms] should be excluded from Passbook extraction
      * (categorized as `PROMOTIONS` or `SPAM`, or flagged with a phishing banner) without computing
@@ -194,7 +190,8 @@ class JointSmsScorer(
 
         val lowerBody = sms.body.lowercase(Locale.ROOT)
         return shouldExcludeWithPreNormalizedContext(
-            sms = sms,
+            rawBody = sms.body,
+            isSavedContact = sms.isSavedContact,
             header = header,
             priorRule = priorRule,
             lowerBody = lowerBody,
@@ -221,7 +218,43 @@ class JointSmsScorer(
         if (priorRule.hardCapCategory == SmsCategory.PROMOTIONS) return true
 
         return shouldExcludeWithPreNormalizedContext(
-            sms = sms,
+            rawBody = sms.body,
+            isSavedContact = sms.isSavedContact,
+            header = header,
+            priorRule = priorRule,
+            lowerBody = lowerBody,
+        )
+    }
+
+    /**
+     * Allocation-free overload of [shouldExcludeFromPassbook] avoiding per-SMS [IncomingSms]
+     * wrapper creation on the Passbook hot loop when no diagnostic logger is attached.
+     */
+    fun shouldExcludeFromPassbook(
+        rawBody: String,
+        header: TraiHeaderInfo,
+        lowerBody: String,
+        isSavedContact: Boolean = false,
+    ): Boolean {
+        if (diagnosticLogger != null) {
+            return shouldExcludeFromPassbook(
+                IncomingSms(
+                    messageId = "",
+                    sender = header.rawSender,
+                    body = rawBody,
+                    timestampEpochMs = 0L,
+                    isSavedContact = isSavedContact,
+                ),
+                header = header,
+                lowerBody = lowerBody,
+            )
+        }
+        val priorRule = rulePack.config.suffixPriors[header.suffix] ?: DEFAULT_PRIOR_RULE
+        if (priorRule.hardCapCategory == SmsCategory.PROMOTIONS) return true
+
+        return shouldExcludeWithPreNormalizedContext(
+            rawBody = rawBody,
+            isSavedContact = isSavedContact,
             header = header,
             priorRule = priorRule,
             lowerBody = lowerBody,
@@ -229,37 +262,29 @@ class JointSmsScorer(
     }
 
     private fun shouldExcludeWithPreNormalizedContext(
-        sms: IncomingSms,
+        rawBody: String,
+        isSavedContact: Boolean,
         header: TraiHeaderInfo,
         priorRule: SuffixPriorRule,
         lowerBody: String,
     ): Boolean {
-        if (hasAnyPositiveAnchor(sms.body, lowerBody)) return false
+        if (hasAnyPositiveAnchorMatch(rulePack, rawBody, lowerBody)) return false
 
-        val contentEval =
-            evaluateNonAnchoredContent(
-                lowerBody = lowerBody,
-                anchorLocked = false,
-                isPromotionalCapped = false,
-                detectedLabels = null,
-            )
-        val clampedTxScore = (priorRule.transactionPrior + contentEval.txScoreDelta).coerceIn(0.0, 1.0)
-        val clampedPromoScore = (priorRule.promotionPrior + contentEval.promoScoreDelta).coerceIn(0.0, 1.0)
-        val baselineCategory = resolveBaselineCategory(sms, header, clampedTxScore, clampedPromoScore)
-        return baselineCategory == SmsCategory.PROMOTIONS || baselineCategory == SmsCategory.SPAM
-    }
-
-    private fun hasAnyPositiveAnchor(
-        rawBody: String,
-        lowerBody: String,
-    ): Boolean {
-        val isConditionalOffer = rulePack.conditionalOfferExclusionMatcher.matchesLower(lowerBody)
-        for (candidate in rulePack.compiledPositiveAnchors) {
-            if (matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)) {
-                return true
+        val promoDeltas =
+            accumulatePromoScoreDeltas(rulePack.compiledBfsiRules, lowerBody)
+                ?: accumulatePromoScoreDeltas(rulePack.compiledGeneralPromoRules, lowerBody)
+        var txDelta = promoDeltas?.txDelta ?: 0.0
+        val promoDelta = promoDeltas?.promoDelta ?: 0.0
+        if (promoDeltas == null) {
+            if (priorRule.promotionPrior.coerceIn(0.0, 1.0) < rulePack.config.promotionThreshold) {
+                return false
             }
+            txDelta = findFirstServiceWeight(rulePack.compiledServiceRules, lowerBody)
         }
-        return false
+        val clampedTxScore = (priorRule.transactionPrior + txDelta).coerceIn(0.0, 1.0)
+        val clampedPromoScore = (priorRule.promotionPrior + promoDelta).coerceIn(0.0, 1.0)
+        val baselineCategory = resolveBaselineCategory(isSavedContact, header, clampedTxScore, clampedPromoScore)
+        return baselineCategory == SmsCategory.PROMOTIONS || baselineCategory == SmsCategory.SPAM
     }
 
     @Suppress("LongParameterList")
@@ -289,7 +314,8 @@ class JointSmsScorer(
                 ?.let { PhishingBanner(it.rule.id, it.rule.bannerTitle, it.rule.bannerDescription) }
 
         val anchorEval = evaluatePositiveAnchor(sms.body, lowerBody, isPromotionalCapped, detectedLabels)
-        val contentEval = evaluateNonAnchoredContent(lowerBody, anchorEval.anchorLocked, isPromotionalCapped, detectedLabels)
+        val contentEval =
+            evaluateNonAnchoredContent(rulePack, lowerBody, anchorEval.anchorLocked, isPromotionalCapped, detectedLabels)
 
         val clampedTxScore = (priorRule.transactionPrior + anchorEval.txScoreDelta + contentEval.txScoreDelta).coerceIn(0.0, 1.0)
         val clampedPromoScore = (priorRule.promotionPrior + contentEval.promoScoreDelta).coerceIn(0.0, 1.0)
@@ -299,7 +325,7 @@ class JointSmsScorer(
             when {
                 isPromotionalCapped -> SmsCategory.PROMOTIONS
                 anchorEval.anchorLocked -> SmsCategory.TRANSACTIONS
-                else -> resolveBaselineCategory(sms, header, clampedTxScore, clampedPromoScore)
+                else -> resolveBaselineCategory(sms.isSavedContact, header, clampedTxScore, clampedPromoScore)
             }
         val state =
             ScoringState(
@@ -468,67 +494,15 @@ class JointSmsScorer(
         return anchorType != VerifiedAnchorType.OTP || OtpCodeExtractor.isOtpMessage(rawBody)
     }
 
-    private fun evaluateNonAnchoredContent(
-        lowerBody: String,
-        anchorLocked: Boolean,
-        isPromotionalCapped: Boolean,
-        detectedLabels: MutableSet<MessageLabel>?,
-    ): ContentEvaluation {
-        if (anchorLocked) return ContentEvaluation()
-
-        fun accumulatePromo(matches: List<CompiledRulePack.CompiledPromoRule>): ContentEvaluation {
-            var txDelta = 0.0
-            var promoDelta = 0.0
-            for (m in matches) {
-                promoDelta += m.rule.promotionWeight
-                txDelta += m.rule.transactionPenalty
-                detectedLabels?.addAll(m.rule.labels)
-            }
-            val primary = matches.first().rule
-            return ContentEvaluation(
-                txScoreDelta = txDelta,
-                promoScoreDelta = promoDelta,
-                winningRuleId = primary.id,
-                winningSummary = primary.summary,
-            )
-        }
-
-        val matchedBfsi = rulePack.compiledBfsiRules.filter { it.matcher.matchesLower(lowerBody) }
-        if (matchedBfsi.isNotEmpty()) {
-            return accumulatePromo(matchedBfsi)
-        }
-
-        val matchedGeneralPromo = rulePack.compiledGeneralPromoRules.filter { it.matcher.matchesLower(lowerBody) }
-        if (matchedGeneralPromo.isNotEmpty()) {
-            return accumulatePromo(matchedGeneralPromo)
-        }
-
-        if (!isPromotionalCapped) {
-            val matchedService =
-                rulePack.compiledServiceRules.firstOrNull {
-                    it.matcher.matchesLower(lowerBody)
-                }
-            if (matchedService != null) {
-                detectedLabels?.addAll(matchedService.rule.labels)
-                return ContentEvaluation(
-                    txScoreDelta = matchedService.rule.transactionWeight,
-                    winningRuleId = matchedService.rule.id,
-                    winningSummary = matchedService.rule.summary,
-                )
-            }
-        }
-        return ContentEvaluation()
-    }
-
     private fun resolveBaselineCategory(
-        sms: IncomingSms,
+        isSavedContact: Boolean,
         header: TraiHeaderInfo,
         clampedTxScore: Double,
         clampedPromoScore: Double,
     ): SmsCategory {
         val txThreshold = rulePack.config.transactionThreshold
         val promoThreshold = rulePack.config.promotionThreshold
-        val isPersonalCandidate = sms.isSavedContact || header.senderKind == SenderKind.PERSONAL_NUMBER
+        val isPersonalCandidate = isSavedContact || header.senderKind == SenderKind.PERSONAL_NUMBER
         val belowThresholds = clampedPromoScore < promoThreshold && clampedTxScore < txThreshold
         return when {
             header.suffix == TraiSuffix.G && clampedTxScore >= txThreshold -> SmsCategory.TRANSACTIONS
@@ -753,4 +727,138 @@ class JointSmsScorer(
                 signalDescription = "No TRAI suffix (+0.05)",
             )
     }
+}
+
+private data class ContentEvaluation(
+    val txScoreDelta: Double = 0.0,
+    val promoScoreDelta: Double = 0.0,
+    val winningRuleId: String? = null,
+    val winningSummary: String? = null,
+)
+
+private val EMPTY_CONTENT_EVALUATION = ContentEvaluation()
+
+private fun evaluateNonAnchoredContent(
+    rulePack: CompiledRulePack,
+    lowerBody: String,
+    anchorLocked: Boolean,
+    isPromotionalCapped: Boolean,
+    detectedLabels: MutableSet<MessageLabel>?,
+): ContentEvaluation {
+    if (anchorLocked) return EMPTY_CONTENT_EVALUATION
+
+    accumulateMatchingPromoRules(rulePack.compiledBfsiRules, lowerBody, detectedLabels)?.let { return it }
+    accumulateMatchingPromoRules(rulePack.compiledGeneralPromoRules, lowerBody, detectedLabels)?.let { return it }
+
+    if (!isPromotionalCapped) {
+        val serviceRules = rulePack.compiledServiceRules
+        for (i in 0 until serviceRules.size) {
+            val matchedService = serviceRules[i]
+            if (matchedService.matcher.matchesLower(lowerBody)) {
+                detectedLabels?.addAll(matchedService.rule.labels)
+                return ContentEvaluation(
+                    txScoreDelta = matchedService.rule.transactionWeight,
+                    winningRuleId = matchedService.rule.id,
+                    winningSummary = matchedService.rule.summary,
+                )
+            }
+        }
+    }
+    return EMPTY_CONTENT_EVALUATION
+}
+
+private fun accumulateMatchingPromoRules(
+    rules: List<CompiledRulePack.CompiledPromoRule>,
+    lowerBody: String,
+    detectedLabels: MutableSet<MessageLabel>?,
+): ContentEvaluation? {
+    var primary: WeightedPromoRule? = null
+    var txDelta = 0.0
+    var promoDelta = 0.0
+    for (i in 0 until rules.size) {
+        val candidate = rules[i]
+        if (candidate.matcher.matchesLower(lowerBody)) {
+            val rule = candidate.rule
+            if (primary == null) primary = rule
+            promoDelta += rule.promotionWeight
+            txDelta += rule.transactionPenalty
+            detectedLabels?.addAll(rule.labels)
+        }
+    }
+    val winning = primary ?: return null
+    return ContentEvaluation(
+        txScoreDelta = txDelta,
+        promoScoreDelta = promoDelta,
+        winningRuleId = winning.id,
+        winningSummary = winning.summary,
+    )
+}
+
+private class PromoScoreDeltas(
+    val txDelta: Double,
+    val promoDelta: Double,
+)
+
+private fun accumulatePromoScoreDeltas(
+    rules: List<CompiledRulePack.CompiledPromoRule>,
+    lowerBody: String,
+): PromoScoreDeltas? {
+    var matched = false
+    var txDelta = 0.0
+    var promoDelta = 0.0
+    for (i in 0 until rules.size) {
+        val candidate = rules[i]
+        if (candidate.matcher.matchesLower(lowerBody)) {
+            matched = true
+            promoDelta += candidate.rule.promotionWeight
+            txDelta += candidate.rule.transactionPenalty
+        }
+    }
+    return if (matched) PromoScoreDeltas(txDelta = txDelta, promoDelta = promoDelta) else null
+}
+
+private fun findFirstServiceWeight(
+    rules: List<CompiledRulePack.CompiledServiceRule>,
+    lowerBody: String,
+): Double {
+    for (i in 0 until rules.size) {
+        val candidate = rules[i]
+        if (candidate.matcher.matchesLower(lowerBody)) {
+            return candidate.rule.transactionWeight
+        }
+    }
+    return 0.0
+}
+
+private fun hasAnyPositiveAnchorMatch(
+    rulePack: CompiledRulePack,
+    rawBody: String,
+    lowerBody: String,
+): Boolean {
+    var conditionalOfferState = -1
+    val anchors = rulePack.compiledPositiveAnchors
+    for (i in 0 until anchors.size) {
+        val candidate = anchors[i]
+        val anchorType = candidate.rule.anchorType
+        val isFinancial = anchorType == VerifiedAnchorType.DEBIT || anchorType == VerifiedAnchorType.CREDIT
+        if (isFinancial && conditionalOfferState == 1) continue
+        if (!candidate.matcher.matchesLower(lowerBody)) continue
+        if (isFinancial) {
+            conditionalOfferState = resolveConditionalOfferState(rulePack, lowerBody, conditionalOfferState)
+            if (conditionalOfferState == 1) continue
+        }
+        if (anchorType != VerifiedAnchorType.OTP || OtpCodeExtractor.isOtpMessage(rawBody)) {
+            return true
+        }
+    }
+    return false
+}
+
+private fun resolveConditionalOfferState(
+    rulePack: CompiledRulePack,
+    lowerBody: String,
+    currentState: Int,
+): Int {
+    if (currentState >= 0) return currentState
+    return if (rulePack.conditionalOfferExclusionMatcher.matchesLower(lowerBody)) 1 else 0
 }

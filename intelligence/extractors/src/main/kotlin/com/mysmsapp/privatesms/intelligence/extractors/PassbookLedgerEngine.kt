@@ -61,14 +61,10 @@ open class PassbookLedgerEngine(
         val alreadyGated: Boolean,
     )
 
-    private data class CachedExtraction(
-        val transaction: FinancialTransaction?,
-    )
-
     private val extractionCacheLock = Any()
     private val extractionCache =
-        object : LinkedHashMap<ExtractionCacheKey, CachedExtraction>(EXTRACTION_CACHE_INITIAL_CAP, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ExtractionCacheKey, CachedExtraction>?): Boolean =
+        object : LinkedHashMap<ExtractionCacheKey, Any>(EXTRACTION_CACHE_INITIAL_CAP, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ExtractionCacheKey, Any>?): Boolean =
                 size > MAX_EXTRACTION_CACHE_ENTRIES
         }
 
@@ -124,47 +120,87 @@ open class PassbookLedgerEngine(
         val count = messages.size
         if (count == 0) return emptyArray()
 
+        val hasPerMessageGatedIds = !alreadyGated && alreadyGatedSmsIds.isNotEmpty()
         val effectiveAlreadyGated =
-            BooleanArray(count) { i ->
-                alreadyGated || messages[i].smsId in alreadyGatedSmsIds
-            }
-        val keys =
-            Array(count) { i ->
-                val sms = messages[i]
-                ExtractionCacheKey(
-                    smsId = sms.smsId,
-                    senderAddress = sms.senderAddress,
-                    body = sms.body,
-                    timestampEpochMillis = sms.timestampEpochMillis,
-                    alreadyGated = effectiveAlreadyGated[i],
-                )
+            if (hasPerMessageGatedIds) {
+                BooleanArray(count) { i -> messages[i].smsId in alreadyGatedSmsIds }
+            } else {
+                null
             }
         val results = arrayOfNulls<FinancialTransaction>(count)
-        val missIndices = ArrayList<Int>(count)
+        var coldCache = false
+        var missKeys: Array<ExtractionCacheKey?>? = null
+        var missIndices: IntArray? = null
+        var missCount = 0
 
         synchronized(extractionCacheLock) {
-            for (i in 0 until count) {
-                val cached = extractionCache[keys[i]]
-                if (cached != null) {
-                    results[i] = cached.transaction
-                } else {
-                    missIndices.add(i)
+            if (extractionCache.isEmpty()) {
+                coldCache = true
+            } else {
+                val keys = arrayOfNulls<ExtractionCacheKey>(count)
+                val misses = IntArray(count)
+                for (i in 0 until count) {
+                    val sms = messages[i]
+                    val gated = effectiveAlreadyGated?.get(i) ?: alreadyGated
+                    val key =
+                        ExtractionCacheKey(
+                            smsId = sms.smsId,
+                            senderAddress = sms.senderAddress,
+                            body = sms.body,
+                            timestampEpochMillis = sms.timestampEpochMillis,
+                            alreadyGated = gated,
+                        )
+                    val cached = extractionCache[key]
+                    if (cached != null) {
+                        results[i] = if (cached === CACHED_NULL_SENTINEL) null else cached as FinancialTransaction
+                    } else {
+                        keys[i] = key
+                        misses[missCount++] = i
+                    }
                 }
+                missKeys = keys
+                missIndices = misses
             }
         }
 
-        if (missIndices.isEmpty()) return results
+        if (!coldCache && missCount == 0) return results
 
         val senderHeadersCache = HashMap<String, ParsedSenderHeaders>()
-        for (i in 0 until missIndices.size) {
-            val idx = missIndices[i]
-            results[idx] = extractSingleUncached(messages[idx], effectiveAlreadyGated[idx], senderHeadersCache)
+        if (coldCache) {
+            for (i in 0 until count) {
+                val gated = effectiveAlreadyGated?.get(i) ?: alreadyGated
+                results[i] = extractSingleUncached(messages[i], gated, senderHeadersCache)
+            }
+            synchronized(extractionCacheLock) {
+                for (i in 0 until count) {
+                    val sms = messages[i]
+                    val gated = effectiveAlreadyGated?.get(i) ?: alreadyGated
+                    val key =
+                        ExtractionCacheKey(
+                            smsId = sms.smsId,
+                            senderAddress = sms.senderAddress,
+                            body = sms.body,
+                            timestampEpochMillis = sms.timestampEpochMillis,
+                            alreadyGated = gated,
+                        )
+                    extractionCache[key] = results[i] ?: CACHED_NULL_SENTINEL
+                }
+            }
+            return results
+        }
+
+        val misses = missIndices!!
+        val keys = missKeys!!
+        for (i in 0 until missCount) {
+            val idx = misses[i]
+            val gated = effectiveAlreadyGated?.get(idx) ?: alreadyGated
+            results[idx] = extractSingleUncached(messages[idx], gated, senderHeadersCache)
         }
 
         synchronized(extractionCacheLock) {
-            for (i in 0 until missIndices.size) {
-                val idx = missIndices[i]
-                extractionCache[keys[idx]] = CachedExtraction(results[idx])
+            for (i in 0 until missCount) {
+                val idx = misses[i]
+                extractionCache[keys[idx]!!] = results[idx] ?: CACHED_NULL_SENTINEL
             }
         }
         return results
@@ -175,6 +211,14 @@ open class PassbookLedgerEngine(
         alreadyGated: Boolean,
         senderHeadersCache: MutableMap<String, ParsedSenderHeaders>,
     ): FinancialTransaction? {
+        val trimmedBody = SmsInlineQuoteParser.stripInlineQuotePrefix(sms.body).trim()
+        if (trimmedBody.isEmpty()) return null
+        val lowerBody = trimmedBody.lowercase(Locale.ROOT)
+        val activeCustomRules = compiledCustomRules
+        val hasSupportedCurrency = SmsFastTextScanners.hasSupportedCurrencyToken(lowerBody)
+        if (!hasSupportedCurrency && activeCustomRules.isEmpty) {
+            return null
+        }
         val parsedHeaders =
             senderHeadersCache.getOrPut(sms.senderAddress) {
                 val headerInfo = TraiHeaderParser.parse(sms.senderAddress)
@@ -183,39 +227,51 @@ open class PassbookLedgerEngine(
                     senderHeader = toTraiSenderHeader(headerInfo),
                 )
             }
-        val trimmedBody = SmsInlineQuoteParser.stripInlineQuotePrefix(sms.body).trim()
-        if (trimmedBody.isEmpty()) return null
-        val lowerBody = trimmedBody.lowercase(Locale.ROOT)
+        if (!hasSupportedCurrency &&
+            !activeCustomRules.matchesAnyRuleSender(sms.senderAddress, parsedHeaders.senderHeader.principalCode)
+        ) {
+            return null
+        }
         val excluded =
             if (alreadyGated) {
                 false
             } else {
                 onScorerPassbookGateCheck(sms)
-                scorer.shouldExcludeFromPassbook(
-                    sms =
-                        IncomingSms(
-                            messageId = sms.smsId,
-                            sender = sms.senderAddress,
-                            body = trimmedBody,
-                            timestampEpochMs = sms.timestampEpochMillis,
-                        ),
-                    header = parsedHeaders.traiHeaderInfo,
-                    lowerBody = lowerBody,
-                )
+                if (scorer.hasDiagnosticLogger) {
+                    scorer.shouldExcludeFromPassbook(
+                        sms =
+                            IncomingSms(
+                                messageId = sms.smsId,
+                                sender = sms.senderAddress,
+                                body = trimmedBody,
+                                timestampEpochMs = sms.timestampEpochMillis,
+                            ),
+                        header = parsedHeaders.traiHeaderInfo,
+                        lowerBody = lowerBody,
+                    )
+                } else {
+                    scorer.shouldExcludeFromPassbook(
+                        rawBody = trimmedBody,
+                        header = parsedHeaders.traiHeaderInfo,
+                        lowerBody = lowerBody,
+                    )
+                }
             }
         if (excluded) return null
         onUncachedExtraction(sms)
-        val builtIn =
-            extractor.extract(
-                sms = sms,
-                header = parsedHeaders.senderHeader,
-                trimmedBody = trimmedBody,
-                lowerBody = lowerBody,
-            )
-        if (builtIn != null) {
-            return BankSelfTransferRules.annotateRefundCreditIfNeeded(builtIn, lowerBody)
+        if (hasSupportedCurrency) {
+            val builtIn =
+                extractor.extract(
+                    sms = sms,
+                    header = parsedHeaders.senderHeader,
+                    trimmedBody = trimmedBody,
+                    lowerBody = lowerBody,
+                    currencyTokenVerified = true,
+                )
+            if (builtIn != null) {
+                return BankSelfTransferRules.annotateRefundCreditIfNeeded(builtIn, lowerBody)
+            }
         }
-        val activeCustomRules = compiledCustomRules
         if (!activeCustomRules.isEmpty && !parsedHeaders.senderHeader.isPromotional) {
             val customOutcome =
                 CustomSmsParserRuleEngine.extractFallback(
@@ -1761,6 +1817,7 @@ open class PassbookLedgerEngine(
         const val DEFAULT_UNCAPTURED_SCAN_WINDOW: Int = 500
         private const val EXTRACTION_CACHE_INITIAL_CAP = 64
         private const val MAX_EXTRACTION_CACHE_ENTRIES = 8192
+        private val CACHED_NULL_SENTINEL = Any()
     }
 }
 
