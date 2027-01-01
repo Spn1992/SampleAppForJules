@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import android.content.Context
+import android.os.Looper
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -9,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -23,6 +25,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,6 +49,7 @@ class WaveN1297StarterSpamPacksTest {
                 singleMessageOverrideDao = database.singleMessageOverrideDao(),
                 blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao(), database.trustedSenderDao()),
                 appMetadataDao = database.appMetadataDao(),
+                scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
                 trustedSenderDao = database.trustedSenderDao(),
                 database = database,
             )
@@ -55,8 +59,24 @@ class WaveN1297StarterSpamPacksTest {
     fun tearDown() {
         createdViewModels.forEach { it.viewModelScope.cancel() }
         createdViewModels.clear()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
         database.close()
         Dispatchers.resetMain()
+    }
+
+    private fun TestScope.awaitCondition(
+        timeoutMillis: Long = 5_000L,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        advanceUntilIdle()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+            advanceUntilIdle()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertTrue("Condition was not satisfied within ${timeoutMillis}ms", condition())
     }
 
     private fun createViewModel(): BlockingViewModel =
@@ -242,7 +262,10 @@ class WaveN1297StarterSpamPacksTest {
     fun starterPackStatuses_reflectEnabledRulesIndependentlyOfSearchAndKindFilter() =
         runTest(testDispatcher) {
             val viewModel = createViewModel()
-            advanceUntilIdle()
+            awaitCondition {
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+                    ?.state == StarterSpamPackApplyState.NOT_APPLIED
+            }
 
             assertEquals(
                 StarterSpamPackApplyState.NOT_APPLIED,
@@ -253,7 +276,10 @@ class WaveN1297StarterSpamPacksTest {
             // Add 2 of the 5 Loan offers rules -> PARTIALLY_APPLIED
             repository.addRule(BlockingRuleKind.KEYWORD, "instant loan")
             repository.addRule(BlockingRuleKind.HEADER, "LOAN")
-            advanceUntilIdle()
+            awaitCondition {
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+                    ?.activeRuleCount == 2
+            }
 
             val partial = viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
             assertEquals(StarterSpamPackApplyState.PARTIALLY_APPLIED, partial?.state)
@@ -270,7 +296,10 @@ class WaveN1297StarterSpamPacksTest {
 
             // Apply full pack -> APPLIED
             viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
-            advanceUntilIdle()
+            awaitCondition {
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+                    ?.state == StarterSpamPackApplyState.APPLIED
+            }
 
             val applied = viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
             assertEquals(StarterSpamPackApplyState.APPLIED, applied?.state)
@@ -283,7 +312,9 @@ class WaveN1297StarterSpamPacksTest {
             val disabledOverlap = repository.addRule(BlockingRuleKind.KEYWORD, "instant loan")
             repository.setRuleEnabled(disabledOverlap.ruleId, enabled = false)
             val viewModel = createViewModel()
-            advanceUntilIdle()
+            awaitCondition {
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS] != null
+            }
 
             // Disabled rule must NOT count as active in pack status
             assertEquals(
@@ -293,7 +324,10 @@ class WaveN1297StarterSpamPacksTest {
             )
 
             viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
-            advanceUntilIdle()
+            awaitCondition {
+                viewModel.uiState.value.starterPackStatuses[StarterSpamPackId.LOAN_OFFERS]
+                    ?.state == StarterSpamPackApplyState.APPLIED
+            }
 
             val pack = StarterSpamPacks.findById(StarterSpamPackId.LOAN_OFFERS)
             val summary = viewModel.uiState.value.statusBannerRes as? BlockingTextResource.StarterPackAppliedSummary
