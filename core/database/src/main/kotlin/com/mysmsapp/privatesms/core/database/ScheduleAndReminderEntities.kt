@@ -30,6 +30,19 @@ import java.util.UUID
 
 private const val REMINDER_SQLITE_IN_CHUNK_SIZE = 500
 
+// Each sourceMessageId expands to 4 SQLite bind parameters across the 3 UNION branches
+// (1 in suppression_tombstone + 1 in message_meta + 2 candidate messageIds in classification_audit_records).
+// 200 * 4 = 800 bind parameters, staying well below SQLite's 999 limit on API 26-30.
+internal const val REMINDER_SUPPRESSION_QUERY_CHUNK_SIZE = 200
+
+internal fun buildSpamAuditMessageIds(sourceMessageIds: List<Long>): List<String> =
+    ArrayList<String>(sourceMessageIds.size * 2).apply {
+        for (id in sourceMessageIds) {
+            add("sms:$id")
+            add(id.toString())
+        }
+    }
+
 @Entity(
     tableName = "reminders",
     indices = [
@@ -794,23 +807,35 @@ interface ReminderScheduleDao {
             ELSE CAST(ca.messageId AS INTEGER)
         END
         FROM classification_audit_records ca
-        WHERE ca.category = 'SPAM'
-          AND (
-              (
-                  ca.messageId LIKE 'sms:%'
-                  AND CAST(SUBSTR(ca.messageId, 5) AS INTEGER) IN (:sourceMessageIds)
-                  AND ca.messageId = 'sms:' || CAST(SUBSTR(ca.messageId, 5) AS INTEGER)
-              )
-              OR (
-                  ca.messageId NOT LIKE 'sms:%'
-                  AND ca.messageId NOT LIKE 'mms:%'
-                  AND CAST(ca.messageId AS INTEGER) IN (:sourceMessageIds)
-                  AND ca.messageId = CAST(CAST(ca.messageId AS INTEGER) AS TEXT)
-              )
-          )
+        WHERE ca.messageId IN (:auditMessageIds)
+          AND +ca.category = 'SPAM'
         """,
     )
-    suspend fun getSuppressedSourceMessageIds(sourceMessageIds: List<Long>): List<Long>
+    suspend fun getSuppressedSourceMessageIdsChunk(
+        sourceMessageIds: List<Long>,
+        auditMessageIds: List<String>,
+    ): List<Long>
+
+    suspend fun getSuppressedSourceMessageIds(sourceMessageIds: List<Long>): List<Long> {
+        if (sourceMessageIds.isEmpty()) return emptyList()
+        val distinctIds = sourceMessageIds.distinct()
+        if (distinctIds.size <= REMINDER_SUPPRESSION_QUERY_CHUNK_SIZE) {
+            return getSuppressedSourceMessageIdsChunk(
+                sourceMessageIds = distinctIds,
+                auditMessageIds = buildSpamAuditMessageIds(distinctIds),
+            )
+        }
+        val suppressed = LinkedHashSet<Long>()
+        for (chunk in distinctIds.chunked(REMINDER_SUPPRESSION_QUERY_CHUNK_SIZE)) {
+            suppressed.addAll(
+                getSuppressedSourceMessageIdsChunk(
+                    sourceMessageIds = chunk,
+                    auditMessageIds = buildSpamAuditMessageIds(chunk),
+                ),
+            )
+        }
+        return suppressed.toList()
+    }
 
     @Query("SELECT DISTINCT source_message_id FROM reminders WHERE source_message_id IS NOT NULL AND source_message_id > 0")
     suspend fun getDistinctReminderSourceMessageIds(): List<Long>
