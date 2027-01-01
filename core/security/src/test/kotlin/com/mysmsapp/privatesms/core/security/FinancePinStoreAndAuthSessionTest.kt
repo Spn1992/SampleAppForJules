@@ -326,7 +326,7 @@ class FinancePinStoreAndAuthSessionTest {
                 session.unlockWithBiometricSuccess()
                 assertTrue(firstWriteStarted.await(5, TimeUnit.SECONDS))
                 session.setFinanceLockEnabled(false)
-                session.setFinanceLockEnabled(true)
+                session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
                 session.setFinanceLockEnabled(false)
                 allowFirstWrite.countDown()
 
@@ -458,6 +458,115 @@ class FinancePinStoreAndAuthSessionTest {
         assertTrue(session.isFinanceLockEnabled.value)
         session.lockSession()
         assertFalse(session.unlockWithPin("5678".toCharArray()))
+    }
+
+    @Test
+    fun `setFinanceLockEnabled blocks disabling or unlocking while Finance Lock is enabled and locked`() {
+        val session = FinanceAuthSessionManager(pbkdf2Iterations = 10_000)
+        session.configureFinancePin("123456".toCharArray())
+        session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+        assertTrue(session.isFinanceLockEnabled.value)
+        assertFalse(session.isFinanceUnlocked.value)
+
+        // Case 1: disabling while locked must fail closed
+        assertThrows(IllegalStateException::class.java) {
+            session.setFinanceLockEnabled(enabled = false, unlockCurrentSession = false)
+        }
+        assertTrue(session.isFinanceLockEnabled.value)
+        assertFalse(session.isFinanceUnlocked.value)
+
+        // Case 2: unlocking via unlockCurrentSession = true while locked must fail closed
+        assertThrows(IllegalStateException::class.java) {
+            session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+        }
+        assertTrue(session.isFinanceLockEnabled.value)
+        assertFalse(session.isFinanceUnlocked.value)
+
+        // Re-arming / tightening lock while locked remains allowed
+        session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+        assertTrue(session.isFinanceLockEnabled.value)
+        assertFalse(session.isFinanceUnlocked.value)
+
+        // Authenticated unlock allows disabling Finance Lock
+        assertTrue(session.unlockWithPin("123456".toCharArray()))
+        session.setFinanceLockEnabled(enabled = false)
+        assertFalse(session.isFinanceLockEnabled.value)
+        assertTrue(session.isFinanceUnlocked.value)
+    }
+
+    @Test
+    fun `setFinanceLockEnabled fails closed during pin storage read error`() {
+        val failingStore =
+            object : FinancePinStore {
+                override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy()
+
+                override fun read(): FinancePinRecord = throw GeneralSecurityException("Simulated Keystore read failure")
+
+                override fun write(record: FinancePinRecord) = Unit
+
+                override fun clear() = Unit
+            }
+
+        val failingSession =
+            FinanceAuthSessionManager(
+                pinStore = failingStore,
+                pbkdf2Iterations = 10_000,
+            )
+        assertTrue(failingSession.hasPinStorageReadError.value)
+        assertTrue(failingSession.isFinanceLockEnabled.value)
+        assertFalse(failingSession.isFinanceUnlocked.value)
+
+        // Case 3: unlocking or disabling during storage read error must fail closed
+        assertThrows(IllegalStateException::class.java) {
+            failingSession.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+        }
+        assertFalse(failingSession.isFinanceUnlocked.value)
+        assertTrue(failingSession.isFinanceLockEnabled.value)
+
+        assertThrows(IllegalStateException::class.java) {
+            failingSession.setFinanceLockEnabled(enabled = false, unlockCurrentSession = false)
+        }
+        assertFalse(failingSession.isFinanceUnlocked.value)
+        assertTrue(failingSession.isFinanceLockEnabled.value)
+    }
+
+    @Test
+    fun `verifyPinWithoutChangingSessionLock preserves session lock state and enforces throttling`() {
+        var now = 40_000_000L
+        val session =
+            FinanceAuthSessionManager(
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
+        session.configureFinancePin("654321".toCharArray())
+        session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+        assertFalse(session.isFinanceUnlocked.value)
+
+        // Valid PIN verifies without unlocking a locked session
+        val lockedValidPin = "654321".toCharArray()
+        assertTrue(session.verifyPinWithoutChangingSessionLock(lockedValidPin))
+        assertTrue(lockedValidPin.all { it == '\u0000' })
+        assertFalse(session.isFinanceUnlocked.value)
+        assertEquals(0, session.failedAttempts.value)
+
+        // Wrong PIN while unlocked preserves unlocked session while recording failedAttempts and throttle
+        assertTrue(session.unlockWithPin("654321".toCharArray()))
+        assertTrue(session.isFinanceUnlocked.value)
+
+        val wrongPin = "000000".toCharArray()
+        assertFalse(session.verifyPinWithoutChangingSessionLock(wrongPin))
+        assertTrue(wrongPin.all { it == '\u0000' })
+        assertTrue(session.isFinanceUnlocked.value)
+        assertTrue(session.isFinanceLockEnabled.value)
+        assertEquals(1, session.failedAttempts.value)
+        assertTrue(session.isThrottled(now))
+
+        // After throttle expires, valid PIN resets attempts and keeps session unlocked
+        now += 5_000L
+        assertTrue(session.verifyPinWithoutChangingSessionLock("654321".toCharArray()))
+        assertTrue(session.isFinanceUnlocked.value)
+        assertEquals(0, session.failedAttempts.value)
+        assertFalse(session.isThrottled(now))
     }
 }
 

@@ -87,6 +87,16 @@ class FinanceAuthSessionManager(
         unlockCurrentSession: Boolean = false,
     ) {
         sessionCore.mutateDomainAndEnqueueWrite {
+            val requiresAuthorization = !enabled || unlockCurrentSession
+            if (requiresAuthorization) {
+                val unauthenticatedSetupAllowed =
+                    sessionCore.isHydratedOnceLocked &&
+                        !sessionCore.hasReadErrorLocked &&
+                        !persistedFinanceLockEnabled
+                check(_isFinanceUnlocked.value || unauthenticatedSetupAllowed) {
+                    "Authenticate to unlock Finance Passbook before disabling or unlocking Finance Lock."
+                }
+            }
             persistedFinanceLockEnabled = enabled
             if (enabled && unlockCurrentSession) {
                 lastActivityMillis = clockMillis()
@@ -142,6 +152,12 @@ class FinanceAuthSessionManager(
             }
             _isFinanceUnlocked.value = matched
         }
+
+    fun verifyPinWithoutChangingSessionLock(pin: CharArray): Boolean =
+        sessionCore.verifyPin(
+            pin = pin,
+            surface = PinIntrusionSurface.FINANCE,
+        ) { _, _ -> }
 
     fun remainingThrottleMillis(nowMillis: Long = clockMillis()): Long = sessionCore.remainingThrottleMillis(nowMillis)
 
