@@ -10,12 +10,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -24,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -331,6 +338,128 @@ class WaveN712PassbookNetWorthUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookManualAccountsTestTags.ADD_BUTTON).performScrollTo().assertIsDisplayed()
         assertEquals(2, dismissedCount)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `manual account editor exposes SelectableGroup radio semantics and category heading across side switches`() {
+        val store = InMemoryPassbookNetWorthStore()
+        var manualAccountsState by mutableStateOf(store.manualAccounts.value)
+        setManageAccountsSheetContent(
+            store = store,
+            manualAccounts = { manualAccountsState },
+            initialAddManualAccount = true,
+        ) {
+            manualAccountsState = store.manualAccounts.value
+        }
+
+        val assetChipNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.SIDE_ASSET_CHIP)
+                .performScrollTo()
+                .fetchSemanticsNode()
+        val liabilityChipNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.SIDE_LIABILITY_CHIP)
+                .performScrollTo()
+                .fetchSemanticsNode()
+
+        assertEquals(Role.RadioButton, assetChipNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(Role.RadioButton, liabilityChipNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(true, assetChipNode.config.getOrNull(SemanticsProperties.Selected))
+        assertEquals(false, liabilityChipNode.config.getOrNull(SemanticsProperties.Selected))
+
+        val sideGroup = findSelectableGroupAncestor(assetChipNode)
+        assertNotNull("Asset chip must be inside a SelectableGroup", sideGroup)
+        assertEquals(sideGroup?.id, findSelectableGroupAncestor(liabilityChipNode)?.id)
+
+        val categoryHeadingNode =
+            composeRule
+                .onNodeWithText("Category")
+                .performScrollTo()
+                .fetchSemanticsNode()
+        assertTrue(
+            "Category label must expose heading() semantics",
+            SemanticsProperties.Heading in categoryHeadingNode.config,
+        )
+
+        val assetCategoryDefault = PassbookManualAccountCategory.defaultFor(PassbookManualAccountSide.ASSET)
+        val assetCategoryNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.categoryChip(assetCategoryDefault))
+                .performScrollTo()
+                .fetchSemanticsNode()
+        val goldCategoryNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.categoryChip(PassbookManualAccountCategory.GOLD))
+                .performScrollTo()
+                .fetchSemanticsNode()
+
+        assertEquals(Role.RadioButton, assetCategoryNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(Role.RadioButton, goldCategoryNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(true, assetCategoryNode.config.getOrNull(SemanticsProperties.Selected))
+        assertEquals(false, goldCategoryNode.config.getOrNull(SemanticsProperties.Selected))
+
+        val assetCategoryGroup = findSelectableGroupAncestor(assetCategoryNode)
+        assertNotNull("Asset category chips must be inside a SelectableGroup", assetCategoryGroup)
+        assertEquals(assetCategoryGroup?.id, findSelectableGroupAncestor(goldCategoryNode)?.id)
+        assertNotEquals(
+            "Side selector and category selector must be separate SelectableGroups",
+            sideGroup?.id,
+            assetCategoryGroup?.id,
+        )
+
+        val saveButtonNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.SAVE_BUTTON)
+                .performScrollTo()
+                .fetchSemanticsNode()
+        val cancelButtonNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+                .performScrollTo()
+                .fetchSemanticsNode()
+        assertNull("Save button must stay outside any SelectableGroup", findSelectableGroupAncestor(saveButtonNode))
+        assertNull("Cancel button must stay outside any SelectableGroup", findSelectableGroupAncestor(cancelButtonNode))
+
+        // Switch from Asset to Liability and verify updated category chips remain inside a SelectableGroup
+        scrollAndClick(PassbookManualAccountsTestTags.SIDE_LIABILITY_CHIP)
+        composeRule.waitForIdle()
+
+        val liabilityDefault = PassbookManualAccountCategory.defaultFor(PassbookManualAccountSide.LIABILITY)
+        val liabilityCategories = PassbookManualAccountCategory.forSide(PassbookManualAccountSide.LIABILITY)
+        val secondLiabilityCategory = liabilityCategories.first { it != liabilityDefault }
+
+        val liabilityDefaultNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.categoryChip(liabilityDefault))
+                .performScrollTo()
+                .fetchSemanticsNode()
+        val secondLiabilityNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.categoryChip(secondLiabilityCategory))
+                .performScrollTo()
+                .fetchSemanticsNode()
+
+        assertEquals(Role.RadioButton, liabilityDefaultNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(Role.RadioButton, secondLiabilityNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(true, liabilityDefaultNode.config.getOrNull(SemanticsProperties.Selected))
+        assertEquals(false, secondLiabilityNode.config.getOrNull(SemanticsProperties.Selected))
+
+        val liabilityCategoryGroup = findSelectableGroupAncestor(liabilityDefaultNode)
+        assertNotNull("Liability category chips must remain inside a SelectableGroup", liabilityCategoryGroup)
+        assertEquals(liabilityCategoryGroup?.id, findSelectableGroupAncestor(secondLiabilityNode)?.id)
+    }
+
+    private fun findSelectableGroupAncestor(node: SemanticsNode): SemanticsNode? {
+        var current = node.parent
+        while (current != null) {
+            if (SemanticsProperties.SelectableGroup in current.config) {
+                return current
+            }
+            current = current.parent
+        }
+        return null
     }
 
     private fun scrollAndClick(tag: String) {

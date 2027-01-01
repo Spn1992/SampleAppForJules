@@ -21,14 +21,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 
 internal object PassbookManualAccountsTestTags {
     const val SECTION = "passbook_manual_accounts_section"
@@ -181,12 +181,11 @@ private fun ManualAccountEditorForm(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FlowRow(
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = draft.side == PassbookManualAccountSide.ASSET,
                     onClick = {
                         val nextCategory =
@@ -206,11 +205,10 @@ private fun ManualAccountEditorForm(
                             ),
                         )
                     },
-                    role = Role.RadioButton,
                     label = { Text(text = stringResource(R.string.passbook_manual_accounts_side_asset)) },
                     modifier = Modifier.testTag(PassbookManualAccountsTestTags.SIDE_ASSET_CHIP),
                 )
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = draft.side == PassbookManualAccountSide.LIABILITY,
                     onClick = {
                         val nextCategory =
@@ -221,7 +219,6 @@ private fun ManualAccountEditorForm(
                             }
                         onDraftChange(draft.copy(side = PassbookManualAccountSide.LIABILITY, category = nextCategory))
                     },
-                    role = Role.RadioButton,
                     label = { Text(text = stringResource(R.string.passbook_manual_accounts_side_liability)) },
                     modifier = Modifier.testTag(PassbookManualAccountsTestTags.SIDE_LIABILITY_CHIP),
                 )
@@ -231,17 +228,16 @@ private fun ManualAccountEditorForm(
                 text = stringResource(R.string.passbook_manual_accounts_category_label),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { heading() },
             )
-            FlowRow(
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 categoriesForSide.forEach { category ->
-                    PrivateSmsFilterChip(
+                    RadioChip(
                         selected = draft.category == category,
                         onClick = { onDraftChange(draft.copy(category = category)) },
-                        role = Role.RadioButton,
                         label = { Text(text = category.defaultLabel) },
                         modifier = Modifier.testTag(PassbookManualAccountsTestTags.categoryChip(category)),
                     )

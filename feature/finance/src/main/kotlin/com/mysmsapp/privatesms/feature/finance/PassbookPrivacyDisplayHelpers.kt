@@ -1,14 +1,19 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -36,6 +41,47 @@ internal fun passbookPrivacyStatusColor(
     maskedColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ): Color = if (hideBalances) maskedColor else visibleColor
 
+internal data class PaceMarkerColors(
+    val strokeColor: Color,
+    val haloColor: Color,
+)
+
+internal fun resolvePaceMarkerColors(
+    colorScheme: ColorScheme,
+    indicatorColor: Color,
+    clampedFraction: Float,
+    clampedProgress: Float,
+    explicitMarkerColor: Color = Color.Unspecified,
+): PaceMarkerColors {
+    val darkPolarity =
+        if (colorScheme.surface.luminance() < colorScheme.onSurface.luminance()) {
+            colorScheme.surface
+        } else {
+            colorScheme.onSurface
+        }
+    val lightPolarity =
+        if (colorScheme.surface.luminance() >= colorScheme.onSurface.luminance()) {
+            colorScheme.surface
+        } else {
+            colorScheme.onSurface
+        }
+    val strokeColor =
+        when {
+            explicitMarkerColor != Color.Unspecified -> explicitMarkerColor
+            clampedFraction <= clampedProgress -> {
+                val onIndicator = colorScheme.contentColorFor(indicatorColor)
+                if (onIndicator != Color.Unspecified) {
+                    onIndicator.copy(alpha = 1f)
+                } else {
+                    (if (indicatorColor.luminance() > 0.5f) darkPolarity else lightPolarity).copy(alpha = 1f)
+                }
+            }
+            else -> colorScheme.onSurface.copy(alpha = 1f)
+        }
+    val haloColor = (if (strokeColor.luminance() > 0.5f) darkPolarity else lightPolarity).copy(alpha = 1f)
+    return PaceMarkerColors(strokeColor = strokeColor, haloColor = haloColor)
+}
+
 @Suppress("LongParameterList")
 @Composable
 internal fun PassbookPrivacyGatedProgressBar(
@@ -45,7 +91,7 @@ internal fun PassbookPrivacyGatedProgressBar(
     color: Color,
     modifier: Modifier = Modifier,
     markerFraction: Float? = null,
-    markerColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+    markerColor: Color = Color.Unspecified,
     markerTestTag: String? = null,
 ) {
     if (!hideBalances) {
@@ -59,6 +105,15 @@ internal fun PassbookPrivacyGatedProgressBar(
             )
         } else {
             val clampedFraction = markerFraction.coerceIn(0f, 1f)
+            val clampedProgress = progress().coerceIn(0f, 1f)
+            val resolvedMarkerColors =
+                resolvePaceMarkerColors(
+                    colorScheme = MaterialTheme.colorScheme,
+                    indicatorColor = color,
+                    clampedFraction = clampedFraction,
+                    clampedProgress = clampedProgress,
+                    explicitMarkerColor = markerColor,
+                )
             Box(modifier = modifier) {
                 AccessibleProgressIndicator(
                     contentDescription = contentDescription,
@@ -74,9 +129,19 @@ internal fun PassbookPrivacyGatedProgressBar(
                             .then(if (markerTestTag != null) Modifier.testTag(markerTestTag) else Modifier),
                 ) {
                     val strokePx = 2.dp.toPx()
-                    val x = (size.width * clampedFraction).coerceIn(strokePx / 2f, (size.width - strokePx / 2f).coerceAtLeast(0f))
+                    val haloStrokePx = 3.dp.toPx()
+                    val x =
+                        (size.width * clampedFraction)
+                            .coerceIn(haloStrokePx / 2f, (size.width - haloStrokePx / 2f).coerceAtLeast(0f))
                     drawLine(
-                        color = markerColor,
+                        color = resolvedMarkerColors.haloColor,
+                        start = Offset(x = x, y = 0f),
+                        end = Offset(x = x, y = size.height),
+                        strokeWidth = haloStrokePx,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = resolvedMarkerColors.strokeColor,
                         start = Offset(x = x, y = 0f),
                         end = Offset(x = x, y = size.height),
                         strokeWidth = strokePx,
@@ -107,7 +172,11 @@ internal fun budgetPaceLineCopy(
     val projectedDisplay = passbookMaskedAmountDisplay(projectedPaise, hideBalances = false)
     val visual =
         stringResource(
-            R.string.passbook_budget_pace_line,
+            if (progress.isPacingAhead) {
+                R.string.passbook_budget_pace_line_ahead
+            } else {
+                R.string.passbook_budget_pace_line
+            },
             elapsedDays,
             totalCycleDays,
             dailyDisplay.visualText,
