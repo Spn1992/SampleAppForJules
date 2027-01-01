@@ -57,110 +57,6 @@ class BlockingScreenAndViewModelTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private class InMemoryBlockRuleDao : BlockRuleDao {
-        private val rules = MutableStateFlow<List<BlockRuleEntity>>(emptyList())
-
-        override fun observeAllRules(): Flow<List<BlockRuleEntity>> = rules
-
-        override suspend fun getAllRules(): List<BlockRuleEntity> = rules.value
-
-        override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> = rules.value.filter { it.ruleType == ruleType }
-
-        override suspend fun getRuleById(ruleId: String): BlockRuleEntity? = rules.value.firstOrNull { it.ruleId == ruleId }
-
-        override suspend fun updateRuleEnabled(
-            ruleId: String,
-            isEnabled: Boolean,
-            updatedAtEpochMillis: Long,
-        ): Int {
-            var updated = 0
-            rules.value =
-                rules.value.map { rule ->
-                    if (rule.ruleId == ruleId) {
-                        updated += 1
-                        rule.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
-                    } else {
-                        rule
-                    }
-                }
-            return updated
-        }
-
-        override suspend fun updateRulePattern(
-            ruleId: String,
-            ruleType: String,
-            pattern: String,
-            normalizedPattern: String,
-            updatedAtEpochMillis: Long,
-        ): Int {
-            var updated = 0
-            rules.value =
-                rules.value.map { rule ->
-                    if (rule.ruleId == ruleId) {
-                        updated += 1
-                        rule.copy(
-                            ruleType = ruleType,
-                            pattern = pattern,
-                            normalizedPattern = normalizedPattern,
-                            updatedAtEpochMillis = updatedAtEpochMillis,
-                        )
-                    } else {
-                        rule
-                    }
-                }
-            return updated
-        }
-
-        override suspend fun upsertRule(entity: BlockRuleEntity) {
-            rules.value = rules.value.filterNot { it.ruleId == entity.ruleId } + entity
-        }
-
-        override suspend fun deleteRuleById(ruleId: String) {
-            rules.value = rules.value.filterNot { it.ruleId == ruleId }
-        }
-
-        override suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity> {
-            val ids = ruleIds.toSet()
-            return rules.value.filter { it.ruleId in ids }
-        }
-
-        override suspend fun updateRulesEnabledChunk(
-            ruleIds: List<String>,
-            isEnabled: Boolean,
-            updatedAtEpochMillis: Long,
-        ): Int {
-            val ids = ruleIds.toSet()
-            var updated = 0
-            rules.value =
-                rules.value.map { existing ->
-                    if (existing.ruleId in ids) {
-                        updated += 1
-                        existing.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
-                    } else {
-                        existing
-                    }
-                }
-            return updated
-        }
-
-        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int {
-            val ids = ruleIds.toSet()
-            val before = rules.value.size
-            rules.value = rules.value.filterNot { it.ruleId in ids }
-            return before - rules.value.size
-        }
-
-        override suspend fun deleteByTypeAndPattern(
-            ruleType: String,
-            normalizedPattern: String,
-        ) {
-            rules.value =
-                rules.value.filterNot {
-                    it.ruleType == ruleType && it.normalizedPattern == normalizedPattern
-                }
-        }
-    }
-
     @Test
     fun blockingScreen_rendersCarrierHonestyCopyAndAllUiStates() {
         composeRule.setContent {
@@ -470,44 +366,6 @@ class BlockingScreenAndViewModelTest {
         uiState = uiState.copy(activeOverlay = BlockingOverlayState.ReviewingQuarantined(senderBlockedItem))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("quarantined_review_block_sender_button").assertDoesNotExist()
-    }
-
-    private class FakeContactsResolver(
-        var granted: Boolean = true,
-        private val uriResults: MutableMap<Uri, List<ContactSummary>> = mutableMapOf(),
-    ) : ContactsResolver {
-        override fun hasReadContactsPermission(): Boolean = granted
-
-        override fun lookupByPhoneNumber(address: String): ContactSummary? = null
-
-        override fun searchContacts(
-            query: String,
-            limit: Int,
-        ): List<ContactSummary> = emptyList()
-
-        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = uriResults[contactUri].orEmpty()
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun createContactPickerTestViewModel(
-        resolver: FakeContactsResolver,
-        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
-    ): BlockingViewModel {
-        val dao = InMemoryBlockRuleDao()
-        val repository =
-            BlockingRepository(
-                blockRuleDao = dao,
-                passbookDao = null,
-                singleMessageOverrideDao = null,
-                blockRuleMatcher = BlockRuleMatcher(dao),
-                contactsResolver = resolver,
-            )
-        return BlockingViewModel(
-            repository = repository,
-            report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
-            ioDispatcher = dispatcher,
-            computeDispatcher = dispatcher,
-        )
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -844,4 +702,146 @@ class BlockingScreenAndViewModelTest {
                 Dispatchers.resetMain()
             }
         }
+}
+
+private class InMemoryBlockRuleDao : BlockRuleDao {
+    private val rules = MutableStateFlow<List<BlockRuleEntity>>(emptyList())
+
+    override fun observeAllRules(): Flow<List<BlockRuleEntity>> = rules
+
+    override suspend fun getAllRules(): List<BlockRuleEntity> = rules.value
+
+    override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> = rules.value.filter { it.ruleType == ruleType }
+
+    override suspend fun getRuleById(ruleId: String): BlockRuleEntity? = rules.value.firstOrNull { it.ruleId == ruleId }
+
+    override suspend fun updateRuleEnabled(
+        ruleId: String,
+        isEnabled: Boolean,
+        updatedAtEpochMillis: Long,
+    ): Int {
+        var updated = 0
+        rules.value =
+            rules.value.map { rule ->
+                if (rule.ruleId == ruleId) {
+                    updated += 1
+                    rule.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
+                } else {
+                    rule
+                }
+            }
+        return updated
+    }
+
+    override suspend fun updateRulePattern(
+        ruleId: String,
+        ruleType: String,
+        pattern: String,
+        normalizedPattern: String,
+        updatedAtEpochMillis: Long,
+    ): Int {
+        var updated = 0
+        rules.value =
+            rules.value.map { rule ->
+                if (rule.ruleId == ruleId) {
+                    updated += 1
+                    rule.copy(
+                        ruleType = ruleType,
+                        pattern = pattern,
+                        normalizedPattern = normalizedPattern,
+                        updatedAtEpochMillis = updatedAtEpochMillis,
+                    )
+                } else {
+                    rule
+                }
+            }
+        return updated
+    }
+
+    override suspend fun upsertRule(entity: BlockRuleEntity) {
+        rules.value = rules.value.filterNot { it.ruleId == entity.ruleId } + entity
+    }
+
+    override suspend fun deleteRuleById(ruleId: String) {
+        rules.value = rules.value.filterNot { it.ruleId == ruleId }
+    }
+
+    override suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity> {
+        val ids = ruleIds.toSet()
+        return rules.value.filter { it.ruleId in ids }
+    }
+
+    override suspend fun updateRulesEnabledChunk(
+        ruleIds: List<String>,
+        isEnabled: Boolean,
+        updatedAtEpochMillis: Long,
+    ): Int {
+        val ids = ruleIds.toSet()
+        var updated = 0
+        rules.value =
+            rules.value.map { existing ->
+                if (existing.ruleId in ids) {
+                    updated += 1
+                    existing.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
+                } else {
+                    existing
+                }
+            }
+        return updated
+    }
+
+    override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int {
+        val ids = ruleIds.toSet()
+        val before = rules.value.size
+        rules.value = rules.value.filterNot { it.ruleId in ids }
+        return before - rules.value.size
+    }
+
+    override suspend fun deleteByTypeAndPattern(
+        ruleType: String,
+        normalizedPattern: String,
+    ) {
+        rules.value =
+            rules.value.filterNot {
+                it.ruleType == ruleType && it.normalizedPattern == normalizedPattern
+            }
+    }
+}
+
+private class FakeContactsResolver(
+    var granted: Boolean = true,
+    private val uriResults: MutableMap<Uri, List<ContactSummary>> = mutableMapOf(),
+) : ContactsResolver {
+    override fun hasReadContactsPermission(): Boolean = granted
+
+    override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+    override fun searchContacts(
+        query: String,
+        limit: Int,
+    ): List<ContactSummary> = emptyList()
+
+    override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = uriResults[contactUri].orEmpty()
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun createContactPickerTestViewModel(
+    resolver: FakeContactsResolver,
+    dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+): BlockingViewModel {
+    val dao = InMemoryBlockRuleDao()
+    val repository =
+        BlockingRepository(
+            blockRuleDao = dao,
+            passbookDao = null,
+            singleMessageOverrideDao = null,
+            blockRuleMatcher = BlockRuleMatcher(dao),
+            contactsResolver = resolver,
+        )
+    return BlockingViewModel(
+        repository = repository,
+        report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
+        ioDispatcher = dispatcher,
+        computeDispatcher = dispatcher,
+    )
 }
