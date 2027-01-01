@@ -3,9 +3,10 @@ package com.mysmsapp.privatesms.feature.search
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 
+private const val MIN_INDIAN_GROUPING_DIGITS = 2
+private const val MAX_GROUPING_DIGITS = 3
+
 internal object SearchAmountParser {
-    private const val MIN_INDIAN_GROUPING_DIGITS = 2
-    private const val MAX_GROUPING_DIGITS = 3
     private const val MAX_DECIMAL_DIGITS = 2
     private const val SPACE_GROUPED_NUMBER_PATTERN = """\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?:[.,]\d{1,2})?"""
     private const val COMPACT_NUMBER_PATTERN = """\d+(?:[.,]\d+)*"""
@@ -40,6 +41,39 @@ internal object SearchAmountParser {
         }
     }
 
+    fun hasMatchingCurrencyAmount(
+        text: String,
+        minAmount: Double? = null,
+        maxAmount: Double? = null,
+        requiredCurrencyCode: String? = null,
+        locale: Locale = Locale.getDefault(),
+    ): Boolean {
+        if (text.isBlank()) return false
+        for (match in AMOUNT_REGEX.findAll(text)) {
+            if (matchesCurrencyAmount(match, minAmount, maxAmount, requiredCurrencyCode, locale)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun matchesCurrencyAmount(
+        match: MatchResult,
+        minAmount: Double?,
+        maxAmount: Double?,
+        requiredCurrencyCode: String?,
+        locale: Locale,
+    ): Boolean {
+        val rawCurrency = extractMatchedCurrencyToken(match) ?: return false
+        val currencyCode = normalizeMatchedCurrencyToken(rawCurrency) ?: return false
+        if (requiredCurrencyCode != null && currencyCode != requiredCurrencyCode) return false
+        val rawNumber = extractMatchedNumberToken(match) ?: return false
+        val parsedValue = parseSmsAmountToken(rawNumber, currencyCode, locale) ?: return false
+        if (!parsedValue.isFinite() || parsedValue < 0.0) return false
+        val value = if (parsedValue == 0.0) 0.0 else parsedValue
+        return isWithinAmountBounds(value, minAmount, maxAmount)
+    }
+
     fun extractCurrencyAmountEntries(
         text: String,
         locale: Locale = Locale.getDefault(),
@@ -61,15 +95,6 @@ internal object SearchAmountParser {
                 )
             }.toList()
     }
-
-    private fun normalizeMatchedCurrencyToken(token: String): String? =
-        when (token.trim().lowercase(Locale.ROOT).removeSuffix(".")) {
-            "₹", "rs", "inr", "rupees" -> "INR"
-            "$", "usd" -> "USD"
-            "€", "eur" -> "EUR"
-            "£", "gbp" -> "GBP"
-            else -> null
-        }
 
     private fun canonicalizeLocalizedAmount(
         trimmed: String,
@@ -207,27 +232,50 @@ internal object SearchAmountParser {
             else -> null
         }
     }
+}
 
-    private fun parseValidGroupedIntegerPart(
-        rawIntegerPart: String,
-        groupingSep: Char,
-        decimalSep: Char? = null,
-    ): String? {
-        if (rawIntegerPart.isEmpty()) return ""
-        val hasGrouping = groupingSep != decimalSep && rawIntegerPart.contains(groupingSep)
-        if (!hasGrouping) {
-            return rawIntegerPart.takeIf { it.all { ch -> ch in '0'..'9' } }
-        }
-        val groups = rawIntegerPart.split(groupingSep)
-        val allDigits = groups.all { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
-        val firstGroupLen = groups.firstOrNull()?.length ?: 0
-        val lastGroupLen = groups.lastOrNull()?.length ?: 0
-        val middleGroups = groups.drop(1).dropLast(1)
-        val isValidGrouping =
-            allDigits &&
-                firstGroupLen in 1..MAX_GROUPING_DIGITS &&
-                lastGroupLen == MAX_GROUPING_DIGITS &&
-                middleGroups.all { it.length == MIN_INDIAN_GROUPING_DIGITS || it.length == MAX_GROUPING_DIGITS }
-        return if (isValidGrouping) groups.joinToString(separator = "") else null
+private fun parseValidGroupedIntegerPart(
+    rawIntegerPart: String,
+    groupingSep: Char,
+    decimalSep: Char? = null,
+): String? {
+    if (rawIntegerPart.isEmpty()) return ""
+    val hasGrouping = groupingSep != decimalSep && rawIntegerPart.contains(groupingSep)
+    if (!hasGrouping) {
+        return rawIntegerPart.takeIf { it.all { ch -> ch in '0'..'9' } }
     }
+    val groups = rawIntegerPart.split(groupingSep)
+    val allDigits = groups.all { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
+    val firstGroupLen = groups.firstOrNull()?.length ?: 0
+    val lastGroupLen = groups.lastOrNull()?.length ?: 0
+    val middleGroups = groups.drop(1).dropLast(1)
+    val isValidGrouping =
+        allDigits &&
+            firstGroupLen in 1..MAX_GROUPING_DIGITS &&
+            lastGroupLen == MAX_GROUPING_DIGITS &&
+            middleGroups.all { it.length == MIN_INDIAN_GROUPING_DIGITS || it.length == MAX_GROUPING_DIGITS }
+    return if (isValidGrouping) groups.joinToString(separator = "") else null
+}
+
+private fun extractMatchedCurrencyToken(match: MatchResult): String? = match.groups[1]?.value?.ifEmpty { null } ?: match.groups[4]?.value
+
+private fun extractMatchedNumberToken(match: MatchResult): String? = match.groups[2]?.value?.ifEmpty { null } ?: match.groups[3]?.value
+
+private fun normalizeMatchedCurrencyToken(token: String): String? =
+    when (token.trim().lowercase(Locale.ROOT).removeSuffix(".")) {
+        "₹", "rs", "inr", "rupees" -> "INR"
+        "$", "usd" -> "USD"
+        "€", "eur" -> "EUR"
+        "£", "gbp" -> "GBP"
+        else -> null
+    }
+
+private fun isWithinAmountBounds(
+    value: Double,
+    minAmount: Double?,
+    maxAmount: Double?,
+): Boolean {
+    if (minAmount != null && value < minAmount) return false
+    if (maxAmount != null && value > maxAmount) return false
+    return true
 }
