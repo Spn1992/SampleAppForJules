@@ -457,6 +457,8 @@ class WaveK4RemindersAndSmartAssistTest {
                 ?.toString(),
         )
         composeRule.onNodeWithText("Copied PNR 8421904412").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(4_500L)
+        composeRule.waitForIdle()
 
         // Bill card exposes one-tap Pay Bill button
         composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("reminder_card_$billId"))

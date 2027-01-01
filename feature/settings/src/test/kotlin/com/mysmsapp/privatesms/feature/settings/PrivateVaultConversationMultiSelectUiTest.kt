@@ -29,6 +29,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -108,50 +110,6 @@ class PrivateVaultConversationMultiSelectUiTest {
             .outerRule(tempFolder)
             .around(databaseRule)
             .around(composeRule)
-
-    private fun testThread(
-        threadKey: String = "thread:10",
-        title: String = "Alice Vance",
-    ): PrivateVaultThreadSummary =
-        PrivateVaultThreadSummary(
-            threadKey = threadKey,
-            threadId = 10L,
-            address = "+15551112222",
-            normalizedAddress = "+15551112222",
-            displayTitle = title,
-        )
-
-    private fun testMessage(
-        id: Long,
-        timestampMillis: Long,
-        body: String,
-        isOutbound: Boolean = false,
-    ): PrivateVaultConversationItem =
-        PrivateVaultConversationItem(
-            meta =
-                MessageMetaRecord(
-                    messageMetaId = id,
-                    threadId = 10L,
-                    address = "+15551112222",
-                    protocol = MessageProtocol.SMS,
-                    providerMessageId = null,
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    originBeforeTrash = null,
-                    timestampMillis = timestampMillis,
-                    isRead = true,
-                    displayTitle = "Alice Vance",
-                    previewSummary = body,
-                    attachmentCount = 0,
-                    mmsPhotoCount = 0,
-                    trashedAtMillis = null,
-                    purgeEligibleAtMillis = null,
-                    isOutbound = isOutbound,
-                ),
-            bodyText = body,
-            subject = null,
-            isOutbound = isOutbound,
-            timestampMillis = timestampMillis,
-        )
 
     @Test
     fun longPressBubble_entersMultiSelect_setsTalkBackSemantics_andReplacesTopBar() {
@@ -854,4 +812,104 @@ class PrivateVaultConversationMultiSelectUiTest {
                 .assertHeightIsAtLeast(48.dp)
         }
     }
+
+    @Test
+    fun selectedAndInboundSearchMatchBubbles_renderTimestampsWithoutRegression() {
+        val inboundMsg = testMessage(901L, 1_750_000_000_000L, "Inbound alpha secret note")
+        val outboundMsg = testMessage(902L, 1_750_000_120_000L, "Outbound beta reply", isOutbound = true)
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                PrivateVaultConversationScreen(
+                    thread = testThread(),
+                    messages = listOf(inboundMsg, outboundMsg),
+                    isLoading = false,
+                    onDraftChange = {},
+                    isDefaultSmsApp = true,
+                    activeSims = emptyList(),
+                    selectedSubId = -1,
+                    onSelectSim = {},
+                    isSending = false,
+                    retryingMessageIds = emptySet(),
+                    onSendReply = {},
+                    onRetryFailedMessage = {},
+                    onOpenMessageDetails = {},
+                    onNavigateBack = {},
+                    onUserInteraction = {},
+                    searchDebounceMs = 0L,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val inboundTime = formatVaultReaderTimestamp(composeRule.activity, inboundMsg.timestampMillis)
+        val outboundTime = formatVaultReaderTimestamp(composeRule.activity, outboundMsg.timestampMillis)
+        composeRule.onNodeWithText(inboundTime, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(outboundTime, useUnmergedTree = true).assertIsDisplayed()
+
+        // Activate inbound search match (renders on secondaryContainer with onSecondaryContainer).
+        composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("alpha")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_thread_search_counter").assertTextEquals("1 / 1")
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onNodeWithTag("vault_thread_msg_bubble_901").assertIsDisplayed()
+        composeRule.onNodeWithText(inboundTime, useUnmergedTree = true).assertIsDisplayed()
+
+        // Long-press inbound bubble to enter multi-select (selected state also uses secondaryContainer / onSecondaryContainer).
+        composeRule.onNodeWithTag("vault_thread_msg_bubble_901").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_multiselect_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("1 selected")
+        composeRule.onNodeWithText(inboundTime, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(outboundTime, useUnmergedTree = true).assertIsDisplayed()
+    }
 }
+
+private fun testThread(
+    threadKey: String = "thread:10",
+    title: String = "Alice Vance",
+): PrivateVaultThreadSummary =
+    PrivateVaultThreadSummary(
+        threadKey = threadKey,
+        threadId = 10L,
+        address = "+15551112222",
+        normalizedAddress = "+15551112222",
+        displayTitle = title,
+    )
+
+private fun testMessage(
+    id: Long,
+    timestampMillis: Long,
+    body: String,
+    isOutbound: Boolean = false,
+): PrivateVaultConversationItem =
+    PrivateVaultConversationItem(
+        meta =
+            MessageMetaRecord(
+                messageMetaId = id,
+                threadId = 10L,
+                address = "+15551112222",
+                protocol = MessageProtocol.SMS,
+                providerMessageId = null,
+                storageState = MessageStorageState.VAULT_OWNED,
+                originBeforeTrash = null,
+                timestampMillis = timestampMillis,
+                isRead = true,
+                displayTitle = "Alice Vance",
+                previewSummary = body,
+                attachmentCount = 0,
+                mmsPhotoCount = 0,
+                trashedAtMillis = null,
+                purgeEligibleAtMillis = null,
+                isOutbound = isOutbound,
+            ),
+        bodyText = body,
+        subject = null,
+        isOutbound = isOutbound,
+        timestampMillis = timestampMillis,
+    )

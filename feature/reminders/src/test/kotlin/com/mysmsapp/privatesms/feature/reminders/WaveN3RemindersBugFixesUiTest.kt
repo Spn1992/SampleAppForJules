@@ -213,11 +213,7 @@ class WaveN3RemindersBugFixesUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
-            .performScrollToNode(hasTestTag("reminders_filter_AUTOPAY"))
-        composeRule.onNodeWithTag("reminders_filter_AUTOPAY").performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.AUTOPAY)
 
         composeRule.onNodeWithTag(RemindersTestTags.AUTOPAY_LOCKED_NOTICE).assertIsDisplayed()
         composeRule.onNodeWithTag(RemindersTestTags.SEARCH_EMPTY_STATE).assertDoesNotExist()
@@ -278,10 +274,7 @@ class WaveN3RemindersBugFixesUiTest {
         }
 
         // Switch to a non-bill filter and enter an active search query that hides the target bill
-        composeRule
-            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
-            .performScrollToNode(hasTestTag("reminders_filter_TRAVEL"))
-        composeRule.onNodeWithTag("reminders_filter_TRAVEL").performClick()
+        composeRule.selectReminderFilter(ReminderFilterCategory.TRAVEL)
         composeRule.onNodeWithTag(RemindersTestTags.SEARCH_INPUT).performTextInput("IndiGo")
         composeRule.waitUntil(5_000L) { viewModel.uiState.value.searchQuery == "IndiGo" }
 
@@ -352,10 +345,7 @@ class WaveN3RemindersBugFixesUiTest {
 
     private fun openCompletedTabAndWaitForCard(cardTag: String) {
         composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
-            .performScrollToNode(hasTestTag("reminders_filter_COMPLETED"))
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performClick()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag(cardTag).fetchSemanticsNodes().isNotEmpty()
         }

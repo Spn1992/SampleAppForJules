@@ -2068,6 +2068,69 @@ class WaveN476SemanticContrastTokenTest {
     }
 }
 
+class PrivateVaultBubbleContrastTest {
+    private val matrices =
+        listOf(
+            Triple("Light", LightColors, LightExtendedColors),
+            Triple("Dark", DarkColors, DarkExtendedColors),
+            Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+        )
+
+    @Test
+    fun `private vault bubble opaque token pairs meet WCAG 2_2 AA across Light, Dark, and AMOLED`() {
+        matrices.forEach { (name, scheme, extended) ->
+            val bubblePairs =
+                listOf(
+                    "selected / inbound active search match (onSecondaryContainer on secondaryContainer)" to
+                        (scheme.onSecondaryContainer to scheme.secondaryContainer),
+                    "failed (onErrorContainer on errorContainer)" to
+                        (scheme.onErrorContainer to scheme.errorContainer),
+                    "jump highlight / outbound active search match (onTertiaryContainer on tertiaryContainer)" to
+                        (scheme.onTertiaryContainer to scheme.tertiaryContainer),
+                    "outbound (onPrimaryContainer on primaryContainer)" to
+                        (scheme.onPrimaryContainer to scheme.primaryContainer),
+                    "inbound (onSurface on extended.surfaceLowest)" to
+                        (scheme.onSurface to extended.surfaceLowest),
+                )
+            bubblePairs.forEach { (label, pair) ->
+                val (content, container) = pair
+                assertEquals(1f, content.alpha, "$name $label content must be opaque")
+                assertEquals(1f, container.alpha, "$name $label container must be opaque")
+                val ratio = NonTextContrastDetectors.contrastRatio(content, container)
+                assertTrue(
+                    ratio >= 4.5,
+                    "Contrast failure for $name $label: got ${"%.2f".format(ratio)}:1, expected >= 4.5:1",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `legacy 0_78f alpha timestamp on light secondaryContainer fails WCAG 2_2 AA while opaque passes`() {
+        val opaqueRatio =
+            NonTextContrastDetectors.contrastRatio(
+                LightColors.onSecondaryContainer,
+                LightColors.secondaryContainer,
+            )
+        assertTrue(
+            opaqueRatio >= 4.5,
+            "Expected opaque Light onSecondaryContainer on secondaryContainer (${"%.2f".format(opaqueRatio)}:1) to meet >= 4.5:1",
+        )
+
+        val legacyTimestampColor =
+            LightColors.onSecondaryContainer.copy(alpha = 0.78f).compositeOver(LightColors.secondaryContainer)
+        val legacyRatio =
+            NonTextContrastDetectors.contrastRatio(
+                legacyTimestampColor,
+                LightColors.secondaryContainer,
+            )
+        assertTrue(
+            legacyRatio < 4.5,
+            "Expected legacy 0.78f alpha Light onSecondaryContainer on secondaryContainer (${"%.2f".format(legacyRatio)}:1) to fail 4.5:1",
+        )
+    }
+}
+
 private object NonTextContrastDetectors {
     private val interactiveSurfaceRegex =
         Regex(
@@ -2236,6 +2299,47 @@ private object NonTextContrastDetectors {
                     index++
                 }
                 source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
+            }.toList()
+
+    private fun extractCallBlocksWithTrailingLambda(
+        source: String,
+        callRegex: Regex,
+    ): List<Pair<String, String>> =
+        callRegex
+            .findAll(source)
+            .map { match ->
+                val openParenIndex = match.range.last
+                var depth = 1
+                var index = openParenIndex + 1
+                while (index < source.length && depth > 0) {
+                    when (source[index]) {
+                        '(' -> depth++
+                        ')' -> depth--
+                    }
+                    index++
+                }
+                val args = source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
+                var cursor = index
+                while (cursor < source.length && source[cursor].isWhitespace()) {
+                    cursor++
+                }
+                val body =
+                    if (cursor < source.length && source[cursor] == '{') {
+                        val openBraceIndex = cursor
+                        var braceDepth = 1
+                        cursor++
+                        while (cursor < source.length && braceDepth > 0) {
+                            when (source[cursor]) {
+                                '{' -> braceDepth++
+                                '}' -> braceDepth--
+                            }
+                            cursor++
+                        }
+                        source.substring(openBraceIndex + 1, (cursor - 1).coerceAtLeast(openBraceIndex + 1))
+                    } else {
+                        ""
+                    }
+                args to body
             }.toList()
 
     private fun stripCallBlocks(

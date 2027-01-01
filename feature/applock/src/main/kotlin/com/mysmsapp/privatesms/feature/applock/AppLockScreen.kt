@@ -205,7 +205,7 @@ private class AppLockRouteController(
         isVaultUnlocked: Boolean,
     ) {
         if (enable) {
-            if (isPinConfigured) {
+            if (isPinConfigured && !isVaultUnlocked) {
                 viewModel.updateRouteState { state ->
                     state.copy(
                         activePinPurpose = AppLockPinSheetPurpose.ENABLE_BIOMETRIC_UNLOCK,
@@ -881,7 +881,9 @@ fun AppLockRoute(
                     pinPrompt = routeUiState.pinPrompt,
                     pinError = routeUiState.pinError,
                     isBusy = controller.isBusy,
-                    isBiometricAvailable = controller.isAppLockBiometricActive,
+                    isBiometricAvailable =
+                        purpose != AppLockPinSheetPurpose.ENABLE_BIOMETRIC_UNLOCK &&
+                            controller.isAppLockBiometricActive,
                     hasHardwareBiometrics = controller.isBiometricAvailable,
                     onClose = controller::dismissPinSheet,
                     onRequestBiometricAuth = {

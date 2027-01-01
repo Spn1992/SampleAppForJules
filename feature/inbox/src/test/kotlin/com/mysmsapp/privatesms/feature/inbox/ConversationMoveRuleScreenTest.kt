@@ -205,9 +205,11 @@ class ConversationMoveRuleScreenTest {
         }
         composeRule.waitForIdle()
 
-        // Re-select loan message and open Why is this here? sheet
+        // Re-select loan message via inline metadata More button and open Why is this here? sheet
         composeRule.onNodeWithTag("sms_bubble_sms:2").performClick()
         composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bubble_metadata_more_sms:2").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("why_is_this_here_card").performClick()
         composeRule.waitForIdle()
@@ -686,9 +688,11 @@ class ConversationMoveRuleScreenTest {
         composeRule.onNodeWithTag("why_is_this_here_sheet").assertDoesNotExist()
         assertEquals(ActiveSheetMode.NONE, viewModel.uiState.value.activeSheetMode)
 
-        // Re-open Move sheet and verify Escape dismisses it
+        // Re-open Move sheet via inline metadata More button and verify Escape dismisses it
         composeRule.onNodeWithTag("sms_bubble_sms:2").performClick()
         composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bubble_metadata_more_sms:2").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule
             .onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))

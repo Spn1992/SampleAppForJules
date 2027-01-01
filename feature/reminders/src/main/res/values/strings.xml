@@ -12,6 +12,10 @@
     <string name="reminders_filter_autopay">AutoPay</string>
     <string name="reminders_filter_custom">Custom</string>
     <string name="reminders_filter_completed">Completed</string>
+    <string name="reminders_filter_more">More filters</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_filter_more label. -->
+    <string name="reminders_filter_more_cd">More filters, show all reminder categories</string>
+    <string name="reminders_filter_sheet_title">Filter reminders</string>
     <string name="reminders_needs_attention_header">Scheduled SMS needs attention (%1$d)</string>
     <string name="reminders_suggested_header">Suggested reminders (%1$d)</string>
     <string name="reminders_overdue_bills_header">Overdue bills (%1$d)</string>
@@ -210,8 +214,11 @@
     <string name="reminder_bill_payment_link_empty">No recent unlinked Passbook debits available.</string>
     <string name="reminder_bill_payment_link_selected_notice">Linked to %1$s (%2$s)</string>
     <string name="reminder_bill_payment_link_clear_cta">Clear link</string>
-    <string name="reminder_bill_payment_amount_hidden">₹••••</string>
     <string name="reminder_bill_payment_amount_hidden_cd">Amount hidden</string>
+    <string name="reminder_bill_payment_progress_with_total">Paid %1$s of %2$s</string>
+    <string name="reminder_bill_payment_history_count_action">Payment history (%1$d)</string>
+    <string name="reminder_bill_payment_log_with_count_action">Log payment (%1$d paid)</string>
+    <string name="reminder_bill_payment_log_partial_action">Log partial payment</string>
     <string name="reminder_bill_payment_duplicate_transaction_error">That Passbook transaction is already linked to this bill.</string>
     <string name="reminder_bill_payment_unsupported_currency_error">Only INR Passbook transactions can be linked to bill reminders.</string>
     <string name="reminder_bill_payment_dialog_title">Bill payments · %1$s</string>

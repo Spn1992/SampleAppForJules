@@ -20,14 +20,11 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -105,8 +102,9 @@ class WaveN1264RemindersPassbookA11yReflowTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("reminders_filter_COMPLETED"))
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performClick()
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RemindersTestTags.filterSheetOption(ReminderFilterCategory.COMPLETED)).performClick()
         composeRule.waitForIdle()
 
         val badgeNode =
@@ -143,8 +141,14 @@ class WaveN1264RemindersPassbookA11yReflowTest {
     @Suppress("LongMethod")
     fun billPaymentPassbookLinkSection_speaksHiddenAmountAlternativeOnSelectedNoticeAndCandidateRow() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val hiddenVisual = app.getString(R.string.reminder_bill_payment_amount_hidden)
         val hiddenSpoken = app.getString(R.string.reminder_bill_payment_amount_hidden_cd)
+        val hiddenVisual =
+            InrCurrencyFormatter
+                .formatMaskedAmountDisplay(
+                    paise = 185_000L,
+                    hideBalances = true,
+                    hiddenAmountLabel = hiddenSpoken,
+                ).visualText
         val candidate =
             PassbookDebitCandidateUiModel(
                 transactionId = "txn-hidden-1",

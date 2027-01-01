@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.telephony.SubscriptionManager
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -96,6 +97,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Person
@@ -153,6 +155,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -172,6 +176,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -1000,6 +1005,7 @@ fun ConversationMoveRuleScreen(
     var showJumpToDatePicker by transientState.showJumpToDatePickerState
     var highlightJumpNonce by remember(threadKey) { mutableIntStateOf(0) }
     var localQuotedReplyMessageId by transientState.localQuotedReplyMessageIdState
+    var expandedMetadataMessageId by transientState.expandedMetadataMessageIdState
 
     val effectiveMmsStatusMessage = state.mmsStatusMessage ?: localMediaError
     val effectiveActionFeedback = state.actionFeedbackMessage ?: localActionFeedback
@@ -2187,6 +2193,12 @@ fun ConversationMoveRuleScreen(
 
     val currentEffectiveSelectedIdsState = rememberUpdatedState(effectiveSelectedIds)
     val currentEffectiveMultiSelectActive by rememberUpdatedState(effectiveMultiSelectActive)
+    val currentExpandedMetadataMessageIdState = rememberUpdatedState(expandedMetadataMessageId)
+    LaunchedEffect(effectiveMultiSelectActive) {
+        if (effectiveMultiSelectActive) {
+            expandedMetadataMessageId = null
+        }
+    }
     val currentHandleToggleSelection by rememberUpdatedState(handleToggleSelection)
     val currentOnSelectMessage by rememberUpdatedState(onSelectMessage)
     val currentOnLongPressMessage by rememberUpdatedState(onLongPressMessage)
@@ -2239,8 +2251,13 @@ fun ConversationMoveRuleScreen(
                     if (currentEffectiveMultiSelectActive) {
                         currentHandleToggleSelection(id)
                     } else {
-                        currentOnSelectMessage(id)
+                        expandedMetadataMessageId =
+                            if (currentExpandedMetadataMessageIdState.value == id) null else id
                     }
+                },
+                onOpenMessageActions = { id ->
+                    expandedMetadataMessageId = null
+                    currentOnSelectMessage(id)
                 },
                 onLongPressMessage = { id -> currentOnLongPressMessage(id) },
                 onDoubleTapMessage = onDoubleTapMessage,
@@ -2832,6 +2849,7 @@ fun ConversationMoveRuleScreen(
                     effectiveHighlightJumpNonce = effectiveHighlightJumpNonce,
                     selectedItem = selectedItem,
                     currentEffectiveSelectedIdsState = currentEffectiveSelectedIdsState,
+                    currentExpandedMetadataMessageIdState = currentExpandedMetadataMessageIdState,
                     effectiveMultiSelectActive = effectiveMultiSelectActive,
                     effectiveSearchOpen = searchController.isOpen,
                     effectiveSearchQuery = searchController.query,
@@ -3601,6 +3619,7 @@ private class ConversationTransientUiState {
     val localDateHighlightedMessageIdState = mutableStateOf<String?>(null)
     val showJumpToDatePickerState = mutableStateOf(false)
     val localQuotedReplyMessageIdState = mutableStateOf<String?>(null)
+    val expandedMetadataMessageIdState = mutableStateOf<String?>(null)
 }
 
 private fun Map<String, Any?>.booleanOrFalse(key: String): Boolean = this[key] as? Boolean ?: false
@@ -3655,6 +3674,7 @@ private fun conversationTransientUiStateSaver(isVaultOwnedThread: Boolean): Save
                 put("localDateHighlightedMessageId", state.localDateHighlightedMessageIdState.value)
                 put("showJumpToDatePicker", state.showJumpToDatePickerState.value)
                 put("localQuotedReplyMessageId", state.localQuotedReplyMessageIdState.value)
+                put("expandedMetadataMessageId", state.expandedMetadataMessageIdState.value)
             }
         },
         restore = { saved ->
@@ -3697,6 +3717,7 @@ private fun conversationTransientUiStateSaver(isVaultOwnedThread: Boolean): Save
                 localDateHighlightedMessageIdState.value = saved["localDateHighlightedMessageId"] as? String
                 showJumpToDatePickerState.value = saved.booleanOrFalse("showJumpToDatePicker")
                 localQuotedReplyMessageIdState.value = saved["localQuotedReplyMessageId"] as? String
+                expandedMetadataMessageIdState.value = saved["expandedMetadataMessageId"] as? String
             }
         },
     )
@@ -4161,6 +4182,7 @@ private fun ConversationMessageTimelineViewport(
     effectiveHighlightJumpNonce: Int,
     selectedItem: EvaluatedSmsMessage?,
     currentEffectiveSelectedIdsState: State<Set<String>>,
+    currentExpandedMetadataMessageIdState: State<String?>,
     effectiveMultiSelectActive: Boolean,
     effectiveSearchOpen: Boolean,
     effectiveSearchQuery: String,
@@ -4561,6 +4583,7 @@ private fun ConversationMessageTimelineViewport(
                                                 starredIdsState = currentStarredIdsState,
                                                 highlightedMessageIdState = currentHighlightedMessageIdState,
                                                 sheetHighlightedMessageIdState = currentSheetHighlightedMessageIdState,
+                                                expandedMetadataMessageIdState = currentExpandedMetadataMessageIdState,
                                                 resolvedSimColors = itemResolvedSimColors,
                                                 availableSims = availableSimsHolder,
                                                 searchQuery = activeSearchQuery,
@@ -5919,6 +5942,7 @@ private fun GroupParticipantActionMenu(
 @Immutable
 private data class ConversationRowCallbacks(
     val onSelectMessage: (String) -> Unit,
+    val onOpenMessageActions: (String) -> Unit = onSelectMessage,
     val onLongPressMessage: (String) -> Unit,
     val onDoubleTapMessage: ((String) -> Unit)? = null,
     val doubleTapMessageAction: ConversationDoubleTapAction = ConversationDoubleTapAction.OFF,
@@ -7405,6 +7429,7 @@ private fun MmsMessageMeta?.isPendingOrFailedDownload(): Boolean =
 private fun Modifier.messageSelectionSemantics(
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    isMetadataExpanded: Boolean = false,
     onToggleSelectionAction: (() -> Unit)?,
     onReplyAction: (() -> Unit)? = null,
     doubleTapActionLabel: String? = null,
@@ -7413,7 +7438,7 @@ private fun Modifier.messageSelectionSemantics(
     val selectActionLabel =
         stringResource(if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message)
     val replyActionLabel = stringResource(R.string.inbox_a11y_reply_message)
-    val selectionStateDescription =
+    val resolvedStateDescription =
         if (isSelectionMode) {
             stringResource(
                 if (isSelected) {
@@ -7423,14 +7448,20 @@ private fun Modifier.messageSelectionSemantics(
                 },
             )
         } else {
-            null
+            stringResource(
+                if (isMetadataExpanded) {
+                    R.string.inbox_bubble_details_expanded_state
+                } else {
+                    R.string.inbox_bubble_details_collapsed_state
+                },
+            )
         }
     return semantics {
         if (isSelectionMode) {
             toggleableState = ToggleableState(isSelected)
-            if (!selectionStateDescription.isNullOrBlank()) {
-                stateDescription = selectionStateDescription
-            }
+        }
+        if (resolvedStateDescription.isNotBlank()) {
+            stateDescription = resolvedStateDescription
         }
         val actions =
             buildList {
@@ -7521,6 +7552,22 @@ private fun resolveBubbleDoubleClick(
     }
 
 @Composable
+private fun resolveBubbleClickLabel(
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    isMetadataExpanded: Boolean,
+): String {
+    val labelRes =
+        when {
+            isSelectionMode && isSelected -> R.string.inbox_a11y_deselect_message
+            isSelectionMode -> R.string.inbox_a11y_select_message
+            isMetadataExpanded -> R.string.inbox_bubble_hide_details_action
+            else -> R.string.inbox_bubble_show_details_action
+        }
+    return stringResource(labelRes)
+}
+
+@Composable
 private fun SmsBubbleContainer(
     entry: ConversationMessageEntry,
     mmsMeta: MmsMessageMeta?,
@@ -7529,6 +7576,7 @@ private fun SmsBubbleContainer(
     chatFontScale: Float,
     isSelectionMode: Boolean = false,
     isSelected: Boolean,
+    isMetadataExpanded: Boolean = false,
     suppressEntityActionChips: Boolean,
     swipeToReplyEnabled: Boolean,
     callbacks: ConversationRowCallbacks,
@@ -7540,6 +7588,7 @@ private fun SmsBubbleContainer(
     val messageId = item.sms.messageId
     val isOtpMessage = MessageLabel.OTP in item.decision.labels
     val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
+    val onOpenMessageActions = remember(messageId, callbacks) { { callbacks.onOpenMessageActions(messageId) } }
     val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
     val doubleTapAction = callbacks.doubleTapMessageAction
     val doubleTapCallback = callbacks.onDoubleTapMessage
@@ -7560,8 +7609,7 @@ private fun SmsBubbleContainer(
     val onEmailClick = remember(isOtpMessage, callbacks) { { email: String -> callbacks.onEmailClick(email, isOtpMessage) } }
     val onReactionClick = remember(messageId, callbacks) { { callbacks.onReactionClick(messageId) } }
     val colors = MaterialTheme.colorScheme
-    val selectActionLabel =
-        stringResource(if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message)
+    val clickActionLabel = resolveBubbleClickLabel(isSelectionMode, isSelected, isMetadataExpanded)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -7585,13 +7633,14 @@ private fun SmsBubbleContainer(
                             .messageSelectionSemantics(
                                 isSelectionMode = isSelectionMode,
                                 isSelected = isSelected,
+                                isMetadataExpanded = isMetadataExpanded,
                                 onToggleSelectionAction = onToggleSelectionAction,
                                 onReplyAction = onReplyAction,
                                 doubleTapActionLabel = doubleTapActionLabel,
                                 onDoubleTapAction = onDoubleClick,
                             ).combinedClickable(
                                 role = if (isSelectionMode) Role.Checkbox else Role.Button,
-                                onClickLabel = if (isSelectionMode) selectActionLabel else null,
+                                onClickLabel = clickActionLabel,
                                 onClick = onClick,
                                 onLongClick = onLongClick,
                                 onDoubleClick = onDoubleClick,
@@ -7704,12 +7753,112 @@ private fun SmsBubbleContainer(
                 }
             }
         }
+        BubbleInlineMetadataRow(
+            visible = isMetadataExpanded && !isSelectionMode,
+            entry = entry,
+            isOutbound = style.isOutbound,
+            onMoreClick = onOpenMessageActions,
+        )
         BubbleReactionsSection(
             messageId = messageId,
             reactions = reactions,
             alignEnd = style.isOutbound,
             onReactionClick = onReactionClick,
         )
+    }
+}
+
+@Composable
+private fun BubbleInlineMetadataRow(
+    visible: Boolean,
+    entry: ConversationMessageEntry,
+    isOutbound: Boolean,
+    onMoreClick: () -> Unit,
+) {
+    val reducedMotionEnabled = rememberReducedMotionEnabled()
+    val locale = LocalLocale.current.platformLocale
+    val messageId = entry.item.sms.messageId
+    val fullTimestamp =
+        remember(entry.item.sms.timestampEpochMs, entry.item.sms.formattedTime, locale) {
+            MessageDetailsFormatter.formatFullTimestamp(
+                timestampEpochMs = entry.item.sms.timestampEpochMs,
+                locale = locale,
+            ) ?: entry.item.sms.formattedTime
+                .takeIf { it.isNotBlank() }
+        }
+    val deliveryStatusRes = MessageDetailsFormatter.resolveDeliveryStatusRes(entry.outboundMeta)
+    val deliveryStatusLabel = deliveryStatusRes?.let { stringResource(it) }
+    val simLabel =
+        entry.outboundMeta?.simLabel?.takeIf { it.isNotBlank() }
+            ?: entry.mmsMeta?.simLabel?.takeIf { it.isNotBlank() }
+            ?: entry.incomingSimLabel?.takeIf { it.isNotBlank() }
+    val metadataSegments =
+        buildList {
+            fullTimestamp?.let(::add)
+            deliveryStatusLabel?.let(::add)
+            simLabel?.let(::add)
+        }
+    val moreCd = stringResource(R.string.inbox_bubble_more_actions_cd)
+    val colors = MaterialTheme.colorScheme
+
+    AnimatedVisibility(
+        visible = visible,
+        enter =
+            if (reducedMotionEnabled) {
+                EnterTransition.None
+            } else {
+                fadeIn(animationSpec = tween(durationMillis = COMPOSER_METADATA_ANIM_DURATION_MS)) +
+                    expandVertically(
+                        animationSpec = tween(durationMillis = COMPOSER_METADATA_ANIM_DURATION_MS),
+                    )
+            },
+        exit =
+            if (reducedMotionEnabled) {
+                ExitTransition.None
+            } else {
+                fadeOut(animationSpec = tween(durationMillis = COMPOSER_METADATA_ANIM_DURATION_MS)) +
+                    shrinkVertically(
+                        animationSpec = tween(durationMillis = COMPOSER_METADATA_ANIM_DURATION_MS),
+                    )
+            },
+    ) {
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, start = 4.dp, end = 4.dp)
+                    .testTag("bubble_inline_metadata_$messageId"),
+            horizontalArrangement =
+                if (isOutbound) {
+                    Arrangement.spacedBy(8.dp, Alignment.End)
+                } else {
+                    Arrangement.spacedBy(8.dp, Alignment.Start)
+                },
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            metadataSegments.forEachIndexed { index, segment ->
+                Text(
+                    text = if (index < metadataSegments.lastIndex) "$segment ·" else segment,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = onMoreClick,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("bubble_metadata_more_$messageId"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreHoriz,
+                    contentDescription = moreCd,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
     }
 }
 
@@ -7723,6 +7872,7 @@ private fun IncomingSmsBubble(
     isHighlighted: Boolean,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    isMetadataExpanded: Boolean = false,
     isStarred: Boolean = false,
     suppressEntityActionChips: Boolean = false,
     swipeToReplyEnabled: Boolean = true,
@@ -7783,6 +7933,7 @@ private fun IncomingSmsBubble(
         chatFontScale = chatFontScale,
         isSelectionMode = isSelectionMode,
         isSelected = isSelected,
+        isMetadataExpanded = isMetadataExpanded,
         suppressEntityActionChips = suppressEntityActionChips,
         swipeToReplyEnabled = swipeToReplyEnabled,
         callbacks = callbacks,
@@ -7820,6 +7971,7 @@ private fun OutboundSmsBubble(
     isHighlighted: Boolean = false,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    isMetadataExpanded: Boolean = false,
     isStarred: Boolean = false,
     suppressEntityActionChips: Boolean = false,
     swipeToReplyEnabled: Boolean = true,
@@ -7865,6 +8017,7 @@ private fun OutboundSmsBubble(
         chatFontScale = chatFontScale,
         isSelectionMode = isSelectionMode,
         isSelected = isSelected,
+        isMetadataExpanded = isMetadataExpanded,
         suppressEntityActionChips = suppressEntityActionChips,
         swipeToReplyEnabled = swipeToReplyEnabled,
         callbacks = callbacks,
@@ -8877,6 +9030,7 @@ private fun ConversationMessageSelectionSlot(
     starredIdsState: State<Set<String>>,
     highlightedMessageIdState: State<String?>,
     sheetHighlightedMessageIdState: State<String?>,
+    expandedMetadataMessageIdState: State<String?>,
     resolvedSimColors: SimChipColors?,
     availableSims: AvailableSimsHolder = AvailableSimsHolder(),
     searchQuery: String,
@@ -8892,6 +9046,9 @@ private fun ConversationMessageSelectionSlot(
     }
     val isSelected by remember(messageId, selectedIdsState) {
         derivedStateOf { messageId in selectedIdsState.value }
+    }
+    val isMetadataExpanded by remember(messageId, expandedMetadataMessageIdState) {
+        derivedStateOf { messageId == expandedMetadataMessageIdState.value }
     }
     val isStarred by remember(messageId, starredIdsState) {
         derivedStateOf { messageId in starredIdsState.value }
@@ -8911,6 +9068,7 @@ private fun ConversationMessageSelectionSlot(
         isHighlighted = isSelected || isNonSelectionHighlighted,
         isSelectionMode = isSelectionMode,
         isSelected = isSelected,
+        isMetadataExpanded = isMetadataExpanded,
         isStarred = isStarred,
         resolvedSimColors = resolvedSimColors,
         availableSims = availableSims,
@@ -8929,6 +9087,7 @@ private fun ConversationMessageListItem(
     isHighlighted: Boolean,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    isMetadataExpanded: Boolean = false,
     isStarred: Boolean,
     resolvedSimColors: SimChipColors? = null,
     availableSims: AvailableSimsHolder = AvailableSimsHolder(),
@@ -8958,6 +9117,7 @@ private fun ConversationMessageListItem(
                 isHighlighted = isHighlighted,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
+                isMetadataExpanded = isMetadataExpanded,
                 isStarred = isStarred,
                 suppressEntityActionChips = suppressEntityActionChips,
                 swipeToReplyEnabled = swipeToReplyEnabled,
@@ -8973,6 +9133,7 @@ private fun ConversationMessageListItem(
                 isHighlighted = isHighlighted,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
+                isMetadataExpanded = isMetadataExpanded,
                 isStarred = isStarred,
                 suppressEntityActionChips = suppressEntityActionChips,
                 swipeToReplyEnabled = swipeToReplyEnabled,
@@ -9663,10 +9824,29 @@ private fun ConversationReplyBar(
     onDismissQuickReplyError: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val replyInputFocusRequester = remember { FocusRequester() }
     val reducedMotionEnabled = rememberReducedMotionEnabled()
     var showQuickReplyStrip by rememberSaveable(threadKey) { mutableStateOf(false) }
     var showQuickReplyManagerSheet by rememberSaveable(threadKey) { mutableStateOf(false) }
     var isReplyFieldFocused by remember(threadKey) { mutableStateOf(false) }
+    var previousQuotedReplyMessageId by remember(threadKey) { mutableStateOf(quotedReplyTarget?.messageId) }
+    var previousEditingFailedMessageId by remember(threadKey) { mutableStateOf(editingFailedMessage?.messageId) }
+    LaunchedEffect(quotedReplyTarget?.messageId, editingFailedMessage?.messageId) {
+        val currentQuotedId = quotedReplyTarget?.messageId
+        val currentEditingId = editingFailedMessage?.messageId
+        val enteredQuotedReply = currentQuotedId != null && currentQuotedId != previousQuotedReplyMessageId
+        val enteredFailedEdit = currentEditingId != null && currentEditingId != previousEditingFailedMessageId
+        previousQuotedReplyMessageId = currentQuotedId
+        previousEditingFailedMessageId = currentEditingId
+        if (enteredQuotedReply || enteredFailedEdit) {
+            runCatching { replyInputFocusRequester.requestFocus() }
+            if (!isConversationScreenReaderActive(context)) {
+                keyboardController?.show()
+            }
+        }
+    }
     val canManageQuickReplies =
         onAddQuickReplyTemplate != null &&
             onEditQuickReplyTemplate != null &&
@@ -9961,6 +10141,7 @@ private fun ConversationReplyBar(
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
+                                .focusRequester(replyInputFocusRequester)
                                 .onFocusChanged { focusState ->
                                     isReplyFieldFocused = focusState.isFocused
                                 }.enterToSendKeyEvent(
@@ -11311,3 +11492,8 @@ internal fun extractSenderInitials(
 }
 
 private const val MAX_CONVERSATION_MULTI_PHOTO_ITEMS = 10
+
+private fun isConversationScreenReaderActive(context: Context): Boolean {
+    val manager = context.getSystemService(AccessibilityManager::class.java)
+    return manager?.isEnabled == true && manager.isTouchExplorationEnabled
+}

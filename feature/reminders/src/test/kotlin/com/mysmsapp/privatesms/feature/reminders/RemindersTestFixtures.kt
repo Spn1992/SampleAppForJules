@@ -1,7 +1,22 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.model.ReminderType
+
+internal fun ComposeContentTestRule.selectReminderFilter(category: ReminderFilterCategory) {
+    if (category in compactReminderFilterCategories(ReminderFilterCategory.ALL)) {
+        onNodeWithTag("reminders_filter_${category.name}").performClick()
+    } else {
+        onNodeWithTag(RemindersTestTags.FILTER_MORE_BUTTON).performClick()
+        waitForIdle()
+        onNodeWithTag(RemindersTestTags.filterSheetOption(category)).performScrollTo().performClick()
+    }
+    waitForIdle()
+}
 
 internal object RemindersTestFixtures {
     fun previewMockupState(): RemindersUiState =

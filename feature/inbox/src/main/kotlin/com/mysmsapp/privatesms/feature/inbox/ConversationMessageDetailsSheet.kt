@@ -141,7 +141,7 @@ internal object MessageDetailsFormatter {
             ?: resolvedSimLabel?.takeIf { it.isNotBlank() }
 
     @StringRes
-    private fun resolveDeliveryStatusRes(outboundMeta: OutboundMessageMeta?): Int? {
+    internal fun resolveDeliveryStatusRes(outboundMeta: OutboundMessageMeta?): Int? {
         val meta = outboundMeta ?: return null
         return when {
             meta.status == OutboundMessageStatus.SENDING -> R.string.inbox_message_details_status_sending

@@ -157,8 +157,7 @@ class WaveAk4RemindersTest {
             }
         }
 
-        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.selectReminderFilter(ReminderFilterCategory.COMPLETED)
 
         composeRule.onNodeWithTag("completed_reopen_done-1").performScrollTo().performClick()
         composeRule.waitForIdle()

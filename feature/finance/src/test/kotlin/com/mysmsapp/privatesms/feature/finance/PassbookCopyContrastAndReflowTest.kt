@@ -55,6 +55,7 @@ import kotlin.math.min
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class PassbookCopyContrastAndReflowTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -529,6 +530,176 @@ class PassbookCopyContrastAndReflowTest {
         assertEquals(listOf("goa-trip"), appliedTags)
         cancelNode.performClick()
         assertEquals(1, dismissClicks)
+    }
+
+    @Test
+    fun transactionDetailStickyFooter_reflowsStackedWith48dpTargetsAt200PercentFontScaleOn320dpWidth() {
+        var saveClicks = 0
+        var duplicateClicks = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(320.dp)
+                                .testTag("detail_footer_reflow_container"),
+                    ) {
+                        TransactionDetailStickyFooter(
+                            enabled = true,
+                            onSave = { saveClicks++ },
+                            onDuplicate = { duplicateClicks++ },
+                        )
+                    }
+                }
+            }
+        }
+
+        val containerBounds = composeRule.onNodeWithTag("detail_footer_reflow_container").getBoundsInRoot()
+        val saveNode = composeRule.onNodeWithTag("save_override_button")
+        val duplicateNode = composeRule.onNodeWithTag("detail_duplicate_transaction_button")
+        saveNode.assertIsDisplayed()
+        duplicateNode.assertIsDisplayed()
+
+        val saveBounds = saveNode.getBoundsInRoot()
+        val duplicateBounds = duplicateNode.getBoundsInRoot()
+        assertTrue("Expected Save button height >= 48.dp, got ${saveBounds.height}", saveBounds.height >= 48.dp)
+        assertTrue("Expected Duplicate button height >= 48.dp, got ${duplicateBounds.height}", duplicateBounds.height >= 48.dp)
+        assertFalse(
+            "Expected Save ($saveBounds) and Duplicate ($duplicateBounds) buttons not to overlap",
+            saveBounds.overlaps(duplicateBounds),
+        )
+        assertTrue(
+            "Expected Save (${saveBounds.bottom}) stacked above Duplicate (${duplicateBounds.top})",
+            saveBounds.bottom <= duplicateBounds.top + 1.dp,
+        )
+        assertTrue(
+            "Expected Save right (${saveBounds.right}) within container (${containerBounds.right})",
+            saveBounds.right <= containerBounds.right + 1.dp,
+        )
+        assertTrue(
+            "Expected Duplicate right (${duplicateBounds.right}) within container (${containerBounds.right})",
+            duplicateBounds.right <= containerBounds.right + 1.dp,
+        )
+
+        saveNode.performClick()
+        duplicateNode.performClick()
+        assertEquals(1, saveClicks)
+        assertEquals(1, duplicateClicks)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun categoryRollupAndBreakdownRowsWithMomBadges_reflowWithoutOverlapOrClippingAt200PercentFontScaleOn320dpWidth() {
+        val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val categories =
+            listOf(
+                PassbookCategorySpendBreakdownItem(
+                    category = PassbookExpenseCategory.FOOD_AND_DINING,
+                    amountPaise = 48_500_00L,
+                    shareFraction = 0.65f,
+                    sharePercent = 65,
+                    transactionCount = 12,
+                    priorPeriodAmountPaise = 32_000_00L,
+                    momDeltaPaise = 16_500_00L,
+                    momDeltaPercent = 52,
+                ),
+            )
+        val merchants =
+            listOf(
+                PassbookTopMerchantSpendItem(
+                    merchantKey = "supermarket",
+                    merchantDisplayName = "Neighborhood Organic Supermarket & Bakery",
+                    amountPaise = 28_900_00L,
+                    shareFraction = 0.55f,
+                    sharePercent = 55,
+                    transactionCount = 7,
+                    priorPeriodAmountPaise = 19_000_00L,
+                    momDeltaPaise = 9_900_00L,
+                    momDeltaPercent = 52,
+                ),
+            )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Column(
+                        modifier =
+                            Modifier
+                                .width(320.dp)
+                                .verticalScroll(rememberScrollState())
+                                .testTag("analytics_badges_reflow_container"),
+                    ) {
+                        PassbookCategorySpendBreakdownCard(
+                            items = categories,
+                            hideBalances = false,
+                            onSelectCategory = {},
+                        )
+                        PassbookTopMerchantsCard(
+                            items = merchants,
+                            hideBalances = false,
+                            onSetMerchantBudget = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        val containerBounds = composeRule.onNodeWithTag("analytics_badges_reflow_container").getBoundsInRoot()
+        val groupId = PassbookExpenseCategory.FOOD_AND_DINING.defaultGroupId
+        val groupRowNode = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.categoryGroupRow(groupId))
+        val groupBadgeNode =
+            composeRule.onNodeWithTag(PassbookAnalyticsTestTags.categoryGroupMomBadge(groupId), useUnmergedTree = true)
+        groupRowNode.performScrollTo().assertIsDisplayed()
+        groupBadgeNode.assertIsDisplayed()
+        assertTrue(
+            "Expected group row right within container",
+            groupRowNode.getBoundsInRoot().right <= containerBounds.right + 1.dp,
+        )
+        assertTrue(
+            "Expected group MoM badge right within container",
+            groupBadgeNode.getBoundsInRoot().right <= containerBounds.right + 1.dp,
+        )
+
+        val categoryRowNode = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.categoryRowByKey(foodKey))
+        val categoryBadgeNode =
+            composeRule.onNodeWithTag(PassbookAnalyticsTestTags.categoryMomBadge(foodKey), useUnmergedTree = true)
+        categoryRowNode.performScrollTo().assertIsDisplayed()
+        categoryBadgeNode.assertIsDisplayed()
+        assertTrue(
+            "Expected category row right within container",
+            categoryRowNode.getBoundsInRoot().right <= containerBounds.right + 1.dp,
+        )
+        assertTrue(
+            "Expected category MoM badge right within container",
+            categoryBadgeNode.getBoundsInRoot().right <= containerBounds.right + 1.dp,
+        )
+
+        val merchantRowNode = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.merchantRow(0))
+        val merchantBadgeNode =
+            composeRule.onNodeWithTag(PassbookAnalyticsTestTags.merchantMomBadge(0), useUnmergedTree = true)
+        val merchantBudgetButtonNode = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.merchantBudgetAction(0))
+        merchantRowNode.performScrollTo().assertIsDisplayed()
+        merchantBadgeNode.assertIsDisplayed()
+        merchantBudgetButtonNode.assertIsDisplayed()
+
+        val merchantBadgeBounds = merchantBadgeNode.getBoundsInRoot()
+        val merchantBudgetBounds = merchantBudgetButtonNode.getBoundsInRoot()
+        assertTrue(
+            "Expected merchant MoM badge right within container",
+            merchantBadgeBounds.right <= containerBounds.right + 1.dp,
+        )
+        assertTrue(
+            "Expected merchant budget button height >= 48.dp, got ${merchantBudgetBounds.height}",
+            merchantBudgetBounds.height >= 48.dp,
+        )
+        assertFalse(
+            "Expected merchant MoM badge ($merchantBadgeBounds) not to overlap budget button ($merchantBudgetBounds)",
+            merchantBadgeBounds.overlaps(merchantBudgetBounds),
+        )
     }
 
     private fun DpRect.overlaps(other: DpRect): Boolean =
