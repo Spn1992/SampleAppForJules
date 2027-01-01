@@ -510,8 +510,32 @@ class CiVerificationAndSbomGuardrailsTest {
     fun `AGENTS doc documents all active unit-test shards and CI helper self-test commands`() {
         val agentsDoc = File(repoRoot, "AGENTS.md").readText()
         val gradleGatesScript = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
-        val activeShards = parseShellArrayItems(gradleGatesScript, "UNIT_TEST_SHARD_NAMES")
+        assertAgentsDocUnitTestShards(agentsDoc, gradleGatesScript)
 
+        val ciQuickJob = extractWorkflowJobBlock(File(repoRoot, ".github/workflows/ci.yml").readText(), "quick-checks")
+        val releaseQuickJob =
+            extractWorkflowJobBlock(File(repoRoot, ".github/workflows/release.yml").readText(), "verify-quick-and-version")
+        val workflowSelfTestScripts = extractWorkflowSelfTestScripts(ciQuickJob) + extractWorkflowSelfTestScripts(releaseQuickJob)
+
+        assertTrue(workflowSelfTestScripts.isNotEmpty(), "Expected workflow --self-test scripts to verify in AGENTS.md")
+        workflowSelfTestScripts.forEach { scriptPath ->
+            val command = "./$scriptPath --self-test"
+            assertTrue(
+                agentsDoc.contains(command),
+                "AGENTS.md must document CI helper self-test command '$command'",
+            )
+        }
+        assertTrue(
+            Regex("""(?m)^\s*\./scripts/ci/verify_ci_syntax\.sh\s*$""").containsMatchIn(agentsDoc),
+            "AGENTS.md must document standalone './scripts/ci/verify_ci_syntax.sh' command",
+        )
+    }
+
+    private fun assertAgentsDocUnitTestShards(
+        agentsDoc: String,
+        gradleGatesScript: String,
+    ) {
+        val activeShards = parseShellArrayItems(gradleGatesScript, "UNIT_TEST_SHARD_NAMES")
         assertTrue(activeShards.isNotEmpty(), "Expected active shards in UNIT_TEST_SHARD_NAMES")
         val shardGroupingLine =
             agentsDoc
@@ -540,44 +564,20 @@ class CiVerificationAndSbomGuardrailsTest {
                 "AGENTS.md module grouping for shard `$shard` must match $arrayName in verify_gradle_gates.sh",
             )
         }
-        assertFalse(
-            agentsDoc.contains("backup-and-security"),
-            "AGENTS.md must not reference removed unit-test shard 'backup-and-security'",
-        )
-        assertFalse(
-            agentsDoc.contains("app-and-core"),
-            "AGENTS.md must not reference removed unit-test shard 'app-and-core'",
-        )
-        assertFalse(
-            agentsDoc.contains("`backup-standard`"),
-            "AGENTS.md must not reference removed unit-test shard 'backup-standard'",
-        )
-        assertFalse(
-            agentsDoc.contains("backup-offline-and-security"),
-            "AGENTS.md must not reference removed unit-test shard 'backup-offline-and-security'",
-        )
-        assertFalse(
-            agentsDoc.contains("settings-and-features"),
-            "AGENTS.md must not reference removed unit-test shard 'settings-and-features'",
-        )
-
-        val ciQuickJob = extractWorkflowJobBlock(File(repoRoot, ".github/workflows/ci.yml").readText(), "quick-checks")
-        val releaseQuickJob =
-            extractWorkflowJobBlock(File(repoRoot, ".github/workflows/release.yml").readText(), "verify-quick-and-version")
-        val workflowSelfTestScripts = extractWorkflowSelfTestScripts(ciQuickJob) + extractWorkflowSelfTestScripts(releaseQuickJob)
-
-        assertTrue(workflowSelfTestScripts.isNotEmpty(), "Expected workflow --self-test scripts to verify in AGENTS.md")
-        workflowSelfTestScripts.forEach { scriptPath ->
-            val command = "./$scriptPath --self-test"
-            assertTrue(
-                agentsDoc.contains(command),
-                "AGENTS.md must document CI helper self-test command '$command'",
+        val removedShards =
+            listOf(
+                "backup-and-security" to "backup-and-security",
+                "app-and-core" to "app-and-core",
+                "`backup-standard`" to "backup-standard",
+                "backup-offline-and-security" to "backup-offline-and-security",
+                "settings-and-features" to "settings-and-features",
+            )
+        removedShards.forEach { (needle, label) ->
+            assertFalse(
+                agentsDoc.contains(needle),
+                "AGENTS.md must not reference removed unit-test shard '$label'",
             )
         }
-        assertTrue(
-            Regex("""(?m)^\s*\./scripts/ci/verify_ci_syntax\.sh\s*$""").containsMatchIn(agentsDoc),
-            "AGENTS.md must document standalone './scripts/ci/verify_ci_syntax.sh' command",
-        )
     }
 
     private fun extractWorkflowSelfTestScripts(jobBlock: String): Set<String> =
@@ -1624,67 +1624,33 @@ class CiVerificationAndSbomGuardrailsTest {
                 ?.get(1)
                 ?: error("Unable to locate :feature:backup flavor split in resolve_shard_unit_test_tasks()")
 
-        val standardDebugBranch =
-            Regex("""(?ms)^\s*backup-standard-debug\)(.*?);;""")
-                .find(backupBranch)
-                ?.groupValues
-                ?.get(1)
-                ?: error("Unable to locate backup-standard-debug case in :feature:backup split")
-        val standardReleaseBranch =
-            Regex("""(?ms)^\s*backup-standard-release\)(.*?);;""")
-                .find(backupBranch)
-                ?.groupValues
-                ?.get(1)
-                ?: error("Unable to locate backup-standard-release case in :feature:backup split")
-        val offlineDebugBranch =
-            Regex("""(?ms)^\s*backup-offline-debug\)(.*?);;""")
-                .find(backupBranch)
-                ?.groupValues
-                ?.get(1)
-                ?: error("Unable to locate backup-offline-debug case in :feature:backup split")
-        val offlineReleaseBranch =
-            Regex("""(?ms)^\s*backup-offline-release\)(.*?);;""")
-                .find(backupBranch)
-                ?.groupValues
-                ?.get(1)
-                ?: error("Unable to locate backup-offline-release case in :feature:backup split")
-
-        assertTrue(
-            standardDebugBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardDebugUnitTest")"""),
-            "backup-standard-debug must map :feature:backup to testStandardDebugUnitTest",
+        assertBackupShardCase(
+            backupBranch = backupBranch,
+            shardName = "backup-standard-debug",
+            expectedTask = ":feature:backup:testStandardDebugUnitTest",
+            forbiddenTokens = listOf("Offline", "Release"),
+            fullRunOnly = false,
         )
-        assertFalse(
-            standardDebugBranch.contains("Offline") || standardDebugBranch.contains("Release"),
-            "backup-standard-debug must not execute offline or release :feature:backup unit tests",
+        assertBackupShardCase(
+            backupBranch = backupBranch,
+            shardName = "backup-standard-release",
+            expectedTask = ":feature:backup:testStandardReleaseUnitTest",
+            forbiddenTokens = listOf("Offline", "Debug"),
+            fullRunOnly = true,
         )
-
-        assertTrue(
-            standardReleaseBranch.contains("""PR_MODE" != "true"""") &&
-                standardReleaseBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardReleaseUnitTest")"""),
-            "backup-standard-release must map :feature:backup to testStandardReleaseUnitTest on full runs only",
+        assertBackupShardCase(
+            backupBranch = backupBranch,
+            shardName = "backup-offline-debug",
+            expectedTask = ":feature:backup:testOfflineDebugUnitTest",
+            forbiddenTokens = listOf("Standard", "Release"),
+            fullRunOnly = false,
         )
-        assertFalse(
-            standardReleaseBranch.contains("Offline") || standardReleaseBranch.contains("Debug"),
-            "backup-standard-release must not execute offline or debug :feature:backup unit tests",
-        )
-
-        assertTrue(
-            offlineDebugBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineDebugUnitTest")"""),
-            "backup-offline-debug must map :feature:backup to testOfflineDebugUnitTest",
-        )
-        assertFalse(
-            offlineDebugBranch.contains("Standard") || offlineDebugBranch.contains("Release"),
-            "backup-offline-debug must not execute standard or release :feature:backup unit tests",
-        )
-
-        assertTrue(
-            offlineReleaseBranch.contains("""PR_MODE" != "true"""") &&
-                offlineReleaseBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineReleaseUnitTest")"""),
-            "backup-offline-release must map :feature:backup to testOfflineReleaseUnitTest on full runs only",
-        )
-        assertFalse(
-            offlineReleaseBranch.contains("Standard") || offlineReleaseBranch.contains("Debug"),
-            "backup-offline-release must not execute standard or debug :feature:backup unit tests",
+        assertBackupShardCase(
+            backupBranch = backupBranch,
+            shardName = "backup-offline-release",
+            expectedTask = ":feature:backup:testOfflineReleaseUnitTest",
+            forbiddenTokens = listOf("Standard", "Debug"),
+            fullRunOnly = true,
         )
 
         assertFalse(
@@ -1700,6 +1666,37 @@ class CiVerificationAndSbomGuardrailsTest {
             1,
             shardTaskInvocations,
             "run_sharded_test_stage() must execute SHARD_UNIT_TEST_TASKS in a single run_gradle invocation",
+        )
+    }
+
+    private fun assertBackupShardCase(
+        backupBranch: String,
+        shardName: String,
+        expectedTask: String,
+        forbiddenTokens: List<String>,
+        fullRunOnly: Boolean,
+    ) {
+        val caseBody =
+            Regex("""(?ms)^\s*${Regex.escape(shardName)}\)(.*?);;""")
+                .find(backupBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate $shardName case in :feature:backup split")
+        val taskAssignment = """SHARD_UNIT_TEST_TASKS+=("$expectedTask")"""
+        if (fullRunOnly) {
+            assertTrue(
+                caseBody.contains("""PR_MODE" != "true"""") && caseBody.contains(taskAssignment),
+                "$shardName must map :feature:backup to $expectedTask on full runs only",
+            )
+        } else {
+            assertTrue(
+                caseBody.contains(taskAssignment),
+                "$shardName must map :feature:backup to $expectedTask",
+            )
+        }
+        assertFalse(
+            forbiddenTokens.any { caseBody.contains(it) },
+            "$shardName must not execute forbidden :feature:backup unit tests ($forbiddenTokens)",
         )
     }
 
