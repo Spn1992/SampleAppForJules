@@ -43,6 +43,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupStatusKind
 import com.mysmsapp.privatesms.feature.backup.ui.canRetryFailedBackupOperation
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -67,112 +68,117 @@ class WaveN1015SafArchiveDeletionTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun storageDelete_prunesUnreferencedBlobs_whenRemainingArchiveVerifiesCleanly() {
-        val env = createSafTestEnv("storage_prune_ok")
-        val keptSha = "a".repeat(64)
-        val orphanSha = "b".repeat(64)
-        env.writeBlob(keptSha)
-        env.writeBlob(orphanSha)
-        val keptArchive = env.writeStreamingArchive("sms-backup-kept.psmsbak", listOf(keptSha), 1_764_920_000_000L)
-        val deletedArchive = env.writeStreamingArchive("sms-backup-deleted.psmsbak", listOf(orphanSha), 1_764_928_800_000L)
-        val callerPassphrase = env.passphrase.copyOf()
+    fun storageDelete_prunesUnreferencedBlobs_whenRemainingArchiveVerifiesCleanly() =
+        runTest {
+            val env = createSafTestEnv("storage_prune_ok")
+            val keptSha = "a".repeat(64)
+            val orphanSha = "b".repeat(64)
+            env.writeBlob(keptSha)
+            env.writeBlob(orphanSha)
+            val keptArchive = env.writeStreamingArchive("sms-backup-kept.psmsbak", listOf(keptSha), 1_764_920_000_000L)
+            val deletedArchive = env.writeStreamingArchive("sms-backup-deleted.psmsbak", listOf(orphanSha), 1_764_928_800_000L)
+            val callerPassphrase = env.passphrase.copyOf()
 
-        val result =
-            env.storage.deleteArchiveWithSafeBlobPruning(
-                treeUri = TEST_TREE_URI,
-                archive = deletedArchive,
-                passphrase = callerPassphrase,
-                recoveryKey = env.recoveryKey,
-            )
+            val result =
+                env.storage.deleteArchiveWithSafeBlobPruningSuspend(
+                    treeUri = TEST_TREE_URI,
+                    archive = deletedArchive,
+                    passphrase = callerPassphrase,
+                    recoveryKey = env.recoveryKey,
+                )
 
-        assertEquals(deletedArchive, result.deletedArchive)
-        assertEquals(listOf(keptArchive.name), result.remainingArchives.map { it.name })
-        assertEquals(1, result.prunedBlobCount)
-        assertNull(result.skippedBlobPruningReason)
-        assertEquals(setOf(keptSha), env.storage.listBlobs(TEST_TREE_URI))
-        assertTrue("Caller passphrase array must remain intact", callerPassphrase.contentEquals(env.passphrase))
-    }
-
-    @Test
-    fun storageDelete_lastArchive_prunesAllBlobsEvenWithoutCredentials() {
-        val env = createSafTestEnv("storage_delete_last")
-        val blobSha = "c".repeat(64)
-        env.writeBlob(blobSha)
-        val onlyArchive = env.writeStreamingArchive("sms-backup-only.psmsbak", listOf(blobSha), 1_764_928_800_000L)
-
-        val result =
-            env.storage.deleteArchiveWithSafeBlobPruning(
-                treeUri = TEST_TREE_URI,
-                archive = onlyArchive,
-                passphrase = null,
-                recoveryKey = null,
-            )
-
-        assertTrue(result.remainingArchives.isEmpty())
-        assertEquals(1, result.prunedBlobCount)
-        assertNull(result.skippedBlobPruningReason)
-        assertTrue(env.storage.listBlobs(TEST_TREE_URI).isEmpty())
-    }
+            assertEquals(deletedArchive, result.deletedArchive)
+            assertEquals(listOf(keptArchive.name), result.remainingArchives.map { it.name })
+            assertEquals(1, result.prunedBlobCount)
+            assertNull(result.skippedBlobPruningReason)
+            assertEquals(setOf(keptSha), env.storage.listBlobs(TEST_TREE_URI))
+            assertTrue("Caller passphrase array must remain intact", callerPassphrase.contentEquals(env.passphrase))
+        }
 
     @Test
-    fun storageDelete_skipsBlobPruning_whenRemainingArchiveFailsVerification() {
-        val env = createSafTestEnv("storage_unverified_remaining")
-        val blobSha = "d".repeat(64)
-        env.writeBlob(blobSha)
-        env.writeCorruptedArchive("sms-backup-corrupted.psmsbak", 1_764_920_000_000L)
-        val deletedArchive = env.writeStreamingArchive("sms-backup-good.psmsbak", listOf(blobSha), 1_764_928_800_000L)
+    fun storageDelete_lastArchive_prunesAllBlobsEvenWithoutCredentials() =
+        runTest {
+            val env = createSafTestEnv("storage_delete_last")
+            val blobSha = "c".repeat(64)
+            env.writeBlob(blobSha)
+            val onlyArchive = env.writeStreamingArchive("sms-backup-only.psmsbak", listOf(blobSha), 1_764_928_800_000L)
 
-        val result =
-            env.storage.deleteArchiveWithSafeBlobPruning(
+            val result =
+                env.storage.deleteArchiveWithSafeBlobPruningSuspend(
+                    treeUri = TEST_TREE_URI,
+                    archive = onlyArchive,
+                    passphrase = null,
+                    recoveryKey = null,
+                )
+
+            assertTrue(result.remainingArchives.isEmpty())
+            assertEquals(1, result.prunedBlobCount)
+            assertNull(result.skippedBlobPruningReason)
+            assertTrue(env.storage.listBlobs(TEST_TREE_URI).isEmpty())
+        }
+
+    @Test
+    fun storageDelete_skipsBlobPruning_whenRemainingArchiveFailsVerification() =
+        runTest {
+            val env = createSafTestEnv("storage_unverified_remaining")
+            val blobSha = "d".repeat(64)
+            env.writeBlob(blobSha)
+            env.writeCorruptedArchive("sms-backup-corrupted.psmsbak", 1_764_920_000_000L)
+            val deletedArchive = env.writeStreamingArchive("sms-backup-good.psmsbak", listOf(blobSha), 1_764_928_800_000L)
+
+            val result =
+                env.storage.deleteArchiveWithSafeBlobPruningSuspend(
+                    treeUri = TEST_TREE_URI,
+                    archive = deletedArchive,
+                    passphrase = env.passphrase.copyOf(),
+                    recoveryKey = env.recoveryKey,
+                )
+
+            assertEquals(listOf("sms-backup-corrupted.psmsbak"), result.remainingArchives.map { it.name })
+            assertEquals(0, result.prunedBlobCount)
+            assertNotNull(result.skippedBlobPruningReason)
+            assertTrue(result.skippedBlobPruningReason.orEmpty().contains("kept safely"))
+            assertEquals(setOf(blobSha), env.storage.listBlobs(TEST_TREE_URI))
+        }
+
+    @Test
+    fun storageDelete_skipsBlobPruning_whenCredentialsMissing() =
+        runTest {
+            val env = createSafTestEnv("storage_missing_creds")
+            val blobSha = "e".repeat(64)
+            env.writeBlob(blobSha)
+            env.writeStreamingArchive("sms-backup-kept.psmsbak", listOf(blobSha), 1_764_920_000_000L)
+            val deletedArchive = env.writeStreamingArchive("sms-backup-deleted.psmsbak", listOf(blobSha), 1_764_928_800_000L)
+
+            val result =
+                env.storage.deleteArchiveWithSafeBlobPruningSuspend(
+                    treeUri = TEST_TREE_URI,
+                    archive = deletedArchive,
+                    passphrase = null,
+                    recoveryKey = null,
+                )
+
+            assertEquals(listOf("sms-backup-kept.psmsbak"), result.remainingArchives.map { it.name })
+            assertEquals(0, result.prunedBlobCount)
+            assertNotNull(result.skippedBlobPruningReason)
+            assertTrue(result.skippedBlobPruningReason.orEmpty().contains("kept safely"))
+            assertEquals(setOf(blobSha), env.storage.listBlobs(TEST_TREE_URI))
+        }
+
+    @Test(expected = SecurityException::class)
+    fun storageDelete_throwsSecurityException_whenWritePermissionExpired() =
+        runTest {
+            val env = createSafTestEnv("storage_perm_expired")
+            val archive = env.writeStreamingArchive("sms-backup-locked.psmsbak", emptyList(), 1_764_928_800_000L)
+            env.gateway.revokePersistablePermission(TEST_TREE_URI)
+
+            env.storage.deleteArchiveWithSafeBlobPruningSuspend(
                 treeUri = TEST_TREE_URI,
-                archive = deletedArchive,
+                archive = archive,
                 passphrase = env.passphrase.copyOf(),
                 recoveryKey = env.recoveryKey,
             )
-
-        assertEquals(listOf("sms-backup-corrupted.psmsbak"), result.remainingArchives.map { it.name })
-        assertEquals(0, result.prunedBlobCount)
-        assertNotNull(result.skippedBlobPruningReason)
-        assertTrue(result.skippedBlobPruningReason.orEmpty().contains("kept safely"))
-        assertEquals(setOf(blobSha), env.storage.listBlobs(TEST_TREE_URI))
-    }
-
-    @Test
-    fun storageDelete_skipsBlobPruning_whenCredentialsMissing() {
-        val env = createSafTestEnv("storage_missing_creds")
-        val blobSha = "e".repeat(64)
-        env.writeBlob(blobSha)
-        env.writeStreamingArchive("sms-backup-kept.psmsbak", listOf(blobSha), 1_764_920_000_000L)
-        val deletedArchive = env.writeStreamingArchive("sms-backup-deleted.psmsbak", listOf(blobSha), 1_764_928_800_000L)
-
-        val result =
-            env.storage.deleteArchiveWithSafeBlobPruning(
-                treeUri = TEST_TREE_URI,
-                archive = deletedArchive,
-                passphrase = null,
-                recoveryKey = null,
-            )
-
-        assertEquals(listOf("sms-backup-kept.psmsbak"), result.remainingArchives.map { it.name })
-        assertEquals(0, result.prunedBlobCount)
-        assertNotNull(result.skippedBlobPruningReason)
-        assertTrue(result.skippedBlobPruningReason.orEmpty().contains("kept safely"))
-        assertEquals(setOf(blobSha), env.storage.listBlobs(TEST_TREE_URI))
-    }
-
-    @Test(expected = SecurityException::class)
-    fun storageDelete_throwsSecurityException_whenWritePermissionExpired() {
-        val env = createSafTestEnv("storage_perm_expired")
-        val archive = env.writeStreamingArchive("sms-backup-locked.psmsbak", emptyList(), 1_764_928_800_000L)
-        env.gateway.revokePersistablePermission(TEST_TREE_URI)
-
-        env.storage.deleteArchiveWithSafeBlobPruning(
-            treeUri = TEST_TREE_URI,
-            archive = archive,
-            passphrase = env.passphrase.copyOf(),
-            recoveryKey = env.recoveryKey,
-        )
-    }
+        }
 
     @Test
     fun viewModelDelete_enforcesAuthAndFinanceLockGating_andConsumesOneShotToken() {

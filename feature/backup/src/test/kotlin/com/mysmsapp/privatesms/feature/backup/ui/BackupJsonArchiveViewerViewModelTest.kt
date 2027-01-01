@@ -248,11 +248,6 @@ class BackupJsonArchiveViewerViewModelTest {
             assertNotNull(afterFirstFailure.pendingRestorePreview?.viewerErrorMessage)
             assertNull(afterFirstFailure.statusMessage)
 
-            viewModel.onDismissRestorePreviewError()
-            val afterDismiss = viewModel.uiState.value.pendingRestorePreview
-            assertNotNull(afterDismiss)
-            assertNull(afterDismiss?.viewerErrorMessage)
-
             viewModel.onViewPendingRestorePreview()
             advanceUntilIdle()
             assertNotNull(

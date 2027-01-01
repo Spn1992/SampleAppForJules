@@ -212,7 +212,7 @@ class WaveN307KeyBoundSidecarBlobSafTest {
             assertTrue(keyBoundFile.renameTo(File(blobsDir, "$legacySha.psmsblob")))
             assertEquals(setOf(legacySha), safStorage.listBlobs(treeUri))
 
-            val verifyResult = safStorage.verifyLatestBackup(treeUri, passphrase.copyOf(), recoveryKeyObj)
+            val verifyResult = safStorage.verifyLatestBackupSuspend(treeUri, passphrase.copyOf(), recoveryKeyObj)
             assertEquals(r1.safResult.writtenEntry.name, verifyResult.verifiedEntry.name)
             assertEquals(1, verifyResult.verifiedBlobCount)
             assertSafArchiveRestoresAttachment(safStorage, treeUri, r1.safResult.writtenEntry.uriString, passphrase, legacyBytes, logger)

@@ -3437,17 +3437,6 @@ class BackupSettingsViewModel
             }
         }
 
-        fun onDismissRestorePreviewError() {
-            _uiState.update { state ->
-                val pending = state.pendingRestorePreview ?: return@update state
-                if (pending.viewerErrorMessage == null) {
-                    state
-                } else {
-                    state.copy(pendingRestorePreview = pending.copy(viewerErrorMessage = null))
-                }
-            }
-        }
-
         fun onViewPendingRestorePreview() {
             val pending = _uiState.value.pendingRestorePreview ?: return
             val cleanPending = pending.copy(viewerErrorMessage = null)

@@ -27,10 +27,8 @@ import com.mysmsapp.privatesms.feature.backup.SafDocumentBackupStore
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.FileNotFoundException
@@ -614,21 +612,6 @@ class SafBackupStorage(
      * pruning is skipped, and [SafDeleteArchiveResult.skippedBlobPruningReason] explains that local
      * attachments were kept safely.
      */
-    fun deleteArchiveWithSafeBlobPruning(
-        treeUri: String,
-        archive: SafArchiveEntry,
-        passphrase: CharArray? = null,
-        recoveryKey: RecoveryKey? = null,
-    ): SafDeleteArchiveResult =
-        runBlocking(Dispatchers.IO) {
-            deleteArchiveWithSafeBlobPruningSuspend(
-                treeUri = treeUri,
-                archive = archive,
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-            )
-        }
-
     suspend fun deleteArchiveWithSafeBlobPruningSuspend(
         treeUri: String,
         archive: SafArchiveEntry,
@@ -728,19 +711,6 @@ class SafBackupStorage(
      * and SHA-256 integrity without writing any plaintext bytes to disk or modifying any files.
      * Prefers Slot 2 ([recoveryKey]) and falls back to Slot 1 ([passphrase]) if Slot 2 fails.
      */
-    fun verifyLatestBackup(
-        treeUri: String,
-        passphrase: CharArray,
-        recoveryKey: RecoveryKey,
-    ): SafArchiveVerificationResult =
-        runBlocking(Dispatchers.IO) {
-            verifyLatestBackupSuspend(
-                treeUri = treeUri,
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-            )
-        }
-
     suspend fun verifyLatestBackupSuspend(
         treeUri: String,
         passphrase: CharArray,
@@ -885,26 +855,6 @@ class SafBackupStorage(
      * referenced blob SHA-256 sets so post-rotation mark-and-sweep GC never re-decrypts retained
      * archives. Returns immediately with zero archive reads when `blobs/` is empty.
      */
-    @Suppress("LongParameterList")
-    fun scanRetainedArchiveBlobs(
-        treeUri: String,
-        passphrase: CharArray,
-        recoveryKey: RecoveryKey,
-        blobIndex: SafBlobIndex? = null,
-        retentionPolicy: BackupRetentionPolicy? = null,
-        nowEpochMs: Long? = null,
-    ): RetainedArchiveBlobScan =
-        runBlocking(Dispatchers.IO) {
-            scanRetainedArchiveBlobsSuspend(
-                treeUri = treeUri,
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-                blobIndex = blobIndex,
-                retentionPolicy = retentionPolicy,
-                nowEpochMs = nowEpochMs,
-            )
-        }
-
     @Suppress("LongParameterList", "TooGenericExceptionCaught", "LongMethod")
     suspend fun scanRetainedArchiveBlobsSuspend(
         treeUri: String,

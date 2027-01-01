@@ -1094,7 +1094,7 @@ class SidecarBlobStreamingAcceptanceTest {
 
             h.argon2Calls.set(0)
             val fallback =
-                h.safStorage.scanRetainedArchiveBlobs(
+                h.safStorage.scanRetainedArchiveBlobsSuspend(
                     h.treeUri,
                     h.passphrase,
                     RecoveryKey.generate(),
