@@ -150,6 +150,18 @@ class SchedulerViewModel(
             vaultMembershipResolver = vaultMembershipResolver,
         )
 
+    init {
+        var wasUnlocked = !vaultGuard.isVaultLocked()
+        viewModelScope.launch {
+            vaultGuard.isVaultLockedFlow.collect { isLocked ->
+                if (isLocked && wasUnlocked) {
+                    sheetStateController.clearAllSheets()
+                }
+                wasUnlocked = !isLocked
+            }
+        }
+    }
+
     private val observedMessages: Flow<ObservedMessagesState> =
         streamRetryTrigger.flatMapLatest {
             ledgerDao

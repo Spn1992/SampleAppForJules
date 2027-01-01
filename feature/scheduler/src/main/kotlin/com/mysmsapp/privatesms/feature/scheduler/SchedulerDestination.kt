@@ -269,7 +269,7 @@ fun SchedulerRoute(
     viewModel: SchedulerViewModel,
     onBackClick: () -> Unit,
     onScheduleSmsClick: () -> Unit = {},
-    onEditScheduledSmsClick: (String) -> Unit = {},
+    @Suppress("UnusedParameter") onEditScheduledSmsClick: (String) -> Unit = {},
     onNavigateBottomTab: (PrimaryBottomNavTab) -> Unit = {},
     initialSelectedScheduleUuid: String? = null,
     showBottomNavBar: Boolean = false,
@@ -293,7 +293,8 @@ fun SchedulerRoute(
 
     fun openInlineEdit(uuid: String) {
         if (resolveActionSheetTarget(state, uuid) == null) {
-            onEditScheduledSmsClick(uuid)
+            viewModel.dismissNeedsAttentionSheet()
+            viewModel.dismissInlineEdit()
             return
         }
         viewModel.openInlineEdit(uuid)
@@ -390,17 +391,28 @@ fun SchedulerRoute(
         val attentionUuid = sheetHostState.needsAttentionSheetUuid
         if (attentionUuid != null) {
             val attentionItem = state.needsAttentionItems.firstOrNull { it.scheduleUuid == attentionUuid }
-            NeedsAttentionActionSheet(
-                recipientTitle = attentionItem?.recipientTitle ?: stringResource(R.string.scheduler_attention_default_recipient),
-                onEditScheduleClick = {
-                    viewModel.dismissNeedsAttentionSheet()
-                    openInlineEdit(attentionUuid)
-                },
-                onCancelMessageClick = {
-                    viewModel.requestCancelConfirmation(attentionUuid)
-                },
-                onDismiss = viewModel::dismissNeedsAttentionSheet,
-            )
+            if (attentionItem == null) {
+                if (!state.isLoading) {
+                    LaunchedEffect(attentionUuid) {
+                        viewModel.dismissNeedsAttentionSheet()
+                    }
+                }
+            } else {
+                NeedsAttentionActionSheet(
+                    recipientTitle =
+                        attentionItem.recipientTitle.ifBlank {
+                            stringResource(R.string.scheduler_attention_default_recipient)
+                        },
+                    onEditScheduleClick = {
+                        viewModel.dismissNeedsAttentionSheet()
+                        openInlineEdit(attentionUuid)
+                    },
+                    onCancelMessageClick = {
+                        viewModel.requestCancelConfirmation(attentionUuid)
+                    },
+                    onDismiss = viewModel::dismissNeedsAttentionSheet,
+                )
+            }
         }
 
         val activeEditTarget = sheetHostState.editingUuid?.let { resolveActionSheetTarget(state, it) }

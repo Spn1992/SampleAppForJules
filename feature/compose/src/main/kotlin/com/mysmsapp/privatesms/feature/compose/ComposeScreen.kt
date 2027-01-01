@@ -112,6 +112,7 @@ import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultGuard
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -134,6 +135,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSetting
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
@@ -831,6 +833,7 @@ class ComposeViewModel(
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
     private val contactPickerSearchDebounceMs: Long = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
     private val contactSearchDebounceMs: Long = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
+    private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
 ) : ViewModel() {
     internal data class ScheduledMessageCreateArgs(
         val recipientList: List<String>,
@@ -877,6 +880,7 @@ class ComposeViewModel(
         customQuickRepliesStore: CustomQuickRepliesStore,
         draftMmsAttachmentStore: DraftMmsAttachmentStore,
         vaultMembershipResolver: VaultMembershipResolver,
+        vaultAuthSessionManager: VaultAuthSessionManager,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -904,6 +908,7 @@ class ComposeViewModel(
         vaultMembershipResolver = vaultMembershipResolver,
         contactPickerSearchDebounceMs = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
         contactSearchDebounceMs = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
+        vaultAuthSessionManager = vaultAuthSessionManager,
     )
 
     private var contactSearchJob: Job? = null
@@ -1777,6 +1782,44 @@ class ComposeViewModel(
     private fun loadScheduledMessageForEdit(scheduleUuid: String) {
         val dao = scheduledMessageLedgerDao ?: return
         viewModelScope.launch {
+            val vaultGuard =
+                ScheduledMessageVaultGuard(
+                    ledgerDao = dao,
+                    vaultAuthSessionManager = vaultAuthSessionManager,
+                    vaultTrashDao = null,
+                    ioDispatcher = ioDispatcher,
+                    vaultMembershipResolver = vaultMembershipResolver,
+                )
+            val isBlockedByVaultLock =
+                if (vaultGuard.isVaultLocked()) {
+                    runCatching { vaultGuard.isScheduleUuidVaulted(scheduleUuid) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(true)
+                } else {
+                    false
+                }
+            if (isBlockedByVaultLock) {
+                _uiState.update { current ->
+                    current.copy(
+                        recipients = "",
+                        selectedRecipients = emptyList(),
+                        recipientQuery = "",
+                        body = "",
+                        subject = "",
+                        isSubjectFieldVisible = false,
+                        pendingAttachments = emptyList(),
+                        scheduledMmsAttachments = emptyList(),
+                        editingScheduleUuid = null,
+                        isEditingScheduledMms = false,
+                        showScheduleSheet = false,
+                        statusMessage = null,
+                        statusText = ComposeUiText.Resource(R.string.compose_schedule_load_unavailable_error),
+                        isStatusError = true,
+                        lastFailedAction = null,
+                    )
+                }
+                return@launch
+            }
             val loaded =
                 withContext(ioDispatcher) {
                     dao.getWithParts(scheduleUuid)
