@@ -6,21 +6,28 @@ import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
-import com.mysmsapp.privatesms.core.model.FinancialTransactionState
-import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
-import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
-import com.mysmsapp.privatesms.feature.finance.MANUAL_CASH_ACCOUNT_ID
+import com.mysmsapp.privatesms.feature.finance.CashWalletCycleRefreshSignature
+import com.mysmsapp.privatesms.feature.finance.CashWalletCycleSpendCalculator
+import com.mysmsapp.privatesms.feature.finance.CashWalletManualExpenseSignature
 import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
 import com.mysmsapp.privatesms.feature.finance.OfflineFxRate
+import com.mysmsapp.privatesms.feature.finance.PassbookCategoryKey
+import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryStore
+import com.mysmsapp.privatesms.feature.finance.PassbookDuplicateMergeLink
 import com.mysmsapp.privatesms.feature.finance.PassbookLocalMetadataStore
-import com.mysmsapp.privatesms.feature.finance.PassbookOfflineFxResolver
+import com.mysmsapp.privatesms.feature.finance.PassbookMerchantPatternRule
+import com.mysmsapp.privatesms.feature.finance.PassbookMerchantRuleActions
+import com.mysmsapp.privatesms.feature.finance.RefundLink
 import com.mysmsapp.privatesms.feature.finance.TransactionAnnotation
+import com.mysmsapp.privatesms.feature.finance.projectCashWalletCycleRefreshSignature
+import com.mysmsapp.privatesms.feature.finance.projectCashWalletManualExpenseSignature
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -29,8 +36,6 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOf
-import java.time.Instant
-import java.time.YearMonth
 import java.time.ZoneId
 
 private const val PASSBOOK_WIDGET_OPEN_PASSBOOK_REQUEST_CODE = 7500
@@ -61,6 +66,7 @@ internal data class PassbookQuickAddWidgetDependencies(
     val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
     val previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
     val passbookLocalMetadataStore: PassbookLocalMetadataStore? = null,
+    val passbookCustomCategoryStore: PassbookCustomCategoryStore? = null,
     val hideBalancesOverride: (suspend () -> Boolean)? = null,
     val nowEpochMs: Long = System.currentTimeMillis(),
     val zoneId: ZoneId = ZoneId.systemDefault(),
@@ -70,6 +76,12 @@ private data class PassbookWidgetMetadataSnapshot(
     val manualExpenses: List<ManualCashExpense>,
     val annotations: Map<String, TransactionAnnotation>,
     val offlineFxRates: Map<String, OfflineFxRate>,
+    val financialMonthStartDay: Int,
+    val mergedDuplicateLinks: List<PassbookDuplicateMergeLink>,
+    val refundLinks: List<RefundLink>,
+    val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+    val merchantPatternRules: List<PassbookMerchantPatternRule>,
+    val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions>,
 )
 
 internal suspend fun loadPassbookQuickAddWidgetState(
@@ -104,13 +116,21 @@ internal suspend fun loadPassbookQuickAddWidgetState(
     }
 
     val metadataStore = dependencies.passbookLocalMetadataStore ?: return PassbookQuickAddWidgetState.Empty
+    val customCategoryStore = dependencies.passbookCustomCategoryStore
     val snapshot =
         runCatching {
             metadataStore.awaitHydration()
+            customCategoryStore?.awaitHydration()
             PassbookWidgetMetadataSnapshot(
                 manualExpenses = metadataStore.manualCashExpenses.value,
                 annotations = metadataStore.annotations.value,
                 offlineFxRates = metadataStore.offlineFxRates.value,
+                financialMonthStartDay = metadataStore.financialMonthStartDay.value,
+                mergedDuplicateLinks = metadataStore.mergedDuplicateLinks.value,
+                refundLinks = metadataStore.refundLinks.value,
+                merchantCategoryRules = customCategoryStore?.merchantRules?.value.orEmpty(),
+                merchantPatternRules = customCategoryStore?.merchantPatternRules?.value.orEmpty(),
+                exactMerchantRuleActions = customCategoryStore?.exactMerchantRuleActions?.value.orEmpty(),
             )
         }.getOrElse { throwable ->
             if (throwable is CancellationException) throw throwable
@@ -123,6 +143,12 @@ internal suspend fun loadPassbookQuickAddWidgetState(
         zoneId = dependencies.zoneId,
         annotations = snapshot.annotations,
         offlineFxRates = snapshot.offlineFxRates,
+        financialMonthStartDay = snapshot.financialMonthStartDay,
+        mergedDuplicateLinks = snapshot.mergedDuplicateLinks,
+        refundLinks = snapshot.refundLinks,
+        merchantCategoryRules = snapshot.merchantCategoryRules,
+        merchantPatternRules = snapshot.merchantPatternRules,
+        exactMerchantRuleActions = snapshot.exactMerchantRuleActions,
     )
 }
 
@@ -138,56 +164,43 @@ private suspend fun resolvePassbookQuickAddPreviewPrivacyMode(
     }
 }
 
+@Suppress("LongParameterList")
 internal fun buildPassbookQuickAddContentState(
     manualCashExpenses: List<ManualCashExpense>,
     nowEpochMs: Long,
     zoneId: ZoneId = ZoneId.systemDefault(),
     annotations: Map<String, TransactionAnnotation> = emptyMap(),
     offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
+    refundLinks: List<RefundLink> = emptyList(),
+    merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
+    merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
 ): PassbookQuickAddWidgetState {
     if (manualCashExpenses.isEmpty()) return PassbookQuickAddWidgetState.Empty
-    val currentMonth = YearMonth.from(Instant.ofEpochMilli(nowEpochMs).atZone(zoneId))
-    var totalSpendPaise = 0L
-    var entryCount = 0
-    var unconvertedForeignEntryCount = 0
-    for (expense in manualCashExpenses) {
-        if (!isQualifyingCurrentMonthCashWalletDebit(expense, currentMonth, zoneId)) continue
-        val resolvedInrPaise =
-            PassbookOfflineFxResolver.resolveInrPaise(
-                transaction = expense.toFinancialTransaction(),
-                annotation = annotations[expense.id],
-                offlineFxRates = offlineFxRates,
-            )
-        if (resolvedInrPaise != null) {
-            totalSpendPaise += resolvedInrPaise
-            entryCount++
-        } else {
-            unconvertedForeignEntryCount++
-        }
-    }
-    if (entryCount == 0 && unconvertedForeignEntryCount == 0) {
+    val summary =
+        CashWalletCycleSpendCalculator.calculate(
+            manualCashExpenses = manualCashExpenses,
+            targetEpochMillis = nowEpochMs,
+            zoneId = zoneId,
+            annotations = annotations,
+            offlineFxRates = offlineFxRates,
+            financialMonthStartDay = financialMonthStartDay,
+            mergedDuplicateLinks = mergedDuplicateLinks,
+            refundLinks = refundLinks,
+            merchantCategoryRules = merchantCategoryRules,
+            merchantPatternRules = merchantPatternRules,
+            exactMerchantRuleActions = exactMerchantRuleActions,
+        )
+    if (summary.qualifyingEntryCount == 0 && summary.unconvertedForeignEntryCount == 0) {
         return PassbookQuickAddWidgetState.Empty
     }
     return PassbookQuickAddWidgetState.Content(
-        monthCashSpendPaise = totalSpendPaise,
-        monthCashEntryCount = entryCount,
-        unconvertedForeignEntryCount = unconvertedForeignEntryCount,
+        monthCashSpendPaise = summary.totalSpendInrPaise,
+        monthCashEntryCount = summary.qualifyingEntryCount,
+        unconvertedForeignEntryCount = summary.unconvertedForeignEntryCount,
     )
-}
-
-private fun isQualifyingCurrentMonthCashWalletDebit(
-    expense: ManualCashExpense,
-    currentMonth: YearMonth,
-    zoneId: ZoneId,
-): Boolean {
-    if (expense.isTransfer) return false
-    if (expense.state != FinancialTransactionState.POSTED_EXPENSE) return false
-    if (expense.direction != TransactionDirection.DEBIT) return false
-    if (expense.amountPaise <= 0L) return false
-    val resolvedAccountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(expense.accountId)
-    if (resolvedAccountId != MANUAL_CASH_ACCOUNT_ID) return false
-    val expenseMonth = YearMonth.from(Instant.ofEpochMilli(expense.occurredAtEpochMillis).atZone(zoneId))
-    return expenseMonth == currentMonth
 }
 
 internal object PassbookQuickAddWidgetRenderer {
@@ -364,81 +377,97 @@ internal object PassbookQuickAddWidgetRenderer {
         )
 }
 
-internal data class WidgetManualCashSignature(
-    val id: String,
-    val amountPaise: Long,
-    val occurredAtEpochMillis: Long,
-    val state: String,
-    val direction: String,
-    val accountId: String,
-    val currencyCode: String,
-)
+internal typealias WidgetManualCashSignature = CashWalletManualExpenseSignature
 
-internal data class WidgetPassbookQuickAddRefreshSignature(
-    val manualCashExpenses: List<WidgetManualCashSignature>,
-    val billedInrOverrides: List<Pair<String, Long>>,
-    val offlineFxRates: List<Pair<String, Long>>,
-)
+internal typealias WidgetPassbookQuickAddRefreshSignature = CashWalletCycleRefreshSignature
 
 internal fun projectWidgetManualCashSignature(expenses: List<ManualCashExpense>): List<WidgetManualCashSignature> =
-    expenses.map { expense ->
-        WidgetManualCashSignature(
-            id = expense.id,
-            amountPaise = expense.amountPaise,
-            occurredAtEpochMillis = expense.occurredAtEpochMillis,
-            state = expense.state.name,
-            direction = expense.direction.name,
-            accountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(expense.accountId),
-            currencyCode = PassbookLocalMetadataJsonCodec.normalizeCurrencyCode(expense.currencyCode),
-        )
-    }
+    projectCashWalletManualExpenseSignature(expenses)
 
+@Suppress("LongParameterList")
 internal fun projectWidgetPassbookQuickAddRefreshSignature(
     expenses: List<ManualCashExpense>,
     annotations: Map<String, TransactionAnnotation>,
     offlineFxRates: Map<String, OfflineFxRate>,
-): WidgetPassbookQuickAddRefreshSignature {
-    val manualSignatures = projectWidgetManualCashSignature(expenses)
-    val manualIds = manualSignatures.mapTo(HashSet(manualSignatures.size)) { it.id }
-    val relevantOverrides =
-        annotations
-            .asSequence()
-            .filter { (txId, annotation) ->
-                txId in manualIds && (annotation.billedInrOverridePaise ?: 0L) > 0L
-            }.mapNotNull { (txId, annotation) ->
-                annotation.billedInrOverridePaise?.let { overridePaise -> txId to overridePaise }
-            }.sortedBy { it.first }
-            .toList()
-    val normalizedRates =
-        offlineFxRates
-            .values
-            .asSequence()
-            .filter { it.rateMicroInrPerUnit > 0L }
-            .map { rate ->
-                InrCurrencyFormatter.normalizeCurrencyCode(rate.currencyCode) to rate.rateMicroInrPerUnit
-            }.sortedBy { it.first }
-            .toList()
-    return WidgetPassbookQuickAddRefreshSignature(
-        manualCashExpenses = manualSignatures,
-        billedInrOverrides = relevantOverrides,
-        offlineFxRates = normalizedRates,
+    financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
+    refundLinks: List<RefundLink> = emptyList(),
+    merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
+    merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+): WidgetPassbookQuickAddRefreshSignature =
+    projectCashWalletCycleRefreshSignature(
+        expenses = expenses,
+        annotations = annotations,
+        offlineFxRates = offlineFxRates,
+        financialMonthStartDay = financialMonthStartDay,
+        mergedDuplicateLinks = mergedDuplicateLinks,
+        refundLinks = refundLinks,
+        merchantCategoryRules = merchantCategoryRules,
+        merchantPatternRules = merchantPatternRules,
+        exactMerchantRuleActions = exactMerchantRuleActions,
     )
-}
+
+private data class WidgetLocalRefreshInputs(
+    val expenses: List<ManualCashExpense>,
+    val annotations: Map<String, TransactionAnnotation>,
+    val offlineFxRates: Map<String, OfflineFxRate>,
+    val financialMonthStartDay: Int,
+    val mergedDuplicateLinks: List<PassbookDuplicateMergeLink>,
+)
+
+private data class WidgetRuleAndRefundRefreshInputs(
+    val refundLinks: List<RefundLink>,
+    val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+    val merchantPatternRules: List<PassbookMerchantPatternRule>,
+    val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions>,
+)
 
 @OptIn(FlowPreview::class)
+@Suppress("LongParameterList")
 internal suspend fun collectPassbookQuickAddWidgetRefreshes(
     manualCashExpensesFlow: Flow<List<ManualCashExpense>>,
     annotationsFlow: Flow<Map<String, TransactionAnnotation>> = flowOf(emptyMap()),
     offlineFxRatesFlow: Flow<Map<String, OfflineFxRate>> = flowOf(emptyMap()),
     debounceMs: Long = WIDGET_THREADS_DEBOUNCE_MS,
+    financialMonthStartDayFlow: Flow<Int> = flowOf(SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY),
+    mergedDuplicateLinksFlow: Flow<List<PassbookDuplicateMergeLink>> = flowOf(emptyList()),
+    refundLinksFlow: Flow<List<RefundLink>> = flowOf(emptyList()),
+    merchantCategoryRulesFlow: Flow<Map<String, PassbookCategoryKey>> = flowOf(emptyMap()),
+    merchantPatternRulesFlow: Flow<List<PassbookMerchantPatternRule>> = flowOf(emptyList()),
+    exactMerchantRuleActionsFlow: Flow<Map<String, PassbookMerchantRuleActions>> = flowOf(emptyMap()),
     onRefresh: () -> Unit,
 ) {
-    combine(
-        manualCashExpensesFlow,
-        annotationsFlow,
-        offlineFxRatesFlow,
-        ::projectWidgetPassbookQuickAddRefreshSignature,
-    ).distinctUntilChanged()
+    val localFlow =
+        combine(
+            manualCashExpensesFlow,
+            annotationsFlow,
+            offlineFxRatesFlow,
+            financialMonthStartDayFlow,
+            mergedDuplicateLinksFlow,
+            ::WidgetLocalRefreshInputs,
+        )
+    val rulesAndRefundsFlow =
+        combine(
+            refundLinksFlow,
+            merchantCategoryRulesFlow,
+            merchantPatternRulesFlow,
+            exactMerchantRuleActionsFlow,
+            ::WidgetRuleAndRefundRefreshInputs,
+        )
+    combine(localFlow, rulesAndRefundsFlow) { local, rulesAndRefunds ->
+        projectCashWalletCycleRefreshSignature(
+            expenses = local.expenses,
+            annotations = local.annotations,
+            offlineFxRates = local.offlineFxRates,
+            financialMonthStartDay = local.financialMonthStartDay,
+            mergedDuplicateLinks = local.mergedDuplicateLinks,
+            refundLinks = rulesAndRefunds.refundLinks,
+            merchantCategoryRules = rulesAndRefunds.merchantCategoryRules,
+            merchantPatternRules = rulesAndRefunds.merchantPatternRules,
+            exactMerchantRuleActions = rulesAndRefunds.exactMerchantRuleActions,
+        )
+    }.distinctUntilChanged()
         .drop(1)
         .debounce(debounceMs)
         .collect {

@@ -1242,46 +1242,36 @@ class PassbookDerivedCache {
                 }
                 continue
             }
-            if (!txn.isInr) {
-                val effectiveForeignSpend = effectiveSpendPaise(txn, annotation, linkedRefund, ruleExcluded)
-                if (effectiveForeignSpend <= 0L) continue
-                val effectiveInrSpend =
-                    effectiveSpendInrPaise(
-                        transaction = txn,
-                        annotation = annotation,
-                        linkedRefundPaise = linkedRefund,
-                        offlineFxRates = state.offlineFxRates,
-                        ruleExcludedFromSpend = ruleExcluded,
-                    )
+            val evaluated =
+                CashWalletCycleSpendCalculator.evaluateTransactionSpend(
+                    transaction = txn,
+                    annotation = annotation,
+                    linkedRefundPaise = linkedRefund,
+                    offlineFxRates = state.offlineFxRates,
+                    ruleExcludedFromSpend = ruleExcluded,
+                )
+            if (evaluated.effectiveRawSpendMinorUnits <= 0L) continue
+            if (evaluated.isUnconvertedForeign) {
                 val code = txn.currencyCode
-                if (effectiveInrSpend <= 0L) {
-                    foreignSpendAccumulator[code] = (foreignSpendAccumulator[code] ?: 0L) + effectiveForeignSpend
-                    continue
-                }
-                netSpend += effectiveInrSpend
-                expenseCount += 1
-                if (isManualCashTransaction(txn)) {
-                    manualCashPaise += effectiveInrSpend
-                } else if (txn.isAutoPayMatched) {
-                    autoPayPaise += effectiveInrSpend
-                } else if (txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND) {
-                    ruPayPaise += effectiveInrSpend
-                } else {
-                    directPaise += effectiveInrSpend
-                }
-                convertedForeignSpendAccumulator[code] =
-                    (convertedForeignSpendAccumulator[code] ?: 0L) + effectiveForeignSpend
+                foreignSpendAccumulator[code] =
+                    (foreignSpendAccumulator[code] ?: 0L) + evaluated.effectiveRawSpendMinorUnits
                 continue
             }
-            val effectiveSpend = effectiveSpendPaise(txn, annotation, linkedRefund, ruleExcluded)
-            if (effectiveSpend <= 0L) continue
-            netSpend += effectiveSpend
+            val effectiveInrSpend = evaluated.effectiveInrSpendPaise
+            if (effectiveInrSpend <= 0L) continue
+            netSpend += effectiveInrSpend
             expenseCount += 1
             when {
-                isManualCashTransaction(txn) -> manualCashPaise += effectiveSpend
-                txn.isAutoPayMatched -> autoPayPaise += effectiveSpend
-                txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> ruPayPaise += effectiveSpend
-                else -> directPaise += effectiveSpend
+                CashWalletCycleSpendCalculator.isCashWalletDebitTransaction(txn) ->
+                    manualCashPaise += effectiveInrSpend
+                txn.isAutoPayMatched -> autoPayPaise += effectiveInrSpend
+                txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> ruPayPaise += effectiveInrSpend
+                else -> directPaise += effectiveInrSpend
+            }
+            if (!txn.isInr) {
+                val code = txn.currencyCode
+                convertedForeignSpendAccumulator[code] =
+                    (convertedForeignSpendAccumulator[code] ?: 0L) + evaluated.effectiveRawSpendMinorUnits
             }
         }
         var excludedCaps = 0L
