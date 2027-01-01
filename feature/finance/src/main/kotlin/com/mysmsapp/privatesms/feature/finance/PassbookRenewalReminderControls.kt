@@ -2,9 +2,6 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,7 +11,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 
 @Composable
 internal fun PassbookRenewalReminderControls(
@@ -55,10 +54,10 @@ internal fun PassbookRenewalReminderControls(
             modifier = Modifier.testTag(toggleTestTag),
         )
         if (reminderEnabled) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
             ) {
                 PassbookRecurringRenewalAlertKeys.REMINDER_LEAD_DAYS_PRESETS.forEach { days ->
                     val labelRes =
@@ -68,11 +67,10 @@ internal fun PassbookRenewalReminderControls(
                             3 -> R.string.passbook_recurring_reminder_lead_3_days
                             else -> R.string.passbook_recurring_reminder_lead_7_days
                         }
-                    PrivateSmsFilterChip(
+                    RadioChip(
                         selected = effectiveLeadDays == days,
                         onClick = { onSelectLeadDays(days) },
                         label = { Text(stringResource(labelRes)) },
-                        role = Role.RadioButton,
                         modifier = Modifier.testTag(leadDaysChipTestTag(days)),
                     )
                 }

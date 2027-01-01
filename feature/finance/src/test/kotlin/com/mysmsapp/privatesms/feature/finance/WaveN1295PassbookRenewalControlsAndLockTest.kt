@@ -4,6 +4,9 @@ import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -12,12 +15,16 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -212,6 +219,39 @@ class WaveN1295PassbookRenewalControlsAndLockTest {
     }
 
     @Test
+    fun renewalReminderControls_omitsSelectableGroupWhenDisabled() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookRenewalReminderControls(
+                    reminderEnabled = false,
+                    onToggleReminderEnabled = {},
+                    selectedLeadDays = 3,
+                    onSelectLeadDays = {},
+                    toggleTestTag = "renewal_switch_disabled_test",
+                    leadDaysChipTestTag = { days -> "renewal_lead_disabled_$days" },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val switchNode =
+            composeRule
+                .onNodeWithTag("renewal_switch_disabled_test")
+                .assertIsDisplayed()
+                .assertIsNotSelected()
+                .fetchSemanticsNode()
+        assertEquals(Role.Switch, switchNode.config.getOrNull(SemanticsProperties.Role))
+        PassbookRecurringRenewalAlertKeys.REMINDER_LEAD_DAYS_PRESETS.forEach { days ->
+            composeRule.onNodeWithTag("renewal_lead_disabled_$days").assertDoesNotExist()
+        }
+        val selectableGroups =
+            composeRule
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+                .fetchSemanticsNodes()
+        assertTrue("Disabled reminder controls must not render an empty selectableGroup()", selectableGroups.isEmpty())
+    }
+
+    @Test
     fun recurringAlertsDialog_exposesHeadingSemanticsAndScrollableBodyAt200PercentFontScale() {
         composeRule.setContent {
             val baseDensity = LocalDensity.current
@@ -234,9 +274,77 @@ class WaveN1295PassbookRenewalControlsAndLockTest {
             .onNodeWithText("Renewal alerts")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val scrollableNodes =
+            composeRule
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+                .fetchSemanticsNodes()
+        assertTrue("Dialog body must expose vertical scroll semantics", scrollableNodes.isNotEmpty())
         composeRule
             .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_DONE_BUTTON)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun recurringAlertsDialog_retainsLocalStateAcrossConfigurationChange() {
+        val restorationTester = StateRestorationTester(composeRule)
+        var externalAlertsEnabled by mutableStateOf(true)
+        var externalDefaultLeadDays by mutableStateOf(3)
+
+        restorationTester.setContent {
+            MySmsTheme {
+                PassbookRecurringRenewalAlertSettingsDialog(
+                    alertsEnabled = externalAlertsEnabled,
+                    defaultLeadDays = externalDefaultLeadDays,
+                    onSetAlertsEnabled = {},
+                    onSetDefaultLeadDays = {},
+                    onRequestNotificationPermission = { onResult -> onResult(false) },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        // Select 7-day preset and verify localDefaultLeadDays survives configuration change.
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.renewalAlertsDefaultLeadChip(7))
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.renewalAlertsDefaultLeadChip(7))
+            .assertIsSelected()
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.renewalAlertsDefaultLeadChip(7))
+            .assertIsSelected()
+
+        // Toggle off, then attempt toggle on with denied permission and verify both states survive restoration.
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_GLOBAL_TOGGLE)
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_GLOBAL_TOGGLE)
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_PERMISSION_BANNER)
+            .assertIsDisplayed()
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_GLOBAL_TOGGLE)
+            .assertIsNotSelected()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_PERMISSION_BANNER)
+            .assertIsDisplayed()
+
+        // External state updates still synchronize local state.
+        externalAlertsEnabled = false
+        externalDefaultLeadDays = 1
+        composeRule.waitForIdle()
+        externalAlertsEnabled = true
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_GLOBAL_TOGGLE)
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.renewalAlertsDefaultLeadChip(1))
+            .assertIsSelected()
     }
 
     @Test
@@ -261,6 +369,16 @@ class WaveN1295PassbookRenewalControlsAndLockTest {
         }
         composeRule.waitForIdle()
 
+        val cardBounds =
+            composeRule
+                .onNodeWithTag(PassbookAnalyticsTestTags.RECURRING_BILLS_CARD)
+                .assertIsDisplayed()
+                .getBoundsInRoot()
+        val titleBounds =
+            composeRule
+                .onNodeWithText("Recurring Commitments")
+                .assertIsDisplayed()
+                .getBoundsInRoot()
         val alertsBounds =
             composeRule
                 .onNodeWithTag(PassbookRecurringCommitmentsTestTags.RENEWAL_ALERTS_SETTINGS_BUTTON)
@@ -271,8 +389,18 @@ class WaveN1295PassbookRenewalControlsAndLockTest {
                 .onNodeWithTag(PassbookManualRecurringTestTags.ADD_BUTTON)
                 .assertIsDisplayed()
                 .getBoundsInRoot()
+        val noOverlap: (DpRect, DpRect) -> Boolean = { a, b ->
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
+        }
         assertTrue("Alerts button height >= 48dp", alertsBounds.height >= 48.dp)
         assertTrue("Add button height >= 48dp", addBounds.height >= 48.dp)
+        assertTrue("Title stays inside card bounds", titleBounds.left >= cardBounds.left && titleBounds.right <= cardBounds.right)
+        assertTrue("Alerts button stays inside card bounds", alertsBounds.left >= cardBounds.left && alertsBounds.right <= cardBounds.right)
+        assertTrue("Add button stays inside card bounds", addBounds.left >= cardBounds.left && addBounds.right <= cardBounds.right)
+        assertTrue("Title and Alerts button must not overlap", noOverlap(titleBounds, alertsBounds))
+        assertTrue("Title and Add button must not overlap", noOverlap(titleBounds, addBounds))
+        assertTrue("Alerts and Add buttons must not overlap", noOverlap(alertsBounds, addBounds))
+        assertTrue("Actions reflow below title at 320dp and 200% fontScale", alertsBounds.top >= titleBounds.bottom)
     }
 
     private fun sampleTransaction(

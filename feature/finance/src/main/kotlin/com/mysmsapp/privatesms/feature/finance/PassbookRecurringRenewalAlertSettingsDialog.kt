@@ -10,7 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -40,9 +40,9 @@ internal fun PassbookRecurringRenewalAlertSettingsDialog(
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    var localAlertsEnabled by remember(alertsEnabled) { mutableStateOf(alertsEnabled) }
-    var localDefaultLeadDays by remember(defaultLeadDays) { mutableStateOf(defaultLeadDays) }
-    var permissionDeniedInSession by remember { mutableStateOf(false) }
+    var localAlertsEnabled by rememberSaveable(alertsEnabled) { mutableStateOf(alertsEnabled) }
+    var localDefaultLeadDays by rememberSaveable(defaultLeadDays) { mutableStateOf(defaultLeadDays) }
+    var permissionDeniedInSession by rememberSaveable { mutableStateOf(false) }
     val notificationPermissionGuard =
         rememberNotificationPermissionGuard(
             onRequestPermission = onRequestNotificationPermission,
