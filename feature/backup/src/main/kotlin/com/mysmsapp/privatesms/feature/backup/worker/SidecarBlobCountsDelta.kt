@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.security.EncryptedBlobResult
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
+import com.mysmsapp.privatesms.core.security.StagedSidecarBlobPayload
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
@@ -32,7 +33,7 @@ internal data class ResolvedSidecarBlob(
 )
 
 @Suppress("LongParameterList")
-internal fun resolveOrEncryptSidecarBlob(
+private fun resolveOrEncryptSidecarBlob(
     normalizedSha: String,
     contentType: String,
     blobIndex: SafBlobIndex,
@@ -66,6 +67,56 @@ internal fun resolveOrEncryptSidecarBlob(
 }
 
 @Suppress("LongParameterList")
+internal fun resolveOrEncryptStagedSidecarBlob(
+    normalizedSha: String,
+    contentType: String,
+    payload: StagedSidecarBlobPayload,
+    blobIndex: SafBlobIndex,
+    existingBlobRefs: Map<String, SidecarBlobReference>,
+    backupId: UUID,
+): Pair<SidecarBlobReference, SidecarBlobCountsDelta> =
+    resolveOrEncryptSidecarBlob(
+        normalizedSha = normalizedSha,
+        contentType = contentType,
+        blobIndex = blobIndex,
+        existingBlobRefs = existingBlobRefs,
+        backupId = backupId,
+    ) { blobOut, keyBase64 ->
+        payload.encryptTo(
+            ciphertextOutput = blobOut,
+            backupId = backupId,
+            keyBase64 = keyBase64,
+        )
+    }
+
+@Suppress("LongParameterList")
+internal fun resolveOrEncryptKnownShaSidecarBlob(
+    normalizedSha: String,
+    contentType: String,
+    openPlaintextStream: () -> InputStream,
+    blobIndex: SafBlobIndex,
+    existingBlobRefs: Map<String, SidecarBlobReference>,
+    backupId: UUID,
+): Pair<SidecarBlobReference, SidecarBlobCountsDelta> =
+    resolveOrEncryptSidecarBlob(
+        normalizedSha = normalizedSha,
+        contentType = contentType,
+        blobIndex = blobIndex,
+        existingBlobRefs = existingBlobRefs,
+        backupId = backupId,
+    ) { blobOut, keyBase64 ->
+        openPlaintextStream().use { plaintextStream ->
+            SidecarBlobCipher.encryptBlob(
+                plaintextInput = plaintextStream,
+                ciphertextOutput = blobOut,
+                expectedSha256Hex = normalizedSha,
+                backupId = backupId,
+                keyBase64 = keyBase64,
+            )
+        }
+    }
+
+@Suppress("LongParameterList")
 internal fun hashAndEnsureSidecarBlobEncrypted(
     contentType: String,
     openPlaintextStream: () -> InputStream,
@@ -94,19 +145,14 @@ internal fun hashAndEnsureSidecarBlobEncrypted(
             )
         }
         val (ref, delta) =
-            resolveOrEncryptSidecarBlob(
+            resolveOrEncryptStagedSidecarBlob(
                 normalizedSha = normalizedSha,
                 contentType = contentType,
+                payload = payload,
                 blobIndex = blobIndex,
                 existingBlobRefs = existingBlobRefs,
                 backupId = backupId,
-            ) { blobOut, keyBase64 ->
-                payload.encryptTo(
-                    ciphertextOutput = blobOut,
-                    backupId = backupId,
-                    keyBase64 = keyBase64,
-                )
-            }
+            )
         referencedBlobTable[normalizedSha] = ref
         ResolvedSidecarBlob(
             sha256Hex = normalizedSha,
@@ -131,23 +177,14 @@ internal fun ensureSidecarBlobEncrypted(
         return SidecarBlobCountsDelta()
     }
     val (ref, delta) =
-        resolveOrEncryptSidecarBlob(
+        resolveOrEncryptKnownShaSidecarBlob(
             normalizedSha = normalizedSha,
             contentType = contentType,
+            openPlaintextStream = openPlaintextStream,
             blobIndex = blobIndex,
             existingBlobRefs = existingBlobRefs,
             backupId = backupId,
-        ) { blobOut, keyBase64 ->
-            openPlaintextStream().use { plaintextStream ->
-                SidecarBlobCipher.encryptBlob(
-                    plaintextInput = plaintextStream,
-                    ciphertextOutput = blobOut,
-                    expectedSha256Hex = normalizedSha,
-                    backupId = backupId,
-                    keyBase64 = keyBase64,
-                )
-            }
-        }
+        )
     referencedBlobTable[normalizedSha] = ref
     return delta
 }
