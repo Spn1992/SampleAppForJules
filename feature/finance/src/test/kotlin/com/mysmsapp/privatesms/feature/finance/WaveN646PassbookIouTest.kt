@@ -1561,6 +1561,7 @@ class WaveN646PassbookIouAccessibilityTest {
         assertTrue(vm.settleAllCounterpartyIous("karan", "INR").isEmpty())
         assertEquals(2, iouStore.entries.value.count { it.settlementStatus == PassbookIouStatus.OPEN })
 
+        authManager.unlockWithBiometricSuccess()
         authManager.setFinanceLockEnabled(enabled = false)
         ShadowLooper.idleMainLooper()
         val settled = vm.settleAllCounterpartyIous("karan", "INR")
