@@ -5,7 +5,9 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
@@ -39,11 +41,24 @@ internal class WidgetObserverCoordinator(
     private val scope: CoroutineScope,
     private val collectors: WidgetObserverCollectors,
     private val activeWidgetIdsProvider: (Context, Class<out AppWidgetProvider>) -> IntArray = ::defaultActiveWidgetIds,
+    private val syncDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private data class SyncSnapshot(
+        val sequence: Long,
+        val inboxGeneration: Long,
+        val billsGeneration: Long,
+        val passbookGeneration: Long,
+    )
+
     private val stateLock = Any()
     private var inboxUnreadActive = false
     private var upcomingBillsActive = false
     private var passbookQuickAddActive = false
+    private var inboxUnreadGeneration = 0L
+    private var upcomingBillsGeneration = 0L
+    private var passbookQuickAddGeneration = 0L
+    private var nextSyncSequence = 0L
+    private var lastAppliedSyncSequence = 0L
 
     private val inboxThreadsJob = AtomicReference<Job?>(null)
     private val blockingRulesJob = AtomicReference<Job?>(null)
@@ -53,14 +68,38 @@ internal class WidgetObserverCoordinator(
     private val hideBalancesJob = AtomicReference<Job?>(null)
     private val passbookManualCashJob = AtomicReference<Job?>(null)
 
+    fun syncObserversForActiveWidgetsAsync(): Job =
+        scope.launch(syncDispatcher) {
+            syncObserversForActiveWidgets()
+        }
+
     fun syncObserversForActiveWidgets() {
+        val snapshot =
+            synchronized(stateLock) {
+                SyncSnapshot(
+                    sequence = ++nextSyncSequence,
+                    inboxGeneration = inboxUnreadGeneration,
+                    billsGeneration = upcomingBillsGeneration,
+                    passbookGeneration = passbookQuickAddGeneration,
+                )
+            }
         val inboxPinned = hasActiveWidgets(InboxUnreadWidgetProvider::class.java)
         val billsPinned = hasActiveWidgets(UpcomingBillsWidgetProvider::class.java)
         val passbookPinned = hasActiveWidgets(PassbookQuickAddWidgetProvider::class.java)
         synchronized(stateLock) {
-            inboxUnreadActive = inboxPinned
-            upcomingBillsActive = billsPinned
-            passbookQuickAddActive = passbookPinned
+            if (snapshot.sequence < lastAppliedSyncSequence) {
+                return
+            }
+            lastAppliedSyncSequence = snapshot.sequence
+            if (inboxUnreadGeneration == snapshot.inboxGeneration) {
+                inboxUnreadActive = inboxPinned
+            }
+            if (upcomingBillsGeneration == snapshot.billsGeneration) {
+                upcomingBillsActive = billsPinned
+            }
+            if (passbookQuickAddGeneration == snapshot.passbookGeneration) {
+                passbookQuickAddActive = passbookPinned
+            }
             reconcileJobsLocked()
         }
     }
@@ -68,9 +107,18 @@ internal class WidgetObserverCoordinator(
     fun onWidgetEnabled(providerClass: Class<out AppWidgetProvider>) {
         synchronized(stateLock) {
             when (providerClass) {
-                InboxUnreadWidgetProvider::class.java -> inboxUnreadActive = true
-                UpcomingBillsWidgetProvider::class.java -> upcomingBillsActive = true
-                PassbookQuickAddWidgetProvider::class.java -> passbookQuickAddActive = true
+                InboxUnreadWidgetProvider::class.java -> {
+                    inboxUnreadActive = true
+                    inboxUnreadGeneration++
+                }
+                UpcomingBillsWidgetProvider::class.java -> {
+                    upcomingBillsActive = true
+                    upcomingBillsGeneration++
+                }
+                PassbookQuickAddWidgetProvider::class.java -> {
+                    passbookQuickAddActive = true
+                    passbookQuickAddGeneration++
+                }
             }
             reconcileJobsLocked()
         }
@@ -79,9 +127,18 @@ internal class WidgetObserverCoordinator(
     fun onWidgetDisabled(providerClass: Class<out AppWidgetProvider>) {
         synchronized(stateLock) {
             when (providerClass) {
-                InboxUnreadWidgetProvider::class.java -> inboxUnreadActive = false
-                UpcomingBillsWidgetProvider::class.java -> upcomingBillsActive = false
-                PassbookQuickAddWidgetProvider::class.java -> passbookQuickAddActive = false
+                InboxUnreadWidgetProvider::class.java -> {
+                    inboxUnreadActive = false
+                    inboxUnreadGeneration++
+                }
+                UpcomingBillsWidgetProvider::class.java -> {
+                    upcomingBillsActive = false
+                    upcomingBillsGeneration++
+                }
+                PassbookQuickAddWidgetProvider::class.java -> {
+                    passbookQuickAddActive = false
+                    passbookQuickAddGeneration++
+                }
             }
             reconcileJobsLocked()
         }
@@ -152,6 +209,8 @@ internal class WidgetObserverCoordinator(
     private fun hasActiveWidgets(providerClass: Class<out AppWidgetProvider>): Boolean =
         runCatching {
             activeWidgetIdsProvider(context, providerClass).isNotEmpty()
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }.getOrDefault(false)
 
     companion object {

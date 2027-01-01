@@ -17,10 +17,12 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -78,6 +80,26 @@ class PrivateSmsApplicationStartupSweepTest {
             }
             check(!throwOnDirAccess) { "Credential-encrypted storage locked" }
             return super.getFilesDir()
+        }
+    }
+
+    private class CountingAppWidgetContext(
+        base: Context,
+    ) : ContextWrapper(base) {
+        val mainThreadAppWidgetServiceCalls = AtomicInteger(0)
+        val backgroundThreadAppWidgetServiceCalls = AtomicInteger(0)
+        val backgroundLatch = AtomicReference(CountDownLatch(3))
+
+        override fun getSystemService(name: String): Any? {
+            if (name == Context.APPWIDGET_SERVICE) {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    mainThreadAppWidgetServiceCalls.incrementAndGet()
+                } else {
+                    backgroundThreadAppWidgetServiceCalls.incrementAndGet()
+                    backgroundLatch.get().countDown()
+                }
+            }
+            return super.getSystemService(name)
         }
     }
 
@@ -305,6 +327,57 @@ class PrivateSmsApplicationStartupSweepTest {
         } finally {
             baseField.set(app, originalBase)
             app.startupCleanupExecutor = originalExecutor
+        }
+    }
+
+    @Test
+    fun `onCreate and userUnlockedReceiver sync active widgets off the main thread`() {
+        val app = ApplicationProvider.getApplicationContext<PrivateSmsApplication>()
+        val originalBase = app.baseContext
+        val countingContext = CountingAppWidgetContext(originalBase)
+        val baseField = ContextWrapper::class.java.getDeclaredField("mBase").apply { isAccessible = true }
+        try {
+            baseField.set(app, countingContext)
+
+            app.onCreate()
+
+            assertEquals(
+                "onCreate must not query AppWidgetManager on the main thread",
+                0,
+                countingContext.mainThreadAppWidgetServiceCalls.get(),
+            )
+            assertTrue(
+                "onCreate must query AppWidgetManager asynchronously on a background thread",
+                countingContext.backgroundLatch.get().await(10, TimeUnit.SECONDS),
+            )
+            assertEquals(
+                "onCreate must still have zero main-thread AppWidgetManager lookups after background sync",
+                0,
+                countingContext.mainThreadAppWidgetServiceCalls.get(),
+            )
+
+            val unlockLatch = CountDownLatch(3)
+            countingContext.backgroundLatch.set(unlockLatch)
+            val receiverField = PrivateSmsApplication::class.java.getDeclaredField("userUnlockedReceiver").apply { isAccessible = true }
+            val receiver = receiverField.get(app) as android.content.BroadcastReceiver
+            receiver.onReceive(app, Intent(Intent.ACTION_USER_UNLOCKED))
+
+            assertEquals(
+                "ACTION_USER_UNLOCKED must not query AppWidgetManager on the main thread",
+                0,
+                countingContext.mainThreadAppWidgetServiceCalls.get(),
+            )
+            assertTrue(
+                "ACTION_USER_UNLOCKED must query AppWidgetManager asynchronously on a background thread",
+                unlockLatch.await(10, TimeUnit.SECONDS),
+            )
+            assertEquals(
+                "ACTION_USER_UNLOCKED must still have zero main-thread AppWidgetManager lookups after background sync",
+                0,
+                countingContext.mainThreadAppWidgetServiceCalls.get(),
+            )
+        } finally {
+            baseField.set(app, originalBase)
         }
     }
 
