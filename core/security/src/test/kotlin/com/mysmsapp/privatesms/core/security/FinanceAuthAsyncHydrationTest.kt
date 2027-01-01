@@ -84,7 +84,7 @@ class FinanceAuthAsyncHydrationTest {
                 assertTrue(readStarted.await(5, TimeUnit.SECONDS))
                 assertFalse(session.isAuthStateHydrated.value)
 
-                session.setFinanceLockEnabled(false)
+                session.setFinanceLockEnabled(true)
                 allowRead.countDown()
                 withTimeout(5_000L) { session.flushPendingPersistence() }
 
@@ -124,7 +124,7 @@ class FinanceAuthAsyncHydrationTest {
                 assertTrue(readStarted.await(5, TimeUnit.SECONDS))
                 assertFalse(session.isAuthStateHydrated.value)
 
-                session.setFinanceLockEnabled(false)
+                session.setFinanceLockEnabled(true)
                 allowRead.countDown()
                 withTimeout(5_000L) { session.flushPendingPersistence() }
 
@@ -132,6 +132,54 @@ class FinanceAuthAsyncHydrationTest {
                 assertTrue(session.hasPinStorageReadError.value)
                 assertTrue(session.isPinConfigured.value)
                 assertTrue(session.isFinanceLockEnabled.value)
+                assertEquals(0, writeCount.get())
+            } finally {
+                allowRead.countDown()
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `setFinanceLockEnabled fails closed before hydration for disable or unlock`() =
+        runBlocking {
+            val readStarted = CountDownLatch(1)
+            val allowRead = CountDownLatch(1)
+            val writeCount = AtomicInteger(0)
+            val diskRecord =
+                FinancePinRecord(
+                    financeLockEnabled = true,
+                    saltBase64 = "AQIDBAUGBwgJCgsMDQ4PEA==",
+                    pinHashBase64 = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+                    pbkdf2Iterations = 10_000,
+                )
+            val store = gatedFinanceStore(readStarted, allowRead, writeCount) { diskRecord }
+            val executor = Executors.newSingleThreadExecutor { Thread(it, "finance-prehydrate-lock") }
+            try {
+                val session =
+                    FinanceAuthSessionManager(
+                        pinStore = store,
+                        pbkdf2Iterations = 10_000,
+                        ioDispatcher = executor.asCoroutineDispatcher(),
+                    )
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+                assertFalse(session.isAuthStateHydrated.value)
+
+                assertThrows(IllegalStateException::class.java) {
+                    session.setFinanceLockEnabled(enabled = false)
+                }
+                assertFalse(session.isFinanceUnlocked.value)
+
+                assertThrows(IllegalStateException::class.java) {
+                    session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+                }
+                assertFalse(session.isFinanceUnlocked.value)
+
+                allowRead.countDown()
+                withTimeout(5_000L) { session.flushPendingPersistence() }
+
+                assertTrue(session.isAuthStateHydrated.value)
+                assertTrue(session.isFinanceLockEnabled.value)
+                assertFalse(session.isFinanceUnlocked.value)
                 assertEquals(0, writeCount.get())
             } finally {
                 allowRead.countDown()

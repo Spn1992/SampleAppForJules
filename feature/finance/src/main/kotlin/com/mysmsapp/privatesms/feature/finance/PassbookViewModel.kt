@@ -8810,10 +8810,25 @@ class PassbookViewModel(
         enabled: Boolean,
         unlockCurrentSession: Boolean = false,
     ) {
-        financeAuthSessionManager.setFinanceLockEnabled(
-            enabled = enabled,
-            unlockCurrentSession = unlockCurrentSession,
-        )
+        val requiresAuthorization = !enabled || unlockCurrentSession
+        if (requiresAuthorization && !canAuthorizeFinanceLockMutation()) {
+            return
+        }
+        try {
+            financeAuthSessionManager.setFinanceLockEnabled(
+                enabled = enabled,
+                unlockCurrentSession = unlockCurrentSession,
+            )
+        } catch (_: IllegalStateException) {
+            // Fail closed: locked, unhydrated, or read-error sessions cannot weaken Finance Lock.
+        }
+    }
+
+    private fun canAuthorizeFinanceLockMutation(): Boolean {
+        if (financeAuthSessionManager.isFinanceUnlocked.value) return true
+        return financeAuthSessionManager.isAuthStateHydrated.value &&
+            !financeAuthSessionManager.hasPinStorageReadError.value &&
+            !financeAuthSessionManager.isFinanceLockEnabled.value
     }
 
     fun dismissUnavailableSelectedTransactionNotice() {

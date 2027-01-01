@@ -1831,21 +1831,7 @@ class SettingsViewModel private constructor(
     private fun verifyFinancePinForDataErasure(
         financeManager: FinanceAuthSessionManager,
         pin: CharArray,
-    ): Boolean {
-        val wasFinanceUnlocked = financeManager.isFinanceUnlocked.value
-        val wasFinanceLockEnabled = financeManager.isFinanceLockEnabled.value
-        val matched = financeManager.unlockWithPin(pin)
-        if (matched && !wasFinanceUnlocked) {
-            financeManager.lockSession()
-        } else if (!matched && wasFinanceUnlocked && !financeManager.isFinanceUnlocked.value) {
-            // Preserve an already-unlocked Finance session without clearing failedAttempts/throttle.
-            financeManager.setFinanceLockEnabled(
-                enabled = wasFinanceLockEnabled,
-                unlockCurrentSession = true,
-            )
-        }
-        return matched
-    }
+    ): Boolean = financeManager.verifyPinWithoutChangingSessionLock(pin)
 
     private fun executeEraseAllAppManagedData() {
         val gateway = dataMaintenanceGateway ?: return

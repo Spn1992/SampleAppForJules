@@ -209,6 +209,39 @@ internal fun InboxDraftsFilterChip(
 }
 
 /**
+ * Inline `Failed (N)` filter toggle chip reusing the same compact styling as [InboxUnreadFilterChip].
+ */
+@Composable
+internal fun InboxFailedFilterChip(
+    failedCount: Int,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val labelText =
+        if (failedCount > 0) {
+            stringResource(R.string.inbox_failed_filter_label_count, failedCount)
+        } else {
+            stringResource(R.string.inbox_failed_filter_label)
+        }
+    val toggleActionLabel =
+        stringResource(
+            if (isActive) {
+                R.string.inbox_failed_filter_clear_action
+            } else {
+                R.string.inbox_failed_filter_apply_action
+            },
+        )
+    InboxQuickFilterToggleChip(
+        labelText = labelText,
+        toggleActionLabel = toggleActionLabel,
+        isActive = isActive,
+        onClick = onClick,
+        modifier = modifier,
+    )
+}
+
+/**
  * Compact inbox sort selector chip displaying the active [InboxSortMode] and opening a
  * `FLAG_SECURE`-inheriting dropdown menu with minimum 48dp touch targets.
  */

@@ -69,6 +69,7 @@ internal fun computeInboxTabUnreadCounts(
 internal data class InboxVisibleThreadsAndDraftCount(
     val visibleThreads: List<InboxThreadSummary>,
     val tabMatchingDraftCount: Int,
+    val tabMatchingFailedCount: Int = 0,
 )
 
 internal fun collectEffectiveCustomFolders(
@@ -102,44 +103,66 @@ internal fun computeVisibleThreadsAndDraftCount(
     draftsOnly: Boolean,
     starredMessageIndex: StarredMessageThreadIndex,
     sortMode: InboxSortMode,
+    failedOnly: Boolean = false,
 ): InboxVisibleThreadsAndDraftCount {
     if (threads.isEmpty()) {
         return InboxVisibleThreadsAndDraftCount(
             visibleThreads = emptyList(),
             tabMatchingDraftCount = 0,
+            tabMatchingFailedCount = 0,
         )
     }
     val trimmedFolder = selectedCustomFolder?.trim()
     val filtered = ArrayList<InboxThreadSummary>()
     var draftCount = 0
+    var failedCount = 0
     for (thread in threads) {
         val tabMatches =
-            if (trimmedFolder != null) {
-                !thread.isArchived && thread.customFolderName?.trim().equals(trimmedFolder, ignoreCase = true)
-            } else {
-                threadMatchesInboxFilter(
-                    thread = thread,
-                    tab = selectedTab,
-                    unreadOnly = false,
-                    starredMessageIndex = starredMessageIndex,
-                    draftsOnly = false,
-                )
-            }
+            threadMatchesInboxTabOrFolder(
+                thread = thread,
+                selectedTab = selectedTab,
+                trimmedFolder = trimmedFolder,
+                starredMessageIndex = starredMessageIndex,
+            )
         if (!tabMatches) continue
-        if (thread.hasDraft) {
-            draftCount += 1
-        }
-        val matchesUnread = !unreadOnly || thread.isUnread
-        val matchesDraft = !draftsOnly || thread.hasDraft
-        if (matchesUnread && matchesDraft) {
+        if (thread.hasDraft) draftCount += 1
+        if (thread.hasFailedMessage) failedCount += 1
+        if (threadMatchesQuickFilters(thread, unreadOnly = unreadOnly, draftsOnly = draftsOnly, failedOnly = failedOnly)) {
             filtered += thread
         }
     }
     return InboxVisibleThreadsAndDraftCount(
         visibleThreads = filtered.sortedForInbox(sortMode),
         tabMatchingDraftCount = draftCount,
+        tabMatchingFailedCount = failedCount,
     )
 }
+
+private fun threadMatchesInboxTabOrFolder(
+    thread: InboxThreadSummary,
+    selectedTab: InboxFilterTab,
+    trimmedFolder: String?,
+    starredMessageIndex: StarredMessageThreadIndex,
+): Boolean =
+    if (trimmedFolder != null) {
+        !thread.isArchived && thread.customFolderName?.trim().equals(trimmedFolder, ignoreCase = true)
+    } else {
+        threadMatchesInboxFilter(
+            thread = thread,
+            tab = selectedTab,
+            unreadOnly = false,
+            starredMessageIndex = starredMessageIndex,
+            draftsOnly = false,
+            failedOnly = false,
+        )
+    }
+
+private fun threadMatchesQuickFilters(
+    thread: InboxThreadSummary,
+    unreadOnly: Boolean,
+    draftsOnly: Boolean,
+    failedOnly: Boolean,
+): Boolean = (!unreadOnly || thread.isUnread) && (!draftsOnly || thread.hasDraft) && (!failedOnly || thread.hasFailedMessage)
 
 internal fun filterTabMatchingUnreadThreads(
     threads: List<InboxThreadSummary>,

@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Drafts
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailRead
@@ -480,6 +481,7 @@ object InboxTestTags {
     const val SELECTION_MORE_MENU = "inbox_selection_more_menu"
     const val UNREAD_FILTER_CHIP = "inbox_filter_chip_unread"
     const val DRAFTS_FILTER_CHIP = "inbox_filter_chip_drafts"
+    const val FAILED_FILTER_CHIP = "inbox_filter_chip_failed"
     const val SORT_FILTER_CHIP = "inbox_filter_chip_sort"
     const val SORT_MENU = "inbox_sort_menu"
     const val VAULT_STATUS_BANNER = "inbox_vault_status_banner"
@@ -5492,11 +5494,13 @@ fun InboxHomeScreen(
     var selectedCustomFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var unreadOnly by rememberSaveable { mutableStateOf(false) }
     var draftsOnly by rememberSaveable { mutableStateOf(false) }
+    var failedOnly by rememberSaveable { mutableStateOf(false) }
     var lastAppliedFilterResetToken by rememberSaveable { mutableIntStateOf(filterResetToken) }
     LaunchedEffect(filterResetToken) {
         if (filterResetToken != lastAppliedFilterResetToken) {
             unreadOnly = false
             draftsOnly = false
+            failedOnly = false
             localSelectedSimId = null
             lastAppliedFilterResetToken = filterResetToken
         }
@@ -5582,6 +5586,7 @@ fun InboxHomeScreen(
             selectedCustomFolder,
             unreadOnly,
             draftsOnly,
+            failedOnly,
             starredMessageIndex,
             activeSortMode,
         ) {
@@ -5593,10 +5598,12 @@ fun InboxHomeScreen(
                 draftsOnly = draftsOnly,
                 starredMessageIndex = starredMessageIndex,
                 sortMode = activeSortMode,
+                failedOnly = failedOnly,
             )
         }
     val visibleThreads = visibleThreadsAndDraftCount.visibleThreads
     val tabMatchingDraftCount = visibleThreadsAndDraftCount.tabMatchingDraftCount
+    val tabMatchingFailedCount = visibleThreadsAndDraftCount.tabMatchingFailedCount
     val isStarredTabActive = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED
     val latestOnStarredTabActiveChange by rememberUpdatedState(onStarredTabActiveChange)
     LaunchedEffect(isStarredTabActive) {
@@ -6263,6 +6270,14 @@ fun InboxHomeScreen(
                     onClick = { draftsOnly = !draftsOnly },
                     modifier = Modifier.testTag(InboxTestTags.DRAFTS_FILTER_CHIP),
                 )
+                if (tabMatchingFailedCount > 0 || failedOnly) {
+                    InboxFailedFilterChip(
+                        failedCount = tabMatchingFailedCount,
+                        isActive = failedOnly,
+                        onClick = { failedOnly = !failedOnly },
+                        modifier = Modifier.testTag(InboxTestTags.FAILED_FILTER_CHIP),
+                    )
+                }
                 Row(
                     modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -6505,6 +6520,7 @@ fun InboxHomeScreen(
                                     isArchivedSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ARCHIVED,
                                     unreadOnly = unreadOnly,
                                     draftsOnly = draftsOnly,
+                                    failedOnly = failedOnly,
                                     isSimFilterActive = activeSimFilterId != null,
                                     activeSimFilterLabel = activeSimFilterLabel,
                                     onShowAllClick = {
@@ -6512,6 +6528,7 @@ fun InboxHomeScreen(
                                         selectedTab = InboxFilterTab.ALL_MESSAGES
                                         unreadOnly = false
                                         draftsOnly = false
+                                        failedOnly = false
                                         handleSelectSimFilter(null)
                                     },
                                     modifier =
@@ -7894,35 +7911,10 @@ private fun resolveInboxDraftsEmptyTitle(
         else -> stringResource(R.string.inbox_empty_drafts_title, activeFilterLabel)
     }
 
+@Suppress("LongParameterList")
 @Composable
-private fun resolveInboxEmptyTitle(
+private fun resolveInboxFailedEmptyTitle(
     activeFilterLabel: String,
-    unreadOnly: Boolean,
-    draftsOnly: Boolean,
-    isSimFilterActive: Boolean,
-    resolvedSimLabel: String?,
-): String =
-    if (draftsOnly) {
-        resolveInboxDraftsEmptyTitle(activeFilterLabel, unreadOnly, isSimFilterActive, resolvedSimLabel)
-    } else {
-        when {
-            isSimFilterActive && unreadOnly && resolvedSimLabel != null ->
-                stringResource(R.string.inbox_empty_unread_sim_title, activeFilterLabel, resolvedSimLabel)
-            isSimFilterActive && unreadOnly ->
-                stringResource(R.string.inbox_empty_unread_selected_sim_title, activeFilterLabel)
-            isSimFilterActive && resolvedSimLabel != null ->
-                stringResource(R.string.inbox_empty_sim_title, activeFilterLabel, resolvedSimLabel)
-            isSimFilterActive ->
-                stringResource(R.string.inbox_empty_selected_sim_title, activeFilterLabel)
-            unreadOnly -> stringResource(R.string.inbox_empty_unread_title, activeFilterLabel)
-            else -> stringResource(R.string.inbox_empty_title, activeFilterLabel)
-        }
-    }
-
-@Composable
-private fun resolveInboxEmptySubtitle(
-    isStarredSelected: Boolean,
-    isArchivedSelected: Boolean,
     unreadOnly: Boolean,
     draftsOnly: Boolean,
     isSimFilterActive: Boolean,
@@ -7930,13 +7922,89 @@ private fun resolveInboxEmptySubtitle(
 ): String =
     when {
         isSimFilterActive && resolvedSimLabel != null ->
+            stringResource(R.string.inbox_empty_failed_sim_title, activeFilterLabel, resolvedSimLabel)
+        isSimFilterActive ->
+            stringResource(R.string.inbox_empty_failed_selected_sim_title, activeFilterLabel)
+        unreadOnly && draftsOnly ->
+            stringResource(R.string.inbox_empty_unread_drafts_failed_title, activeFilterLabel)
+        draftsOnly ->
+            stringResource(R.string.inbox_empty_drafts_failed_title, activeFilterLabel)
+        unreadOnly ->
+            stringResource(R.string.inbox_empty_unread_failed_title, activeFilterLabel)
+        else -> stringResource(R.string.inbox_empty_failed_title, activeFilterLabel)
+    }
+
+@Suppress("LongParameterList")
+@Composable
+private fun resolveInboxEmptyTitle(
+    activeFilterLabel: String,
+    unreadOnly: Boolean,
+    draftsOnly: Boolean,
+    failedOnly: Boolean,
+    isSimFilterActive: Boolean,
+    resolvedSimLabel: String?,
+): String =
+    when {
+        failedOnly ->
+            resolveInboxFailedEmptyTitle(
+                activeFilterLabel = activeFilterLabel,
+                unreadOnly = unreadOnly,
+                draftsOnly = draftsOnly,
+                isSimFilterActive = isSimFilterActive,
+                resolvedSimLabel = resolvedSimLabel,
+            )
+        draftsOnly ->
+            resolveInboxDraftsEmptyTitle(activeFilterLabel, unreadOnly, isSimFilterActive, resolvedSimLabel)
+        else ->
+            when {
+                isSimFilterActive && unreadOnly && resolvedSimLabel != null ->
+                    stringResource(R.string.inbox_empty_unread_sim_title, activeFilterLabel, resolvedSimLabel)
+                isSimFilterActive && unreadOnly ->
+                    stringResource(R.string.inbox_empty_unread_selected_sim_title, activeFilterLabel)
+                isSimFilterActive && resolvedSimLabel != null ->
+                    stringResource(R.string.inbox_empty_sim_title, activeFilterLabel, resolvedSimLabel)
+                isSimFilterActive ->
+                    stringResource(R.string.inbox_empty_selected_sim_title, activeFilterLabel)
+                unreadOnly -> stringResource(R.string.inbox_empty_unread_title, activeFilterLabel)
+                else -> stringResource(R.string.inbox_empty_title, activeFilterLabel)
+            }
+    }
+
+@Suppress("LongParameterList")
+@Composable
+private fun resolveInboxEmptySubtitle(
+    isStarredSelected: Boolean,
+    isArchivedSelected: Boolean,
+    unreadOnly: Boolean,
+    draftsOnly: Boolean,
+    failedOnly: Boolean,
+    isSimFilterActive: Boolean,
+    resolvedSimLabel: String?,
+): String =
+    when {
+        isSimFilterActive && resolvedSimLabel != null ->
             stringResource(R.string.inbox_empty_sim_subtitle, resolvedSimLabel)
         isSimFilterActive -> stringResource(R.string.inbox_empty_selected_sim_subtitle)
+        failedOnly -> stringResource(R.string.inbox_empty_failed_subtitle)
         draftsOnly -> stringResource(R.string.inbox_empty_drafts_subtitle)
         isStarredSelected && !unreadOnly -> stringResource(R.string.inbox_empty_starred_subtitle)
         isArchivedSelected && !unreadOnly -> stringResource(R.string.inbox_empty_archived_subtitle)
         else -> stringResource(R.string.inbox_empty_default_subtitle)
     }
+
+private fun resolveInboxEmptyIcon(
+    isStarredSelected: Boolean,
+    isArchivedSelected: Boolean,
+    unreadOnly: Boolean,
+    draftsOnly: Boolean,
+    failedOnly: Boolean,
+) = when {
+    failedOnly -> Icons.Outlined.ErrorOutline
+    draftsOnly -> Icons.Outlined.Drafts
+    isStarredSelected && !unreadOnly -> Icons.Outlined.StarOutline
+    isArchivedSelected && !unreadOnly -> Icons.Outlined.Archive
+    else -> Icons.Outlined.Sms
+}
 
 @Suppress("LongParameterList")
 @Composable
@@ -7947,22 +8015,44 @@ internal fun InboxEmptyThreadsCard(
     isArchivedSelected: Boolean = false,
     unreadOnly: Boolean = false,
     draftsOnly: Boolean = false,
+    failedOnly: Boolean = false,
     isSimFilterActive: Boolean = false,
     activeSimFilterLabel: String? = null,
     onShowAllClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val resolvedSimLabel = activeSimFilterLabel?.trim()?.takeIf { it.isNotEmpty() }
-    val titleText = resolveInboxEmptyTitle(activeFilterLabel, unreadOnly, draftsOnly, isSimFilterActive, resolvedSimLabel)
+    val titleText =
+        resolveInboxEmptyTitle(
+            activeFilterLabel = activeFilterLabel,
+            unreadOnly = unreadOnly,
+            draftsOnly = draftsOnly,
+            failedOnly = failedOnly,
+            isSimFilterActive = isSimFilterActive,
+            resolvedSimLabel = resolvedSimLabel,
+        )
     val subtitleText =
-        resolveInboxEmptySubtitle(isStarredSelected, isArchivedSelected, unreadOnly, draftsOnly, isSimFilterActive, resolvedSimLabel)
-    val showResetButton = !isAllMessagesSelected || unreadOnly || draftsOnly || isSimFilterActive
+        resolveInboxEmptySubtitle(
+            isStarredSelected = isStarredSelected,
+            isArchivedSelected = isArchivedSelected,
+            unreadOnly = unreadOnly,
+            draftsOnly = draftsOnly,
+            failedOnly = failedOnly,
+            isSimFilterActive = isSimFilterActive,
+            resolvedSimLabel = resolvedSimLabel,
+        )
+    val showResetButton = !isAllMessagesSelected || unreadOnly || draftsOnly || failedOnly || isSimFilterActive
     val emptyIcon =
-        when {
-            draftsOnly && !isSimFilterActive -> Icons.Outlined.Drafts
-            isStarredSelected && !unreadOnly && !isSimFilterActive -> Icons.Outlined.StarOutline
-            isArchivedSelected && !unreadOnly && !isSimFilterActive -> Icons.Outlined.Archive
-            else -> Icons.Outlined.Sms
+        if (isSimFilterActive) {
+            Icons.Outlined.Sms
+        } else {
+            resolveInboxEmptyIcon(
+                isStarredSelected = isStarredSelected,
+                isArchivedSelected = isArchivedSelected,
+                unreadOnly = unreadOnly,
+                draftsOnly = draftsOnly,
+                failedOnly = failedOnly,
+            )
         }
     AccessibleStatusBanner(
         title = titleText,

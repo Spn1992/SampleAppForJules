@@ -36,19 +36,24 @@ internal fun threadHasStarredContent(
     starredMessageIndex: StarredMessageThreadIndex,
 ): Boolean = thread.isStarred || starredMessageIndex.matches(thread)
 
+@Suppress("LongParameterList")
 internal fun threadMatchesInboxFilter(
     thread: InboxThreadSummary,
     tab: InboxFilterTab,
     unreadOnly: Boolean,
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     draftsOnly: Boolean = false,
+    failedOnly: Boolean = false,
 ): Boolean {
     val tabMatches =
         when (tab) {
             InboxFilterTab.STARRED -> !thread.isArchived && threadHasStarredContent(thread, starredMessageIndex)
             else -> thread.matchesFilter(tab)
         }
-    return tabMatches && (!unreadOnly || thread.isUnread) && (!draftsOnly || thread.hasDraft)
+    return tabMatches &&
+        (!unreadOnly || thread.isUnread) &&
+        (!draftsOnly || thread.hasDraft) &&
+        (!failedOnly || thread.hasFailedMessage)
 }
 
 internal fun parseCanonicalProviderMessageId(messageId: String): Pair<MessageProtocol, Long>? {
