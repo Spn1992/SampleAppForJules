@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -54,7 +55,6 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
@@ -96,7 +96,6 @@ internal data class PassbookDebtPlannerDraftState(
 )
 
 private const val DEBT_PLANNER_INPUT_DEBOUNCE_MILLIS = 150L
-private val MONTH_YEAR_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
 
 private data class DebtPlannerBaselineKey(
     val manualAccounts: List<PassbookManualAccount>,
@@ -628,9 +627,12 @@ private fun resolveDebtPlannerDebtFreeText(
     schedule: DebtPayoffPlanResult,
     isUnpayableNegativeAmortization: Boolean,
 ): String {
+    val locale = LocalLocale.current.platformLocale
     val formattedMonth =
         schedule.debtFreeMonthKey?.let { key ->
-            runCatching { YearMonth.parse(key).format(MONTH_YEAR_FORMATTER) }.getOrDefault(key)
+            runCatching {
+                YearMonth.parse(key).format(PassbookDateFormatters.monthYearFormatter(locale))
+            }.getOrDefault(key)
         }
     return when {
         isUnpayableNegativeAmortization ->
@@ -872,6 +874,7 @@ private fun DebtPlannerPayoffOrderSection(
     startMonth: YearMonth,
     hideBalances: Boolean,
 ) {
+    val locale = LocalLocale.current.platformLocale
     val orderedSchedules =
         remember(schedule.accountSchedules) {
             schedule.accountSchedules.sortedWith(
@@ -895,7 +898,10 @@ private fun DebtPlannerPayoffOrderSection(
         val metaText =
             when {
                 item.payoffMonthIndex != null -> {
-                    val payoffMonthLabel = startMonth.plusMonths(item.payoffMonthIndex.toLong()).format(MONTH_YEAR_FORMATTER)
+                    val payoffMonthLabel =
+                        startMonth
+                            .plusMonths(item.payoffMonthIndex.toLong())
+                            .format(PassbookDateFormatters.monthYearFormatter(locale))
                     stringResource(
                         R.string.passbook_debt_planner_debt_row_meta,
                         item.payoffMonthIndex,

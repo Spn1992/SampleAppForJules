@@ -4,7 +4,6 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
@@ -293,15 +292,17 @@ data class PassbookNetWorthTrendSummary(
 }
 
 internal const val DEFAULT_NET_WORTH_TREND_MONTHS = 6
-private val NET_WORTH_MONTH_LABEL_FORMATTER = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
 
 internal fun formatNetWorthMonthKey(
     epochMillis: Long,
     zoneId: ZoneId = ZoneId.systemDefault(),
 ): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).let { YearMonth.of(it.year, it.month).toString() }
 
-internal fun formatNetWorthMonthLabel(monthKey: String): String =
-    runCatching { YearMonth.parse(monthKey).format(NET_WORTH_MONTH_LABEL_FORMATTER) }
+internal fun formatNetWorthMonthLabel(
+    monthKey: String,
+    locale: Locale = Locale.getDefault(),
+): String =
+    runCatching { YearMonth.parse(monthKey).format(PassbookDateFormatters.monthYearFormatter(locale)) }
         .getOrDefault(monthKey)
 
 internal fun netWorthSnapshotIdForMonth(monthKey: String): String = "nw_snapshot_$monthKey"
@@ -356,12 +357,14 @@ internal fun computeNetWorthSummary(
         manualAccounts = manualAccounts,
     )
 
+@Suppress("LongParameterList")
 internal fun computeNetWorthTrendSummary(
     snapshots: List<PassbookNetWorthSnapshot>,
     currentSummary: PassbookNetWorthSummary,
     referenceTimeMillis: Long,
     maxMonths: Int = DEFAULT_NET_WORTH_TREND_MONTHS,
     zoneId: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
 ): PassbookNetWorthTrendSummary {
     val currentMonthKey = formatNetWorthMonthKey(referenceTimeMillis, zoneId)
     val byMonth = LinkedHashMap<String, PassbookNetWorthSnapshot>()
@@ -394,7 +397,7 @@ internal fun computeNetWorthTrendSummary(
             val previous = ordered.getOrNull(index - 1)
             PassbookNetWorthTrendPoint(
                 monthKey = snapshot.monthKey,
-                monthLabel = formatNetWorthMonthLabel(snapshot.monthKey),
+                monthLabel = formatNetWorthMonthLabel(snapshot.monthKey, locale),
                 netWorthPaise = snapshot.netWorthPaise,
                 totalAssetsPaise = snapshot.totalAssetsPaise,
                 totalLiabilitiesPaise = snapshot.totalLiabilitiesPaise,

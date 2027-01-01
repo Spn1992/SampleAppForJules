@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -60,7 +61,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 object PassbookSavingsGoalsTestTags {
     const val SECTION_CARD = "passbook_savings_goals_section_card"
@@ -107,8 +107,6 @@ object PassbookSavingsGoalsTestTags {
 
     fun deleteContributionButton(contributionId: String): String = "passbook_savings_goal_contrib_delete_$contributionId"
 }
-
-private val DISPLAY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
 @Suppress("LongMethod", "LongParameterList")
 @Composable
@@ -449,12 +447,13 @@ private fun PassbookSavingsGoalItemCard(
                     )
                 }
                 goal.targetDateEpochMillis?.let { targetMillis ->
+                    val locale = LocalLocale.current.platformLocale
                     val formattedDate =
-                        Instant
-                            .ofEpochMilli(targetMillis)
-                            .atZone(ZoneId.systemDefault())
-                            .toLocalDate()
-                            .format(DISPLAY_DATE_FORMATTER)
+                        PassbookDateFormatters.formatCashDate(
+                            epochMillis = targetMillis,
+                            locale = locale,
+                            zoneId = ZoneId.systemDefault(),
+                        )
                     Text(
                         text = stringResource(R.string.passbook_savings_goal_target_date_label, formattedDate),
                         style = MaterialTheme.typography.bodySmall,
@@ -1015,6 +1014,7 @@ private fun PassbookSavingsGoalContributionHistorySection(
     hideBalances: Boolean,
     onDeleteContribution: (contributionId: String) -> Unit,
 ) {
+    val locale = LocalLocale.current.platformLocale
     var showAllContributions by remember(goalId) { mutableStateOf(false) }
     var pendingDeleteContribution by remember(goalId) { mutableStateOf<PassbookSavingsGoalContribution?>(null) }
 
@@ -1043,11 +1043,11 @@ private fun PassbookSavingsGoalContributionHistorySection(
             }
         visibleContributions.forEach { entry ->
             val entryDate =
-                Instant
-                    .ofEpochMilli(entry.occurredAtEpochMillis)
-                    .atZone(ZoneId.systemDefault())
-                    .toLocalDate()
-                    .format(DISPLAY_DATE_FORMATTER)
+                PassbookDateFormatters.formatCashDate(
+                    epochMillis = entry.occurredAtEpochMillis,
+                    locale = locale,
+                    zoneId = ZoneId.systemDefault(),
+                )
             val entryDisplay =
                 passbookMaskedAmountDisplay(
                     paise = kotlin.math.abs(entry.amountPaise),
@@ -1127,11 +1127,11 @@ private fun PassbookSavingsGoalContributionHistorySection(
 
     pendingDeleteContribution?.let { entry ->
         val entryDate =
-            Instant
-                .ofEpochMilli(entry.occurredAtEpochMillis)
-                .atZone(ZoneId.systemDefault())
-                .toLocalDate()
-                .format(DISPLAY_DATE_FORMATTER)
+            PassbookDateFormatters.formatCashDate(
+                epochMillis = entry.occurredAtEpochMillis,
+                locale = locale,
+                zoneId = ZoneId.systemDefault(),
+            )
         val amountDisplay =
             passbookMaskedAmountDisplay(
                 paise = kotlin.math.abs(entry.amountPaise),
