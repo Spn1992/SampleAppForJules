@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 
 internal data class DirectShareResolutionPolicy(
     val isAuthStateHydrated: Boolean,
@@ -30,14 +31,20 @@ internal data class DirectShareLookupSources(
     val vaultTrashDaoProvider: () -> VaultTrashDao,
     val blockRuleMatcherProvider: () -> BlockRuleMatcher,
     val vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
+    val threadParticipantsLoader: (suspend (Long) -> List<String>)? = null,
+    val selfNumbersProvider: (() -> Collection<String>)? = null,
 )
 
 /**
- * Resolves an opaque `chat_*` Direct Share shortcut ID to an eligible non-vaulted, non-trashed,
- * non-blocked recipient address strictly after auth hydration and App Lock checks succeed.
+ * Resolves an opaque `chat_*` Direct Share shortcut ID to eligible non-vaulted, non-trashed,
+ * non-blocked recipient address(es) strictly after auth hydration and App Lock checks succeed.
  *
- * Fails closed (returns `""`) whenever shortcuts are suppressed, metadata/database lookups fail,
- * or the shortcut ID is unknown, malformed, or maps to a hidden/blocked conversation.
+ * For MMS threads with a valid `threadId`, resolves all non-self thread participants and joins
+ * them with `", "` so Compose creates chips for every group member.
+ *
+ * Fails closed (returns `""`) whenever shortcuts are suppressed, metadata/database/participant
+ * lookups fail, any resolved group member is hidden/blocked, or the shortcut ID is unknown,
+ * malformed, or maps to a hidden/blocked conversation.
  */
 internal suspend fun resolveDirectShareShortcutRecipient(
     shortcutId: String,
@@ -62,25 +69,60 @@ internal suspend fun resolveDirectShareShortcutRecipient(
         threads.firstOrNull { thread ->
             isThreadEntityEligibleForDirectShare(thread, inputs) &&
                 ConversationShortcutManager.shortcutIdForConversation(thread.threadId, thread.senderAddress) == trimmedId
-        }
-    return match?.senderAddress?.trim().orEmpty()
+        } ?: return ""
+    if (!match.latestMessageIsMms || match.threadId <= 0L) {
+        return match.senderAddress.trim()
+    }
+    return resolveMmsThreadParticipantsForDirectShare(match, inputs, sources)
+}
+
+private suspend fun resolveMmsThreadParticipantsForDirectShare(
+    thread: InboxThreadSummaryEntity,
+    inputs: ShortcutFilterInputs,
+    sources: DirectShareLookupSources,
+): String {
+    val participantLoader = sources.threadParticipantsLoader ?: return ""
+    val rawParticipants =
+        runCatchingNonCancellation {
+            participantLoader(thread.threadId)
+        }.getOrNull() ?: return ""
+    val selfNumbers =
+        runCatchingNonCancellation {
+            sources.selfNumbersProvider?.invoke().orEmpty()
+        }.getOrDefault(emptyList())
+    val filteredParticipants = ActiveSimProvider.filterOutSelfNumbers(rawParticipants, selfNumbers)
+    if (filteredParticipants.isEmpty()) {
+        return ""
+    }
+    if (filteredParticipants.any { participant -> !isRecipientEligibleForDirectShare(participant, thread.snippet, inputs) }) {
+        return ""
+    }
+    return filteredParticipants.joinToString(", ")
 }
 
 private fun isThreadEntityEligibleForDirectShare(
     thread: InboxThreadSummaryEntity,
     inputs: ShortcutFilterInputs,
 ): Boolean {
-    val trimmedSender = thread.senderAddress.trim()
-    if (trimmedSender.isEmpty()) return false
     if (thread.threadId > 0L && (thread.threadId in inputs.vaultedIds || thread.threadId in inputs.trashedIds)) {
         return false
     }
-    val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+    return isRecipientEligibleForDirectShare(thread.senderAddress, thread.snippet, inputs)
+}
+
+private fun isRecipientEligibleForDirectShare(
+    address: String,
+    snippet: String,
+    inputs: ShortcutFilterInputs,
+): Boolean {
+    val trimmedAddress = address.trim()
+    if (trimmedAddress.isEmpty()) return false
+    val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(trimmedAddress)
     if (
-        normalizedSender.isNotEmpty() &&
-        (normalizedSender in inputs.vaultedAddresses || normalizedSender in inputs.trashedAddresses)
+        normalizedAddress.isNotEmpty() &&
+        (normalizedAddress in inputs.vaultedAddresses || normalizedAddress in inputs.trashedAddresses)
     ) {
         return false
     }
-    return !inputs.matcher.isBlocked(inputs.blockSnapshot, trimmedSender, thread.snippet)
+    return !inputs.matcher.isBlocked(inputs.blockSnapshot, trimmedAddress, snippet)
 }
