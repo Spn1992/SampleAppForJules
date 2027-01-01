@@ -23,9 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,8 +86,8 @@ internal fun SettingsDatabaseEncryptionCard(
     onRekeyDatabaseClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showRotateKeyConfirm by remember { mutableStateOf(false) }
-    var showRekeyDatabaseConfirm by remember { mutableStateOf(false) }
+    var showRotateKeyConfirm by rememberSaveable { mutableStateOf(false) }
+    var showRekeyDatabaseConfirm by rememberSaveable { mutableStateOf(false) }
 
     SettingsCardSurface(
         modifier = modifier.testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_CARD),
@@ -374,6 +376,12 @@ internal fun SettingsOtpClipboardAutoClearCard(
     }
 }
 
+private val DirtySimIdsSaver: Saver<Set<Int>, Any> =
+    listSaver(
+        save = { it.toList() },
+        restore = { it.toSet() },
+    )
+
 @Composable
 @Suppress("LongParameterList")
 internal fun SettingsSmsSignatureCard(
@@ -387,10 +395,10 @@ internal fun SettingsSmsSignatureCard(
     modifier: Modifier = Modifier,
     onUnsavedChangesChanged: (Boolean) -> Unit = {},
 ) {
-    var globalDraft by remember(globalSignature) { mutableStateOf(globalSignature) }
-    val dirtySimIds = remember { mutableStateMapOf<Int, Boolean>() }
+    var globalDraft by rememberSaveable(globalSignature) { mutableStateOf(globalSignature) }
+    var dirtySimIds by rememberSaveable(stateSaver = DirtySimIdsSaver) { mutableStateOf(emptySet<Int>()) }
     val isGlobalDirty = globalDraft != globalSignature
-    val hasUnsavedChanges = isSignatureEnabled && (isGlobalDirty || dirtySimIds.values.any { it })
+    val hasUnsavedChanges = isSignatureEnabled && (isGlobalDirty || dirtySimIds.isNotEmpty())
 
     LaunchedEffect(hasUnsavedChanges) {
         onUnsavedChangesChanged(hasUnsavedChanges)
@@ -449,18 +457,21 @@ internal fun SettingsSmsSignatureCard(
                     )
                     activeSims.forEach { sim ->
                         val persistedSimSig = perSimSignatures[sim.subscriptionId].orEmpty()
-                        PerSimSignatureEditorRow(
-                            sim = sim,
-                            persistedSignature = persistedSimSig,
-                            onDirtyChanged = { isDirty ->
-                                if (isDirty) {
-                                    dirtySimIds[sim.subscriptionId] = true
-                                } else {
-                                    dirtySimIds.remove(sim.subscriptionId)
-                                }
-                            },
-                            onSave = { updated -> onSavePerSimSignature(sim.subscriptionId, updated) },
-                        )
+                        key(sim.subscriptionId) {
+                            PerSimSignatureEditorRow(
+                                sim = sim,
+                                persistedSignature = persistedSimSig,
+                                onDirtyChanged = { isDirty ->
+                                    dirtySimIds =
+                                        if (isDirty) {
+                                            dirtySimIds + sim.subscriptionId
+                                        } else {
+                                            dirtySimIds - sim.subscriptionId
+                                        }
+                                },
+                                onSave = { updated -> onSavePerSimSignature(sim.subscriptionId, updated) },
+                            )
+                        }
                     }
                 } else {
                     Text(
@@ -481,7 +492,7 @@ private fun PerSimSignatureEditorRow(
     onDirtyChanged: (Boolean) -> Unit,
     onSave: (String) -> Unit,
 ) {
-    var draft by remember(sim.subscriptionId, persistedSignature) { mutableStateOf(persistedSignature) }
+    var draft by rememberSaveable(sim.subscriptionId, persistedSignature) { mutableStateOf(persistedSignature) }
     val isDirty = draft != persistedSignature
     LaunchedEffect(isDirty) {
         onDirtyChanged(isDirty)
