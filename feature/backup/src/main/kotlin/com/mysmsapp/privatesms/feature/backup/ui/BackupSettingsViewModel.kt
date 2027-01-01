@@ -759,6 +759,11 @@ class BackupSettingsViewModel
         }
 
         fun onUpdateContentSelection(selection: BackupContentSelection) {
+            val previousSelection = _uiState.value.contentSelection
+            val clutterExclusionsChanged =
+                previousSelection.excludeOtp != selection.excludeOtp ||
+                    previousSelection.excludePromotions != selection.excludePromotions ||
+                    previousSelection.excludeSpam != selection.excludeSpam
             val summary = selection.summaryLabel(resources)
             _uiState.update {
                 it.copy(
@@ -778,7 +783,7 @@ class BackupSettingsViewModel
                     configRepository.updateContentSelection(selection)
                 }
             }
-            schedulePreBackupEstimateRefresh(selection, immediate = false)
+            schedulePreBackupEstimateRefresh(selection, immediate = clutterExclusionsChanged)
         }
 
         fun onSelectDateRangePreset(preset: BackupDateRangePreset) {

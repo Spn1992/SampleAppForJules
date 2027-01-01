@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.database.Cursor
 import android.database.sqlite.SQLiteException
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -12,6 +13,7 @@ import com.mysmsapp.privatesms.core.telephony.MmsBatchQueryHelper
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.getLongOrNull
 import com.mysmsapp.privatesms.core.telephony.getStringOrNull
+import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -161,12 +163,15 @@ internal suspend fun accumulateTelephonySmsEstimate(
     scopeFilter: BackupScopeFilter,
     acc: MutableEstimateAccumulator,
     awaitSuppressionFilter: suspend () -> TelephonySuppressionFilter = { TelephonySuppressionFilter.EMPTY },
+    awaitClassificationAuditDao: (suspend () -> ClassificationAuditDao?)? = null,
 ) {
     val context = currentCoroutineContext()
     var resolvedFilter: TelephonySuppressionFilter? = null
+    var resolvedAuditDao: ClassificationAuditDao? = null
+    var auditDaoLoaded = false
     for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
         context.ensureActive()
-        val predicate = BackupPreEstimatorSqlPredicates.buildSmsPredicate(chunkScope)
+        val predicate = BackupPreEstimatorSqlPredicates.buildSmsPredicate(chunkScope.withoutClutterExclusions())
         val cursor =
             querySafe(
                 contentResolver = contentResolver,
@@ -178,13 +183,166 @@ internal suspend fun accumulateTelephonySmsEstimate(
         cursor.use { c ->
             val suppressionFilter = resolvedFilter ?: awaitSuppressionFilter().also { resolvedFilter = it }
             if (suppressionFilter.failClosed) return
-            BackupPreEstimatorCursorSupport.accumulateSmsCursor(
+            val useAuditFiltering = chunkScope.hasClutterExclusions && awaitClassificationAuditDao != null
+            if (useAuditFiltering && !auditDaoLoaded) {
+                resolvedAuditDao = awaitClassificationAuditDao()
+                auditDaoLoaded = true
+            }
+            SmsClutterEstimateSupport.accumulateCursor(
                 cursor = c,
                 scopeFilter = chunkScope,
+                acc = acc,
+                suppressionFilter = suppressionFilter,
+                auditDao = if (useAuditFiltering) resolvedAuditDao else null,
+            )
+        }
+    }
+}
+
+private data class PendingSmsEstimateRow(
+    val smsId: Long,
+    val timestampEpochMs: Long,
+    val threadId: Long?,
+)
+
+private data class SmsCursorColumnIndices(
+    val idCol: Int,
+    val threadIdCol: Int,
+    val addressCol: Int,
+    val dateCol: Int,
+    val dateSentCol: Int,
+)
+
+private object SmsClutterEstimateSupport {
+    private const val SMS_AUDIT_ESTIMATE_BATCH_SIZE = 200
+
+    suspend fun accumulateCursor(
+        cursor: Cursor,
+        scopeFilter: BackupScopeFilter,
+        acc: MutableEstimateAccumulator,
+        suppressionFilter: TelephonySuppressionFilter,
+        auditDao: ClassificationAuditDao?,
+    ) {
+        val context = currentCoroutineContext()
+        if (!scopeFilter.hasClutterExclusions || auditDao == null) {
+            BackupPreEstimatorCursorSupport.accumulateSmsCursor(
+                cursor = cursor,
+                scopeFilter = scopeFilter,
                 acc = acc,
                 ensureActive = { context.ensureActive() },
                 suppressionFilter = suppressionFilter,
             )
+            return
+        }
+        accumulateSmsCursorWithAudits(
+            cursor = cursor,
+            scopeFilter = scopeFilter,
+            acc = acc,
+            suppressionFilter = suppressionFilter,
+            auditDao = auditDao,
+        )
+    }
+
+    private suspend fun accumulateSmsCursorWithAudits(
+        cursor: Cursor,
+        scopeFilter: BackupScopeFilter,
+        acc: MutableEstimateAccumulator,
+        suppressionFilter: TelephonySuppressionFilter,
+        auditDao: ClassificationAuditDao,
+    ) {
+        val context = currentCoroutineContext()
+        val baseScope = scopeFilter.withoutClutterExclusions()
+        val columns =
+            SmsCursorColumnIndices(
+                idCol = cursor.getColumnIndex(Telephony.Sms._ID),
+                threadIdCol = cursor.getColumnIndex(Telephony.Sms.THREAD_ID),
+                addressCol = cursor.getColumnIndex(Telephony.Sms.ADDRESS),
+                dateCol = cursor.getColumnIndex(Telephony.Sms.DATE),
+                dateSentCol = cursor.getColumnIndex(Telephony.Sms.DATE_SENT),
+            )
+        val pendingBatch = ArrayList<PendingSmsEstimateRow>(SMS_AUDIT_ESTIMATE_BATCH_SIZE)
+        while (cursor.moveToNext()) {
+            context.ensureActive()
+            val candidate = readMatchingCandidate(cursor, columns, baseScope, suppressionFilter) ?: continue
+            if (candidate.smsId < 0L) {
+                acc.smsCount++
+                continue
+            }
+            pendingBatch.add(candidate)
+            if (pendingBatch.size >= SMS_AUDIT_ESTIMATE_BATCH_SIZE) {
+                flushBatch(pendingBatch, scopeFilter, auditDao, acc)
+                pendingBatch.clear()
+            }
+        }
+        if (pendingBatch.isNotEmpty()) {
+            flushBatch(pendingBatch, scopeFilter, auditDao, acc)
+        }
+    }
+
+    private fun readMatchingCandidate(
+        cursor: Cursor,
+        columns: SmsCursorColumnIndices,
+        baseScope: BackupScopeFilter,
+        suppressionFilter: TelephonySuppressionFilter,
+    ): PendingSmsEstimateRow? {
+        val smsId = BackupPreEstimatorCursorSupport.longOrNull(cursor, columns.idCol)
+        val threadId = BackupPreEstimatorCursorSupport.longOrNull(cursor, columns.threadIdCol)?.takeIf { it > 0L }
+        val address = BackupPreEstimatorCursorSupport.stringOrNull(cursor, columns.addressCol)?.trim()
+        if (suppressionFilter.isSmsSuppressed(smsId, threadId, address)) return null
+        val date = BackupPreEstimatorCursorSupport.longOrNull(cursor, columns.dateCol) ?: 0L
+        val effectiveDate =
+            if (date > 0L) {
+                date
+            } else {
+                BackupPreEstimatorCursorSupport.longOrNull(cursor, columns.dateSentCol) ?: 0L
+            }
+        if (!baseScope.matchesMessage(effectiveDate, threadId)) return null
+        return PendingSmsEstimateRow(
+            smsId = smsId ?: -1L,
+            timestampEpochMs = effectiveDate,
+            threadId = threadId,
+        )
+    }
+
+    private suspend fun flushBatch(
+        batch: List<PendingSmsEstimateRow>,
+        scopeFilter: BackupScopeFilter,
+        auditDao: ClassificationAuditDao,
+        acc: MutableEstimateAccumulator,
+    ) {
+        currentCoroutineContext().ensureActive()
+        val lookupMessageIds =
+            batch
+                .map { it.smsId }
+                .distinct()
+                .flatMap { id -> listOf(CanonicalMessageIdCodec.smsMessageId(id), id.toString()) }
+        val auditsByMessageId =
+            auditDao
+                .getByMessageIdsChunked(lookupMessageIds)
+                .associateBy { it.messageId }
+        for (row in batch) {
+            val audit =
+                auditsByMessageId[CanonicalMessageIdCodec.smsMessageId(row.smsId)]
+                    ?: auditsByMessageId[row.smsId.toString()]
+            if (audit == null) {
+                acc.smsCount++
+            } else {
+                val parsedLabels =
+                    audit.labelsCsv
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                if (
+                    scopeFilter.matchesMessage(
+                        timestampEpochMs = row.timestampEpochMs,
+                        threadId = row.threadId,
+                        category = audit.category,
+                        labels = parsedLabels,
+                    )
+                ) {
+                    acc.smsCount++
+                }
+            }
         }
     }
 }
@@ -202,7 +360,7 @@ internal suspend fun accumulateTelephonyMmsEstimate(
     var resolvedFilter: TelephonySuppressionFilter? = null
     for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
         context.ensureActive()
-        val predicate = BackupPreEstimatorSqlPredicates.buildMmsPredicate(chunkScope)
+        val predicate = BackupPreEstimatorSqlPredicates.buildMmsPredicate(chunkScope.withoutClutterExclusions())
         val cursor =
             querySafe(
                 contentResolver = contentResolver,
