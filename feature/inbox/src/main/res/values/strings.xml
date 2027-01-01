@@ -241,6 +241,13 @@
     <string name="inbox_inline_scheduled_edit_cta">Edit</string>
     <string name="inbox_inline_scheduled_send_now_cta">Send now</string>
     <string name="inbox_inline_scheduled_cancel_cta">Cancel</string>
+    <string name="inbox_inline_scheduled_send_now_confirm_title">Send scheduled message now?</string>
+    <string name="inbox_inline_scheduled_send_now_confirm_body">This sends the message immediately over carrier radio and cannot be undone.</string>
+    <string name="inbox_inline_scheduled_send_now_confirm_cta">Send now</string>
+    <string name="inbox_inline_scheduled_cancel_confirm_title">Cancel scheduled message?</string>
+    <string name="inbox_inline_scheduled_cancel_confirm_body">This permanently removes the scheduled message and any staged attachments so it will not be sent.</string>
+    <string name="inbox_inline_scheduled_cancel_confirm_cta">Cancel message</string>
+    <string name="inbox_inline_scheduled_confirm_keep_cta">Keep scheduled</string>
     <string name="inbox_inline_scheduled_edit_title">Edit scheduled message</string>
     <string name="inbox_inline_scheduled_edit_message_label">Message</string>
     <string name="inbox_inline_scheduled_edit_empty_error">Enter a message before saving.</string>

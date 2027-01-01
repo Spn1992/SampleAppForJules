@@ -674,6 +674,12 @@ internal fun ConversationHostContent(
             },
             onSendScheduledMessageNow = conversationViewModel::onSendScheduledMessageNow,
             onCancelScheduledMessage = conversationViewModel::onCancelScheduledMessage,
+            isSessionLocked =
+                isConversationSessionLocked(
+                    isAppLocked = isAppLocked,
+                    isVaultOwnedThread = conversationState.isVaultOwnedThread,
+                    isPrivateVaultLocked = isPrivateVaultLocked,
+                ),
             onToggleMuteChat = conversationViewModel::setChatMuted,
             onSelectNotificationMode = conversationViewModel::setChatNotificationMode,
             onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
@@ -793,6 +799,12 @@ private fun dispatchConversationExit(
         onClose()
     }
 }
+
+private fun isConversationSessionLocked(
+    isAppLocked: Boolean,
+    isVaultOwnedThread: Boolean,
+    isPrivateVaultLocked: Boolean,
+): Boolean = isAppLocked || (isVaultOwnedThread && isPrivateVaultLocked)
 
 private fun dispatchConversationForward(
     callbacks: ConversationHostCallbacks,

@@ -896,6 +896,7 @@ fun ConversationMoveRuleScreen(
     remindMeNowProvider: () -> Long = System::currentTimeMillis,
     scheduleNowProvider: () -> Long = System::currentTimeMillis,
     snoozeNowProvider: () -> Long = System::currentTimeMillis,
+    isSessionLocked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -983,6 +984,14 @@ fun ConversationMoveRuleScreen(
                 state.pendingScheduledMessages.firstOrNull { it.scheduleUuid == uuid }
             }
         }
+    var pendingInlineScheduledActionUuid by transientState.pendingInlineScheduledActionUuidState
+    var pendingInlineScheduledActionType by transientState.pendingInlineScheduledActionTypeState
+    LaunchedEffect(isSessionLocked) {
+        if (isSessionLocked) {
+            pendingInlineScheduledActionUuid = null
+            pendingInlineScheduledActionType = null
+        }
+    }
     var showRemindMeSheet by transientState.showRemindMeSheetState
     var remindMeTargetMessageId by transientState.remindMeTargetMessageIdState
     val remindMeTargetMessage =
@@ -2467,6 +2476,28 @@ fun ConversationMoveRuleScreen(
         )
     }
 
+    val pendingInlineScheduledUuid = pendingInlineScheduledActionUuid
+    val pendingInlineScheduledType = pendingInlineScheduledActionType
+    if (!isSessionLocked && pendingInlineScheduledUuid != null && pendingInlineScheduledType != null) {
+        ConversationInlineScheduledActionConfirmDialog(
+            actionType = pendingInlineScheduledType,
+            onConfirm = {
+                pendingInlineScheduledActionUuid = null
+                pendingInlineScheduledActionType = null
+                when (pendingInlineScheduledType) {
+                    InlineScheduledActionConfirmType.SEND_NOW ->
+                        resolvedOnSendScheduledMessageNow?.invoke(pendingInlineScheduledUuid)
+                    InlineScheduledActionConfirmType.CANCEL ->
+                        resolvedOnCancelScheduledMessage?.invoke(pendingInlineScheduledUuid)
+                }
+            },
+            onDismiss = {
+                pendingInlineScheduledActionUuid = null
+                pendingInlineScheduledActionType = null
+            },
+        )
+    }
+
     if (showRemindMeSheet) {
         ConversationRemindMeSheetHost(
             rawSender = state.threadHeader.rawSender,
@@ -2864,8 +2895,18 @@ fun ConversationMoveRuleScreen(
                     onCommitChatFontScale = { scale -> currentOnChatFontScaleChanged?.invoke(scale) },
                     onLoadOlderMessages = onLoadOlderMessages,
                     onEditScheduledMessage = { editingScheduledMessageUuid = it.scheduleUuid },
-                    onSendScheduledMessageNow = resolvedOnSendScheduledMessageNow,
-                    onCancelScheduledMessage = resolvedOnCancelScheduledMessage,
+                    onSendScheduledMessageNow = { scheduleUuid ->
+                        if (!isSessionLocked) {
+                            pendingInlineScheduledActionUuid = scheduleUuid
+                            pendingInlineScheduledActionType = InlineScheduledActionConfirmType.SEND_NOW
+                        }
+                    },
+                    onCancelScheduledMessage = { scheduleUuid ->
+                        if (!isSessionLocked) {
+                            pendingInlineScheduledActionUuid = scheduleUuid
+                            pendingInlineScheduledActionType = InlineScheduledActionConfirmType.CANCEL
+                        }
+                    },
                     onBlockSender = onBlockSender,
                     onReportNotSpam = handleReportNotSpam,
                     onRequestEmptySpam = { showEmptySpamDialog = true },
@@ -3604,6 +3645,8 @@ private class ConversationTransientUiState {
     val localChatNotificationModeState = mutableStateOf<ChatNotificationMode?>(null)
     val localChatVibrationPatternState = mutableStateOf<ConversationVibrationPattern?>(null)
     val editingScheduledMessageUuidState = mutableStateOf<String?>(null)
+    val pendingInlineScheduledActionUuidState = mutableStateOf<String?>(null)
+    val pendingInlineScheduledActionTypeState = mutableStateOf<InlineScheduledActionConfirmType?>(null)
     val showRemindMeSheetState = mutableStateOf(false)
     val remindMeTargetMessageIdState = mutableStateOf<String?>(null)
     val remindMeBlockedFormattedTimeState = mutableStateOf<String?>(null)
@@ -3657,6 +3700,10 @@ private fun conversationTransientUiStateSaver(isVaultOwnedThread: Boolean): Save
                 put("localChatNotificationMode", state.localChatNotificationModeState.value?.name)
                 put("localChatVibrationPattern", state.localChatVibrationPatternState.value?.name)
                 put("editingScheduledMessageUuid", state.editingScheduledMessageUuidState.value)
+                if (!isVaultOwnedThread) {
+                    put("pendingInlineScheduledActionUuid", state.pendingInlineScheduledActionUuidState.value)
+                    put("pendingInlineScheduledActionType", state.pendingInlineScheduledActionTypeState.value?.name)
+                }
                 put("showRemindMeSheet", state.showRemindMeSheetState.value)
                 put("remindMeTargetMessageId", state.remindMeTargetMessageIdState.value)
                 put("remindMeBlockedFormattedTime", state.remindMeBlockedFormattedTimeState.value)
@@ -3701,6 +3748,14 @@ private fun conversationTransientUiStateSaver(isVaultOwnedThread: Boolean): Save
                 localChatVibrationPatternState.value =
                     saved.enumOrNull<ConversationVibrationPattern>("localChatVibrationPattern")
                 editingScheduledMessageUuidState.value = saved["editingScheduledMessageUuid"] as? String
+                pendingInlineScheduledActionUuidState.value =
+                    if (isVaultOwnedThread) null else saved["pendingInlineScheduledActionUuid"] as? String
+                pendingInlineScheduledActionTypeState.value =
+                    if (isVaultOwnedThread) {
+                        null
+                    } else {
+                        saved.enumOrNull<InlineScheduledActionConfirmType>("pendingInlineScheduledActionType")
+                    }
                 showRemindMeSheetState.value = saved.booleanOrFalse("showRemindMeSheet")
                 remindMeTargetMessageIdState.value = saved["remindMeTargetMessageId"] as? String
                 remindMeBlockedFormattedTimeState.value = saved["remindMeBlockedFormattedTime"] as? String
@@ -3761,6 +3816,13 @@ private fun rememberConversationTransientUiState(state: ConversationMoveUiState)
             state.pendingScheduledMessages.none { it.scheduleUuid == editingUuid }
         ) {
             transientState.editingScheduledMessageUuidState.value = null
+        }
+        val pendingScheduledUuid = transientState.pendingInlineScheduledActionUuidState.value
+        if (pendingScheduledUuid != null &&
+            state.pendingScheduledMessages.none { it.scheduleUuid == pendingScheduledUuid }
+        ) {
+            transientState.pendingInlineScheduledActionUuidState.value = null
+            transientState.pendingInlineScheduledActionTypeState.value = null
         }
     }
     return transientState

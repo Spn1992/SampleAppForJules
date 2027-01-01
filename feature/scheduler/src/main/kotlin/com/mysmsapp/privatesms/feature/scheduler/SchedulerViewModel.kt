@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartS
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactDisplayNameCache
@@ -158,6 +159,28 @@ class SchedulerViewModel(
                     sheetStateController.clearAllSheets()
                 }
                 wasUnlocked = !isLocked
+            }
+        }
+        vaultAuthSessionManager?.let { authManager ->
+            viewModelScope.launch {
+                authManager.vaultSessionMode.collect { mode ->
+                    if (mode == VaultSessionMode.UNLOCKED_DECOY) {
+                        sheetStateController.clearAllSheets()
+                    }
+                }
+            }
+            viewModelScope.launch {
+                combine(
+                    authManager.isAppLockEnabled,
+                    authManager.hasPinStorageReadError,
+                    authManager.isAppUnlocked,
+                ) { enabled, hasReadError, isUnlocked ->
+                    (enabled || hasReadError) && !isUnlocked
+                }.distinctUntilChanged().collect { isAppLocked ->
+                    if (isAppLocked) {
+                        sheetStateController.clearAllSheets()
+                    }
+                }
             }
         }
     }
@@ -345,7 +368,20 @@ class SchedulerViewModel(
 
     fun dismissNeedsAttentionSheet() = sheetStateController.dismissNeedsAttentionSheet()
 
+    fun requestActionConfirmation(
+        scheduleUuid: String,
+        actionType: SchedulerPendingActionType,
+    ) = sheetStateController.requestActionConfirmation(scheduleUuid, actionType)
+
+    fun dismissActionConfirmation() = sheetStateController.dismissActionConfirmation()
+
     fun requestCancelConfirmation(scheduleUuid: String) = sheetStateController.requestCancelConfirmation(scheduleUuid)
+
+    fun requestSendNowConfirmation(scheduleUuid: String) =
+        sheetStateController.requestActionConfirmation(scheduleUuid, SchedulerPendingActionType.SEND_NOW)
+
+    fun requestSkipNextConfirmation(scheduleUuid: String) =
+        sheetStateController.requestActionConfirmation(scheduleUuid, SchedulerPendingActionType.SKIP_NEXT)
 
     fun dismissCancelConfirmation() = sheetStateController.dismissCancelConfirmation()
 

@@ -22,6 +22,14 @@
     <string name="scheduler_cancel_confirm_body_format">Stop sending this scheduled message to %1$s? Queued parts will not be delivered.</string>
     <string name="scheduler_cancel_confirm_cta">Cancel message</string>
     <string name="scheduler_cancel_dismiss_cta">Keep scheduled</string>
+    <string name="scheduler_send_now_confirm_title">Send scheduled message now?</string>
+    <string name="scheduler_send_now_confirm_body">This sends the message immediately over carrier radio and cannot be undone.</string>
+    <string name="scheduler_send_now_confirm_body_format">Send this scheduled message to %1$s immediately over carrier radio? This cannot be undone.</string>
+    <string name="scheduler_send_now_confirm_cta">Send now</string>
+    <string name="scheduler_skip_next_confirm_title">Skip next scheduled send?</string>
+    <string name="scheduler_skip_next_confirm_body">The next occurrence will not be sent, and the schedule will advance to the following recurring date.</string>
+    <string name="scheduler_skip_next_confirm_body_format">Skip the next scheduled send to %1$s? The schedule will advance to the following recurring date without sending.</string>
+    <string name="scheduler_skip_next_confirm_cta">Skip next send</string>
     <string name="scheduler_queue_card_manage_cd_format">Manage scheduled message for %1$s</string>
     <string name="scheduler_top_bar_title">Scheduled Messages</string>
     <string name="scheduler_nav_back_cd">Back</string>

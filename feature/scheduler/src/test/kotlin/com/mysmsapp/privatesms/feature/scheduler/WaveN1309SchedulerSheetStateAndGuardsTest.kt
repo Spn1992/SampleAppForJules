@@ -192,10 +192,15 @@ class WaveN1309SchedulerSheetStateAndGuardsTest {
                 activeSheetUuid = "uuid-active",
                 editingUuid = "uuid-edit",
                 needsAttentionSheetUuid = "uuid-attention",
-                pendingCancelUuid = "uuid-cancel",
+                pendingConfirmation =
+                    SchedulerPendingActionConfirmation(
+                        scheduleUuid = "uuid-cancel",
+                        actionType = SchedulerPendingActionType.CANCEL,
+                    ),
             ),
             recreatedVm.sheetHostState.value,
         )
+        assertEquals("uuid-cancel", recreatedVm.sheetHostState.value.pendingCancelUuid)
         assertEquals(fullDraft, recreatedVm.actionSheetDraftState.value)
 
         recreatedVm.dismissActionSheet()
