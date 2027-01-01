@@ -1086,15 +1086,11 @@ class AndroidSmsNotificationDispatcher private constructor(
 
     private suspend fun dispatchIncomingNotificationSuspend(request: IncomingNotificationDispatchRequest) {
         val dispatchContext = resolveIncomingDispatchContextSuspend(request) ?: return
-        if (dispatchContext.previewPrivacyMode.hidesSenderIdentity) {
+        if (
+            dispatchContext.previewPrivacyMode.hidesSenderIdentity ||
+            dispatchContext.previewPrivacyMode.hidesMessageContent
+        ) {
             dispatchRedactedIncomingNotificationSuspend(
-                request = request,
-                dispatchContext = dispatchContext,
-            )
-            return
-        }
-        if (dispatchContext.previewPrivacyMode.hidesMessageContent) {
-            dispatchSenderOnlyIncomingNotificationSuspend(
                 request = request,
                 dispatchContext = dispatchContext,
             )
@@ -1250,71 +1246,35 @@ class AndroidSmsNotificationDispatcher private constructor(
     ) {
         val notificationId = dispatchContext.notificationId
         removeAndReleaseThreadState(notificationId)
-        senderOnlySummaryStates.remove(notificationId)
+        val cleanDisplayName = request.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        val hidesSenderIdentity = dispatchContext.previewPrivacyMode.hidesSenderIdentity
         val notification =
-            buildRedactedLockedNotification(
-                notificationId = notificationId,
-                channelId = dispatchContext.channelId,
-                redactedText = request.redactedText,
-                silentOverride = dispatchContext.silentOverride,
-            )
-        postSafely(notificationId, notification)
-        postGroupSummaryNotification(
-            channelId = dispatchContext.channelId,
-            previewPrivacyMode = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
-        )
-        if (dispatchContext.repeatEligible) {
-            redactedRepeatContexts[notificationId] =
-                RedactedRepeatContext(
+            if (hidesSenderIdentity) {
+                senderOnlySummaryStates.remove(notificationId)
+                buildRedactedLockedNotification(
+                    notificationId = notificationId,
                     channelId = dispatchContext.channelId,
-                    baseChannelId = dispatchContext.baseChannelId,
-                    threadId = request.threadId,
-                    sender = request.normalizedSender,
-                    senderDisplayName = request.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() },
-                    isMms = request.isMms,
+                    redactedText = request.redactedText,
                     silentOverride = dispatchContext.silentOverride,
                 )
-        } else {
-            redactedRepeatContexts.remove(notificationId)
-        }
-        scheduleOrCancelRepeatingUnreadAlertSuspend(
-            notificationId = notificationId,
-            threadId = request.threadId,
-            sender = request.normalizedSender,
-            isEligible = dispatchContext.repeatEligible,
-            stores = dispatchContext.stores,
-        )
-    }
-
-    private suspend fun dispatchSenderOnlyIncomingNotificationSuspend(
-        request: IncomingNotificationDispatchRequest,
-        dispatchContext: ResolvedIncomingDispatchContext,
-    ) {
-        val notificationId = dispatchContext.notificationId
-        removeAndReleaseThreadState(notificationId)
-        val cleanDisplayName = request.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-        val displayTitle = cleanDisplayName ?: request.normalizedSender.ifBlank { request.fallbackDisplayTitle }
-        val nowEpochMs = clockMillis()
-        senderOnlySummaryStates.compute(notificationId) { _, existing ->
-            SenderOnlySummaryState(
-                channelId = dispatchContext.channelId,
-                threadId = request.threadId ?: existing?.threadId,
-                sender = request.normalizedSender.ifBlank { existing?.sender.orEmpty() },
-                displayTitle = displayTitle,
-                messageCount = (existing?.messageCount ?: 0) + 1,
-                latestTimestampMs = nowEpochMs,
-            )
-        }
-        val notification =
-            buildSenderOnlyNotification(
-                notificationId = notificationId,
-                channelId = dispatchContext.channelId,
-                sender = request.normalizedSender,
-                displayTitle = displayTitle,
-                redactedText = request.redactedText,
-                threadId = request.threadId,
-                silentOverride = dispatchContext.silentOverride,
-            )
+            } else {
+                val displayTitle = cleanDisplayName ?: request.normalizedSender.ifBlank { request.fallbackDisplayTitle }
+                updateSenderOnlySummaryState(
+                    notificationId = notificationId,
+                    request = request,
+                    channelId = dispatchContext.channelId,
+                    displayTitle = displayTitle,
+                )
+                buildSenderOnlyNotification(
+                    notificationId = notificationId,
+                    channelId = dispatchContext.channelId,
+                    sender = request.normalizedSender,
+                    displayTitle = displayTitle,
+                    redactedText = request.redactedText,
+                    threadId = request.threadId,
+                    silentOverride = dispatchContext.silentOverride,
+                )
+            }
         postSafely(notificationId, notification)
         postGroupSummaryNotification(
             channelId = dispatchContext.channelId,
@@ -1341,6 +1301,25 @@ class AndroidSmsNotificationDispatcher private constructor(
             isEligible = dispatchContext.repeatEligible,
             stores = dispatchContext.stores,
         )
+    }
+
+    private fun updateSenderOnlySummaryState(
+        notificationId: Int,
+        request: IncomingNotificationDispatchRequest,
+        channelId: String,
+        displayTitle: String,
+    ) {
+        val nowEpochMs = clockMillis()
+        senderOnlySummaryStates.compute(notificationId) { _, existing ->
+            SenderOnlySummaryState(
+                channelId = channelId,
+                threadId = request.threadId ?: existing?.threadId,
+                sender = request.normalizedSender.ifBlank { existing?.sender.orEmpty() },
+                displayTitle = displayTitle,
+                messageCount = (existing?.messageCount ?: 0) + 1,
+                latestTimestampMs = nowEpochMs,
+            )
+        }
     }
 
     private fun isPersonalReplyEligible(
