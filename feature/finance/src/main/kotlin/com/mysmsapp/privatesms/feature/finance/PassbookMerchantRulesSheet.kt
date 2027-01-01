@@ -1236,15 +1236,10 @@ private fun MerchantRuleEditorCard(
             (if (draftExcludeFromSpend) 1 else 0)
     val renameSuggestions =
         remember(draftRenameTo, knownMerchantNames) {
-            val query = draftRenameTo.trim()
-            if (query.isEmpty()) {
-                emptyList()
-            } else {
-                knownMerchantNames
-                    .filter { name ->
-                        name.contains(query, ignoreCase = true) && !name.equals(query, ignoreCase = true)
-                    }.take(5)
-            }
+            filterKnownMerchantSuggestions(
+                query = draftRenameTo,
+                knownMerchantNames = knownMerchantNames,
+            )
         }
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1752,27 +1747,6 @@ private fun formatExtraRuleActionsSummary(entry: PassbookMerchantRuleEntry): Str
         if (entry.tagsToAdd.isNotEmpty()) add("Tags: ${entry.tagsToAdd.joinToString(", ")}")
         if (entry.excludeFromSpend) add("Exclude from spend")
     }.joinToString(" · ")
-
-private fun collectKnownMerchantNames(
-    allTransactions: List<FinancialTransaction>,
-    exactRuleActions: Map<String, PassbookMerchantRuleActions>,
-    patternRules: List<PassbookMerchantPatternRule>,
-): List<String> {
-    val byLower = LinkedHashMap<String, String>()
-    allTransactions.forEach { txn ->
-        val candidate = normalizeMerchantRenameTarget(txn.merchantDisplayName) ?: return@forEach
-        byLower.putIfAbsent(candidate.lowercase(Locale.ROOT), candidate)
-    }
-    exactRuleActions.values.forEach { action ->
-        val candidate = action.normalizedRenameMerchantTo ?: return@forEach
-        byLower.putIfAbsent(candidate.lowercase(Locale.ROOT), candidate)
-    }
-    patternRules.forEach { rule ->
-        val candidate = normalizeMerchantRenameTarget(rule.renameMerchantTo) ?: return@forEach
-        byLower.putIfAbsent(candidate.lowercase(Locale.ROOT), candidate)
-    }
-    return byLower.values.sortedBy { it.lowercase(Locale.ROOT) }
-}
 
 private fun isContainsRulePatternTooShort(
     draftPattern: String,

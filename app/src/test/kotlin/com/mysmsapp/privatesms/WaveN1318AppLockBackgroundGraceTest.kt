@@ -75,7 +75,7 @@ class WaveN1318AppLockBackgroundGraceTest {
             ).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("7391".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
                 setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS)
             }
         val lifecycleOwner = BackgroundGraceTestLifecycleOwner(initialState = Lifecycle.State.RESUMED)
@@ -185,7 +185,7 @@ class WaveN1318AppLockBackgroundGraceTest {
             ).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("7391".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
                 setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS)
                 unlockVaultWithBiometricSuccess()
             }

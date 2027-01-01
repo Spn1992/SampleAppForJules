@@ -73,7 +73,7 @@ class VaultRouteDisposeLockTest {
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("1234".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
             }
         assertTrue(authSession.isUnlocked.value)
         assertTrue(authSession.isAppUnlocked.value)

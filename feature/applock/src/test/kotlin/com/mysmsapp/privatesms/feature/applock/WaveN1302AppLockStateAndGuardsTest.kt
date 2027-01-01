@@ -199,6 +199,7 @@ class WaveN1302AppLockStateAndGuardsTest {
         assertTrue(authSession.isBiometricUnlockEnabled.value)
 
         // Even when App Lock is disabled, re-enabling biometrics with a configured PIN requires PIN verification
+        authSession.unlockAppWithBiometricSuccess()
         authSession.setAppLockEnabled(false)
         authSession.setBiometricUnlockEnabled(false)
         composeRule.waitForIdle()

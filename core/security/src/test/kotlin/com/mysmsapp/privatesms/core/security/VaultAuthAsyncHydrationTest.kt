@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -35,7 +36,7 @@ class VaultAuthAsyncHydrationTest {
                     pbkdf2Iterations = 10_000,
                     failedAttempts = 3,
                     throttledUntilMillis = 50_000L,
-                    appLockEnabled = true,
+                    appLockEnabled = false,
                 )
             val store =
                 ThreadRecordingDelayedVaultPinStore(
@@ -55,19 +56,21 @@ class VaultAuthAsyncHydrationTest {
                 assertTrue(readStarted.await(5, TimeUnit.SECONDS))
                 assertFalse(session.isAuthStateHydrated.value)
 
-                // Mutate appLockEnabled before hydration completes
-                session.setAppLockEnabled(false)
-                assertFalse(session.isAppLockEnabled.value)
+                // Fail-closed lock enablement before hydration completes stays locked and preserves disk fields
+                session.setAppLockEnabled(true)
+                assertTrue(session.isAppLockEnabled.value)
+                assertFalse(session.isAppUnlocked.value)
 
                 // Release hydration and flush merged state
                 allowRead.countDown()
                 session.flushPendingPersistence()
 
                 assertTrue(session.isAuthStateHydrated.value)
-                assertFalse(session.isAppLockEnabled.value)
+                assertTrue(session.isAppLockEnabled.value)
+                assertFalse(session.isAppUnlocked.value)
                 assertTrue(session.isPinConfigured.value)
                 assertEquals(3, session.failedAttempts.value)
-                assertFalse(store.latestRecord().appLockEnabled)
+                assertTrue(store.latestRecord().appLockEnabled)
                 assertEquals(diskRecord.pinHashBase64, store.latestRecord().pinHashBase64)
             } finally {
                 allowRead.countDown()
@@ -141,7 +144,8 @@ class VaultAuthAsyncHydrationTest {
                 assertTrue(readStarted.await(5, TimeUnit.SECONDS))
                 assertFalse(session.isAuthStateHydrated.value)
 
-                session.setAppLockEnabled(false)
+                session.setAppLockEnabled(true)
+                assertFalse(session.isAppUnlocked.value)
                 allowRead.countDown()
                 withTimeout(5_000L) { session.flushPendingPersistence() }
 
@@ -149,6 +153,7 @@ class VaultAuthAsyncHydrationTest {
                 assertTrue(session.hasPinStorageReadError.value)
                 assertTrue(session.isPinConfigured.value)
                 assertTrue(session.isAppLockEnabled.value)
+                assertFalse(session.isAppUnlocked.value)
                 assertEquals(0, writeCount.get())
             } finally {
                 allowRead.countDown()
@@ -181,7 +186,8 @@ class VaultAuthAsyncHydrationTest {
                 assertTrue(readStarted.await(5, TimeUnit.SECONDS))
                 assertFalse(session.isAuthStateHydrated.value)
 
-                session.setAppLockEnabled(false)
+                session.setAppLockEnabled(true)
+                assertFalse(session.isAppUnlocked.value)
                 allowRead.countDown()
                 withTimeout(5_000L) { session.flushPendingPersistence() }
 
@@ -189,6 +195,67 @@ class VaultAuthAsyncHydrationTest {
                 assertTrue(session.hasPinStorageReadError.value)
                 assertTrue(session.isPinConfigured.value)
                 assertTrue(session.isAppLockEnabled.value)
+                assertFalse(session.isAppUnlocked.value)
+                assertEquals(0, writeCount.get())
+            } finally {
+                allowRead.countDown()
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `setAppLockEnabled and timeout setters fail closed before hydration for disable, unlock, or timeout changes`() =
+        runBlocking {
+            val readStarted = CountDownLatch(1)
+            val allowRead = CountDownLatch(1)
+            val writeCount = AtomicInteger(0)
+            val diskRecord =
+                VaultPinRecord(
+                    saltBase64 = "AQIDBAUGBwgJCgsMDQ4PEA==",
+                    pinHashBase64 = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+                    pbkdf2Iterations = 10_000,
+                    appLockEnabled = true,
+                )
+            val store = gatedVaultStore(readStarted, allowRead, writeCount) { diskRecord }
+            val executor = Executors.newSingleThreadExecutor { Thread(it, "vault-prehydrate-lock") }
+            try {
+                val session =
+                    VaultAuthSessionManager(
+                        pinStore = store,
+                        pbkdf2Iterations = 10_000,
+                        ioDispatcher = executor.asCoroutineDispatcher(),
+                    )
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+                assertFalse(session.isAuthStateHydrated.value)
+
+                assertThrows(IllegalStateException::class.java) {
+                    session.setAppLockEnabled(enabled = false)
+                }
+                assertThrows(IllegalStateException::class.java) {
+                    session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
+                }
+                assertThrows(IllegalStateException::class.java) {
+                    session.setInactivityTimeoutMillis(VaultAuthSessionManager.INACTIVITY_TIMEOUT_30_MIN_MILLIS)
+                }
+                assertThrows(IllegalStateException::class.java) {
+                    session.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS)
+                }
+                assertFalse(session.isAppUnlocked.value)
+
+                allowRead.countDown()
+                withTimeout(5_000L) { session.flushPendingPersistence() }
+
+                assertTrue(session.isAuthStateHydrated.value)
+                assertTrue(session.isAppLockEnabled.value)
+                assertFalse(session.isAppUnlocked.value)
+                assertEquals(
+                    VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
+                    session.inactivityTimeoutMillis.value,
+                )
+                assertEquals(
+                    VaultAuthSessionManager.DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS,
+                    session.backgroundGraceTimeoutMillis.value,
+                )
                 assertEquals(0, writeCount.get())
             } finally {
                 allowRead.countDown()

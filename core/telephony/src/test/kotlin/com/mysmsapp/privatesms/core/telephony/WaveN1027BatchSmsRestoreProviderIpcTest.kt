@@ -346,7 +346,8 @@ class WaveN1027BatchSmsRestoreProviderIpcTest {
             assertEquals(0, countingGateway.insertSmsSingleCalls.get())
             assertEquals(1, countingGateway.readSmsBatchCalls.get())
             assertEquals(0, countingGateway.readSmsSingleCalls.get())
-            assertEquals(2, countingGateway.insertMmsCalls.get())
+            assertEquals(1, countingGateway.insertMmsBatchCalls.get())
+            assertEquals(0, countingGateway.insertMmsCalls.get())
             assertEquals(1, countingGateway.readMmsBatchCalls.get())
             assertEquals(0, countingGateway.readMmsSingleCalls.get())
         }
@@ -503,6 +504,7 @@ class WaveN1027BatchSmsRestoreProviderIpcTest {
         val readSmsSingleCalls = AtomicInteger(0)
         val readSmsBatchCalls = AtomicInteger(0)
         val insertMmsCalls = AtomicInteger(0)
+        val insertMmsBatchCalls = AtomicInteger(0)
         val readMmsSingleCalls = AtomicInteger(0)
         val readMmsBatchCalls = AtomicInteger(0)
 
@@ -532,6 +534,11 @@ class WaveN1027BatchSmsRestoreProviderIpcTest {
         ): InsertedProviderMessage {
             insertMmsCalls.incrementAndGet()
             return delegate.insertMms(envelope, writeBinaryPart)
+        }
+
+        override fun insertMmsBatch(items: List<MmsBatchInsertItem>): List<InsertedProviderMessage> {
+            insertMmsBatchCalls.incrementAndGet()
+            return delegate.insertMmsBatch(items)
         }
 
         override fun readMmsRecord(providerPduId: Long): ProviderMmsRecord? {

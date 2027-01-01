@@ -4,13 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
-import android.database.ContentObserver
-import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
-import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -49,6 +44,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.ScheduleSend
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
@@ -61,6 +57,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoneAll
@@ -96,6 +93,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -257,6 +255,7 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.SharedTelephonyContentObserver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
@@ -499,6 +498,10 @@ object InboxTestTags {
     const val SIM_FILTER_ALL = "inbox_sim_filter_all"
     const val STARRED_MESSAGES_SECTION_HEADER = "inbox_starred_messages_section_header"
     const val STARRED_CONVERSATIONS_SECTION_HEADER = "inbox_starred_conversations_section_header"
+    const val STARRED_SELECTION_TOP_BAR = "inbox_starred_selection_top_bar"
+    const val STARRED_SELECTION_COPY_BUTTON = "inbox_starred_action_copy"
+    const val STARRED_SELECTION_FORWARD_BUTTON = "inbox_starred_action_forward"
+    const val STARRED_SELECTION_UNSTAR_BUTTON = "inbox_starred_action_unstar"
 
     fun starredMessageRow(messageId: String): String = "inbox_starred_message_$messageId"
 
@@ -919,6 +922,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
+
+    @Inject
+    lateinit var sharedTelephonyContentObserver: Lazy<SharedTelephonyContentObserver>
 
     @Volatile
     internal var isVaultRouteActive: Boolean = false
@@ -2334,71 +2340,52 @@ class MainActivity : FragmentActivity() {
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
 
                                     DisposableEffect(onboardingState, isRoleHeld) {
-                                        val observerHandler = Handler(Looper.getMainLooper())
                                         val observerLock = Any()
                                         val uriBatcher = TelephonyObserverUriBatcher()
                                         var pendingObserverJob: Job? = null
-                                        val unifiedObserver =
+                                        val observerHandle =
                                             if (
                                                 onboardingState == OnboardingCompletionState.Completed &&
                                                 isRoleHeld
                                             ) {
-                                                object : ContentObserver(observerHandler) {
-                                                    override fun onChange(
-                                                        selfChange: Boolean,
-                                                        uri: Uri?,
-                                                    ) {
-                                                        uriBatcher.record(uri?.toString())
-                                                        synchronized(observerLock) {
-                                                            pendingObserverJob?.cancel()
-                                                            pendingObserverJob =
-                                                                resumeScope.launchGuarded(Dispatchers.IO) {
-                                                                    delay(CONTENT_OBSERVER_DEBOUNCE_MS)
-                                                                    val batch = uriBatcher.drain()
-                                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
-                                                                    val reconciler = telephonySyncReconciler.get()
-                                                                    when (batch) {
-                                                                        ObserverReconcileBatch.Empty -> Unit
-                                                                        ObserverReconcileBatch.FullCollection -> {
+                                                sharedTelephonyContentObserver.get().registerListener { uri ->
+                                                    uriBatcher.record(uri?.toString())
+                                                    synchronized(observerLock) {
+                                                        pendingObserverJob?.cancel()
+                                                        pendingObserverJob =
+                                                            resumeScope.launchGuarded(Dispatchers.IO) {
+                                                                delay(CONTENT_OBSERVER_DEBOUNCE_MS)
+                                                                val batch = uriBatcher.drain()
+                                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                                val reconciler = telephonySyncReconciler.get()
+                                                                when (batch) {
+                                                                    ObserverReconcileBatch.Empty -> Unit
+                                                                    ObserverReconcileBatch.FullCollection -> {
+                                                                        runSuspendCatching {
+                                                                            reconciler.reconcileWithProvider(triggeredUri = null)
+                                                                        }
+                                                                        resumeSyncCoordinator.recordExternalSync(
+                                                                            nowMs = System.currentTimeMillis(),
+                                                                            fingerprint =
+                                                                                readTelephonyProviderFingerprint(
+                                                                                    context.contentResolver,
+                                                                                ),
+                                                                        )
+                                                                    }
+                                                                    is ObserverReconcileBatch.TargetedUris -> {
+                                                                        for (targetUri in batch.uris) {
                                                                             runSuspendCatching {
-                                                                                reconciler.reconcileWithProvider(triggeredUri = null)
+                                                                                reconciler.reconcileWithProvider(
+                                                                                    triggeredUri = targetUri,
+                                                                                )
                                                                             }
-                                                                            resumeSyncCoordinator.recordExternalSync(
-                                                                                nowMs = System.currentTimeMillis(),
-                                                                                fingerprint =
-                                                                                    readTelephonyProviderFingerprint(
-                                                                                        context.contentResolver,
-                                                                                    ),
-                                                                            )
                                                                         }
-                                                                        is ObserverReconcileBatch.TargetedUris -> {
-                                                                            for (targetUri in batch.uris) {
-                                                                                runSuspendCatching {
-                                                                                    reconciler.reconcileWithProvider(
-                                                                                        triggeredUri = targetUri,
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                            resumeSyncCoordinator.recordExternalSyncWithoutFingerprint(
-                                                                                nowMs = System.currentTimeMillis(),
-                                                                            )
-                                                                        }
+                                                                        resumeSyncCoordinator.recordExternalSyncWithoutFingerprint(
+                                                                            nowMs = System.currentTimeMillis(),
+                                                                        )
                                                                     }
                                                                 }
-                                                        }
-                                                    }
-                                                }.also { obs ->
-                                                    runCatching {
-                                                        context.contentResolver.registerContentObserver(
-                                                            Telephony.Sms.CONTENT_URI,
-                                                            true,
-                                                            obs,
-                                                        )
-                                                        context.contentResolver.registerContentObserver(
-                                                            Telephony.Mms.CONTENT_URI,
-                                                            true,
-                                                            obs,
-                                                        )
+                                                            }
                                                     }
                                                 }
                                             } else {
@@ -2410,11 +2397,7 @@ class MainActivity : FragmentActivity() {
                                                 pendingObserverJob = null
                                             }
                                             uriBatcher.clear()
-                                            if (unifiedObserver != null) {
-                                                runCatching {
-                                                    context.contentResolver.unregisterContentObserver(unifiedObserver)
-                                                }
-                                            }
+                                            observerHandle?.close()
                                         }
                                     }
 
@@ -2821,6 +2804,98 @@ class MainActivity : FragmentActivity() {
                                                         },
                                                     ),
                                             )
+                                        },
+                                        onUnstarMessagesClick = { items ->
+                                            launchStarredMessagesBatchUnstar(
+                                                items = items,
+                                                scope = resumeScope,
+                                                pendingUnstarredMessageIds = pendingUnstarredMessageIdsState,
+                                                dependencies =
+                                                    StarredMessagesBatchUnstarDependencies(
+                                                        unstarMessages = { messageIds ->
+                                                            privateSmsDatabase
+                                                                .get()
+                                                                .starredMessageDao()
+                                                                .unstarAll(messageIds)
+                                                        },
+                                                        restarMessages = { entities ->
+                                                            privateSmsDatabase
+                                                                .get()
+                                                                .starredMessageDao()
+                                                                .starAll(entities)
+                                                        },
+                                                        messages =
+                                                            StarredMessagesBatchUnstarMessages(
+                                                                unstarredMessage = { count ->
+                                                                    resources.getQuantityString(
+                                                                        R.plurals.inbox_feedback_unstarred_messages,
+                                                                        count,
+                                                                        count,
+                                                                    )
+                                                                },
+                                                                unstarFailedMessage =
+                                                                    getString(R.string.inbox_feedback_unstar_messages_failed),
+                                                                restarFailedMessage =
+                                                                    getString(R.string.inbox_feedback_restar_messages_failed),
+                                                            ),
+                                                        showStatus = { message, isError, undoAction ->
+                                                            showInboxStatus(
+                                                                message = message,
+                                                                isError = isError,
+                                                                undoAction = undoAction,
+                                                            )
+                                                        },
+                                                    ),
+                                            )
+                                        },
+                                        onCopyStarredMessagesClick = { items ->
+                                            resumeScope.launch {
+                                                val combinedText =
+                                                    loadStarredMessagesBatchText(
+                                                        database = privateSmsDatabase.get(),
+                                                        selectedItems = items,
+                                                    )
+                                                if (combinedText.isBlank()) return@launch
+                                                val copied =
+                                                    copyConversationMessageToClipboard(
+                                                        context = this@MainActivity,
+                                                        label = getString(R.string.inbox_feedback_message_clipboard_label),
+                                                        messageBody = combinedText,
+                                                        isOtp = false,
+                                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
+                                                    )
+                                                if (copied) {
+                                                    showInboxStatus(
+                                                        resources.getQuantityString(
+                                                            R.plurals.inbox_feedback_messages_copied,
+                                                            items.size,
+                                                            items.size,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    showInboxStatus(
+                                                        getString(R.string.inbox_feedback_copy_failed),
+                                                        isError = true,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onForwardStarredMessagesClick = { items ->
+                                            resumeScope.launch {
+                                                val combinedText =
+                                                    loadStarredMessagesBatchText(
+                                                        database = privateSmsDatabase.get(),
+                                                        selectedItems = items,
+                                                    )
+                                                if (combinedText.isBlank()) return@launch
+                                                val route =
+                                                    AppRoutes.composeRouteWithAttachments(
+                                                        body = combinedText,
+                                                    )
+                                                navController.navigate(route) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
                                         },
                                         onOpenSearchConversation = { sender, threadId, highlightSmsId ->
                                             navController.navigate(
@@ -3525,6 +3600,19 @@ class MainActivity : FragmentActivity() {
                                                         ) {
                                                             launchSingleTop = true
                                                         }
+                                                    }
+                                                },
+                                                onAddPeopleToGroup = { recipientAddresses ->
+                                                    val prefilledRecipients =
+                                                        recipientAddresses
+                                                            .map { it.trim() }
+                                                            .filter { it.isNotEmpty() }
+                                                            .distinct()
+                                                            .joinToString(", ")
+                                                    navController.navigate(
+                                                        ComposeDestination(recipients = prefilledRecipients),
+                                                    ) {
+                                                        launchSingleTop = true
                                                     }
                                                 },
                                                 onOpenSystemNotificationSettings = {
@@ -5157,6 +5245,9 @@ internal fun MainWorkspaceShell(
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
     onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
     onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    onUnstarMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    onCopyStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    onForwardStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
     pendingUnstarredMessageIds: Set<String>? = null,
     onOpenSearchConversation: (String, Long, String?) -> Unit = { _, _, _ -> },
     isVaultPinConfigured: () -> Boolean = { true },
@@ -5275,6 +5366,9 @@ internal fun MainWorkspaceShell(
                                 onOpenThreadClick = onOpenThreadClick,
                                 onOpenStarredMessageClick = onOpenStarredMessageClick,
                                 onUnstarMessageClick = onUnstarMessageClick,
+                                onUnstarMessagesClick = onUnstarMessagesClick,
+                                onCopyStarredMessagesClick = onCopyStarredMessagesClick,
+                                onForwardStarredMessagesClick = onForwardStarredMessagesClick,
                                 isVaultPinConfigured = isVaultPinConfigured,
                                 onLockThreadsToVault = onLockThreadsToVault,
                                 onMoveThreadsToTrash = onMoveThreadsToTrash,
@@ -5419,6 +5513,9 @@ fun InboxHomeScreen(
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
     onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
     onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    onUnstarMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    onCopyStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    onForwardStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
     pendingUnstarredMessageIds: Set<String>? = null,
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
     statusBannerMessage: String? = null,
@@ -5550,6 +5647,15 @@ fun InboxHomeScreen(
     val isSelectionModeState =
         remember {
             derivedStateOf { selectedThreadKeysState.value.isNotEmpty() }
+        }
+    val selectedStarredMessageIdsState = remember { mutableStateOf(setOf<String>()) }
+    val isStarredSelectionModeState =
+        remember {
+            derivedStateOf { selectedStarredMessageIdsState.value.isNotEmpty() }
+        }
+    val isAnySelectionModeState =
+        remember {
+            derivedStateOf { isSelectionModeState.value || isStarredSelectionModeState.value }
         }
     var moveToSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var snoozeSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
@@ -5722,9 +5828,27 @@ fun InboxHomeScreen(
             visibleThreads.isEmpty()
         }
     val clearSelection: () -> Unit =
-        remember(selectedThreadKeysState) {
-            { selectedThreadKeysState.value = emptySet() }
+        remember(selectedThreadKeysState, selectedStarredMessageIdsState) {
+            {
+                selectedThreadKeysState.value = emptySet()
+                selectedStarredMessageIdsState.value = emptySet()
+            }
         }
+    LaunchedEffect(isStarredTabActive, unreadOnly, draftsOnly, failedOnly, activeSimFilterId, selectedCustomFolder) {
+        if (selectedStarredMessageIdsState.value.isNotEmpty()) {
+            selectedStarredMessageIdsState.value = emptySet()
+        }
+    }
+    LaunchedEffect(visibleStarredMessages) {
+        val currentSelected = selectedStarredMessageIdsState.value
+        if (currentSelected.isNotEmpty()) {
+            val visibleIds = visibleStarredMessages.mapTo(HashSet()) { it.messageId }
+            val retained = currentSelected.filterTo(LinkedHashSet()) { it in visibleIds }
+            if (retained.size != currentSelected.size) {
+                selectedStarredMessageIdsState.value = retained
+            }
+        }
+    }
     val requestLockThreadsToVault: (List<InboxThreadSummary>, Boolean) -> Unit =
         remember(isVaultPinConfigured, onLockThreadsToVault, selectedThreadKeysState) {
             { targets, clearSelectionOnConfirm ->
@@ -5746,7 +5870,7 @@ fun InboxHomeScreen(
             displayedThreads.mapTo(LinkedHashSet()) { it.threadKey }
         }
     InboxSelectionBackHandler(
-        isSelectionModeState = isSelectionModeState,
+        isSelectionModeState = isAnySelectionModeState,
         onClearSelection = clearSelection,
     )
 
@@ -5788,7 +5912,58 @@ fun InboxHomeScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            if (isSelectionModeState.value) {
+            if (isStarredSelectionModeState.value) {
+                val isUncontrolledPendingUnstar = pendingUnstarredMessageIds == null
+                val clipboardLabel = stringResource(R.string.inbox_feedback_message_clipboard_label)
+                val copyFailedMessage = stringResource(R.string.inbox_feedback_copy_failed)
+                val resources = LocalResources.current
+                InboxStarredSelectionTopBar(
+                    visibleStarredMessages = visibleStarredMessages,
+                    selectedStarredMessageIdsState = selectedStarredMessageIdsState,
+                    onCloseSelection = clearSelection,
+                    onCopyStarredMessages = { targets ->
+                        if (onCopyStarredMessagesClick != null) {
+                            onCopyStarredMessagesClick(targets)
+                        } else {
+                            val combinedText = formatStarredMessagesBatchText(targets)
+                            if (combinedText.isNotBlank()) {
+                                val copied =
+                                    copyConversationMessageToClipboard(
+                                        context = inboxContext,
+                                        label = clipboardLabel,
+                                        messageBody = combinedText,
+                                        isOtp = false,
+                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
+                                    )
+                                localOtpCopiedBanner =
+                                    if (copied) {
+                                        resources.getQuantityString(
+                                            R.plurals.inbox_feedback_messages_copied,
+                                            targets.size,
+                                            targets.size,
+                                        )
+                                    } else {
+                                        copyFailedMessage
+                                    }
+                            }
+                        }
+                    },
+                    onForwardStarredMessages = { targets ->
+                        onForwardStarredMessagesClick?.invoke(targets)
+                    },
+                    onUnstarStarredMessages = { targets ->
+                        if (isUncontrolledPendingUnstar) {
+                            localPendingUnstarredMessageIds =
+                                localPendingUnstarredMessageIds + targets.map { it.messageId }
+                        }
+                        if (onUnstarMessagesClick != null) {
+                            onUnstarMessagesClick(targets)
+                        } else {
+                            targets.forEach(onUnstarMessageClick)
+                        }
+                    },
+                )
+            } else if (isSelectionModeState.value) {
                 val threadsByKey =
                     remember(unblockedThreads) {
                         unblockedThreads.associateBy { it.threadKey }
@@ -6260,7 +6435,7 @@ fun InboxHomeScreen(
             }
         },
         floatingActionButton = {
-            if (!isSelectionModeState.value) {
+            if (!isAnySelectionModeState.value) {
                 PrivateSmsExtendedFloatingActionButton(
                     onClick = onOpenComposeClick,
                     modifier =
@@ -6594,8 +6769,43 @@ fun InboxHomeScreen(
                                         )
                                     }
                                 val onStarredRowClick =
-                                    remember(starredItem, onOpenStarredMessageClick) {
-                                        { onOpenStarredMessageClick(starredItem) }
+                                    remember(
+                                        starredItem,
+                                        onOpenStarredMessageClick,
+                                        selectedStarredMessageIdsState,
+                                        selectedThreadKeysState,
+                                    ) {
+                                        {
+                                            val currentSelected = selectedStarredMessageIdsState.value
+                                            if (currentSelected.isNotEmpty()) {
+                                                selectedThreadKeysState.value = emptySet()
+                                                selectedStarredMessageIdsState.value =
+                                                    if (starredItem.messageId in currentSelected) {
+                                                        currentSelected - starredItem.messageId
+                                                    } else {
+                                                        currentSelected + starredItem.messageId
+                                                    }
+                                            } else {
+                                                onOpenStarredMessageClick(starredItem)
+                                            }
+                                        }
+                                    }
+                                val onStarredRowLongClick =
+                                    remember(
+                                        starredItem.messageId,
+                                        selectedStarredMessageIdsState,
+                                        selectedThreadKeysState,
+                                    ) {
+                                        {
+                                            selectedThreadKeysState.value = emptySet()
+                                            val currentSelected = selectedStarredMessageIdsState.value
+                                            selectedStarredMessageIdsState.value =
+                                                if (starredItem.messageId in currentSelected) {
+                                                    currentSelected - starredItem.messageId
+                                                } else {
+                                                    currentSelected + starredItem.messageId
+                                                }
+                                        }
                                     }
                                 val isUncontrolledPendingUnstar = pendingUnstarredMessageIds == null
                                 val onStarredRowUnstarClick =
@@ -6610,14 +6820,17 @@ fun InboxHomeScreen(
                                             onUnstarMessageClick(starredItem)
                                         }
                                     }
-                                InboxStarredMessageRow(
+                                InboxStarredMessageSelectionSlot(
                                     item = starredItem,
                                     parentThread = parentThread,
                                     paletteIndex = index,
+                                    selectedStarredMessageIdsState = selectedStarredMessageIdsState,
+                                    isStarredSelectionModeState = isStarredSelectionModeState,
                                     simTintPalette = simTintPalette,
                                     previewMaxLines = previewDensity.maxLines,
                                     nowEpochMs = starredNowEpochMs,
                                     onClick = onStarredRowClick,
+                                    onLongClick = onStarredRowLongClick,
                                     onUnstarClick = onStarredRowUnstarClick,
                                 )
                                 if (index < visibleStarredMessages.lastIndex) {
@@ -6676,10 +6889,16 @@ fun InboxHomeScreen(
                                         { action: InboxSwipeAction -> triggerThreadAction(thread, action) }
                                     }
                                 val onRowClick =
-                                    remember(thread, onOpenThreadClick, selectedThreadKeysState) {
+                                    remember(
+                                        thread,
+                                        onOpenThreadClick,
+                                        selectedThreadKeysState,
+                                        selectedStarredMessageIdsState,
+                                    ) {
                                         {
                                             val currentSelected = selectedThreadKeysState.value
                                             if (currentSelected.isNotEmpty()) {
+                                                selectedStarredMessageIdsState.value = emptySet()
                                                 selectedThreadKeysState.value =
                                                     if (thread.threadKey in currentSelected) {
                                                         currentSelected - thread.threadKey
@@ -6687,13 +6906,19 @@ fun InboxHomeScreen(
                                                         currentSelected + thread.threadKey
                                                     }
                                             } else {
+                                                selectedStarredMessageIdsState.value = emptySet()
                                                 onOpenThreadClick(thread)
                                             }
                                         }
                                     }
                                 val onRowLongClick =
-                                    remember(thread.threadKey, selectedThreadKeysState) {
+                                    remember(
+                                        thread.threadKey,
+                                        selectedThreadKeysState,
+                                        selectedStarredMessageIdsState,
+                                    ) {
                                         {
+                                            selectedStarredMessageIdsState.value = emptySet()
                                             val currentSelected = selectedThreadKeysState.value
                                             selectedThreadKeysState.value =
                                                 if (thread.threadKey in currentSelected) {
@@ -6908,6 +7133,159 @@ private fun InboxSelectionBackHandler(
     onClearSelection: () -> Unit,
 ) {
     BackHandler(enabled = isSelectionModeState.value, onBack = onClearSelection)
+}
+
+@Composable
+private fun InboxStarredSelectionTopBar(
+    visibleStarredMessages: List<InboxStarredMessageItem>,
+    selectedStarredMessageIdsState: MutableState<Set<String>>,
+    onCloseSelection: () -> Unit,
+    onCopyStarredMessages: (List<InboxStarredMessageItem>) -> Unit,
+    onForwardStarredMessages: (List<InboxStarredMessageItem>) -> Unit,
+    onUnstarStarredMessages: (List<InboxStarredMessageItem>) -> Unit,
+) {
+    val selectedIds = selectedStarredMessageIdsState.value
+    val visibleIds =
+        remember(visibleStarredMessages) {
+            visibleStarredMessages.mapTo(LinkedHashSet()) { it.messageId }
+        }
+    val selectedItems =
+        remember(visibleStarredMessages, selectedIds) {
+            visibleStarredMessages.filter { it.messageId in selectedIds }
+        }
+    val hasCopyableText =
+        remember(selectedItems) {
+            selectedItems.any { it.bodySnippet.isNotBlank() }
+        }
+    val allVisibleSelected =
+        visibleIds.isNotEmpty() && visibleIds.all { it in selectedIds }
+    val selectionContentColor = LocalPrivateSmsExtendedColors.current.prominentContainer.content
+    val selectionIconButtonColors =
+        IconButtonDefaults.iconButtonColors(
+            contentColor = selectionContentColor,
+            disabledContentColor = selectionContentColor.copy(alpha = 0.45f),
+        )
+
+    PrivateSmsSelectionTopBar(
+        selectedCount = selectedIds.size,
+        onCloseSelection = onCloseSelection,
+        modifier = Modifier.testTag(InboxTestTags.STARRED_SELECTION_TOP_BAR),
+        closeButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_CLOSE_BUTTON),
+        countTextModifier = Modifier.testTag(InboxTestTags.SELECTION_COUNT_TEXT),
+        onSelectAll =
+            if (visibleIds.isNotEmpty()) {
+                {
+                    selectedStarredMessageIdsState.value =
+                        if (allVisibleSelected) {
+                            emptySet()
+                        } else {
+                            visibleIds
+                        }
+                }
+            } else {
+                null
+            },
+        allSelected = allVisibleSelected,
+        selectAllButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON),
+    ) {
+        IconButton(
+            enabled = hasCopyableText,
+            onClick = {
+                val targets = selectedItems
+                selectedStarredMessageIdsState.value = emptySet()
+                if (targets.isNotEmpty()) {
+                    onCopyStarredMessages(targets)
+                }
+            },
+            colors = selectionIconButtonColors,
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag(InboxTestTags.STARRED_SELECTION_COPY_BUTTON),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ContentCopy,
+                contentDescription = stringResource(R.string.inbox_action_copy),
+            )
+        }
+
+        IconButton(
+            enabled = hasCopyableText,
+            onClick = {
+                val targets = selectedItems
+                selectedStarredMessageIdsState.value = emptySet()
+                if (targets.isNotEmpty()) {
+                    onForwardStarredMessages(targets)
+                }
+            },
+            colors = selectionIconButtonColors,
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag(InboxTestTags.STARRED_SELECTION_FORWARD_BUTTON),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.Forward,
+                contentDescription = stringResource(R.string.inbox_action_forward),
+            )
+        }
+
+        IconButton(
+            enabled = selectedItems.isNotEmpty(),
+            onClick = {
+                val targets = selectedItems
+                selectedStarredMessageIdsState.value = emptySet()
+                if (targets.isNotEmpty()) {
+                    onUnstarStarredMessages(targets)
+                }
+            },
+            colors = selectionIconButtonColors,
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag(InboxTestTags.STARRED_SELECTION_UNSTAR_BUTTON),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Star,
+                contentDescription = stringResource(R.string.inbox_action_unstar),
+            )
+        }
+    }
+}
+
+@Composable
+private fun InboxStarredMessageSelectionSlot(
+    item: InboxStarredMessageItem,
+    parentThread: InboxThreadSummary?,
+    paletteIndex: Int,
+    selectedStarredMessageIdsState: State<Set<String>>,
+    isStarredSelectionModeState: State<Boolean>,
+    simTintPalette: AppSimTintPalette,
+    previewMaxLines: Int,
+    nowEpochMs: Long,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onUnstarClick: () -> Unit,
+) {
+    val messageId = item.messageId
+    val isSelected by
+        remember(messageId, selectedStarredMessageIdsState) {
+            derivedStateOf { messageId in selectedStarredMessageIdsState.value }
+        }
+    val isSelectionMode = isStarredSelectionModeState.value
+    InboxStarredMessageRow(
+        item = item,
+        parentThread = parentThread,
+        paletteIndex = paletteIndex,
+        simTintPalette = simTintPalette,
+        previewMaxLines = previewMaxLines,
+        nowEpochMs = nowEpochMs,
+        isSelected = isSelected,
+        isSelectionMode = isSelectionMode,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onUnstarClick = onUnstarClick,
+    )
 }
 
 @Composable

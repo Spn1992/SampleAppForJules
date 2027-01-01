@@ -1820,6 +1820,11 @@ class VaultTrashStateMachine(
         return firstVerificationFailure
     }
 
+    private data class MmsBatchInsertOutcome(
+        val insertedMms: List<Pair<MmsRematerializationCandidate, InsertedProviderMessage>>,
+        val insertFailure: Throwable?,
+    )
+
     @Suppress("TooGenericExceptionCaught")
     private fun rematerializeMmsCandidates(
         candidates: List<MmsRematerializationCandidate>,
@@ -1827,36 +1832,100 @@ class VaultTrashStateMachine(
         preparedByIndex: MutableMap<Int, PreparedRematerialization>,
     ) {
         if (candidates.isEmpty()) return
-        val insertedMms = ArrayList<Pair<MmsRematerializationCandidate, InsertedProviderMessage>>(candidates.size)
-        var insertFailure: Throwable? = null
-        for (candidate in candidates) {
-            try {
-                val inserted =
-                    providerGateway.insertMms(candidate.envelope) { partEntry, outputStream ->
-                        val encryptedMeta =
-                            partEntry.encryptedAttachment
-                                ?: throw VaultTrashTransitionException(
-                                    "Missing encrypted attachment metadata for binary MMS part.",
-                                )
-                        attachmentCrypto.decryptAndVerifyAttachment(encryptedMeta, outputStream)
-                    }
-                insertedMms += candidate to inserted
-            } catch (e: VaultTrashTransitionException) {
-                insertFailure = e
-                break
-            } catch (t: Throwable) {
+        val outcome =
+            if (candidates.size == 1) {
+                insertSingleMmsCandidate(candidates[0])
+            } else {
+                insertMmsCandidatesBatch(candidates)
+            }
+
+        val verificationFailure = verifyInsertedMmsBatch(outcome.insertedMms, now, preparedByIndex)
+        if (verificationFailure != null) throw verificationFailure
+        if (outcome.insertFailure != null) throw outcome.insertFailure
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun insertSingleMmsCandidate(candidate: MmsRematerializationCandidate): MmsBatchInsertOutcome =
+        try {
+            val inserted = providerGateway.insertMms(candidate.envelope, ::writeDecryptedMmsBinaryPart)
+            MmsBatchInsertOutcome(insertedMms = listOf(candidate to inserted), insertFailure = null)
+        } catch (e: VaultTrashTransitionException) {
+            MmsBatchInsertOutcome(insertedMms = emptyList(), insertFailure = e)
+        } catch (t: Throwable) {
+            MmsBatchInsertOutcome(
+                insertedMms = emptyList(),
                 insertFailure =
                     VaultTrashTransitionException(
                         "Failed to re-materialize MMS ${candidate.meta.messageMetaId} into TelephonyProvider.",
                         t,
-                    )
-                break
-            }
+                    ),
+            )
         }
 
-        val verificationFailure = verifyInsertedMmsBatch(insertedMms, now, preparedByIndex)
-        if (verificationFailure != null) throw verificationFailure
-        if (insertFailure != null) throw insertFailure
+    @Suppress("TooGenericExceptionCaught")
+    private fun insertMmsCandidatesBatch(candidates: List<MmsRematerializationCandidate>): MmsBatchInsertOutcome =
+        try {
+            val batchItems =
+                candidates.map { candidate ->
+                    MmsBatchInsertItem(
+                        envelope = candidate.envelope,
+                        writeBinaryPart = ::writeDecryptedMmsBinaryPart,
+                    )
+                }
+            val insertedList = providerGateway.insertMmsBatch(batchItems)
+            val count = minOf(insertedList.size, candidates.size)
+            val insertedMms = ArrayList<Pair<MmsRematerializationCandidate, InsertedProviderMessage>>(count)
+            for (index in 0 until count) {
+                insertedMms += candidates[index] to insertedList[index]
+            }
+            val missingFailure =
+                if (insertedList.size < candidates.size) {
+                    val missingCandidate = candidates[insertedList.size]
+                    VaultTrashTransitionException(
+                        "Failed to re-materialize MMS ${missingCandidate.meta.messageMetaId} into TelephonyProvider.",
+                    )
+                } else {
+                    null
+                }
+            MmsBatchInsertOutcome(insertedMms = insertedMms, insertFailure = missingFailure)
+        } catch (e: PartialMmsBatchInsertException) {
+            val insertedMms =
+                e.insertedByIndex.entries
+                    .sortedBy { it.key }
+                    .mapNotNull { (index, inserted) ->
+                        candidates.getOrNull(index)?.let { candidate -> candidate to inserted }
+                    }
+            val failedMetaId = candidates.getOrNull(e.failedIndex)?.meta?.messageMetaId
+            val failure =
+                (e.cause as? VaultTrashTransitionException)
+                    ?: VaultTrashTransitionException(
+                        "Failed to re-materialize MMS $failedMetaId into TelephonyProvider.",
+                        e.cause ?: e,
+                    )
+            MmsBatchInsertOutcome(insertedMms = insertedMms, insertFailure = failure)
+        } catch (e: VaultTrashTransitionException) {
+            MmsBatchInsertOutcome(insertedMms = emptyList(), insertFailure = e)
+        } catch (t: Throwable) {
+            MmsBatchInsertOutcome(
+                insertedMms = emptyList(),
+                insertFailure =
+                    VaultTrashTransitionException(
+                        "Failed to re-materialize ${candidates.size} MMS rows into TelephonyProvider.",
+                        t,
+                    ),
+            )
+        }
+
+    private fun writeDecryptedMmsBinaryPart(
+        partEntry: com.mysmsapp.privatesms.core.model.MmsPartEntry,
+        outputStream: java.io.OutputStream,
+    ) {
+        val encryptedMeta =
+            partEntry.encryptedAttachment
+                ?: throw VaultTrashTransitionException(
+                    "Missing encrypted attachment metadata for binary MMS part.",
+                )
+        attachmentCrypto.decryptAndVerifyAttachment(encryptedMeta, outputStream)
     }
 
     private fun verifyInsertedMmsBatch(

@@ -80,7 +80,7 @@ class BubbleConversationActivitySecurityTest {
             ).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("1234".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
             }
         val securityStore = InMemoryAppSecurityPreferencesStore(initialWholeAppFlagSecureEnabled = false)
         val lifecycleOwner = TestLifecycleOwner(initialState = Lifecycle.State.STARTED)
@@ -142,7 +142,7 @@ class BubbleConversationActivitySecurityTest {
             ).apply {
                 unlockVaultWithBiometricSuccess()
                 configureVaultPin("1234".toCharArray())
-                setAppLockEnabled(true)
+                setAppLockEnabled(enabled = true, unlockCurrentSession = true)
             }
         val securityStore = InMemoryAppSecurityPreferencesStore(initialWholeAppFlagSecureEnabled = false)
 

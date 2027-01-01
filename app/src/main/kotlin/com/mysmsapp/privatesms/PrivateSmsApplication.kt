@@ -164,7 +164,7 @@ class PrivateSmsApplication :
             ) {
                 if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
                     startAppLockWidgetObserverIfNeeded()
-                    widgetObserverCoordinator.syncObserversForActiveWidgets()
+                    widgetObserverCoordinator.syncObserversForActiveWidgetsAsync()
                     applicationScope.launch(Dispatchers.IO) {
                         if (::onboardingStateStoreProvider.isInitialized) {
                             runCatching { onboardingStateStoreProvider.get() }
@@ -233,7 +233,7 @@ class PrivateSmsApplication :
                 }
             }
             startAppLockWidgetObserverIfNeeded()
-            widgetObserverCoordinator.syncObserversForActiveWidgets()
+            widgetObserverCoordinator.syncObserversForActiveWidgetsAsync()
         }
         registerUserUnlockedHydrationReceiver()
         registerDataErasureCleanupListener()

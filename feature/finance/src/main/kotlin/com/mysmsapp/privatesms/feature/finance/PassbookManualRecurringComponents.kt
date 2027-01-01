@@ -55,6 +55,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.LocalDate
 
+@Suppress("TooManyFunctions")
 object PassbookManualRecurringTestTags {
     const val ADD_BUTTON = "passbook_manual_recurring_add_btn"
     const val SHEET = "passbook_manual_recurring_sheet"
@@ -109,6 +110,8 @@ object PassbookManualRecurringTestTags {
     fun dueSkipButton(occurrenceKey: String): String = "passbook_manual_recurring_due_skip_$occurrenceKey"
 
     fun incomeManageButton(templateId: String): String = "passbook_manual_recurring_income_manage_$templateId"
+
+    fun merchantSuggestionChip(merchantName: String): String = "passbook_manual_recurring_merchant_suggestion_$merchantName"
 }
 
 private const val MAX_REMAINING_OCCURRENCES = 600
@@ -565,6 +568,7 @@ internal fun PassbookManualRecurringTemplateSheet(
     onDismiss: () -> Unit,
     onSave: (ManualRecurringTemplate) -> Unit,
     onDelete: ((String) -> Unit)? = null,
+    knownMerchantNames: List<String> = emptyList(),
 ) {
     val isEditing = existingTemplate != null
     val stateKey = existingTemplate?.id to existingTemplate?.updatedAtEpochMillis
@@ -744,6 +748,8 @@ internal fun PassbookManualRecurringTemplateSheet(
             showMerchantError = showMerchantError,
             merchantInputTestTag = PassbookManualRecurringTestTags.MERCHANT_INPUT,
             merchantErrorTestTag = PassbookManualRecurringTestTags.MERCHANT_ERROR,
+            knownMerchantNames = knownMerchantNames,
+            merchantSuggestionChipTestTag = PassbookManualRecurringTestTags::merchantSuggestionChip,
         )
 
         PassbookCategoryRadioSelector(

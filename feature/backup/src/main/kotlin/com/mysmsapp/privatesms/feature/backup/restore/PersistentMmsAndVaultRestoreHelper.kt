@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.MmsInsertSession
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import kotlinx.coroutines.CoroutineDispatcher
@@ -41,10 +42,15 @@ internal class PersistentMmsAndVaultRestoreHelper(
     private var lazyProviderMmsIndex: LazyProviderMmsIndex? = null
     private var existingVaultTrashSmsByKey: MutableMap<String, Long>? = null
     private var existingVaultTrashMmsByKey: MutableMap<String, Long>? = null
+    private var sessionActive: Boolean = false
+    private var mmsInsertSession: MmsInsertSession? = null
 
     fun supportsStreamingMms(): Boolean = providerGateway != null
 
     fun beginSession() {
+        runCatching { mmsInsertSession?.close() }
+        mmsInsertSession = null
+        sessionActive = true
         originalToRestoredMetaId.clear()
         lazyProviderMmsIndex = null
         existingVaultTrashSmsByKey = null
@@ -52,6 +58,9 @@ internal class PersistentMmsAndVaultRestoreHelper(
     }
 
     fun endSession() {
+        sessionActive = false
+        runCatching { mmsInsertSession?.close() }
+        mmsInsertSession = null
         originalToRestoredMetaId.clear()
         lazyProviderMmsIndex = null
         existingVaultTrashSmsByKey = null
@@ -101,10 +110,19 @@ internal class PersistentMmsAndVaultRestoreHelper(
         val inserted =
             try {
                 preOpenAttachmentStreams(envelope, blobTable, blobSource, preOpenedStreams)
-                gateway.insertMms(envelope) { partEntry, outputStream ->
-                    if (writeMmsAttachmentPart(partEntry, outputStream, sources, preOpenedStreams)) {
-                        attachmentsRestored++
+                val writeBinaryPart: (com.mysmsapp.privatesms.core.model.MmsPartEntry, java.io.OutputStream) -> Unit =
+                    { partEntry, outputStream ->
+                        if (writeMmsAttachmentPart(partEntry, outputStream, sources, preOpenedStreams)) {
+                            attachmentsRestored++
+                        }
                     }
+                if (sessionActive) {
+                    val activeSession =
+                        mmsInsertSession
+                            ?: gateway.openMmsInsertSession().also { mmsInsertSession = it }
+                    activeSession.insertMms(envelope, writeBinaryPart)
+                } else {
+                    gateway.insertMms(envelope, writeBinaryPart)
                 }
             } finally {
                 preOpenedStreams.values.forEach { runCatching { it.close() } }

@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms
 
 import android.database.Cursor
@@ -141,6 +143,125 @@ private fun queryProtocolStarredMessages(
                     existing?.takeIf { it.timestampEpochMs >= item.timestampEpochMs } ?: item
             }
         }
+    }
+}
+
+/**
+ * Formats selected starred messages chronologically (`timestampEpochMs`, then `messageId`) using
+ * [fullBodiesById] when present and falling back to each item's `bodySnippet`, joining multiple
+ * non-blank messages with blank lines (`\n\n`).
+ */
+internal fun formatStarredMessagesBatchText(
+    selectedItems: List<InboxStarredMessageItem>,
+    fullBodiesById: Map<String, String> = emptyMap(),
+): String {
+    if (selectedItems.isEmpty()) return ""
+    return selectedItems
+        .sortedWith(
+            compareBy<InboxStarredMessageItem> { it.timestampEpochMs }
+                .thenBy { it.messageId },
+        ).mapNotNull { item ->
+            val resolved =
+                fullBodiesById[item.messageId]
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: item.bodySnippet.trim()
+            resolved.takeIf { it.isNotEmpty() }
+        }.joinToString(separator = "\n\n")
+}
+
+/**
+ * Loads full untruncated `PROVIDER_BACKED` message text for [selectedItems] from SQLCipher
+ * (`message_meta` + `message_search_fts`), falling back to `bodySnippet` only for matched
+ * `PROVIDER_BACKED` rows whose full body is blank, and joins multiple messages chronologically
+ * with blank lines (`\n\n`).
+ *
+ * Rows that are `VAULT_OWNED`, `TRASH_OWNED`, or no longer `PROVIDER_BACKED` are strictly excluded
+ * so private Vault or Recycle Bin content never leaks into batch copy or forward payloads.
+ */
+internal suspend fun loadStarredMessagesBatchText(
+    database: PrivateSmsDatabase,
+    selectedItems: List<InboxStarredMessageItem>,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): String {
+    if (selectedItems.isEmpty()) return ""
+    return withContext(ioDispatcher) {
+        val smsIds = ArrayList<Long>()
+        val mmsIds = ArrayList<Long>()
+        for (item in selectedItems) {
+            val parsed = parseCanonicalProviderMessageId(item.messageId) ?: continue
+            when (parsed.first) {
+                MessageProtocol.SMS -> smsIds += parsed.second
+                MessageProtocol.MMS -> mmsIds += parsed.second
+            }
+        }
+        if (smsIds.isEmpty() && mmsIds.isEmpty()) {
+            return@withContext ""
+        }
+
+        val fullBodiesById = LinkedHashMap<String, String>()
+        val db = database.openHelper.readableDatabase
+        runCatching {
+            queryProtocolStarredMessageFullBodies(db, MessageProtocol.SMS, smsIds, fullBodiesById)
+            queryProtocolStarredMessageFullBodies(db, MessageProtocol.MMS, mmsIds, fullBodiesById)
+        }.fold(
+            onSuccess = {
+                val providerBackedItems = selectedItems.filter { it.messageId in fullBodiesById }
+                formatStarredMessagesBatchText(
+                    selectedItems = providerBackedItems,
+                    fullBodiesById = fullBodiesById,
+                )
+            },
+            onFailure = { "" },
+        )
+    }
+}
+
+private fun queryProtocolStarredMessageFullBodies(
+    db: SupportSQLiteDatabase,
+    protocol: MessageProtocol,
+    providerIds: List<Long>,
+    outBodiesById: MutableMap<String, String>,
+) {
+    if (providerIds.isEmpty()) return
+    val idPrefix = if (protocol == MessageProtocol.MMS) "mms:" else "sms:"
+    for (chunk in providerIds.distinct().chunked(STARRED_MESSAGE_IN_CLAUSE_CHUNK_SIZE)) {
+        val placeholders = chunk.joinToString(",") { "?" }
+        val sql =
+            "SELECT m.provider_message_id, m.preview_summary, fts.searchable_body " +
+                "FROM $STARRED_MESSAGE_META_TABLE AS m " +
+                "LEFT JOIN $STARRED_MESSAGE_FTS_TABLE AS fts ON fts.rowid = m.message_meta_id " +
+                "WHERE m.storage_state = ? AND m.protocol = ? AND m.provider_message_id IN ($placeholders)"
+        val args =
+            Array<Any>(2 + chunk.size) { index ->
+                when (index) {
+                    0 -> MessageStorageState.PROVIDER_BACKED.name
+                    1 -> protocol.name
+                    else -> chunk[index - 2]
+                }
+            }
+        db.query(sql, args).use { cursor ->
+            while (cursor.moveToNext()) {
+                readStarredMessageFullBodyRow(cursor, idPrefix, outBodiesById)
+            }
+        }
+    }
+}
+
+private fun readStarredMessageFullBodyRow(
+    cursor: Cursor,
+    idPrefix: String,
+    outBodiesById: MutableMap<String, String>,
+) {
+    val providerId = cursor.getLong(0)
+    if (providerId <= 0L) return
+    val messageId = "$idPrefix$providerId"
+    val previewSummary = cursor.getString(1).orEmpty().trim()
+    val searchableBody = cursor.getStringOrNull(2).orEmpty().trim()
+    val resolvedBody = searchableBody.ifEmpty { previewSummary }
+    val existing = outBodiesById[messageId]
+    if (existing == null || (existing.isEmpty() && resolvedBody.isNotEmpty())) {
+        outBodiesById[messageId] = resolvedBody
     }
 }
 

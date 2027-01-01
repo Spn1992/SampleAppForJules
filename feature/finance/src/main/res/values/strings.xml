@@ -279,6 +279,7 @@
     <string name="passbook_cash_merchant_label">Merchant / Description</string>
     <string name="passbook_cash_merchant_placeholder">e.g. Local Kirana, Auto Rickshaw</string>
     <string name="passbook_cash_merchant_error">Enter a merchant or expense description.</string>
+    <string name="passbook_cash_merchant_suggestion_cd">Use known merchant</string>
     <string name="passbook_cash_category_label">Category</string>
     <string name="passbook_cash_category_auto">Auto</string>
     <string name="passbook_cash_date_label">Date</string>
