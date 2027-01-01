@@ -1446,6 +1446,7 @@ class MainActivity : FragmentActivity() {
                                                         val db = privateSmsDatabase.get()
                                                         VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
                                                     },
+                                                    contactsResolverProvider = { contactsResolver },
                                                     threadParticipantsLoader = { threadId ->
                                                         telephonyThreadRepository.get().loadThreadParticipants(threadId)
                                                     },
@@ -1454,7 +1455,6 @@ class MainActivity : FragmentActivity() {
                                                             slot.phoneNumber?.trim()?.takeIf(String::isNotEmpty)
                                                         }
                                                     },
-                                                    contactsResolverProvider = { contactsResolver },
                                                 ),
                                         )
                                     }

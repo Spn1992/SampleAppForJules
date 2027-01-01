@@ -32,9 +32,9 @@ internal data class DirectShareLookupSources(
     val vaultTrashDaoProvider: () -> VaultTrashDao,
     val blockRuleMatcherProvider: () -> BlockRuleMatcher,
     val vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
+    val contactsResolverProvider: (() -> ContactsResolver)? = null,
     val threadParticipantsLoader: (suspend (Long) -> List<String>)? = null,
     val selfNumbersProvider: (() -> Collection<String>)? = null,
-    val contactsResolverProvider: (() -> ContactsResolver)? = null,
 )
 
 /**

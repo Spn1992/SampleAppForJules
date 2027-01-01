@@ -20,9 +20,9 @@ class WaveN1375ExpiredAppLockTimeoutsTest {
             )
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("1234".toCharArray())
-        session.setAppLockEnabled(true)
-        assertTrue(session.unlockAppWithPin("1234".toCharArray()))
+        session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         session.setBackgroundGraceTimeoutMillis(30_000L)
+        assertTrue(session.unlockAppWithPin("1234".toCharArray()))
 
         session.lockSessionOnBackground()
 
@@ -53,9 +53,9 @@ class WaveN1375ExpiredAppLockTimeoutsTest {
             )
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("1234".toCharArray())
-        session.setAppLockEnabled(true)
-        assertTrue(session.unlockAppWithPin("1234".toCharArray()))
+        session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         session.setBackgroundGraceTimeoutMillis(30_000L)
+        assertTrue(session.unlockAppWithPin("1234".toCharArray()))
 
         session.lockSessionOnBackground()
 
@@ -79,9 +79,9 @@ class WaveN1375ExpiredAppLockTimeoutsTest {
             )
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("1234".toCharArray())
-        session.setAppLockEnabled(true)
-        assertTrue(session.unlockAppWithPin("1234".toCharArray()))
+        session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         session.setBackgroundGraceTimeoutMillis(30_000L)
+        assertTrue(session.unlockAppWithPin("1234".toCharArray()))
 
         session.lockSessionOnBackground()
 
@@ -106,9 +106,9 @@ class WaveN1375ExpiredAppLockTimeoutsTest {
             )
         session.unlockVaultWithBiometricSuccess()
         session.configureVaultPin("1234".toCharArray())
-        session.setAppLockEnabled(true)
-        assertTrue(session.unlockAppWithPin("1234".toCharArray()))
+        session.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         session.setBackgroundGraceTimeoutMillis(30_000L)
+        assertTrue(session.unlockAppWithPin("1234".toCharArray()))
 
         session.lockSessionOnBackground()
 

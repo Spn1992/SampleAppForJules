@@ -24,9 +24,9 @@ class WaveN1375BackgroundLockDeadlinesTest {
             )
         vaultManager.unlockVaultWithBiometricSuccess()
         vaultManager.configureVaultPin("1234".toCharArray())
-        vaultManager.setAppLockEnabled(true)
-        assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
+        vaultManager.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         vaultManager.setBackgroundGraceTimeoutMillis(30_000L)
+        assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
 
         vaultManager.lockSessionOnBackground()
         // Immediate check (like AppForegroundActivityTracker right after lockSessionOnBackground) must stay unlocked and keep deadline.
@@ -57,9 +57,9 @@ class WaveN1375BackgroundLockDeadlinesTest {
             )
         vaultManager.unlockVaultWithBiometricSuccess()
         vaultManager.configureVaultPin("1234".toCharArray())
-        vaultManager.setAppLockEnabled(true)
-        assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
+        vaultManager.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         vaultManager.setBackgroundGraceTimeoutMillis(30_000L)
+        assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
 
         vaultManager.lockSessionOnBackground()
         assertFalse(vaultManager.isWholeAppLocked())
@@ -83,9 +83,9 @@ class WaveN1375BackgroundLockDeadlinesTest {
             )
         vaultManager.unlockVaultWithBiometricSuccess()
         vaultManager.configureVaultPin("1234".toCharArray())
-        vaultManager.setAppLockEnabled(true)
-        assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
+        vaultManager.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
         vaultManager.setBackgroundGraceTimeoutMillis(30_000L)
+        assertTrue(vaultManager.unlockAppWithPin("1234".toCharArray()))
 
         vaultManager.lockSessionOnBackground()
         assertFalse(vaultManager.isWholeAppLocked())
