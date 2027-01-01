@@ -788,9 +788,14 @@ class VaultPinBiometricUnlockPersistenceTest {
             )
         assertFalse(session2.isBiometricUnlockEnabled.value)
 
-        // Re-enabling persists across restart
-        session2.setBiometricUnlockEnabled(true)
+        // Re-enabling while locked fails closed; atomic PIN verification persists across restart
+        assertThrows(IllegalStateException::class.java) {
+            session2.setBiometricUnlockEnabled(true)
+        }
+        assertFalse(session2.isBiometricUnlockEnabled.value)
+        assertTrue(session2.enableBiometricUnlockWithPin("4829".toCharArray()))
         assertTrue(session2.isBiometricUnlockEnabled.value)
+        assertFalse(session2.isUnlocked.value)
         val session3 =
             VaultAuthSessionManager(
                 pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),

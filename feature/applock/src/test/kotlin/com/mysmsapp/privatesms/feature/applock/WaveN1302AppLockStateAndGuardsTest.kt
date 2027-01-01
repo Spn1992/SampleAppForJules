@@ -198,14 +198,19 @@ class WaveN1302AppLockStateAndGuardsTest {
         composeRule.waitForIdle()
         assertTrue(authSession.isBiometricUnlockEnabled.value)
 
-        // When App Lock is disabled, re-enabling biometrics is immediate without opening PIN sheet
+        // Even when App Lock is disabled, re-enabling biometrics with a configured PIN requires PIN verification
         authSession.setAppLockEnabled(false)
         authSession.setBiometricUnlockEnabled(false)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).performClick()
         composeRule.waitForIdle()
+        assertFalse(authSession.isBiometricUnlockEnabled.value)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        enterPinAndSubmit("7391")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.isBiometricUnlockEnabled.value }
+        composeRule.waitForIdle()
         assertTrue(authSession.isBiometricUnlockEnabled.value)
-        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_sheet").fetchSemanticsNodes().size)
+        assertFalse(authSession.isUnlocked.value)
     }
 
     @Test
