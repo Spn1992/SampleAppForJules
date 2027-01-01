@@ -1,8 +1,11 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -23,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -32,6 +37,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -40,8 +51,11 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -145,6 +159,9 @@ internal fun InboxStarredSectionHeader(
     )
 }
 
+internal var onInboxStarredMessageRowComposedForTest: ((String) -> Unit)? = null
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 @Suppress("LongParameterList")
 internal fun InboxStarredMessageRow(
@@ -154,50 +171,19 @@ internal fun InboxStarredMessageRow(
     simTintPalette: AppSimTintPalette = AppSimTintPalette(),
     previewMaxLines: Int = InboxPreviewDensity.DEFAULT.maxLines,
     nowEpochMs: Long = System.currentTimeMillis(),
+    isSelected: Boolean = false,
+    isSelectionMode: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     onUnstarClick: () -> Unit,
 ) {
+    onInboxStarredMessageRowComposedForTest?.let { observer ->
+        SideEffect { observer(item.messageId) }
+    }
     val (avatarBg, avatarFg) = avatarPaletteFor(paletteIndex)
-    val senderTitle =
-        parentThread?.displayTitle?.trim()?.takeIf { it.isNotEmpty() }
-            ?: item.resolvedSenderLabel.ifEmpty { item.senderAddress }
-    val parentAvatarInitials = parentThread?.avatarInitials
-    val avatarInitials =
-        remember(parentAvatarInitials, senderTitle) {
-            parentAvatarInitials?.trim()?.takeIf { it.isNotEmpty() }
-                ?: computeStarredAvatarInitials(senderTitle)
-        }
-    val resources = LocalResources.current
-    val locale = LocalLocale.current.platformLocale
-    val nowLabel = stringResource(R.string.inbox_starred_timestamp_now)
-    val yesterdayLabel = stringResource(R.string.inbox_starred_timestamp_yesterday)
-    val nowMinuteBucket = nowEpochMs / ONE_MINUTE_MILLIS
-    val formattedTimestamp =
-        remember(
-            item.formattedTimestamp,
-            item.timestampEpochMs,
-            nowMinuteBucket,
-            nowLabel,
-            yesterdayLabel,
-            resources,
-            locale,
-        ) {
-            item.formattedTimestamp.trim().ifEmpty {
-                formatStarredMessageTimestamp(
-                    timestampEpochMs = item.timestampEpochMs,
-                    nowEpochMs = nowEpochMs,
-                    locale = locale,
-                    labels =
-                        StarredTimestampLabels(
-                            now = nowLabel,
-                            yesterday = yesterdayLabel,
-                            formatMinutesAgo = { minutes ->
-                                resources.getString(R.string.inbox_starred_timestamp_minutes_ago, minutes)
-                            },
-                        ),
-                )
-            }
-        }
+    val senderTitle = resolveStarredSenderTitle(item, parentThread)
+    val avatarInitials = rememberStarredAvatarInitials(parentThread?.avatarInitials, senderTitle)
+    val formattedTimestamp = rememberStarredFormattedTimestamp(item, nowEpochMs)
     val resolvedSimBadgeLabel =
         remember(item, simTintPalette.availableSims, parentThread) {
             resolveStarredMessageSimBadgeLabel(
@@ -208,13 +194,23 @@ internal fun InboxStarredMessageRow(
         }
     val bodyPreview = resolveStarredBodyPreview(item)
     val hasMedia = item.isMms || item.attachmentCount > 0 || item.mmsPhotoCount > 0
+    val rowBg =
+        if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.70f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        }
+    val rowClickLabel = resolveStarredRowClickLabel(senderTitle, isSelected, isSelectionMode)
+    val rowLongClickLabel =
+        onLongClick?.let { stringResource(R.string.inbox_starred_select_message_cd, senderTitle) }
+    val accessibilityActions = rememberStarredAccessibilityActions(isSelected, onLongClick)
 
     AccessibleActionRowLayout(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 76.dp)
-                .background(MaterialTheme.colorScheme.surface)
+                .background(rowBg)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalSpacing = 14.dp,
         verticalAlignment = Alignment.Top,
@@ -224,37 +220,45 @@ internal fun InboxStarredMessageRow(
                 initials = avatarInitials,
                 avatarBg = avatarBg,
                 avatarFg = avatarFg,
+                isSelected = isSelected,
             )
         },
-        trailing = {
-            IconButton(
-                onClick = onUnstarClick,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag(InboxTestTags.starredMessageUnstarButton(item.messageId)),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = stringResource(R.string.inbox_starred_unstar_message_cd, senderTitle),
-                    tint = LocalPrivateSmsExtendedColors.current.starAccent,
-                    modifier =
-                        Modifier
-                            .size(20.dp)
-                            .testTag(InboxTestTags.starredMessageStarIcon(item.messageId)),
-                )
-            }
-        },
+        trailing =
+            if (!isSelectionMode) {
+                {
+                    StarredMessageUnstarButton(
+                        messageId = item.messageId,
+                        senderTitle = senderTitle,
+                        onUnstarClick = onUnstarClick,
+                    )
+                }
+            } else {
+                null
+            },
     ) { primaryModifier ->
         Column(
             modifier =
                 primaryModifier
                     .heightIn(min = 48.dp)
-                    .clickable(
+                    .onKeyEvent { keyEvent ->
+                        if (onLongClick != null && isStarredSelectionToggleKey(keyEvent)) {
+                            onLongClick()
+                            true
+                        } else {
+                            false
+                        }
+                    }.combinedClickable(
                         role = Role.Button,
-                        onClickLabel = stringResource(R.string.inbox_starred_open_message_cd, senderTitle),
+                        onClickLabel = rowClickLabel,
+                        onLongClickLabel = rowLongClickLabel,
                         onClick = onClick,
-                    ).testTag(InboxTestTags.starredMessageRow(item.messageId)),
+                        onLongClick = onLongClick,
+                    ).semantics {
+                        selected = isSelected
+                        if (accessibilityActions.isNotEmpty()) {
+                            customActions = accessibilityActions
+                        }
+                    }.testTag(InboxTestTags.starredMessageRow(item.messageId)),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             StarredMessageHeaderRow(
@@ -278,6 +282,124 @@ internal fun InboxStarredMessageRow(
     }
 }
 
+private fun isStarredSelectionToggleKey(keyEvent: KeyEvent): Boolean =
+    keyEvent.type == KeyEventType.KeyUp && (keyEvent.key == Key.Spacebar || keyEvent.key == Key.X)
+
+private fun resolveStarredSenderTitle(
+    item: InboxStarredMessageItem,
+    parentThread: InboxThreadSummary?,
+): String =
+    parentThread?.displayTitle?.trim()?.takeIf { it.isNotEmpty() }
+        ?: item.resolvedSenderLabel.ifEmpty { item.senderAddress }
+
+@Composable
+private fun rememberStarredAvatarInitials(
+    parentAvatarInitials: String?,
+    senderTitle: String,
+): String =
+    remember(parentAvatarInitials, senderTitle) {
+        parentAvatarInitials?.trim()?.takeIf { it.isNotEmpty() }
+            ?: computeStarredAvatarInitials(senderTitle)
+    }
+
+@Composable
+private fun rememberStarredFormattedTimestamp(
+    item: InboxStarredMessageItem,
+    nowEpochMs: Long,
+): String {
+    val resources = LocalResources.current
+    val locale = LocalLocale.current.platformLocale
+    val nowLabel = stringResource(R.string.inbox_starred_timestamp_now)
+    val yesterdayLabel = stringResource(R.string.inbox_starred_timestamp_yesterday)
+    val nowMinuteBucket = nowEpochMs / ONE_MINUTE_MILLIS
+    return remember(
+        item.formattedTimestamp,
+        item.timestampEpochMs,
+        nowMinuteBucket,
+        nowLabel,
+        yesterdayLabel,
+        resources,
+        locale,
+    ) {
+        item.formattedTimestamp.trim().ifEmpty {
+            formatStarredMessageTimestamp(
+                timestampEpochMs = item.timestampEpochMs,
+                nowEpochMs = nowEpochMs,
+                locale = locale,
+                labels =
+                    StarredTimestampLabels(
+                        now = nowLabel,
+                        yesterday = yesterdayLabel,
+                        formatMinutesAgo = { minutes ->
+                            resources.getString(R.string.inbox_starred_timestamp_minutes_ago, minutes)
+                        },
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun resolveStarredRowClickLabel(
+    senderTitle: String,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+): String =
+    when {
+        isSelected -> stringResource(R.string.inbox_starred_deselect_message_cd, senderTitle)
+        isSelectionMode -> stringResource(R.string.inbox_starred_select_message_cd, senderTitle)
+        else -> stringResource(R.string.inbox_starred_open_message_cd, senderTitle)
+    }
+
+@Composable
+private fun rememberStarredAccessibilityActions(
+    isSelected: Boolean,
+    onLongClick: (() -> Unit)?,
+): List<CustomAccessibilityAction> {
+    val selectActionLabel =
+        if (isSelected) {
+            stringResource(R.string.inbox_starred_deselect_action)
+        } else {
+            stringResource(R.string.inbox_starred_select_action)
+        }
+    return remember(onLongClick, selectActionLabel) {
+        onLongClick
+            ?.let { toggle ->
+                listOf(
+                    CustomAccessibilityAction(label = selectActionLabel) {
+                        toggle()
+                        true
+                    },
+                )
+            }.orEmpty()
+    }
+}
+
+@Composable
+private fun StarredMessageUnstarButton(
+    messageId: String,
+    senderTitle: String,
+    onUnstarClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onUnstarClick,
+        modifier =
+            Modifier
+                .size(48.dp)
+                .testTag(InboxTestTags.starredMessageUnstarButton(messageId)),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Star,
+            contentDescription = stringResource(R.string.inbox_starred_unstar_message_cd, senderTitle),
+            tint = LocalPrivateSmsExtendedColors.current.starAccent,
+            modifier =
+                Modifier
+                    .size(20.dp)
+                    .testTag(InboxTestTags.starredMessageStarIcon(messageId)),
+        )
+    }
+}
+
 @Composable
 private fun resolveStarredBodyPreview(item: InboxStarredMessageItem): String =
     when {
@@ -298,8 +420,10 @@ private fun StarredMessageAvatar(
     initials: String,
     avatarBg: Color,
     avatarFg: Color,
+    isSelected: Boolean = false,
 ) {
     val context = LocalContext.current
+    val selectedAvatarColors = LocalPrivateSmsExtendedColors.current.prominentContainer
     val avatarTargetPx = with(LocalDensity.current) { 48.dp.roundToPx() }.coerceAtLeast(1)
     val cachedPhoto =
         remember(contactPhotoUri, avatarTargetPx) {
@@ -328,27 +452,38 @@ private fun StarredMessageAvatar(
             Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(color = avatarBg, shape = CircleShape)
-                .decorativeSemantics(),
+                .background(
+                    color = if (isSelected) selectedAvatarColors.container else avatarBg,
+                    shape = CircleShape,
+                ).decorativeSemantics(),
         contentAlignment = Alignment.Center,
     ) {
-        val photo = contactPhotoBitmap
-        if (photo != null) {
-            Image(
-                bitmap = photo,
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape),
+                tint = selectedAvatarColors.content,
+                modifier = Modifier.size(22.dp),
             )
         } else {
-            Text(
-                text = initials,
-                style = MaterialTheme.typography.titleMedium,
-                color = avatarFg,
-            )
+            val photo = contactPhotoBitmap
+            if (photo != null) {
+                Image(
+                    bitmap = photo,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape),
+                )
+            } else {
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = avatarFg,
+                )
+            }
         }
     }
 }
@@ -535,6 +670,91 @@ internal fun launchStarredMessageUnstar(
             )
         } else {
             pendingUnstarredMessageIds.value = pendingUnstarredMessageIds.value - messageId
+            dependencies.showStatus(
+                dependencies.messages.unstarFailedMessage,
+                true,
+                null,
+            )
+        }
+    }
+}
+
+internal data class StarredMessagesBatchUnstarMessages(
+    val unstarredMessage: (Int) -> String,
+    val unstarFailedMessage: String,
+    val restarFailedMessage: String,
+)
+
+internal data class StarredMessagesBatchUnstarDependencies(
+    val unstarMessages: suspend (List<String>) -> Unit,
+    val restarMessages: suspend (List<StarredMessageEntity>) -> Unit,
+    val messages: StarredMessagesBatchUnstarMessages,
+    val showStatus: (message: String, isError: Boolean, undoAction: (() -> Unit)?) -> Unit,
+    val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
+)
+
+/**
+ * Optimistically hides all [items] via [pendingUnstarredMessageIds], unstars them in a batch on
+ * [ioDispatcher] via [StarredMessagesBatchUnstarDependencies.unstarMessages], rolls back
+ * [pendingUnstarredMessageIds] immediately if unstarring fails or when Undo runs, and exposes a
+ * single Undo callback that re-stars all targets via
+ * [StarredMessagesBatchUnstarDependencies.restarMessages].
+ */
+internal fun launchStarredMessagesBatchUnstar(
+    items: List<InboxStarredMessageItem>,
+    scope: CoroutineScope,
+    pendingUnstarredMessageIds: MutableState<Set<String>>,
+    dependencies: StarredMessagesBatchUnstarDependencies,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    val targetIds =
+        items
+            .map { it.messageId }
+            .distinct()
+            .filterNot { it in pendingUnstarredMessageIds.value }
+    if (targetIds.isEmpty()) return
+    val targetIdSet = targetIds.toSet()
+    pendingUnstarredMessageIds.value = pendingUnstarredMessageIds.value + targetIdSet
+    scope.launch {
+        val result =
+            withContext(ioDispatcher) {
+                runCatchingNonCancellation {
+                    dependencies.unstarMessages(targetIds)
+                }
+            }
+        if (result.isSuccess) {
+            dependencies.showStatus(
+                dependencies.messages.unstarredMessage(targetIds.size),
+                false,
+                {
+                    pendingUnstarredMessageIds.value = pendingUnstarredMessageIds.value - targetIdSet
+                    scope.launch {
+                        val restoreTimestamp = dependencies.nowEpochMsProvider()
+                        val entities =
+                            targetIds.map { messageId ->
+                                StarredMessageEntity(
+                                    messageId = messageId,
+                                    starredAtEpochMillis = restoreTimestamp,
+                                )
+                            }
+                        val restoreResult =
+                            withContext(ioDispatcher) {
+                                runCatchingNonCancellation {
+                                    dependencies.restarMessages(entities)
+                                }
+                            }
+                        if (restoreResult.isFailure) {
+                            dependencies.showStatus(
+                                dependencies.messages.restarFailedMessage,
+                                true,
+                                null,
+                            )
+                        }
+                    }
+                },
+            )
+        } else {
+            pendingUnstarredMessageIds.value = pendingUnstarredMessageIds.value - targetIdSet
             dependencies.showStatus(
                 dependencies.messages.unstarFailedMessage,
                 true,

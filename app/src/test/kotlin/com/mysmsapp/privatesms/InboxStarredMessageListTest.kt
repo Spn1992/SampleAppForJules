@@ -1,5 +1,8 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
@@ -20,12 +23,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -67,6 +75,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
 
@@ -568,53 +577,36 @@ class InboxStarredMessageListTest {
         verifyInboxStarredMessageRowLocalLocaleRecomposition(composeRule)
     }
 
-    @Suppress("LongParameterList")
-    private fun launchGatedStarredWorkspace(
-        scenario: ActivityScenario<ComponentActivity>,
-        db: PrivateSmsDatabase,
-        activeSectionProvider: () -> PrimarySectionTab,
-        onSelectSection: (PrimarySectionTab) -> Unit,
-        onStarredActiveReported: (Boolean) -> Unit,
-        subscriptionCount: AtomicInteger,
-        emissionCount: AtomicInteger,
-    ) {
-        scenario.onActivity { activity ->
-            activity.setContentView(
-                ComposeView(activity).apply {
-                    setContent {
-                        MySmsTheme(themePreference = ThemePreference.LIGHT) {
-                            var isStarredActive by remember { mutableStateOf(false) }
-                            val shouldObserve = shouldObserveStarredMessageItems(activeSectionProvider(), null, isStarredActive)
-                            val starredMessages by produceState(emptyList<InboxStarredMessageItem>(), shouldObserve) {
-                                if (!shouldObserve) return@produceState
-                                subscriptionCount.incrementAndGet()
-                                observeStarredMessageItems(db, Dispatchers.IO).collect { nextItems ->
-                                    emissionCount.incrementAndGet()
-                                    if (nextItems != value) value = nextItems
-                                }
-                            }
-                            MainWorkspaceShell(
-                                appName = "PrivateSMS",
-                                isSmsRoleHeld = true,
-                                sortingState = InboxSortingState.UpToDate(categorizedMessages = 3),
-                                activeSection = activeSectionProvider(),
-                                onSelectSection = onSelectSection,
-                                onOpenSettingsClick = {},
-                                threads = sampleThreadsForStarredMessageUi(),
-                                starredMessageIndex = StarredMessageThreadIndex(threadIds = setOf(101L, 404L)),
-                                starredMessages = starredMessages,
-                                defaultInboxTab = InboxFilterTab.ALL_MESSAGES,
-                                onStarredTabActiveChange = { active ->
-                                    isStarredActive = active
-                                    onStarredActiveReported(active)
-                                },
-                            )
-                        }
-                    }
-                },
-            )
+    @Test
+    fun inboxHomeScreen_starredMultiSelectSelectAllCopyForwardAndBlankTextDisable() {
+        verifyStarredMultiSelectSelectAllCopyForward(composeRule, context)
+    }
+
+    @Test
+    fun inboxHomeScreen_starredMultiSelectBackDismissalFilterClearAndMutualExclusion() {
+        verifyStarredMultiSelectDismissalAndMutualExclusion(composeRule)
+    }
+
+    @Test
+    fun inboxHomeScreen_starredBatchUnstarShowsSingleUndoAndRestoresAllInDbAndUi() {
+        verifyStarredBatchUnstarUndoInDbAndUi(composeRule, context)
+    }
+
+    @Test
+    fun launchStarredMessagesBatchUnstar_rollsBackPendingIdsOnFailureAndShowsError() =
+        runBlocking {
+            verifyLaunchStarredMessagesBatchUnstarRollback(this)
         }
-        composeRule.waitForIdle()
+
+    @Test
+    fun loadStarredMessagesBatchText_loadsFullProviderBackedBodyPastSnippetLimitAndExcludesVaultAndTrash() =
+        runBlocking {
+            verifyLoadStarredMessagesBatchTextIsolation(context)
+        }
+
+    @Test
+    fun inboxStarredSelectionSlot_togglingSecondStarredRowSkipsRootAndUnselectedRows() {
+        verifyStarredSelectionRecompositionIsolation(composeRule)
     }
 
     private fun assertStarredMessageRowsAndThreadFallbackDisplayed() {
@@ -630,6 +622,28 @@ class InboxStarredMessageListTest {
     }
 
     @Suppress("LongParameterList")
+    private fun launchGatedStarredWorkspace(
+        scenario: ActivityScenario<ComponentActivity>,
+        db: PrivateSmsDatabase,
+        activeSectionProvider: () -> PrimarySectionTab,
+        onSelectSection: (PrimarySectionTab) -> Unit,
+        onStarredActiveReported: (Boolean) -> Unit,
+        subscriptionCount: AtomicInteger,
+        emissionCount: AtomicInteger,
+    ) {
+        launchGatedStarredWorkspaceHost(
+            composeRule = composeRule,
+            scenario = scenario,
+            db = db,
+            activeSectionProvider = activeSectionProvider,
+            onSelectSection = onSelectSection,
+            onStarredActiveReported = onStarredActiveReported,
+            subscriptionCount = subscriptionCount,
+            emissionCount = emissionCount,
+        )
+    }
+
+    @Suppress("LongParameterList")
     private fun launchStarredInbox(
         scenario: ActivityScenario<ComponentActivity>,
         threads: List<InboxThreadSummary>,
@@ -641,33 +655,116 @@ class InboxStarredMessageListTest {
         statusBannerProvider: () -> String? = { null },
         nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     ) {
-        scenario.onActivity { activity ->
-            activity.setContentView(
-                ComposeView(activity).apply {
-                    setContent {
-                        MySmsTheme(themePreference = ThemePreference.LIGHT) {
-                            InboxHomeScreen(
-                                appName = "PrivateSMS",
-                                isSmsRoleHeld = true,
-                                sortingState = InboxSortingState.UpToDate(categorizedMessages = threads.size),
-                                onOpenSettingsClick = {},
-                                threads = threads,
-                                starredMessageIndex = starredIndex,
-                                starredMessages = starredMessagesProvider(),
-                                defaultInboxTab = InboxFilterTab.STARRED,
-                                statusBannerMessage = statusBannerProvider(),
-                                availableSims = availableSims,
-                                onOpenStarredMessageClick = onOpenStarredMessageClick,
-                                onUnstarMessageClick = onUnstarMessageClick,
-                                nowEpochMsProvider = nowEpochMsProvider,
-                            )
-                        }
-                    }
-                },
-            )
-        }
-        composeRule.waitForIdle()
+        launchStarredInboxHost(
+            composeRule = composeRule,
+            scenario = scenario,
+            threads = threads,
+            starredIndex = starredIndex,
+            starredMessagesProvider = starredMessagesProvider,
+            availableSims = availableSims,
+            onOpenStarredMessageClick = onOpenStarredMessageClick,
+            onUnstarMessageClick = onUnstarMessageClick,
+            statusBannerProvider = statusBannerProvider,
+            nowEpochMsProvider = nowEpochMsProvider,
+        )
     }
+}
+
+@Suppress("LongParameterList")
+private fun launchGatedStarredWorkspaceHost(
+    composeRule: ComposeTestRule,
+    scenario: ActivityScenario<ComponentActivity>,
+    db: PrivateSmsDatabase,
+    activeSectionProvider: () -> PrimarySectionTab,
+    onSelectSection: (PrimarySectionTab) -> Unit,
+    onStarredActiveReported: (Boolean) -> Unit,
+    subscriptionCount: AtomicInteger,
+    emissionCount: AtomicInteger,
+) {
+    scenario.onActivity { activity ->
+        activity.setContentView(
+            ComposeView(activity).apply {
+                setContent {
+                    MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                        var isStarredActive by remember { mutableStateOf(false) }
+                        val shouldObserve = shouldObserveStarredMessageItems(activeSectionProvider(), null, isStarredActive)
+                        val starredMessages by produceState(emptyList<InboxStarredMessageItem>(), shouldObserve) {
+                            if (!shouldObserve) return@produceState
+                            subscriptionCount.incrementAndGet()
+                            observeStarredMessageItems(db, Dispatchers.IO).collect { nextItems ->
+                                emissionCount.incrementAndGet()
+                                if (nextItems != value) value = nextItems
+                            }
+                        }
+                        MainWorkspaceShell(
+                            appName = "PrivateSMS",
+                            isSmsRoleHeld = true,
+                            sortingState = InboxSortingState.UpToDate(categorizedMessages = 3),
+                            activeSection = activeSectionProvider(),
+                            onSelectSection = onSelectSection,
+                            onOpenSettingsClick = {},
+                            threads = sampleThreadsForStarredMessageUi(),
+                            starredMessageIndex = StarredMessageThreadIndex(threadIds = setOf(101L, 404L)),
+                            starredMessages = starredMessages,
+                            defaultInboxTab = InboxFilterTab.ALL_MESSAGES,
+                            onStarredTabActiveChange = { active ->
+                                isStarredActive = active
+                                onStarredActiveReported(active)
+                            },
+                        )
+                    }
+                }
+            },
+        )
+    }
+    composeRule.waitForIdle()
+}
+
+@Suppress("LongParameterList")
+private fun launchStarredInboxHost(
+    composeRule: ComposeTestRule,
+    scenario: ActivityScenario<ComponentActivity>,
+    threads: List<InboxThreadSummary>,
+    starredIndex: StarredMessageThreadIndex,
+    starredMessagesProvider: () -> List<InboxStarredMessageItem>,
+    availableSims: List<ActiveSimSlot> = emptyList(),
+    onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    onUnstarMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    onCopyStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    onForwardStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    statusBannerProvider: () -> String? = { null },
+    nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
+) {
+    scenario.onActivity { activity ->
+        activity.setContentView(
+            ComposeView(activity).apply {
+                setContent {
+                    MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                        InboxHomeScreen(
+                            appName = "PrivateSMS",
+                            isSmsRoleHeld = true,
+                            sortingState = InboxSortingState.UpToDate(categorizedMessages = threads.size),
+                            onOpenSettingsClick = {},
+                            threads = threads,
+                            starredMessageIndex = starredIndex,
+                            starredMessages = starredMessagesProvider(),
+                            defaultInboxTab = InboxFilterTab.STARRED,
+                            statusBannerMessage = statusBannerProvider(),
+                            availableSims = availableSims,
+                            onOpenStarredMessageClick = onOpenStarredMessageClick,
+                            onUnstarMessageClick = onUnstarMessageClick,
+                            onUnstarMessagesClick = onUnstarMessagesClick,
+                            onCopyStarredMessagesClick = onCopyStarredMessagesClick,
+                            onForwardStarredMessagesClick = onForwardStarredMessagesClick,
+                            nowEpochMsProvider = nowEpochMsProvider,
+                        )
+                    }
+                }
+            },
+        )
+    }
+    composeRule.waitForIdle()
 }
 
 private suspend fun seedStarredMessagesDatabase(db: PrivateSmsDatabase) {
@@ -1234,5 +1331,438 @@ private fun verifyInboxStarredMessageRowLocalLocaleRecomposition(composeRule: Co
         composeRule.waitForIdle()
         composeRule.onNodeWithText(expectedUs).assertIsDisplayed()
         composeRule.onNodeWithText(expectedFr).assertDoesNotExist()
+    }
+}
+
+private fun verifyStarredMultiSelectSelectAllCopyForward(
+    composeRule: ComposeTestRule,
+    context: Context,
+) {
+    val items = sampleStarredMessagesForUi()
+    var forwardedItems = emptyList<InboxStarredMessageItem>()
+
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+        launchStarredInboxHost(
+            composeRule = composeRule,
+            scenario = scenario,
+            threads = sampleThreadsForStarredMessageUi(),
+            starredIndex = StarredMessageThreadIndex(threadIds = setOf(11L, 12L)),
+            starredMessagesProvider = { items },
+            onForwardStarredMessagesClick = { forwardedItems = it },
+        )
+
+        assertStarredMultiSelectToggleAndSelectAll(composeRule, scenario)
+        assertStarredMultiSelectCopyAndForward(
+            composeRule = composeRule,
+            context = context,
+            forwardedItemsProvider = { forwardedItems },
+        )
+    }
+}
+
+private fun assertStarredMultiSelectToggleAndSelectAll(
+    composeRule: ComposeTestRule,
+    scenario: ActivityScenario<ComponentActivity>,
+) {
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertIsDisplayed()
+    composeRule.onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB).assertDoesNotExist()
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageUnstarButton("sms:502")).assertDoesNotExist()
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).assertIsSelected()
+
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:501")).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:501")).assertIsSelected()
+    scenario.onActivity { activity ->
+        captureViewToPng(
+            view = activity.window.decorView.rootView,
+            outputFile = File("/tmp/inbox_starred_multi_select.png"),
+        )
+    }
+
+    // Select All selects all 3 visible starred messages; second tap clears selection.
+    composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("mms:801")).assertIsSelected()
+    composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+    composeRule.onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB).assertIsDisplayed()
+}
+
+private fun assertStarredMultiSelectCopyAndForward(
+    composeRule: ComposeTestRule,
+    context: Context,
+    forwardedItemsProvider: () -> List<InboxStarredMessageItem>,
+) {
+    // Blank-text MMS disables Copy and Forward while keeping Unstar enabled.
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("mms:801")).performTouchInput { longClick() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_COPY_BUTTON).assertIsNotEnabled()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_FORWARD_BUTTON).assertIsNotEnabled()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_UNSTAR_BUTTON).assertIsEnabled()
+
+    // Adding text items enables Copy (default SensitiveClipboardCopier path) and Forward.
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performClick()
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:501")).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_COPY_BUTTON).assertIsEnabled()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_COPY_BUTTON).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    assertEquals(
+        "Gate code for Saturday is 4829#\n\nWi-Fi password: sunset-valley-99",
+        clipboard.primaryClip
+            ?.getItemAt(0)
+            ?.text
+            ?.toString(),
+    )
+
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+    composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:501")).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_FORWARD_BUTTON).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+    val forwardedItems = forwardedItemsProvider()
+    assertEquals(setOf("sms:501", "sms:502"), forwardedItems.map { it.messageId }.toSet())
+    val forwardRoute = AppRoutes.composeRouteWithAttachments(body = formatStarredMessagesBatchText(forwardedItems))
+    assertEquals(
+        "Gate code for Saturday is 4829#\n\nWi-Fi password: sunset-valley-99",
+        forwardRoute.body,
+    )
+}
+
+private fun verifyStarredMultiSelectDismissalAndMutualExclusion(composeRule: ComposeTestRule) {
+    var starredMessages by mutableStateOf(sampleStarredMessagesForUi())
+
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+        launchStarredInboxHost(
+            composeRule = composeRule,
+            scenario = scenario,
+            threads = sampleThreadsForStarredMessageUi(),
+            starredIndex = StarredMessageThreadIndex(threadIds = setOf(11L, 12L)),
+            starredMessagesProvider = { starredMessages },
+        )
+
+        // Back button dismisses starred selection.
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertIsDisplayed()
+        scenario.onActivity { activity -> activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+
+        // Filter chip change clears starred selection.
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.waitForIdle()
+
+        // Leaving Starred tab clears starred selection.
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.STARRED)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Thread selection and starred selection are mutually exclusive.
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("hdfc")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_TOP_BAR).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_CLOSE_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // Selected items disappearing from visibleStarredMessages prune and exit selection.
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { starredMessages = starredMessages.filterNot { it.messageId == "sms:502" } }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+    }
+}
+
+@Composable
+private fun StarredInboxBatchUndoTestHost(
+    db: PrivateSmsDatabase,
+    messages: StarredMessagesBatchUnstarMessages,
+) {
+    val scope = rememberCoroutineScope()
+    val pendingIdsState = remember { mutableStateOf(emptySet<String>()) }
+    var bannerMessage by remember { mutableStateOf<String?>(null) }
+    var bannerIsError by remember { mutableStateOf(false) }
+    var undoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val starredMessages by produceState(emptyList<InboxStarredMessageItem>()) {
+        observeStarredMessageItems(db, Dispatchers.IO).collect { value = it }
+    }
+    MySmsTheme(themePreference = ThemePreference.LIGHT) {
+        InboxHomeScreen(
+            appName = "PrivateSMS",
+            isSmsRoleHeld = true,
+            sortingState = InboxSortingState.UpToDate(categorizedMessages = 3),
+            onOpenSettingsClick = {},
+            threads = sampleThreadsForStarredMessageUi(),
+            starredMessageIndex = StarredMessageThreadIndex(threadIds = setOf(101L, 404L)),
+            starredMessages = starredMessages,
+            pendingUnstarredMessageIds = pendingIdsState.value,
+            defaultInboxTab = InboxFilterTab.STARRED,
+            statusBannerMessage = bannerMessage,
+            statusBannerIsError = bannerIsError,
+            onDismissStatusBanner = {
+                bannerMessage = null
+                bannerIsError = false
+                undoAction = null
+            },
+            onUndoStatusBanner =
+                undoAction?.let { undo ->
+                    {
+                        bannerMessage = null
+                        bannerIsError = false
+                        undoAction = null
+                        undo()
+                    }
+                },
+            onUnstarMessagesClick = { items ->
+                launchStarredMessagesBatchUnstar(
+                    items = items,
+                    scope = scope,
+                    pendingUnstarredMessageIds = pendingIdsState,
+                    dependencies =
+                        StarredMessagesBatchUnstarDependencies(
+                            unstarMessages = { ids -> db.starredMessageDao().unstarAll(ids) },
+                            restarMessages = { entities -> db.starredMessageDao().starAll(entities) },
+                            messages = messages,
+                            showStatus = { msg, isError, undo ->
+                                bannerMessage = msg
+                                bannerIsError = isError
+                                undoAction = undo
+                            },
+                        ),
+                )
+            },
+        )
+    }
+}
+
+private fun verifyStarredBatchUnstarUndoInDbAndUi(
+    composeRule: ComposeTestRule,
+    context: Context,
+) {
+    val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+    try {
+        runBlocking { seedStarredMessagesDatabase(db) }
+        val messages =
+            StarredMessagesBatchUnstarMessages(
+                unstarredMessage = { count ->
+                    context.resources.getQuantityString(R.plurals.inbox_feedback_unstarred_messages, count, count)
+                },
+                unstarFailedMessage = context.getString(R.string.inbox_feedback_unstar_messages_failed),
+                restarFailedMessage = context.getString(R.string.inbox_feedback_restar_messages_failed),
+            )
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContentView(
+                    ComposeView(activity).apply {
+                        setContent { StarredInboxBatchUndoTestHost(db = db, messages = messages) }
+                    },
+                )
+            }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                runCatching {
+                    composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
+                }.isSuccess
+            }
+
+            composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+            composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:501")).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_UNSTAR_BUTTON).performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                runCatching {
+                    composeRule.onNodeWithTag(InboxTestTags.STATUS_BANNER_UNDO_BUTTON).assertIsDisplayed()
+                }.isSuccess
+            }
+            composeRule.onNodeWithText(messages.unstarredMessage(2)).assertIsDisplayed()
+            composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertDoesNotExist()
+            composeRule.onNodeWithText("Gate code for Saturday is 4829#").assertDoesNotExist()
+            assertFalse(runBlocking { db.starredMessageDao().isStarred("sms:502") })
+            assertFalse(runBlocking { db.starredMessageDao().isStarred("sms:501") })
+
+            composeRule.onNodeWithTag(InboxTestTags.STATUS_BANNER_UNDO_BUTTON).performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                runCatching {
+                    composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
+                    composeRule.onNodeWithText("Gate code for Saturday is 4829#").assertIsDisplayed()
+                }.isSuccess
+            }
+            assertTrue(runBlocking { db.starredMessageDao().isStarred("sms:502") })
+            assertTrue(runBlocking { db.starredMessageDao().isStarred("sms:501") })
+        }
+    } finally {
+        db.close()
+    }
+}
+
+private suspend fun verifyLaunchStarredMessagesBatchUnstarRollback(scope: kotlinx.coroutines.CoroutineScope) {
+    val items = sampleStarredMessagesForUi().take(2)
+    val pendingIdsState = mutableStateOf(emptySet<String>())
+    val unstarGate = CompletableDeferred<Unit>()
+    val unstarCalls = AtomicInteger(0)
+    var lastMessage: String? = null
+    var lastIsError = false
+    var capturedUndo: (() -> Unit)? = null
+    val messages =
+        StarredMessagesBatchUnstarMessages(
+            unstarredMessage = { count -> "Removed star from $count messages." },
+            unstarFailedMessage = "Could not remove star from messages. Try again.",
+            restarFailedMessage = "Could not restore stars on messages. Try again.",
+        )
+    val failingDependencies =
+        StarredMessagesBatchUnstarDependencies(
+            unstarMessages = {
+                unstarCalls.incrementAndGet()
+                unstarGate.await()
+                error("Simulated batch unstar failure")
+            },
+            restarMessages = {},
+            messages = messages,
+            showStatus = { msg, isError, undo ->
+                lastMessage = msg
+                lastIsError = isError
+                capturedUndo = undo
+            },
+        )
+
+    launchStarredMessagesBatchUnstar(items, scope, pendingIdsState, failingDependencies, Dispatchers.Unconfined)
+    launchStarredMessagesBatchUnstar(items, scope, pendingIdsState, failingDependencies, Dispatchers.Unconfined)
+    assertEquals(items.map { it.messageId }.toSet(), pendingIdsState.value)
+    kotlinx.coroutines.yield()
+    assertEquals(1, unstarCalls.get())
+
+    unstarGate.complete(Unit)
+    while (lastMessage != messages.unstarFailedMessage) {
+        kotlinx.coroutines.yield()
+    }
+    assertTrue(pendingIdsState.value.isEmpty())
+    assertTrue(lastIsError)
+    assertEquals(null, capturedUndo)
+}
+
+private suspend fun verifyLoadStarredMessagesBatchTextIsolation(context: Context) {
+    val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+    try {
+        val metaDao = db.vaultTrashDao()
+        val ftsDao = db.boundedMessageQueryDao()
+        val longBody1 = "FirstLongBody-" + "a".repeat(STARRED_MESSAGE_BODY_SNIPPET_MAX_CHARS + 120) + "-End1"
+        val longBody2 = "SecondLongBody-" + "b".repeat(STARRED_MESSAGE_BODY_SNIPPET_MAX_CHARS + 120) + "-End2"
+
+        val id1 =
+            metaDao.insertMessageMeta(
+                metaEntity(101L, "+14155550101", 911L, 1_796_400_000_000L, displayTitle = "Aarav", previewSummary = "Short1"),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(id1, "+14155550101", "Aarav", longBody1))
+
+        val id2 =
+            metaDao.insertMessageMeta(
+                metaEntity(101L, "+14155550101", 912L, 1_796_410_000_000L, displayTitle = "Aarav", previewSummary = "Short2"),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(id2, "+14155550101", "Aarav", longBody2))
+
+        val vaultMetaId =
+            metaDao.insertMessageMeta(
+                metaEntity(
+                    303L,
+                    "+14155550303",
+                    913L,
+                    1_796_405_000_000L,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    displayTitle = "Vault Secret",
+                    previewSummary = "Secret Vault Preview",
+                ),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(vaultMetaId, "+14155550303", "Vault Secret", "Vault secret body"))
+
+        val trashMetaId =
+            metaDao.insertMessageMeta(
+                metaEntity(
+                    304L,
+                    "+14155550304",
+                    914L,
+                    1_796_408_000_000L,
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    displayTitle = "Trash Secret",
+                    previewSummary = "Secret Trash Preview",
+                ),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(trashMetaId, "+14155550304", "Trash Secret", "Trash secret body"))
+
+        val selected =
+            listOf(
+                InboxStarredMessageItem("sms:912", 101L, "+14155550101", "Aarav", "Short2", 1_796_410_000_000L),
+                InboxStarredMessageItem("sms:913", 303L, "+14155550303", "Vault Secret", "Secret Vault Preview", 1_796_405_000_000L),
+                InboxStarredMessageItem("sms:911", 101L, "+14155550101", "Aarav", "Short1", 1_796_400_000_000L),
+                InboxStarredMessageItem("sms:914", 304L, "+14155550304", "Trash Secret", "Secret Trash Preview", 1_796_408_000_000L),
+            )
+
+        val combined = loadStarredMessagesBatchText(db, selected, Dispatchers.IO)
+        assertEquals("$longBody1\n\n$longBody2", combined)
+        assertFalse(combined.contains("Vault"))
+        assertFalse(combined.contains("Trash"))
+    } finally {
+        db.close()
+    }
+}
+
+private fun verifyStarredSelectionRecompositionIsolation(composeRule: ComposeTestRule) {
+    val items = sampleStarredMessagesForUi()
+    val rootCompositions = AtomicInteger(0)
+    val rowCompositions = ConcurrentHashMap<String, AtomicInteger>()
+    onInboxHomeScreenComposedForTest = { rootCompositions.incrementAndGet() }
+    onInboxStarredMessageRowComposedForTest = { id ->
+        rowCompositions.computeIfAbsent(id) { AtomicInteger(0) }.incrementAndGet()
+    }
+    try {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            launchStarredInboxHost(
+                composeRule = composeRule,
+                scenario = scenario,
+                threads = sampleThreadsForStarredMessageUi(),
+                starredIndex = StarredMessageThreadIndex(threadIds = setOf(11L, 12L)),
+                starredMessagesProvider = { items },
+            )
+
+            composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertIsDisplayed()
+
+            val rootAfterFirst = rootCompositions.get()
+            val row1AfterFirst = rowCompositions["sms:502"]?.get() ?: 0
+            val row2AfterFirst = rowCompositions["sms:501"]?.get() ?: 0
+            val row3AfterFirst = rowCompositions["mms:801"]?.get() ?: 0
+
+            composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:501")).performClick()
+            composeRule.waitForIdle()
+
+            assertEquals("InboxHomeScreen root must not recompose on second starred row toggle", rootAfterFirst, rootCompositions.get())
+            assertEquals("Already-selected starred row must skip recomposition", row1AfterFirst, rowCompositions["sms:502"]?.get() ?: 0)
+            assertEquals("Toggled second starred row must recompose once", row2AfterFirst + 1, rowCompositions["sms:501"]?.get() ?: 0)
+            assertEquals("Unselected third starred row must skip recomposition", row3AfterFirst, rowCompositions["mms:801"]?.get() ?: 0)
+        }
+    } finally {
+        onInboxHomeScreenComposedForTest = null
+        onInboxStarredMessageRowComposedForTest = null
     }
 }
