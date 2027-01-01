@@ -1,9 +1,12 @@
-@file:Suppress("TooManyFunctions")
+// Decorative CircularProgressIndicator is intentionally used inside the run Button because
+// diagnosis progress is announced by the non-interactive PoliteStatusAnnouncement sibling.
+@file:Suppress("TooManyFunctions", "ForbiddenImport")
 
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -33,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -40,11 +45,10 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PoliteStatusAnnouncement
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.RecentSmsSelectorStrip
@@ -70,6 +74,7 @@ object SettingsSmsParserTesterTestTags {
     const val BODY_INPUT = "settings_sms_parser_tester_body_input"
     const val RUN_BUTTON = "settings_sms_parser_tester_run_button"
     const val RUN_PROGRESS = "settings_sms_parser_tester_run_progress"
+    const val RUN_STATUS_ANNOUNCEMENT = "settings_sms_parser_tester_run_status_announcement"
     const val RESULT_CARD = "settings_sms_parser_tester_result_card"
     const val CREATE_RULE_BUTTON = "settings_sms_parser_tester_create_rule_button"
     const val SAVE_RULE_BUTTON = "settings_sms_parser_tester_save_rule_button"
@@ -238,29 +243,39 @@ internal fun SettingsSmsParserTesterSheet(
                                     .fillMaxWidth()
                                     .testTag(SettingsSmsParserTesterTestTags.BODY_INPUT),
                         )
-                        Button(
-                            onClick = onRunDiagnosis,
-                            enabled = state.body.isNotBlank() && !state.isDiagnosing,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag(SettingsSmsParserTesterTestTags.RUN_BUTTON),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (state.isDiagnosing) {
-                                    AccessibleProgressIndicator(
-                                        contentDescription = stringResource(R.string.settings_sms_parser_tester_run_action),
-                                        variant = AccessibleProgressIndicatorVariant.Circular,
-                                        strokeWidth = 2.dp,
-                                        modifier =
-                                            Modifier
-                                                .size(18.dp)
-                                                .testTag(SettingsSmsParserTesterTestTags.RUN_PROGRESS),
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            PoliteStatusAnnouncement(
+                                announcement =
+                                    if (state.isDiagnosing) {
+                                        stringResource(R.string.settings_sms_parser_tester_running_status)
+                                    } else {
+                                        ""
+                                    },
+                                modifier = Modifier.testTag(SettingsSmsParserTesterTestTags.RUN_STATUS_ANNOUNCEMENT),
+                            )
+                            Button(
+                                onClick = onRunDiagnosis,
+                                enabled = state.body.isNotBlank() && !state.isDiagnosing,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag(SettingsSmsParserTesterTestTags.RUN_BUTTON),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (state.isDiagnosing) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            modifier =
+                                                Modifier
+                                                    .size(18.dp)
+                                                    .testTag(SettingsSmsParserTesterTestTags.RUN_PROGRESS)
+                                                    .clearAndSetSemantics {},
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+                                    Text(stringResource(R.string.settings_sms_parser_tester_run_action))
                                 }
-                                Text(stringResource(R.string.settings_sms_parser_tester_run_action))
                             }
                         }
                     }

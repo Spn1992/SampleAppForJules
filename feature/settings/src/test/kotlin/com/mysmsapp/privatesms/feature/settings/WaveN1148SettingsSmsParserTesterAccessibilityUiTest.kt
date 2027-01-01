@@ -3,14 +3,20 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,6 +34,8 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRuleValidationError
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -159,8 +167,10 @@ class WaveN1148SettingsSmsParserTesterAccessibilityUiTest {
         scrollToTag(SettingsSmsParserTesterTestTags.RESULT_CARD)
         composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.RESULT_CARD).assertIsDisplayed()
         composeRule
-            .onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-            .assertIsDisplayed()
+            .onNode(
+                hasAnyAncestor(hasTestTag(SettingsSmsParserTesterTestTags.RESULT_CARD)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
 
         scrollToTag(SettingsSmsParserTesterTestTags.CREATE_RULE_BUTTON)
         composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.CREATE_RULE_BUTTON).performClick()
@@ -214,5 +224,80 @@ class WaveN1148SettingsSmsParserTesterAccessibilityUiTest {
         composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.SENDER_INPUT).assertIsDisplayed()
         scrollToTag(SettingsSmsParserTesterTestTags.RUN_BUTTON)
         composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.RUN_BUTTON).assertIsDisplayed()
+    }
+
+    private fun setParserTesterContent(stateProvider: () -> SmsParserTesterUiState) {
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsSmsParserTesterSheet(
+                    state = stateProvider(),
+                    isFinanceLocked = false,
+                    recentLocalSms = emptyList(),
+                    onLoadRecentLocalSms = {},
+                    onSelectRecentSms = {},
+                    onSenderChange = {},
+                    onBodyChange = {},
+                    onRunDiagnosis = {},
+                    onToggleAmountIndex = {},
+                    onOpenInlineRuleForm = {},
+                    onDebitKeywordsChange = {},
+                    onCreditKeywordsChange = {},
+                    onSaveCustomRule = {},
+                    onDismiss = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `diagnosing state keeps run button free of live region and announces progress via polite sibling`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val runActionLabel = context.getString(R.string.settings_sms_parser_tester_run_action)
+        val runningStatusLabel = context.getString(R.string.settings_sms_parser_tester_running_status)
+        var diagnosing by mutableStateOf(true)
+
+        setParserTesterContent {
+            SmsParserTesterUiState(
+                isOpen = true,
+                sender = "VM-HDFCBK-S",
+                body = "Rs 500.00 debited from A/c xx1234",
+                isDiagnosing = diagnosing,
+            )
+        }
+        composeRule.waitForIdle()
+
+        val runButtonNode =
+            composeRule
+                .onNodeWithTag(SettingsSmsParserTesterTestTags.RUN_BUTTON)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+                .fetchSemanticsNode()
+        assertEquals(listOf(runActionLabel), runButtonNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text })
+        assertNull(runButtonNode.config.getOrNull(SemanticsProperties.ContentDescription))
+        assertNull(runButtonNode.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo))
+
+        composeRule
+            .onNodeWithTag(SettingsSmsParserTesterTestTags.RUN_PROGRESS, useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        val statusNode =
+            composeRule
+                .onNodeWithTag(SettingsSmsParserTesterTestTags.RUN_STATUS_ANNOUNCEMENT)
+                .assertExists()
+                .assertHasNoClickAction()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(runningStatusLabel, statusNode.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull())
+
+        composeRule.runOnIdle { diagnosing = false }
+        composeRule.waitForIdle()
+
+        val clearedNode =
+            composeRule
+                .onNodeWithTag(SettingsSmsParserTesterTestTags.RUN_STATUS_ANNOUNCEMENT)
+                .assertExists()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals("", clearedNode.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull())
     }
 }
