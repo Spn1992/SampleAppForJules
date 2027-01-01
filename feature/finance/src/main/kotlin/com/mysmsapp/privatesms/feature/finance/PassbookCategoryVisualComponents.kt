@@ -578,7 +578,12 @@ internal fun PassbookCategoryColorPicker(
                                 .background(resolved.container)
                                 .border(
                                     width = if (isSelected) 2.5.dp else 1.dp,
-                                    color = if (isSelected) resolved.accent else resolved.content.copy(alpha = 0.4f),
+                                    color =
+                                        if (isSelected) {
+                                            resolved.accent
+                                        } else {
+                                            LocalPrivateSmsExtendedColors.current.controlBorder
+                                        },
                                     shape = CircleShape,
                                 ),
                         contentAlignment = Alignment.Center,

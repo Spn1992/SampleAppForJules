@@ -4,9 +4,13 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -41,6 +47,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +57,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import kotlin.math.max
+import kotlin.math.min
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h1180dp-xxhdpi")
@@ -140,6 +149,165 @@ class PassbookFxReconciliationComposeTest {
     }
 
     @Test
+    fun unconvertedFxBannerButtonBorder_meetsWcag3To1AgainstErrorContainerAcrossThemes() {
+        val schemes = linkedMapOf<ThemePreference, ColorScheme>()
+        composeRule.setContent {
+            for (preference in listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED)) {
+                MySmsTheme(themePreference = preference) {
+                    schemes[preference] = MaterialTheme.colorScheme
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        schemes.forEach { (preference, scheme) ->
+            val l1 = scheme.onErrorContainer.luminance().toDouble()
+            val l2 = scheme.errorContainer.luminance().toDouble()
+            val ratio = (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+            assertTrue(
+                "Expected onErrorContainer vs errorContainer >= 3.0:1 in $preference, got $ratio",
+                ratio >= 3.0,
+            )
+        }
+    }
+
+    @Test
+    fun signToggle_excludesDecorativeGlyphFromSemanticsAndTogglesOnClick() {
+        val summary = sampleMixedCurrencySummary(includeUnratedEur = false)
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookAccountReconciliationSheet(
+                    summary = summary,
+                    accountDisplayName = "HDFC Bank ••1234",
+                    hideBalances = false,
+                    onToggleTransactionCleared = {},
+                    onLockReconciled = {},
+                    onCreateAdjustment = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val positiveNode =
+            composeRule
+                .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_SIGN_TOGGLE)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(Role.Button, positiveNode.config.getOrNull(SemanticsProperties.Role))
+        assertNull(
+            "Decorative +/− glyph must be excluded from semantics text",
+            positiveNode.config.getOrNull(SemanticsProperties.Text),
+        )
+        assertTrue(
+            positiveNode.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .isNotEmpty(),
+        )
+        val initialStateDesc = positiveNode.config.getOrNull(SemanticsProperties.StateDescription)
+
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_SIGN_TOGGLE).performClick()
+        composeRule.waitForIdle()
+
+        val negativeNode =
+            composeRule
+                .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_SIGN_TOGGLE)
+                .fetchSemanticsNode()
+        assertNull(negativeNode.config.getOrNull(SemanticsProperties.Text))
+        val toggledStateDesc = negativeNode.config.getOrNull(SemanticsProperties.StateDescription)
+        assertTrue("Sign toggle stateDescription must change on click", initialStateDesc != toggledStateDesc)
+    }
+
+    @Test
+    fun reconciliationSheet_displaysCurrencyContextAndNeutralAdjustmentHelper() {
+        val jpyAccount =
+            FinancialAccountRef(
+                accountId = "jpy_acct",
+                institution = "MUFG",
+                displayName = "MUFG Yen ··9001",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "9001",
+                reportedBalancePaise = 50_000L,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = 1_730_000_000_000L,
+                lastSmsId = "sms_jpy",
+            )
+        val jpyTxn =
+            sampleMixedTransaction(
+                id = "t_jpy",
+                merchant = "Tokyo Station",
+                amountPaise = 1_500L,
+                occurredAtEpochMillis = 1_730_000_000_000L,
+                currencyCode = "JPY",
+            ).copy(accountId = "jpy_acct")
+        val jpySummary =
+            PassbookReconciliationCalculator.computeSummary(
+                account = jpyAccount,
+                allTransactions = listOf(jpyTxn),
+                annotations = emptyMap(),
+                checkpoint = AccountReconciliationCheckpoint("jpy_acct", 1_730_000_000_000L, 50_000L, currencyCode = "JPY"),
+                cashWalletOpeningBalance = null,
+                offlineFxRates = emptyMap(),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookAccountReconciliationSheet(
+                    summary = jpySummary,
+                    accountDisplayName = "MUFG Yen ··9001",
+                    hideBalances = false,
+                    onToggleTransactionCleared = {},
+                    onLockReconciled = {},
+                    onCreateAdjustment = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Statement balance (¥)", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val helperText = context.getString(R.string.passbook_reconcile_adjustment_helper)
+        assertFalse(
+            "Adjustment helper copy must not reference cash",
+            helperText.lowercase().contains("cash"),
+        )
+    }
+
+    @Test
+    fun reconciliationAndOfflineFxSheets_preserveDraftsAcrossStateRestoration() {
+        val restorationTester = StateRestorationTester(composeRule)
+        val summary = sampleMixedCurrencySummary(includeUnratedEur = false)
+
+        restorationTester.setContent {
+            MySmsTheme {
+                PassbookAccountReconciliationSheet(
+                    summary = summary,
+                    accountDisplayName = "HDFC Bank ••1234",
+                    hideBalances = false,
+                    onToggleTransactionCleared = {},
+                    onLockReconciled = {},
+                    onCreateAdjustment = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT).performTextInput("12345.67")
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_SIGN_TOGGLE).performClick()
+        composeRule.waitForIdle()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT)
+            .assertTextContains("12345.67")
+    }
+
+    @Test
     fun mixedCurrencySheet_hideBalancesMasksInrEquivalentAndSemantics() {
         val summary = sampleMixedCurrencySummary(includeUnratedEur = false)
 
@@ -222,6 +390,60 @@ class PassbookFxReconciliationComposeTest {
         composeRule
             .onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT)
             .assertTextContains("EUR", substring = true)
+    }
+
+    @Test
+    fun passbookScreen_reconciliationFxDetourPreservesStatementInputAndSignAcrossRoundTrip() {
+        val localStore = InMemoryPassbookLocalMetadataStore()
+        val viewModel = createMixedCurrencyViewModel(localStore)
+        mountPassbookScreen(viewModel)
+        val account =
+            viewModel.uiState.value.summary.accounts
+                .single()
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON))
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Enter statement balance and toggle sign to negative before taking FX detour.
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT).performTextInput("12345.67")
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_SIGN_TOGGLE).performClick()
+        composeRule.waitForIdle()
+        val negativeStateBeforeDetour =
+            composeRule
+                .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_SIGN_TOGGLE)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.StateDescription)
+
+        // Detour to offline FX rates sheet and dismiss it to return to reconciliation.
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_OPEN_FX_RATES_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.DONE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Reconciliation sheet automatically reopens with statement input and negative sign preserved.
+        composeRule
+            .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT)
+            .assertIsDisplayed()
+            .assertTextContains("12345.67")
+        val negativeStateAfterDetour =
+            composeRule
+                .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_SIGN_TOGGLE)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.StateDescription)
+        assertEquals(negativeStateBeforeDetour, negativeStateAfterDetour)
     }
 
     private fun sampleMixedCurrencySummary(includeUnratedEur: Boolean): AccountReconciliationSummary {

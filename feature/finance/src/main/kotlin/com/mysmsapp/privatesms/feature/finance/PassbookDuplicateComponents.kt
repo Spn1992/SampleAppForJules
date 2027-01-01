@@ -52,6 +52,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import kotlinx.coroutines.Dispatchers
@@ -496,9 +497,9 @@ private fun DuplicateTransactionSideCard(
     val fontScale = LocalDensity.current.fontScale
     val containerColor =
         if (isPrimary) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            LocalPrivateSmsExtendedColors.current.selectedSurface.container
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+            MaterialTheme.colorScheme.surfaceContainer
         }
     val merchantMaxLines =
         adaptiveMaxLines(

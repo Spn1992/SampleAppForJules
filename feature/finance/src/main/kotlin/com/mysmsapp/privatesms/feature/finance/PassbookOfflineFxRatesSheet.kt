@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,8 +82,8 @@ internal fun PassbookOfflineFxRatesSheet(
     onDismiss: () -> Unit,
 ) {
     val initialNormalized = remember(initialCurrencyCode) { PassbookOfflineFxResolver.normalizeCurrencyCode(initialCurrencyCode) }
-    var currencyInput by remember(initialNormalized) { mutableStateOf(initialNormalized.orEmpty()) }
-    var rateInput by remember(initialNormalized) {
+    var currencyInput by rememberSaveable(initialNormalized) { mutableStateOf(initialNormalized.orEmpty()) }
+    var rateInput by rememberSaveable(initialNormalized) {
         mutableStateOf(
             initialNormalized
                 ?.let { offlineFxRates[it] }
@@ -90,7 +91,7 @@ internal fun PassbookOfflineFxRatesSheet(
                 .orEmpty(),
         )
     }
-    var validationErrorRes by remember { mutableStateOf<Int?>(null) }
+    var validationErrorRes by rememberSaveable(initialNormalized) { mutableStateOf<Int?>(null) }
 
     val unconfiguredDetected =
         remember(detectedForeignCurrencies, offlineFxRates) {

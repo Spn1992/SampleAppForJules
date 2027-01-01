@@ -31,35 +31,35 @@ internal fun PassbookRenewalReminderControls(
             itemLeadDays = selectedLeadDays,
             globalDefaultLeadDays = defaultLeadDays,
         )
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SectionHeader(
             title = stringResource(R.string.passbook_recurring_reminder_section_label),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PrivateSmsFilterChip(
-                selected = reminderEnabled,
-                onClick = { onToggleReminderEnabled(!reminderEnabled) },
-                label = {
-                    Text(
-                        stringResource(
-                            if (reminderEnabled) {
-                                R.string.passbook_recurring_reminder_toggle_on
-                            } else {
-                                R.string.passbook_recurring_reminder_toggle_off
-                            },
-                        ),
-                    )
-                },
-                role = Role.Switch,
-                modifier = Modifier.testTag(toggleTestTag),
-            )
-            if (reminderEnabled) {
+        PrivateSmsFilterChip(
+            selected = reminderEnabled,
+            onClick = { onToggleReminderEnabled(!reminderEnabled) },
+            label = {
+                Text(
+                    stringResource(
+                        if (reminderEnabled) {
+                            R.string.passbook_recurring_reminder_toggle_on
+                        } else {
+                            R.string.passbook_recurring_reminder_toggle_off
+                        },
+                    ),
+                )
+            },
+            role = Role.Switch,
+            modifier = Modifier.testTag(toggleTestTag),
+        )
+        if (reminderEnabled) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 PassbookRecurringRenewalAlertKeys.REMINDER_LEAD_DAYS_PRESETS.forEach { days ->
                     val labelRes =
                         when (days) {

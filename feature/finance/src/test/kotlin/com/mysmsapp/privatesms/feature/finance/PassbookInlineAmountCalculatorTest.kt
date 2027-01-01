@@ -29,6 +29,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -398,6 +399,8 @@ class PassbookInlineAmountCalculatorTest {
         composeRule.onNodeWithTag("focus_amount_input").requestFocus()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("focus_amount_input").assertIsFocused()
+        composeRule.onNodeWithTag("focus_amount_input").performTextReplacement("140")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertIsDisplayed()
 
         // Tabbing forward from the text field before entering an operator lands on the operator bar
@@ -508,5 +511,178 @@ class PassbookInlineAmountCalculatorTest {
                 node.config.getOrNull(SemanticsProperties.Text),
             )
         }
+    }
+
+    @Test
+    fun `PassbookBudgetCalculator evaluateArithmeticExpressionResult distinguishes typed expression errors`() {
+        assertEquals(
+            PassbookAmountExpressionResult.Valid(20_500L),
+            PassbookBudgetCalculator.evaluateArithmeticExpressionResult("140+65", "INR"),
+        )
+        assertEquals(
+            PassbookAmountExpressionResult.Incomplete,
+            PassbookBudgetCalculator.evaluateArithmeticExpressionResult("140+", "INR"),
+        )
+        assertEquals(
+            PassbookAmountExpressionResult.DivisionByZero,
+            PassbookBudgetCalculator.evaluateArithmeticExpressionResult("10/0", "INR"),
+        )
+        assertEquals(
+            PassbookAmountExpressionResult.NonPositiveResult,
+            PassbookBudgetCalculator.evaluateArithmeticExpressionResult("10-20", "INR"),
+        )
+        assertEquals(
+            PassbookAmountExpressionResult.OutOfRange,
+            PassbookBudgetCalculator.evaluateArithmeticExpressionResult("99999999999+1", "INR"),
+        )
+        assertEquals(
+            PassbookAmountExpressionResult.Malformed,
+            PassbookBudgetCalculator.evaluateArithmeticExpressionResult("10..5+1", "INR"),
+        )
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountField disables invalid operators and shows localized typed expression errors`() {
+        val state = PassbookPrivacyAmountState(savedPaise = null, hideBalances = false, currencyCode = "INR")
+        var callerError by mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookPrivacyAmountField(
+                    state = state,
+                    label = "Amount",
+                    placeholder = "0",
+                    privacyHint = "Hidden",
+                    revealContentDescription = "Reveal",
+                    hideContentDescription = "Hide",
+                    errorMessage = callerError,
+                    inputTestTag = "typed_err_amount_input",
+                    errorTestTag = "typed_err_caller_error",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Focus empty field: all operator buttons disabled
+        composeRule.onNodeWithTag("typed_err_amount_input").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_ADD).assertIsNotEnabled()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_SUBTRACT).assertIsNotEnabled()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_MULTIPLY).assertIsNotEnabled()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_DIVIDE).assertIsNotEnabled()
+
+        // Trailing decimal point: all operator buttons disabled
+        composeRule.onNodeWithTag("typed_err_amount_input").performTextReplacement("140.")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_ADD).assertIsNotEnabled()
+
+        // Valid number: all operator buttons enabled
+        composeRule.onNodeWithTag("typed_err_amount_input").performTextReplacement("140")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_ADD).assertIsEnabled()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_SUBTRACT).assertIsEnabled()
+
+        // Trailing +: + disabled, other operators enabled, and no error text shown (Incomplete is quiet)
+        composeRule.onNodeWithTag("typed_err_amount_input").performTextReplacement("140+")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_ADD).assertIsNotEnabled()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_SUBTRACT).assertIsEnabled()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.EXPRESSION_ERROR, useUnmergedTree = true).assertDoesNotExist()
+
+        // Division by zero: localized error text shown
+        composeRule.onNodeWithTag("typed_err_amount_input").performTextReplacement("10/0")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAmountCalculatorTestTags.EXPRESSION_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Cannot divide by zero")
+
+        // Non-positive result: localized error text shown
+        composeRule.onNodeWithTag("typed_err_amount_input").performTextReplacement("10-20")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAmountCalculatorTestTags.EXPRESSION_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Result must be greater than zero")
+
+        // Caller errorMessage takes precedence over inline expression error
+        composeRule.runOnIdle { callerError = "Amount is required." }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("typed_err_caller_error", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.EXPRESSION_ERROR, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `rememberPassbookPrivacyAmountState restores edited expression, reveal state, and pending suggestion across config changes`() {
+        val restorationTester = StateRestorationTester(composeRule)
+        lateinit var capturedState: PassbookPrivacyAmountState
+
+        restorationTester.setContent {
+            MySmsTheme {
+                capturedState =
+                    rememberPassbookPrivacyAmountState(
+                        savedPaise = 50_000L,
+                        hideBalances = true,
+                        "budget_restore_test",
+                        currencyCode = "INR",
+                    )
+                PassbookPrivacyAmountField(
+                    state = capturedState,
+                    label = "Amount",
+                    placeholder = "Hidden",
+                    privacyHint = "Hidden",
+                    revealContentDescription = "Reveal",
+                    hideContentDescription = "Hide",
+                    inputTestTag = "restore_amount_input",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            capturedState.toggleReveal()
+            capturedState.onValueChange("140+65")
+        }
+        composeRule.waitForIdle()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        assertEquals("140+65", capturedState.text)
+        assertTrue(capturedState.hasUserEdited)
+        assertTrue(capturedState.isRevealed)
+        assertEquals(20_500L, capturedState.evaluatedExpressionPaise)
+    }
+
+    @Test
+    fun `PassbookManualRecurringTemplateSheet preserves in-progress draft inputs across state restoration`() {
+        val restorationTester = StateRestorationTester(composeRule)
+
+        restorationTester.setContent {
+            MySmsTheme {
+                PassbookManualRecurringTemplateSheet(
+                    existingTemplate = null,
+                    defaultEpochMillis = 1_773_100_800_000L,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onSave = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookManualRecurringTestTags.MERCHANT_INPUT).performTextReplacement("Gym Membership")
+        composeRule.onNodeWithTag(PassbookManualRecurringTestTags.AMOUNT_INPUT).performTextReplacement("1200+300")
+        composeRule.waitForIdle()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookManualRecurringTestTags.MERCHANT_INPUT)
+            .assertTextContains("Gym Membership")
+        composeRule
+            .onNodeWithTag(PassbookManualRecurringTestTags.AMOUNT_INPUT)
+            .assertTextContains("1200+300")
     }
 }
