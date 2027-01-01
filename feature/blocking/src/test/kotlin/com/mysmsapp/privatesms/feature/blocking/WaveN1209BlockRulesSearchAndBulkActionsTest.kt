@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -173,7 +174,10 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
             seedSampleRules()
             val viewModel = createViewModel(dispatcher)
             try {
-                advanceUntilIdle()
+                awaitCondition {
+                    viewModel.uiState.value.spamStats
+                        ?.activeRulesCount == 2
+                }
                 assertEquals(
                     2,
                     viewModel.uiState.value.spamStats
@@ -183,7 +187,11 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
                 viewModel.toggleRuleSelection("r-sender-1")
                 viewModel.toggleRuleSelection("r-kw-1")
                 viewModel.pauseSelectedRules()
-                advanceUntilIdle()
+                awaitCondition {
+                    !viewModel.uiState.value.isRuleSelectionMode &&
+                        viewModel.uiState.value.spamStats
+                            ?.activeRulesCount == 0
+                }
 
                 assertEquals(
                     0,
@@ -199,7 +207,11 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
                 viewModel.toggleRuleSelection("r-sender-1")
                 viewModel.toggleRuleSelection("r-sender-2")
                 viewModel.resumeSelectedRules()
-                advanceUntilIdle()
+                awaitCondition {
+                    !viewModel.uiState.value.isRuleSelectionMode &&
+                        viewModel.uiState.value.spamStats
+                            ?.activeRulesCount == 2
+                }
 
                 assertEquals(
                     2,
@@ -299,6 +311,21 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
             quarantineSearchDebounceMillis = 0L,
             ruleSearchDebounceMillis = ruleSearchDebounceMillis,
         )
+
+    private fun TestScope.awaitCondition(
+        timeoutMillis: Long = 5_000L,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        advanceUntilIdle()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+            advanceUntilIdle()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertTrue("Condition was not satisfied within ${timeoutMillis}ms", condition())
+    }
 
     private fun cleanupViewModel(viewModel: BlockingViewModel) {
         viewModel.viewModelScope.cancel()
