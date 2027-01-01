@@ -105,6 +105,11 @@ class PassbookAmountFilterCurrencyTest {
 
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_filters")
         composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag("passbook_amount_filter_chip")
             .performScrollTo()
             .assertIsDisplayed()
@@ -143,16 +148,17 @@ class PassbookAmountFilterCurrencyTest {
                 .map { it.merchantDisplayName },
         )
 
-        // Both settled-activity chip and active-filters-bar chip render ¥1,000 – ¥5,000
-        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_active_filters")
-        composeRule
-            .onNodeWithTag(PassbookActiveFiltersTestTags.AMOUNT_CHIP)
-            .assertIsDisplayed()
-            .assertTextContains("¥1,000 – ¥5,000", substring = true)
-        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_filters")
+        // Both filter-sheet amount chip and active-filters-bar chip render ¥1,000 – ¥5,000
         composeRule
             .onNodeWithTag("passbook_amount_filter_chip")
             .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("¥1,000 – ¥5,000", substring = true)
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_active_filters")
+        composeRule
+            .onNodeWithTag(PassbookActiveFiltersTestTags.AMOUNT_CHIP)
             .assertIsDisplayed()
             .assertTextContains("¥1,000 – ¥5,000", substring = true)
 
@@ -167,6 +173,8 @@ class PassbookAmountFilterCurrencyTest {
             .assertTextContains("¥••••• – ¥•••••", substring = true)
             .assertContentDescriptionContains("Amount hidden – Amount hidden", substring = true)
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_filters")
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_amount_filter_chip")
             .performScrollTo()
@@ -193,6 +201,11 @@ class PassbookAmountFilterCurrencyTest {
         openActivityTab()
 
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_filters")
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_amount_filter_chip")
             .performScrollTo()

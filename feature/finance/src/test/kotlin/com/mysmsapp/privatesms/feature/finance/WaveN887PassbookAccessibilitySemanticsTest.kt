@@ -43,6 +43,7 @@ class WaveN887PassbookAccessibilitySemanticsTest {
     val composeRule = createComposeRule()
 
     @Test
+    @Suppress("LongMethod")
     fun sortChipAndImportCsv_preserveLabelInNameAndDisclosureState() {
         var sortOrder by mutableStateOf(PassbookActivitySortOrder.NEWEST_FIRST)
 
@@ -64,6 +65,26 @@ class WaveN887PassbookAccessibilitySemanticsTest {
             }
         }
 
+        composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+
+        val moreBtn = composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON)
+        moreBtn.assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.waitForIdle()
+
+        val importBtn = composeRule.onNodeWithTag("passbook_import_csv_btn")
+        importBtn.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val importCd = contentDescriptionOf(importBtn.fetchSemanticsNode())
+        assertTrue("Expected Import CSV CD '$importCd' to start with 'Import CSV'", importCd.startsWith("Import CSV"))
+        importBtn.performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
         val sortChip = composeRule.onNodeWithTag("passbook_activity_sort_chip")
         sortChip.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         val initialSortNode = sortChip.fetchSemanticsNode()
@@ -74,12 +95,10 @@ class WaveN887PassbookAccessibilitySemanticsTest {
         )
         assertEquals("Collapsed", initialSortNode.config.getOrNull(SemanticsProperties.StateDescription))
 
-        val importBtn = composeRule.onNodeWithTag("passbook_import_csv_btn")
-        importBtn.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        val importCd = contentDescriptionOf(importBtn.fetchSemanticsNode())
-        assertTrue("Expected Import CSV CD '$importCd' to start with 'Import CSV'", importCd.startsWith("Import CSV"))
-
-        composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET)
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
 
         sortChip.performClick()
         composeRule.waitForIdle()
@@ -97,7 +116,10 @@ class WaveN887PassbookAccessibilitySemanticsTest {
             "Expected updated sort chip CD '$updatedSortCd' to start with 'Sort: Merchant: A to Z'",
             updatedSortCd.startsWith("Sort: Merchant: A to Z"),
         )
-        composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET)
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
     }
 
     @Test

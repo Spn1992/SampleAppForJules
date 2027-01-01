@@ -457,10 +457,12 @@ class WaveN1017MultiActionRulePersistenceTest {
         }
         composeRule.waitForIdle()
 
-        // Open Merchant Rules sheet from PassbookScreen
+        // Open Merchant Rules sheet from PassbookScreen overflow menu
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag(PassbookMerchantRulesTestTags.OPEN_BUTTON))
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON))
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.OPEN_BUTTON).performClick()
         composeRule.waitForIdle()
 

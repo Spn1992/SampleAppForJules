@@ -115,7 +115,8 @@ class WaveAt3FinanceA11yAndCleanupTest {
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_filter_chips_row"))
+            .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.FILTERS_BUTTON))
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
         composeRule.waitForIdle()
 
         composeRule
@@ -129,7 +130,7 @@ class WaveAt3FinanceA11yAndCleanupTest {
                 useUnmergedTree = true,
             ).assertIsDisplayed()
 
-        composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").performClick()
+        composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").assertIsSelected()
         composeRule

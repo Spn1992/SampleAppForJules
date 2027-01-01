@@ -302,7 +302,10 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
         composeRule.waitForIdle()
 
         // Apply category + search that still match Swiggy (non-empty results!)
-        composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_search_input").performTextInput("Swiggy")
         composeRule.waitForIdle()

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
@@ -155,7 +156,10 @@ class PassbookMonthAndCategoryFilterTest {
         composeRule.onNodeWithTag("passbook_next_month_btn").assertIsNotEnabled()
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(
             listOf("SMS-NOV-1"),

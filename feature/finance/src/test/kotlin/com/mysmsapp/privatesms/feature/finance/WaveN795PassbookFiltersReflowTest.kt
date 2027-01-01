@@ -18,7 +18,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -84,6 +84,15 @@ class WaveN795PassbookFiltersReflowTest {
         }
         composeRule.waitForIdle()
 
+        // Inline bar keeps only Search + Filters pill; opening Filters reveals all chip groups in the sheet
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET).assertIsDisplayed()
+
         val groupMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
         val directionTags = PassbookDirectionFilter.entries.map { "passbook_direction_${it.name}" }
         directionTags.forEach { tag ->
@@ -116,7 +125,11 @@ class WaveN795PassbookFiltersReflowTest {
     ) {
         composeRule.onNodeWithTag(tags.first()).performScrollTo()
         composeRule.waitForIdle()
-        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val rootBounds =
+            composeRule
+                .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET)
+                .fetchSemanticsNode()
+                .boundsInRoot
         val boundsList =
             tags.map { tag ->
                 val node =

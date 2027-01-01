@@ -326,9 +326,12 @@ class PassbookTagFilterAndAnalyticsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.ACTIVE_FILTERS_ROW).assertDoesNotExist()
 
-        // Select tag from PassbookActivityFiltersBar tag chip row, then clear via Clear All
-        composeRule.onNodeWithTag("passbook_tag_filter_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("passbook_tag_filter_reimbursement").performClick()
+        // Select tag from PassbookActivityFilterSheet tag chip row, then clear via Clear All
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_tag_filter_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_tag_filter_reimbursement").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.TAG_CHIP).assertIsDisplayed()
         composeRule.onNodeWithText("Tag: #Reimbursement", useUnmergedTree = true).assertIsDisplayed()

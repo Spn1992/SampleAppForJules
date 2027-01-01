@@ -163,7 +163,12 @@ class PassbookBulkSelectionComposeTest {
 
         mountPassbookScreen(viewModel, onParentBack = { parentBackCount.incrementAndGet() })
 
-        // Accessible Select toggle enters selection mode with 0 selected and >= 48dp touch height
+        // Accessible Select action inside More overflow enters selection mode with 0 selected and >= 48dp touch height
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON)
             .assertHeightIsAtLeast(48.dp)
@@ -193,7 +198,9 @@ class PassbookBulkSelectionComposeTest {
         assertEquals(firstTxn.merchantDisplayName, viewModel.uiState.value.searchQuery)
         assertEquals(0, parentBackCount.get())
 
-        // Re-enter via Select, select all, and apply bulk tag "goa-trip"
+        // Re-enter via More -> Select, select all, and apply bulk tag "goa-trip"
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_ALL_BUTTON).performClick()
@@ -259,6 +266,11 @@ class PassbookBulkSelectionComposeTest {
         mountPassbookScreen(viewModel)
 
         composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON)
             .assertHeightIsAtLeast(48.dp)
             .assertTextContains("Select")
@@ -268,6 +280,7 @@ class PassbookBulkSelectionComposeTest {
 
         composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
             .assertTextContains("Done")
             .assertContentDescriptionEquals("Done, exit multi-select mode")
 

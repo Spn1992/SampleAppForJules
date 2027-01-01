@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
@@ -33,6 +36,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -56,12 +60,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -71,9 +78,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -131,6 +141,16 @@ internal enum class PassbookListContentType {
     RECURRING_BILLS_CARD,
 }
 
+object PassbookActivityFilterTestTags {
+    const val FILTERS_BUTTON = "passbook_filters_button"
+    const val FILTER_SHEET = "passbook_activity_filter_sheet"
+    const val FILTER_SHEET_CLEAR_ALL_BUTTON = "passbook_filter_sheet_clear_all_btn"
+    const val FILTER_SHEET_APPLY_BUTTON = "passbook_filter_sheet_apply_btn"
+    const val ACTIVE_SORT_CHIP = "active_filter_chip_sort"
+    const val HEADER_MORE_BUTTON = "passbook_activity_more_btn"
+    const val HEADER_MORE_MENU = "passbook_activity_more_menu"
+}
+
 private val EmptySelectedTransactionIdsState: State<Set<String>> =
     object : State<Set<String>> {
         override val value: Set<String> = emptySet()
@@ -171,7 +191,7 @@ private fun LazyListScope.savedFilterPresetStripItem(
     }
 }
 
-@Suppress("LongMethod", "LongParameterList")
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 internal fun LazyListScope.settledActivityItems(
     combined: List<FinancialTransaction>,
     selectedAccount: FinancialAccountRef?,
@@ -214,6 +234,7 @@ internal fun LazyListScope.settledActivityItems(
     maxAmountPaise: Long? = null,
     hasActiveFilters: Boolean = selectedAccount != null,
     hasNonCalendarFilters: Boolean = hasActiveFilters,
+    activeFilterCount: Int? = null,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
     onSelectReconciliationFilter: (PassbookReconciliationFilter) -> Unit = {},
@@ -326,47 +347,30 @@ internal fun LazyListScope.settledActivityItems(
         onDismissSavedFilterPresetFeedback = onDismissSavedFilterPresetFeedback,
     )
 
-    if (hasActiveFilters) {
-        item(
-            key = "settled_activity_active_filters",
-            contentType = PassbookListContentType.SETTLED_ACTIVITY_ACTIVE_FILTERS,
-        ) {
-            ActiveFiltersSummaryRow(
-                selectedAccountLabel = selectedAccountDisplayName,
-                selectedCategoryKey = selectedCategoryKey,
-                customCategories = customCategories,
-                selectedMerchantKey = selectedMerchantKey,
-                selectedMerchantLabel = selectedMerchantLabel,
-                selectedTrendYearMonth = selectedTrendYearMonth,
-                selectedRecurringMerchantKey = selectedRecurringMerchantKey,
-                selectedRecurringMerchantLabel = selectedRecurringMerchantLabel,
+    val resolvedActiveFilterCount =
+        activeFilterCount
+            ?: computeFallbackActiveFilterCount(
                 searchQuery = searchQuery,
                 directionFilter = directionFilter,
                 reconciliationFilter = reconciliationFilter,
                 selectedCurrencyCode = selectedCurrencyCode,
-                availableCurrencyCodes = availableCurrencyCodes,
                 selectedTag = selectedTag,
+                selectedCategoryKey = selectedCategoryKey,
                 minAmountPaise = minAmountPaise,
                 maxAmountPaise = maxAmountPaise,
-                periodScope = periodScope,
-                selectedCalendarDate = calendarMonth?.selectedDate,
-                hideBalances = hideBalances,
-                onClearAccountFilter = onClearAccountFilter,
-                onClearCategoryFilter = { selectedCategoryKey?.let(toggleCategoryKey) },
-                onClearMerchantFilter = onClearMerchantFilter,
-                onClearTrendMonthFilter = onClearTrendMonthFilter,
-                onClearRecurringBillFilter = onClearRecurringBillFilter,
-                onClearSearchQuery = { onSearchQueryChange("") },
-                onClearDirectionFilter = { onSelectDirectionFilter(PassbookDirectionFilter.ALL) },
-                onClearReconciliationFilter = { onSelectReconciliationFilter(PassbookReconciliationFilter.ALL) },
-                onClearCurrencyFilter = onClearCurrencyFilter,
-                onClearTagFilter = onClearTagFilter,
-                onClearAmountFilter = onClearAmountFilter,
-                onClearDateRangeFilter = onClearDateRangeFilter,
-                onClearCalendarDateFilter = { onClearCalendarDate?.invoke() },
-                onSaveFilterClick = onSaveFilterClick?.takeIf { hasSaveableFilters },
-                onClearAllFilters = onClearAllFilters,
+                hasAdditionalFilters =
+                    selectedAccount != null ||
+                        selectedMerchantKey != null ||
+                        selectedTrendYearMonth != null ||
+                        selectedRecurringMerchantKey != null ||
+                        periodScope is PassbookPeriodScope.CustomRange ||
+                        calendarMonth?.selectedDate != null,
             )
+    val hasNonDefaultSort = activitySortOrder != PassbookActivitySortOrder.NEWEST_FIRST
+    val clearAllWithSortReset: () -> Unit = {
+        onClearAllFilters()
+        if (hasNonDefaultSort) {
+            onSelectActivitySortOrder(PassbookActivitySortOrder.NEWEST_FIRST)
         }
     }
 
@@ -389,6 +393,7 @@ internal fun LazyListScope.settledActivityItems(
             minAmountPaise = minAmountPaise,
             maxAmountPaise = maxAmountPaise,
             hideBalances = hideBalances,
+            activeFilterCount = resolvedActiveFilterCount,
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
             onSelectReconciliationFilter = onSelectReconciliationFilter,
@@ -397,7 +402,64 @@ internal fun LazyListScope.settledActivityItems(
             onToggleTagFilter = onToggleTagFilter,
             onToggleCategoryKeyFilter = toggleCategoryKey,
             onOpenAmountFilterClick = onOpenAmountFilterClick,
+            onClearAllFilters = clearAllWithSortReset,
         )
+    }
+
+    if (hasActiveFilters || hasNonDefaultSort) {
+        item(
+            key = "settled_activity_active_filters",
+            contentType = PassbookListContentType.SETTLED_ACTIVITY_ACTIVE_FILTERS,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (hasActiveFilters) {
+                    ActiveFiltersSummaryRow(
+                        selectedAccountLabel = selectedAccountDisplayName,
+                        selectedCategoryKey = selectedCategoryKey,
+                        customCategories = customCategories,
+                        selectedMerchantKey = selectedMerchantKey,
+                        selectedMerchantLabel = selectedMerchantLabel,
+                        selectedTrendYearMonth = selectedTrendYearMonth,
+                        selectedRecurringMerchantKey = selectedRecurringMerchantKey,
+                        selectedRecurringMerchantLabel = selectedRecurringMerchantLabel,
+                        searchQuery = searchQuery,
+                        directionFilter = directionFilter,
+                        reconciliationFilter = reconciliationFilter,
+                        selectedCurrencyCode = selectedCurrencyCode,
+                        availableCurrencyCodes = availableCurrencyCodes,
+                        selectedTag = selectedTag,
+                        minAmountPaise = minAmountPaise,
+                        maxAmountPaise = maxAmountPaise,
+                        periodScope = periodScope,
+                        selectedCalendarDate = calendarMonth?.selectedDate,
+                        hideBalances = hideBalances,
+                        onClearAccountFilter = onClearAccountFilter,
+                        onClearCategoryFilter = { selectedCategoryKey?.let(toggleCategoryKey) },
+                        onClearMerchantFilter = onClearMerchantFilter,
+                        onClearTrendMonthFilter = onClearTrendMonthFilter,
+                        onClearRecurringBillFilter = onClearRecurringBillFilter,
+                        onClearSearchQuery = { onSearchQueryChange("") },
+                        onClearDirectionFilter = { onSelectDirectionFilter(PassbookDirectionFilter.ALL) },
+                        onClearReconciliationFilter = { onSelectReconciliationFilter(PassbookReconciliationFilter.ALL) },
+                        onClearCurrencyFilter = onClearCurrencyFilter,
+                        onClearTagFilter = onClearTagFilter,
+                        onClearAmountFilter = onClearAmountFilter,
+                        onClearDateRangeFilter = onClearDateRangeFilter,
+                        onClearCalendarDateFilter = { onClearCalendarDate?.invoke() },
+                        onSaveFilterClick = onSaveFilterClick?.takeIf { hasSaveableFilters },
+                        onClearAllFilters = clearAllWithSortReset,
+                    )
+                }
+                if (hasNonDefaultSort) {
+                    ActiveSortSummaryRow(
+                        activitySortOrder = activitySortOrder,
+                        showClearAllButton = !hasActiveFilters,
+                        onClearSort = { onSelectActivitySortOrder(PassbookActivitySortOrder.NEWEST_FIRST) },
+                        onClearAll = clearAllWithSortReset,
+                    )
+                }
+            }
+        }
     }
 
     if (activityViewMode == PassbookActivityViewMode.CALENDAR && calendarMonth != null) {
@@ -629,7 +691,97 @@ private fun SettledActivityRowSelectionSlot(
     )
 }
 
-@Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")
+@Suppress("LongParameterList")
+private fun computeFallbackActiveFilterCount(
+    searchQuery: String,
+    directionFilter: PassbookDirectionFilter,
+    reconciliationFilter: PassbookReconciliationFilter,
+    selectedCurrencyCode: String?,
+    selectedTag: String?,
+    selectedCategoryKey: PassbookCategoryKey?,
+    minAmountPaise: Long?,
+    maxAmountPaise: Long?,
+    hasAdditionalFilters: Boolean = false,
+): Int =
+    (if (searchQuery.isNotBlank()) 1 else 0) +
+        (if (directionFilter != PassbookDirectionFilter.ALL) 1 else 0) +
+        (if (reconciliationFilter != PassbookReconciliationFilter.ALL) 1 else 0) +
+        (if (selectedCurrencyCode != null) 1 else 0) +
+        (if (selectedTag != null) 1 else 0) +
+        (if (selectedCategoryKey != null) 1 else 0) +
+        (if (minAmountPaise != null || maxAmountPaise != null) 1 else 0) +
+        (if (hasAdditionalFilters) 1 else 0)
+
+@Composable
+private fun ActiveSortSummaryRow(
+    activitySortOrder: PassbookActivitySortOrder,
+    showClearAllButton: Boolean,
+    onClearSort: () -> Unit,
+    onClearAll: () -> Unit,
+) {
+    val sortLabel = stringResource(R.string.passbook_sort_chip_label, stringResource(activitySortOrder.labelResId))
+    val removeSortCd = stringResource(R.string.passbook_active_filter_remove_cd, sortLabel)
+    val rowModifier =
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .let { base ->
+                if (showClearAllButton) base.testTag(PassbookActiveFiltersTestTags.ACTIVE_FILTERS_ROW) else base
+            }
+    FlowRow(
+        modifier = rowModifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        PrivateSmsInteractiveTonalSurface(
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onClearSort)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = removeSortCd
+                    }.testTag(PassbookActivityFilterTestTags.ACTIVE_SORT_CHIP),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = sortLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+        if (showClearAllButton) {
+            TextButton(
+                onClick = onClearAll,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookActiveFiltersTestTags.CLEAR_ALL_BUTTON),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_clear_filters),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 internal fun PassbookActivityFiltersBar(
     searchQuery: String,
@@ -647,6 +799,17 @@ internal fun PassbookActivityFiltersBar(
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
     hideBalances: Boolean,
+    activeFilterCount: Int =
+        computeFallbackActiveFilterCount(
+            searchQuery = searchQuery,
+            directionFilter = directionFilter,
+            reconciliationFilter = reconciliationFilter,
+            selectedCurrencyCode = selectedCurrencyCode,
+            selectedTag = selectedTag,
+            selectedCategoryKey = selectedCategoryKey,
+            minAmountPaise = minAmountPaise,
+            maxAmountPaise = maxAmountPaise,
+        ),
     onSearchQueryChange: (String) -> Unit,
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
     onSelectReconciliationFilter: (PassbookReconciliationFilter) -> Unit = {},
@@ -655,221 +818,75 @@ internal fun PassbookActivityFiltersBar(
     onToggleTagFilter: (String) -> Unit,
     onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
     onOpenAmountFilterClick: (() -> Unit)?,
+    onClearAllFilters: () -> Unit = {},
 ) {
+    var showFilterSheet by remember { mutableStateOf(false) }
+    val hasNonDefaultSort = activitySortOrder != PassbookActivitySortOrder.NEWEST_FIRST
+    val isReflowScale = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
+
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp),
+                .padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PrivateSmsSearchField(
-            value = searchQuery,
-            onValueChange = onSearchQueryChange,
-            label = stringResource(R.string.passbook_search_label),
-            placeholder = stringResource(R.string.passbook_search_placeholder),
-            clearButtonContentDescription = stringResource(R.string.passbook_search_clear_cd),
-            clearButtonTestTag = "passbook_search_clear_btn",
-            shape = MaterialTheme.shapes.large,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .testTag("passbook_search_input"),
-        )
-
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .testTag("passbook_filter_chips_row"),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PrivateSmsSingleSelectChipGroup(
-                layout = SingleSelectChipLayout.FlowWrap,
-                horizontalSpacing = 8.dp,
-                verticalSpacing = 8.dp,
-            ) {
-                PassbookDirectionFilter.entries.forEach { dir ->
-                    val isSelected = directionFilter == dir
-                    RadioChip(
-                        selected = isSelected,
-                        onClick = { onSelectDirectionFilter(dir) },
-                        label = { Text(stringResource(dir.labelResId)) },
-                        modifier = Modifier.testTag("passbook_direction_${dir.name}"),
-                    )
-                }
-            }
-            PrivateSmsChipFlowRow(
-                horizontalSpacing = 6.dp,
-                verticalSpacing = 8.dp,
-            ) {
-                if (availableCurrencyCodes.size > 1) {
-                    availableCurrencyCodes.forEach { code ->
-                        val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
-                        val chipCd = stringResource(R.string.passbook_currency_filter_chip_cd, code)
-                        PrivateSmsFilterChip(
-                            selected = isSelected,
-                            onClick = { onToggleCurrencyFilter(code) },
-                            label = { Text(code) },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .semantics {
-                                        contentDescription = chipCd
-                                    }.testTag("passbook_currency_filter_$code"),
-                        )
-                    }
-                }
-                if (onOpenAmountFilterClick != null) {
-                    val hasAmountFilter = minAmountPaise != null || maxAmountPaise != null
-                    val amountFilterCurrencyCode =
-                        resolvePassbookAmountFilterCurrencyCode(
-                            selectedCurrencyCode = selectedCurrencyCode,
-                            availableCurrencyCodes = availableCurrencyCodes,
-                        )
-                    val labels =
-                        passbookAmountFilterChipLabels(
-                            minAmountPaise = minAmountPaise,
-                            maxAmountPaise = maxAmountPaise,
-                            hideBalances = hideBalances,
-                            currencyCode = amountFilterCurrencyCode,
-                        )
-                    val amountChipCd = stringResource(R.string.passbook_amount_filter_chip_cd)
-                    PrivateSmsFilterChip(
-                        selected = hasAmountFilter,
-                        onClick = onOpenAmountFilterClick,
-                        label = { Text(labels.visualLabel) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = "$amountChipCd: ${labels.spokenLabel}"
-                                }.testTag("passbook_amount_filter_chip"),
-                    )
-                }
-                PassbookExpenseCategory.entries.forEach { category ->
-                    val categoryKey = PassbookCategoryKey.of(category)
-                    val isSelected = selectedCategoryKey == categoryKey
-                    val badgeColors = PassbookCategoryVisualPalette.resolveColors(category.defaultColorToken)
-                    PrivateSmsFilterChip(
-                        selected = isSelected,
-                        onClick = { onToggleCategoryKeyFilter(categoryKey) },
-                        label = {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (isSelected) {
-                                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                                } else {
-                                                    badgeColors.accent
-                                                },
-                                            ),
-                                )
-                                Text(stringResource(category.labelResId))
-                            }
-                        },
-                        modifier = Modifier.testTag("passbook_category_${category.name}"),
-                    )
-                }
-                customCategories.forEach { custom ->
-                    val isSelected = selectedCategoryKey == custom.key
-                    val badgeColors = PassbookCategoryVisualPalette.resolveColors(custom.effectiveColorToken)
-                    PrivateSmsFilterChip(
-                        selected = isSelected,
-                        onClick = { onToggleCategoryKeyFilter(custom.key) },
-                        label = {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (isSelected) {
-                                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                                } else {
-                                                    badgeColors.accent
-                                                },
-                                            ),
-                                )
-                                Text(custom.label)
-                            }
-                        },
-                        modifier = Modifier.testTag("passbook_category_${custom.key.rawKey}"),
-                    )
-                }
-            }
-        }
-        if (availableTags.isNotEmpty()) {
-            PrivateSmsChipFlowRow(
+        if (isReflowScale) {
+            Column(
                 modifier =
                     Modifier
-                        .padding(horizontal = 16.dp)
-                        .testTag("passbook_tag_filter_row"),
-                horizontalSpacing = 8.dp,
-                verticalSpacing = 8.dp,
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                availableTags.forEach { tag ->
-                    val isSelected = selectedTag.equals(tag, ignoreCase = true)
-                    val chipCd = stringResource(R.string.passbook_tag_filter_chip_cd, tag)
-                    PrivateSmsFilterChip(
-                        selected = isSelected,
-                        onClick = { onToggleTagFilter(tag) },
-                        label = { Text("#$tag") },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = chipCd
-                                }.testTag("passbook_tag_filter_${tag.lowercase(Locale.ROOT)}"),
-                    )
-                }
+                PrivateSmsSearchField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    label = stringResource(R.string.passbook_search_label),
+                    placeholder = stringResource(R.string.passbook_search_placeholder),
+                    clearButtonContentDescription = stringResource(R.string.passbook_search_clear_cd),
+                    clearButtonTestTag = "passbook_search_clear_btn",
+                    shape = MaterialTheme.shapes.large,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("passbook_search_input"),
+                )
+                PassbookFiltersTriggerPill(
+                    activeFilterCount = activeFilterCount,
+                    hasNonDefaultSort = hasNonDefaultSort,
+                    onClick = { showFilterSheet = true },
+                )
             }
-        }
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            PassbookDropdownFilterChip(
-                selectedOption = activitySortOrder,
-                defaultOption = PassbookActivitySortOrder.NEWEST_FIRST,
-                options = PassbookActivitySortOrder.entries,
-                chipLabelResId = R.string.passbook_sort_chip_label,
-                chipContextResId = R.string.passbook_sort_chip_cd,
-                chipTestTag = "passbook_activity_sort_chip",
-                optionLabel = { stringResource(it.labelResId) },
-                optionTestTag = { "passbook_sort_option_${it.name}" },
-                onSelectOption = onSelectActivitySortOrder,
-            )
-            PassbookDropdownFilterChip(
-                selectedOption = reconciliationFilter,
-                defaultOption = PassbookReconciliationFilter.ALL,
-                options = PassbookReconciliationFilter.entries,
-                chipLabelResId = R.string.passbook_reconciliation_filter_chip_label,
-                chipContextResId = R.string.passbook_reconciliation_filter_chip_cd,
-                chipTestTag = PassbookReconciliationTestTags.FILTER_CHIP,
-                optionLabel = { stringResource(it.labelResId) },
-                optionTestTag = PassbookReconciliationTestTags::filterOptionTag,
-                onSelectOption = onSelectReconciliationFilter,
-                menuTestTag = PassbookReconciliationTestTags.FILTER_MENU,
-            )
+        } else {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrivateSmsSearchField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    label = stringResource(R.string.passbook_search_label),
+                    placeholder = stringResource(R.string.passbook_search_placeholder),
+                    clearButtonContentDescription = stringResource(R.string.passbook_search_clear_cd),
+                    clearButtonTestTag = "passbook_search_clear_btn",
+                    shape = MaterialTheme.shapes.large,
+                    singleLineLabelAndPlaceholder = true,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag("passbook_search_input"),
+                )
+                PassbookFiltersTriggerPill(
+                    activeFilterCount = activeFilterCount,
+                    hasNonDefaultSort = hasNonDefaultSort,
+                    onClick = { showFilterSheet = true },
+                )
+            }
         }
         if (showMultiCurrencySortNote) {
             Text(
@@ -881,6 +898,408 @@ internal fun PassbookActivityFiltersBar(
                         .padding(horizontal = 16.dp)
                         .testTag("passbook_sort_multi_currency_note"),
             )
+        }
+    }
+
+    if (showFilterSheet) {
+        PassbookActivityFilterSheet(
+            directionFilter = directionFilter,
+            reconciliationFilter = reconciliationFilter,
+            activitySortOrder = activitySortOrder,
+            availableCurrencyCodes = availableCurrencyCodes,
+            selectedCurrencyCode = selectedCurrencyCode,
+            showMultiCurrencySortNote = showMultiCurrencySortNote,
+            availableTags = availableTags,
+            selectedTag = selectedTag,
+            selectedCategoryKey = selectedCategoryKey,
+            customCategories = customCategories,
+            minAmountPaise = minAmountPaise,
+            maxAmountPaise = maxAmountPaise,
+            hideBalances = hideBalances,
+            hasClearableSelection = activeFilterCount > 0 || hasNonDefaultSort,
+            onSelectDirectionFilter = onSelectDirectionFilter,
+            onSelectReconciliationFilter = onSelectReconciliationFilter,
+            onSelectActivitySortOrder = onSelectActivitySortOrder,
+            onToggleCurrencyFilter = onToggleCurrencyFilter,
+            onToggleTagFilter = onToggleTagFilter,
+            onToggleCategoryKeyFilter = onToggleCategoryKeyFilter,
+            onOpenAmountFilterClick = onOpenAmountFilterClick,
+            onClearAll = {
+                onClearAllFilters()
+                if (hasNonDefaultSort) {
+                    onSelectActivitySortOrder(PassbookActivitySortOrder.NEWEST_FIRST)
+                }
+            },
+            onDismiss = { showFilterSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun PassbookFiltersTriggerPill(
+    activeFilterCount: Int,
+    hasNonDefaultSort: Boolean,
+    onClick: () -> Unit,
+) {
+    val visibleLabel =
+        if (activeFilterCount > 0) {
+            "Filters ($activeFilterCount)"
+        } else {
+            "Filters"
+        }
+    val spokenLabel =
+        if (activeFilterCount > 0) {
+            pluralStringResource(
+                R.plurals.passbook_tab_activity_with_filters_cd,
+                activeFilterCount,
+                "Filters",
+                activeFilterCount,
+            )
+        } else {
+            "Filters"
+        }
+    PrivateSmsFilterChip(
+        selected = activeFilterCount > 0 || hasNonDefaultSort,
+        onClick = onClick,
+        role = Role.Button,
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Tune,
+                contentDescription = null,
+                modifier = Modifier.size(FilterChipDefaults.IconSize),
+            )
+        },
+        label = { Text(visibleLabel) },
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .semantics {
+                    contentDescription = spokenLabel
+                }.testTag(PassbookActivityFilterTestTags.FILTERS_BUTTON),
+    )
+}
+
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+internal fun PassbookActivityFilterSheet(
+    directionFilter: PassbookDirectionFilter,
+    reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
+    activitySortOrder: PassbookActivitySortOrder,
+    availableCurrencyCodes: List<String>,
+    selectedCurrencyCode: String?,
+    showMultiCurrencySortNote: Boolean =
+        activitySortOrder.isAmountSort && availableCurrencyCodes.size > 1 && selectedCurrencyCode == null,
+    availableTags: List<String>,
+    selectedTag: String?,
+    selectedCategoryKey: PassbookCategoryKey?,
+    customCategories: List<PassbookCustomCategory>,
+    minAmountPaise: Long?,
+    maxAmountPaise: Long?,
+    hideBalances: Boolean,
+    hasClearableSelection: Boolean = true,
+    onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
+    onSelectReconciliationFilter: (PassbookReconciliationFilter) -> Unit = {},
+    onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit,
+    onToggleCurrencyFilter: (String) -> Unit,
+    onToggleTagFilter: (String) -> Unit,
+    onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
+    onOpenAmountFilterClick: (() -> Unit)?,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = PassbookActivityFilterTestTags.FILTER_SHEET,
+        scrollable = true,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Filters",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            PassbookFilterSheetPrimaryControls(
+                directionFilter = directionFilter,
+                availableCurrencyCodes = availableCurrencyCodes,
+                selectedCurrencyCode = selectedCurrencyCode,
+                selectedCategoryKey = selectedCategoryKey,
+                customCategories = customCategories,
+                minAmountPaise = minAmountPaise,
+                maxAmountPaise = maxAmountPaise,
+                hideBalances = hideBalances,
+                onSelectDirectionFilter = onSelectDirectionFilter,
+                onToggleCurrencyFilter = onToggleCurrencyFilter,
+                onToggleCategoryKeyFilter = onToggleCategoryKeyFilter,
+                onOpenAmountFilterClick = onOpenAmountFilterClick,
+            )
+            if (availableTags.isNotEmpty()) {
+                PassbookFilterSheetTagsSection(
+                    availableTags = availableTags,
+                    selectedTag = selectedTag,
+                    onToggleTagFilter = onToggleTagFilter,
+                )
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                PassbookDropdownFilterChip(
+                    selectedOption = activitySortOrder,
+                    defaultOption = PassbookActivitySortOrder.NEWEST_FIRST,
+                    options = PassbookActivitySortOrder.entries,
+                    chipLabelResId = R.string.passbook_sort_chip_label,
+                    chipContextResId = R.string.passbook_sort_chip_cd,
+                    chipTestTag = "passbook_activity_sort_chip",
+                    optionLabel = { stringResource(it.labelResId) },
+                    optionTestTag = { "passbook_sort_option_${it.name}" },
+                    onSelectOption = onSelectActivitySortOrder,
+                )
+                PassbookDropdownFilterChip(
+                    selectedOption = reconciliationFilter,
+                    defaultOption = PassbookReconciliationFilter.ALL,
+                    options = PassbookReconciliationFilter.entries,
+                    chipLabelResId = R.string.passbook_reconciliation_filter_chip_label,
+                    chipContextResId = R.string.passbook_reconciliation_filter_chip_cd,
+                    chipTestTag = PassbookReconciliationTestTags.FILTER_CHIP,
+                    optionLabel = { stringResource(it.labelResId) },
+                    optionTestTag = PassbookReconciliationTestTags::filterOptionTag,
+                    onSelectOption = onSelectReconciliationFilter,
+                    menuTestTag = PassbookReconciliationTestTags.FILTER_MENU,
+                )
+            }
+            if (showMultiCurrencySortNote) {
+                Text(
+                    text = stringResource(R.string.passbook_sort_multi_currency_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("passbook_filter_sheet_sort_multi_currency_note"),
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onClearAll,
+                    enabled = hasClearableSelection,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookActivityFilterTestTags.FILTER_SHEET_CLEAR_ALL_BUTTON),
+                ) {
+                    Text("Clear all")
+                }
+                Button(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_amount_filter_apply))
+                }
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+private fun PassbookFilterSheetPrimaryControls(
+    directionFilter: PassbookDirectionFilter,
+    availableCurrencyCodes: List<String>,
+    selectedCurrencyCode: String?,
+    selectedCategoryKey: PassbookCategoryKey?,
+    customCategories: List<PassbookCustomCategory>,
+    minAmountPaise: Long?,
+    maxAmountPaise: Long?,
+    hideBalances: Boolean,
+    onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
+    onToggleCurrencyFilter: (String) -> Unit,
+    onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
+    onOpenAmountFilterClick: (() -> Unit)?,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("passbook_filter_chips_row"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+        ) {
+            PassbookDirectionFilter.entries.forEach { dir ->
+                val isSelected = directionFilter == dir
+                RadioChip(
+                    selected = isSelected,
+                    onClick = { onSelectDirectionFilter(dir) },
+                    label = { Text(stringResource(dir.labelResId)) },
+                    modifier = Modifier.testTag("passbook_direction_${dir.name}"),
+                )
+            }
+        }
+        PrivateSmsChipFlowRow(
+            horizontalSpacing = 6.dp,
+            verticalSpacing = 8.dp,
+        ) {
+            if (availableCurrencyCodes.size > 1) {
+                availableCurrencyCodes.forEach { code ->
+                    val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
+                    val chipCd = stringResource(R.string.passbook_currency_filter_chip_cd, code)
+                    PrivateSmsFilterChip(
+                        selected = isSelected,
+                        onClick = { onToggleCurrencyFilter(code) },
+                        label = { Text(code) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = chipCd
+                                }.testTag("passbook_currency_filter_$code"),
+                    )
+                }
+            }
+            if (onOpenAmountFilterClick != null) {
+                val hasAmountFilter = minAmountPaise != null || maxAmountPaise != null
+                val amountFilterCurrencyCode =
+                    resolvePassbookAmountFilterCurrencyCode(
+                        selectedCurrencyCode = selectedCurrencyCode,
+                        availableCurrencyCodes = availableCurrencyCodes,
+                    )
+                val labels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = minAmountPaise,
+                        maxAmountPaise = maxAmountPaise,
+                        hideBalances = hideBalances,
+                        currencyCode = amountFilterCurrencyCode,
+                    )
+                val amountChipCd = stringResource(R.string.passbook_amount_filter_chip_cd)
+                PrivateSmsFilterChip(
+                    selected = hasAmountFilter,
+                    onClick = onOpenAmountFilterClick,
+                    label = { Text(labels.visualLabel) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = "$amountChipCd: ${labels.spokenLabel}"
+                            }.testTag("passbook_amount_filter_chip"),
+                )
+            }
+            PassbookExpenseCategory.entries.forEach { category ->
+                val categoryKey = PassbookCategoryKey.of(category)
+                val isSelected = selectedCategoryKey == categoryKey
+                val badgeColors = PassbookCategoryVisualPalette.resolveColors(category.defaultColorToken)
+                PassbookCategoryFilterChip(
+                    label = stringResource(category.labelResId),
+                    isSelected = isSelected,
+                    accentColor = badgeColors.accent,
+                    testTag = "passbook_category_${category.name}",
+                    onClick = { onToggleCategoryKeyFilter(categoryKey) },
+                )
+            }
+            customCategories.forEach { custom ->
+                val isSelected = selectedCategoryKey == custom.key
+                val badgeColors = PassbookCategoryVisualPalette.resolveColors(custom.effectiveColorToken)
+                PassbookCategoryFilterChip(
+                    label = custom.label,
+                    isSelected = isSelected,
+                    accentColor = badgeColors.accent,
+                    testTag = "passbook_category_${custom.key.rawKey}",
+                    onClick = { onToggleCategoryKeyFilter(custom.key) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassbookCategoryFilterChip(
+    label: String,
+    isSelected: Boolean,
+    accentColor: Color,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    PrivateSmsFilterChip(
+        selected = isSelected,
+        onClick = onClick,
+        label = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    accentColor
+                                },
+                            ),
+                )
+                Text(label)
+            }
+        },
+        modifier = Modifier.testTag(testTag),
+    )
+}
+
+@Composable
+private fun PassbookFilterSheetTagsSection(
+    availableTags: List<String>,
+    selectedTag: String?,
+    onToggleTagFilter: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.passbook_bulk_tag_input_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsChipFlowRow(
+            modifier = Modifier.testTag("passbook_tag_filter_row"),
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+        ) {
+            availableTags.forEach { tag ->
+                val isSelected = selectedTag.equals(tag, ignoreCase = true)
+                val chipCd = stringResource(R.string.passbook_tag_filter_chip_cd, tag)
+                PrivateSmsFilterChip(
+                    selected = isSelected,
+                    onClick = { onToggleTagFilter(tag) },
+                    label = { Text("#$tag") },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = chipCd
+                            }.testTag("passbook_tag_filter_${tag.lowercase(Locale.ROOT)}"),
+                )
+            }
         }
     }
 }
@@ -1238,6 +1657,7 @@ private data class AmountFilterValidationResult(
     }
 }
 
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 private fun SettledActivityHeaderRow(
     topPadding: Dp,
@@ -1251,11 +1671,18 @@ private fun SettledActivityHeaderRow(
     onImportCsvClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
 ) {
+    val showSelectInOverflow = onToggleSelectionMode != null && hasSelectableItems && !isSelectionMode
+    val hasOverflowActions =
+        showSelectInOverflow ||
+            onOpenMerchantRules != null ||
+            onImportCsvClick != null ||
+            onExportCsvClick != null
+
     FlowRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
@@ -1266,7 +1693,7 @@ private fun SettledActivityHeaderRow(
             color = MaterialTheme.colorScheme.onSurface,
         )
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1276,39 +1703,28 @@ private fun SettledActivityHeaderRow(
                     onSelectMode = onSelectActivityViewMode,
                 )
             }
-            if (onToggleSelectionMode != null && (hasSelectableItems || isSelectionMode)) {
-                val selectToggleCd =
-                    if (isSelectionMode) {
-                        stringResource(R.string.passbook_activity_select_exit_cd)
-                    } else {
-                        stringResource(R.string.passbook_activity_select_enter_cd)
-                    }
+            if (isSelectionMode && onToggleSelectionMode != null) {
+                val exitSelectCd = stringResource(R.string.passbook_activity_select_exit_cd)
                 TextButton(
                     onClick = onToggleSelectionMode,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .semantics { contentDescription = selectToggleCd }
+                            .semantics { contentDescription = exitSelectCd }
                             .testTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON),
                 ) {
                     Icon(
-                        imageVector = if (isSelectionMode) Icons.Outlined.Close else Icons.Outlined.Checklist,
+                        imageVector = Icons.Outlined.Close,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text =
-                            if (isSelectionMode) {
-                                stringResource(R.string.passbook_activity_done_button)
-                            } else {
-                                stringResource(R.string.passbook_activity_select_button)
-                            },
+                        text = stringResource(R.string.passbook_activity_done_button),
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 4.dp),
                     )
                 }
-            }
-            if (onAddManualCashClick != null) {
+            } else if (onAddManualCashClick != null) {
                 TextButton(
                     onClick = onAddManualCashClick,
                     modifier =
@@ -1328,31 +1744,105 @@ private fun SettledActivityHeaderRow(
                     )
                 }
             }
+            if (hasOverflowActions) {
+                SettledActivityOverflowMenu(
+                    showSelectAction = showSelectInOverflow,
+                    onToggleSelectionMode = onToggleSelectionMode,
+                    onOpenMerchantRules = onOpenMerchantRules,
+                    onImportCsvClick = onImportCsvClick,
+                    onExportCsvClick = onExportCsvClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettledActivityOverflowMenu(
+    showSelectAction: Boolean,
+    onToggleSelectionMode: (() -> Unit)?,
+    onOpenMerchantRules: (() -> Unit)?,
+    onImportCsvClick: (() -> Unit)?,
+    onExportCsvClick: (() -> Unit)?,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { menuExpanded = true },
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .disclosureState(menuExpanded)
+                    .testTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = "More activity actions",
+            )
+        }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            modifier = Modifier.testTag(PassbookActivityFilterTestTags.HEADER_MORE_MENU),
+        ) {
+            if (showSelectAction && onToggleSelectionMode != null) {
+                val selectEnterCd = stringResource(R.string.passbook_activity_select_enter_cd)
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.passbook_activity_select_button)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Checklist,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleSelectionMode()
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = selectEnterCd }
+                            .testTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON),
+                )
+            }
             if (onOpenMerchantRules != null) {
-                TextButton(
-                    onClick = onOpenMerchantRules,
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.passbook_merchant_rules_open_button)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onOpenMerchantRules()
+                    },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
                             .testTag(PassbookMerchantRulesTestTags.OPEN_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.passbook_merchant_rules_open_button),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-                }
+                )
             }
             if (onImportCsvClick != null) {
                 val importLabel = stringResource(R.string.passbook_import_button)
                 val importCd = stringResource(R.string.passbook_import_button_cd)
-                TextButton(
-                    onClick = onImportCsvClick,
+                DropdownMenuItem(
+                    text = { Text(importLabel) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.UploadFile,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onImportCsvClick()
+                    },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -1360,38 +1850,27 @@ private fun SettledActivityHeaderRow(
                                 visibleLabel = importLabel,
                                 supplementalContext = importCd,
                             ).testTag("passbook_import_csv_btn"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.UploadFile,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = importLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-                }
+                )
             }
             if (onExportCsvClick != null) {
-                TextButton(
-                    onClick = onExportCsvClick,
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.passbook_export_button)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onExportCsvClick()
+                    },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
                             .testTag("passbook_export_csv_btn"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.passbook_export_button),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-                }
+                )
             }
         }
     }

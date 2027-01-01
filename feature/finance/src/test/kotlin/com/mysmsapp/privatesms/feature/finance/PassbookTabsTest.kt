@@ -206,6 +206,7 @@ class PassbookTabsTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun tabs_defaultToOverview_meetTouchTargetsAndRoleSemantics_andPartitionSections() {
         val vm = createSeededViewModel()
         renderPassbook(vm)
@@ -256,14 +257,15 @@ class PassbookTabsTest {
         composeRule.onNodeWithTag(PassbookIouTestTags.SECTION_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookNetWorthTestTags.SUMMARY_CARD).assertDoesNotExist()
 
-        // Switch to Activity tab -> Settled Activity search, filters, Add cash, Export CSV at top
+        // Switch to Activity tab -> Settled Activity search, Filters pill, Add cash, and More overflow menu at top
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
         composeRule.onNodeWithTag("passbook_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookManualCashTestTags.ADD_CASH_BUTTON).assertIsDisplayed()
-        composeRule.onNodeWithTag("passbook_export_csv_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).assertIsDisplayed()
         composeRule.onNodeWithTag("net_spend_title").assertDoesNotExist()
 
         // Switch to Budgets & Bills tab -> budget alerts, Category Budgets, Upcoming AutoPay, Recurring Commitments
@@ -288,7 +290,10 @@ class PassbookTabsTest {
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_search_input").performTextInput("Swiggy")
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_direction_DEBIT").performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(2, vm.uiState.value.activeActivityFilterCount)
 
@@ -374,7 +379,9 @@ class PassbookTabsTest {
         val vm = createSeededViewModel()
         renderPassbook(vm)
 
-        // Select Quarter scope on Overview
+        // Select Quarter scope on Overview via compact period scope menu
+        composeRule.onNodeWithTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookPeriodScope.Quarter(2026, 4), vm.uiState.value.periodScope)
