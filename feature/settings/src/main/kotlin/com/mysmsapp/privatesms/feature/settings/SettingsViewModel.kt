@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
@@ -38,6 +39,8 @@ import com.mysmsapp.privatesms.core.model.BackupHealthProvider
 import com.mysmsapp.privatesms.core.model.BackupHealthSnapshot
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
+import com.mysmsapp.privatesms.core.model.CustomSmsParserRuleValidationError
+import com.mysmsapp.privatesms.core.model.CustomSmsSenderMatchMode
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -174,6 +177,30 @@ internal fun validateAwayModeExclusionInput(
     }
 }
 
+/**
+ * In-memory UI state for the offline SMS parser tester sheet.
+ * Intentionally NOT serialized to [SavedStateHandle] / Android Bundle to protect sensitive
+ * financial SMS content covered by FLAG_SECURE.
+ */
+data class SmsParserTesterUiState(
+    val isOpen: Boolean = false,
+    val sender: String = "",
+    val body: String = "",
+    val diagnostic: SmsExtractionDiagnostic? = null,
+    val isDiagnosing: Boolean = false,
+    val showInlineRuleForm: Boolean = false,
+    val debitKeywords: String = DEFAULT_DEBIT_KEYWORDS,
+    val creditKeywords: String = DEFAULT_CREDIT_KEYWORDS,
+    val selectedAmountIndex: Int? = null,
+    val ruleError: CustomSmsParserRuleValidationError? = null,
+    val ruleSaved: Boolean = false,
+) {
+    companion object {
+        const val DEFAULT_DEBIT_KEYWORDS = "debited, paid, withdrawn, spent"
+        const val DEFAULT_CREDIT_KEYWORDS = "credited, received, deposited"
+    }
+}
+
 data class SettingsUiState(
     val appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     val packageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
@@ -207,6 +234,7 @@ data class SettingsUiState(
     val savedMoveRules: List<SavedMoveRuleSummary> = emptyList(),
     val customFolders: List<CustomFolderSummary> = emptyList(),
     val customFolderEditor: CustomFolderEditorState? = null,
+    val smartSortingEditorState: SmartSortingEditorUiState = SmartSortingEditorUiState(),
     val smsDeliveryReportsEnabled: Boolean = SmsDeliveryReportPreferencesStore.DEFAULT_ENABLED,
     val wholeAppFlagSecureEnabled: Boolean = WholeAppFlagSecurePreferencesStore.DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED,
     val incognitoKeyboardEnabled: Boolean = WholeAppFlagSecurePreferencesStore.DEFAULT_INCOGNITO_KEYBOARD_ENABLED,
@@ -260,6 +288,7 @@ data class SettingsUiState(
     val awayModePickedExclusionEvent: AwayModePickedExclusionEvent? = null,
     val isFinanceLockedForParserTester: Boolean = false,
     val recentLocalSmsForParserTester: List<PassbookSmsRecord> = emptyList(),
+    val smsParserTester: SmsParserTesterUiState = SmsParserTesterUiState(),
     val promoOptOutRecords: List<PromoOptOutRecord> = emptyList(),
     val promoOptOutErrorMessage: String? = null,
     val pendingSettingsRulesImport: SettingsAndRulesPreparedImport? = null,
@@ -367,12 +396,14 @@ class SettingsViewModel private constructor(
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
     private val settingsAndRulesTransferGateway: SettingsAndRulesTransferGateway? = null,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     @Inject
     constructor(
         @ApplicationContext context: Context,
+        savedStateHandle: SavedStateHandle,
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
@@ -463,6 +494,7 @@ class SettingsViewModel private constructor(
         vaultMembershipResolver = vaultMembershipResolver,
         vaultTrashDao = vaultTrashDao,
         settingsAndRulesTransferGateway = settingsAndRulesTransferGateway,
+        savedStateHandle = savedStateHandle,
         ioDispatcher = Dispatchers.IO,
         defaultDispatcher = Dispatchers.Default,
     )
@@ -583,6 +615,7 @@ class SettingsViewModel private constructor(
         vaultMembershipResolver: VaultMembershipResolver? = null,
         vaultTrashDao: VaultTrashDao? = null,
         settingsAndRulesTransferGateway: SettingsAndRulesTransferGateway? = null,
+        savedStateHandle: SavedStateHandle = SavedStateHandle(),
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
         defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) : this(
@@ -638,10 +671,12 @@ class SettingsViewModel private constructor(
         vaultMembershipResolver = vaultMembershipResolver,
         vaultTrashDao = vaultTrashDao,
         settingsAndRulesTransferGateway = settingsAndRulesTransferGateway,
+        savedStateHandle = savedStateHandle,
         ioDispatcher = ioDispatcher,
         defaultDispatcher = defaultDispatcher,
     )
 
+    private val smartSortingStateController = SmartSortingEditorStateController(savedStateHandle)
     private val initialSkin = installSourceDetector.detectOemSkin()
     private val initialTheme = themePreferenceStore.currentThemeStateSync()
     private val keywordRematerializationLock = Any()
@@ -651,6 +686,8 @@ class SettingsViewModel private constructor(
     private var keywordRematerializationJob: Job? = null
     private var preferenceSimChannelHydrationJob: Job? = null
     private var parserTesterLoadJob: Job? = null
+    private var parserTesterDiagnosisJob: Job? = null
+    private val parserTesterDiagnosisRequestId = AtomicLong(0L)
 
     private val _uiState =
         MutableStateFlow(
@@ -668,6 +705,8 @@ class SettingsViewModel private constructor(
                 dynamicColor = initialTheme.dynamicColor,
                 distributionFlavor = distributionFlavor,
                 notificationChannels = NotificationChannelStatusReader.defaultChannels(context),
+                customFolderEditor = smartSortingStateController.state.customFolderEditor,
+                smartSortingEditorState = smartSortingStateController.state,
                 hasConfiguredPinForErasure =
                     vaultAuthSessionManager?.isPinConfigured?.value == true ||
                         financeAuthSessionManager?.isPinConfigured?.value == true,
@@ -893,15 +932,22 @@ class SettingsViewModel private constructor(
                     if (locked) {
                         parserTesterLoadJob?.cancel()
                         parserTesterLoadJob = null
+                        parserTesterDiagnosisJob?.cancel()
+                        parserTesterDiagnosisJob = null
+                        parserTesterDiagnosisRequestId.incrementAndGet()
                         _uiState.update {
                             it.copy(
                                 isFinanceLockedForParserTester = true,
                                 recentLocalSmsForParserTester = emptyList(),
+                                smsParserTester = SmsParserTesterUiState(isOpen = it.smsParserTester.isOpen),
                             )
                         }
                     } else {
                         _uiState.update {
                             it.copy(isFinanceLockedForParserTester = false)
+                        }
+                        if (_uiState.value.smsParserTester.isOpen) {
+                            onLoadSmsParserTesterData()
                         }
                     }
                 }
@@ -930,8 +976,23 @@ class SettingsViewModel private constructor(
                     .combineWithVaultVisibility(::filterSavedMoveRules)
                     .distinctUntilChanged()
                     .collect { summaries ->
-                        _uiState.update { it.copy(savedMoveRules = summaries) }
+                        val reconciled = smartSortingStateController.reconcileMoveRules(summaries)
+                        _uiState.update {
+                            it.copy(
+                                savedMoveRules = summaries,
+                                smartSortingEditorState = reconciled,
+                                customFolderEditor = reconciled.customFolderEditor,
+                            )
+                        }
                     }
+            }
+        } else {
+            val reconciled = smartSortingStateController.reconcileMoveRules(emptyList())
+            _uiState.update {
+                it.copy(
+                    smartSortingEditorState = reconciled,
+                    customFolderEditor = reconciled.customFolderEditor,
+                )
             }
         }
         if (customFolderDao != null) {
@@ -950,8 +1011,23 @@ class SettingsViewModel private constructor(
                         }
                     }.distinctUntilChanged()
                     .collect { summaries ->
-                        _uiState.update { it.copy(customFolders = summaries) }
+                        val reconciled = smartSortingStateController.reconcileCustomFolders(summaries)
+                        _uiState.update {
+                            it.copy(
+                                customFolders = summaries,
+                                smartSortingEditorState = reconciled,
+                                customFolderEditor = reconciled.customFolderEditor,
+                            )
+                        }
                     }
+            }
+        } else {
+            val reconciled = smartSortingStateController.reconcileCustomFolders(emptyList())
+            _uiState.update {
+                it.copy(
+                    smartSortingEditorState = reconciled,
+                    customFolderEditor = reconciled.customFolderEditor,
+                )
             }
         }
         if (mmsAutoDownloadPreferencesStore != null) {
@@ -970,8 +1046,23 @@ class SettingsViewModel private constructor(
         if (keywordSortingRulesStore != null) {
             viewModelScope.launch {
                 keywordSortingRulesStore.observeRules().collect { rules ->
-                    _uiState.update { it.copy(savedKeywordRules = rules) }
+                    val reconciled = smartSortingStateController.reconcileKeywordRules(rules)
+                    _uiState.update {
+                        it.copy(
+                            savedKeywordRules = rules,
+                            smartSortingEditorState = reconciled,
+                            customFolderEditor = reconciled.customFolderEditor,
+                        )
+                    }
                 }
+            }
+        } else {
+            val reconciled = smartSortingStateController.reconcileKeywordRules(emptyList())
+            _uiState.update {
+                it.copy(
+                    smartSortingEditorState = reconciled,
+                    customFolderEditor = reconciled.customFolderEditor,
+                )
             }
         }
         if (settingsExperiencePreferencesStore != null) {
@@ -3136,45 +3227,94 @@ class SettingsViewModel private constructor(
         }
     }
 
-    fun onOpenCreateCustomFolderDialog() {
-        _uiState.update {
-            it.copy(
-                customFolderEditor = CustomFolderEditorState(mode = CustomFolderEditorMode.CREATE),
+    private fun syncSmartSortingState(
+        nextState: SmartSortingEditorUiState,
+        snackbarEvent: SettingsSnackbarEvent? = null,
+        updateSnackbar: Boolean = false,
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                smartSortingEditorState = nextState,
+                customFolderEditor = nextState.customFolderEditor,
+                snackbarEvent = if (updateSnackbar) snackbarEvent else current.snackbarEvent,
             )
         }
+    }
+
+    fun onToggleSmartSortingExpanded(expanded: Boolean) {
+        syncSmartSortingState(smartSortingStateController.setManagerExpanded(expanded))
+    }
+
+    fun onUpdateCustomFolderDraft(draft: CustomFolderEditorDraft) {
+        syncSmartSortingState(smartSortingStateController.updateCustomFolderDraft(draft))
+    }
+
+    fun onOpenEditMoveRule(rule: SavedMoveRuleSummary) {
+        syncSmartSortingState(smartSortingStateController.openEditMoveRule(rule))
+    }
+
+    fun onUpdateMoveRuleDraft(draft: MoveRuleEditorDraft) {
+        syncSmartSortingState(smartSortingStateController.updateMoveRuleDraft(draft))
+    }
+
+    fun onDismissMoveRuleEditor() {
+        syncSmartSortingState(smartSortingStateController.dismissMoveRuleEditor())
+    }
+
+    fun onOpenCreateKeywordRule() {
+        syncSmartSortingState(smartSortingStateController.openCreateKeywordRule())
+    }
+
+    fun onOpenEditKeywordRule(rule: SavedKeywordRuleSummary) {
+        syncSmartSortingState(smartSortingStateController.openEditKeywordRule(rule))
+    }
+
+    fun onUpdateKeywordRuleDraft(draft: KeywordRuleEditorDraft) {
+        syncSmartSortingState(smartSortingStateController.updateKeywordRuleDraft(draft))
+    }
+
+    fun onDismissKeywordRuleEditor() {
+        syncSmartSortingState(smartSortingStateController.dismissKeywordRuleEditor())
+    }
+
+    fun onRequestDeleteMoveRule(ruleId: String) {
+        syncSmartSortingState(smartSortingStateController.requestDeleteMoveRule(ruleId))
+    }
+
+    fun onDismissDeleteMoveRule() {
+        syncSmartSortingState(smartSortingStateController.dismissDeleteMoveRule())
+    }
+
+    fun onRequestDeleteKeywordRule(ruleId: String) {
+        syncSmartSortingState(smartSortingStateController.requestDeleteKeywordRule(ruleId))
+    }
+
+    fun onDismissDeleteKeywordRule() {
+        syncSmartSortingState(smartSortingStateController.dismissDeleteKeywordRule())
+    }
+
+    fun onRequestDeleteFolder(folderId: String) {
+        syncSmartSortingState(smartSortingStateController.requestDeleteFolder(folderId))
+    }
+
+    fun onDismissDeleteFolder() {
+        syncSmartSortingState(smartSortingStateController.dismissDeleteFolder())
+    }
+
+    fun onOpenCreateCustomFolderDialog() {
+        syncSmartSortingState(smartSortingStateController.openCreateCustomFolder())
     }
 
     fun onOpenEditCustomFolderDialog(folder: CustomFolderSummary) {
-        _uiState.update {
-            it.copy(
-                customFolderEditor =
-                    CustomFolderEditorState(
-                        mode = CustomFolderEditorMode.EDIT,
-                        targetFolder = folder,
-                    ),
-            )
-        }
+        syncSmartSortingState(smartSortingStateController.openEditCustomFolder(folder))
     }
 
     fun onDismissCustomFolderDialog() {
-        _uiState.update { current ->
-            if (current.customFolderEditor?.isSaving == true) {
-                current
-            } else {
-                current.copy(customFolderEditor = null)
-            }
-        }
+        syncSmartSortingState(smartSortingStateController.dismissCustomFolderDialog())
     }
 
     fun onClearCustomFolderEditorError() {
-        _uiState.update { current ->
-            val editor = current.customFolderEditor ?: return@update current
-            if (editor.errorMessage == null) {
-                current
-            } else {
-                current.copy(customFolderEditor = editor.copy(errorMessage = null))
-            }
-        }
+        syncSmartSortingState(smartSortingStateController.clearCustomFolderError())
     }
 
     fun onCreateCustomFolder(
@@ -3186,16 +3326,12 @@ class SettingsViewModel private constructor(
         val trimmed = folderName.trim()
         if (trimmed.isEmpty()) {
             val emptyMessage = context.getString(R.string.settings_status_folder_name_empty)
-            _uiState.update { current ->
-                current.copy(
-                    customFolderEditor =
-                        current.customFolderEditor?.copy(
-                            isSaving = false,
-                            errorMessage = emptyMessage,
-                        ),
-                    snackbarEvent = newSnackbarEvent(emptyMessage),
-                )
-            }
+            val next = smartSortingStateController.setCustomFolderSaveResultError(emptyMessage)
+            syncSmartSortingState(
+                nextState = next,
+                snackbarEvent = newSnackbarEvent(emptyMessage),
+                updateSnackbar = true,
+            )
             return
         }
         val normalized = trimmed.lowercase(Locale.ROOT)
@@ -3218,15 +3354,15 @@ class SettingsViewModel private constructor(
                 if (!created) {
                     recordDuplicateCustomFolderError(trimmed)
                 } else {
-                    _uiState.update {
-                        it.copy(
-                            customFolderEditor = null,
-                            snackbarEvent =
-                                newSnackbarEvent(
-                                    context.getString(R.string.settings_status_folder_created_format, trimmed),
-                                ),
-                        )
-                    }
+                    val next = smartSortingStateController.dismissCustomFolderDialog(force = true)
+                    syncSmartSortingState(
+                        nextState = next,
+                        snackbarEvent =
+                            newSnackbarEvent(
+                                context.getString(R.string.settings_status_folder_created_format, trimmed),
+                            ),
+                        updateSnackbar = true,
+                    )
                 }
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
@@ -3254,41 +3390,29 @@ class SettingsViewModel private constructor(
     }
 
     private fun markCustomFolderEditorSaving() {
-        _uiState.update { current ->
-            val editor = current.customFolderEditor ?: return@update current
-            current.copy(customFolderEditor = editor.copy(isSaving = true, errorMessage = null))
-        }
+        syncSmartSortingState(smartSortingStateController.markCustomFolderSaving())
     }
 
     private fun recordDuplicateCustomFolderError(displayName: String) {
         val duplicateMessage =
             context.getString(R.string.settings_status_folder_duplicate_format, displayName)
-        _uiState.update { current ->
-            current.copy(
-                customFolderEditor =
-                    current.customFolderEditor?.copy(
-                        isSaving = false,
-                        errorMessage = duplicateMessage,
-                    ),
-                snackbarEvent = newSnackbarEvent(duplicateMessage),
-            )
-        }
+        val next = smartSortingStateController.setCustomFolderSaveResultError(duplicateMessage)
+        syncSmartSortingState(
+            nextState = next,
+            snackbarEvent = newSnackbarEvent(duplicateMessage),
+            updateSnackbar = true,
+        )
     }
 
     private fun recordCustomFolderSaveFailure() {
         val failureMessage = context.getString(R.string.settings_status_folder_save_failed)
-        _uiState.update { current ->
-            val editor = current.customFolderEditor
-            current.copy(
-                customFolderEditor = editor?.copy(isSaving = false, errorMessage = failureMessage),
-                snackbarEvent =
-                    if (editor == null) {
-                        newSnackbarEvent(failureMessage)
-                    } else {
-                        current.snackbarEvent
-                    },
-            )
-        }
+        val hadEditor = smartSortingStateController.state.customFolderEditor != null
+        val next = smartSortingStateController.setCustomFolderSaveResultError(failureMessage)
+        syncSmartSortingState(
+            nextState = next,
+            snackbarEvent = if (!hadEditor) newSnackbarEvent(failureMessage) else _uiState.value.snackbarEvent,
+            updateSnackbar = !hadEditor,
+        )
     }
 
     private suspend fun persistCreatedCustomFolder(
@@ -3630,29 +3754,29 @@ class SettingsViewModel private constructor(
     ) {
         when (outcome) {
             CustomFolderRenameOutcome.NOT_FOUND ->
-                _uiState.update { current ->
-                    current.copy(customFolderEditor = current.customFolderEditor?.copy(isSaving = false))
-                }
+                syncSmartSortingState(
+                    smartSortingStateController.setCustomFolderSaveResultError(
+                        smartSortingStateController.state.customFolderEditor?.errorMessage,
+                    ),
+                )
             CustomFolderRenameOutcome.DUPLICATE -> recordDuplicateCustomFolderError(trimmedName)
-            CustomFolderRenameOutcome.RENAMED ->
-                _uiState.update {
-                    it.copy(
-                        customFolderEditor = null,
-                        snackbarEvent =
-                            newSnackbarEvent(
-                                context.getString(R.string.settings_status_folder_renamed_format, trimmedName),
-                            ),
-                    )
-                }
+            CustomFolderRenameOutcome.RENAMED -> {
+                val next = smartSortingStateController.dismissCustomFolderDialog(force = true)
+                syncSmartSortingState(
+                    nextState = next,
+                    snackbarEvent =
+                        newSnackbarEvent(
+                            context.getString(R.string.settings_status_folder_renamed_format, trimmedName),
+                        ),
+                    updateSnackbar = true,
+                )
+            }
         }
     }
 
     private fun recordEmptyEditCustomFolderError() {
         val emptyMessage = context.getString(R.string.settings_smart_sorting_rename_empty_error)
-        _uiState.update { current ->
-            val editor = current.customFolderEditor ?: return@update current
-            current.copy(customFolderEditor = editor.copy(isSaving = false, errorMessage = emptyMessage))
-        }
+        syncSmartSortingState(smartSortingStateController.setCustomFolderSaveResultError(emptyMessage))
     }
 
     fun onUpdateCustomFolder(
@@ -3702,12 +3826,12 @@ class SettingsViewModel private constructor(
                         } else {
                             context.getString(R.string.settings_custom_folder_updated_format, trimmed)
                         }
-                    _uiState.update {
-                        it.copy(
-                            customFolderEditor = null,
-                            snackbarEvent = newSnackbarEvent(statusMessage),
-                        )
-                    }
+                    val next = smartSortingStateController.dismissCustomFolderDialog(force = true)
+                    syncSmartSortingState(
+                        nextState = next,
+                        snackbarEvent = newSnackbarEvent(statusMessage),
+                        updateSnackbar = true,
+                    )
                 }
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
@@ -4551,6 +4675,249 @@ class SettingsViewModel private constructor(
                 onResult(result)
             }
         }
+    }
+
+    fun onOpenSmsParserTester() {
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester = current.smsParserTester.copy(isOpen = true),
+            )
+        }
+        if (!isFinanceLockedForParserTester()) {
+            onLoadSmsParserTesterData()
+        }
+    }
+
+    fun onDismissSmsParserTester() {
+        parserTesterDiagnosisJob?.cancel()
+        parserTesterDiagnosisJob = null
+        parserTesterDiagnosisRequestId.incrementAndGet()
+        _uiState.update { current ->
+            current.copy(smsParserTester = SmsParserTesterUiState())
+        }
+    }
+
+    fun onSelectRecentSmsForParserTester(sms: PassbookSmsRecord) {
+        if (isFinanceLockedForParserTester()) return
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester =
+                    current.smsParserTester.copy(
+                        sender = sms.senderAddress,
+                        body = sms.body,
+                        selectedAmountIndex = null,
+                        showInlineRuleForm = false,
+                        ruleSaved = false,
+                        ruleError = null,
+                    ),
+            )
+        }
+        runParserTesterDiagnosis(targetSender = sms.senderAddress, targetBody = sms.body)
+    }
+
+    fun onSmsParserTesterSenderChanged(sender: String) {
+        if (isFinanceLockedForParserTester()) return
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester =
+                    current.smsParserTester.copy(
+                        sender = sender,
+                        ruleSaved = false,
+                        ruleError = null,
+                    ),
+            )
+        }
+    }
+
+    fun onSmsParserTesterBodyChanged(body: String) {
+        if (isFinanceLockedForParserTester()) return
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester =
+                    current.smsParserTester.copy(
+                        body = body,
+                        selectedAmountIndex = null,
+                        showInlineRuleForm = false,
+                        ruleSaved = false,
+                        ruleError = null,
+                    ),
+            )
+        }
+    }
+
+    fun onRunSmsParserTesterDiagnosis() {
+        if (isFinanceLockedForParserTester()) return
+        val state = _uiState.value.smsParserTester
+        if (state.body.isBlank() || state.isDiagnosing) return
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester =
+                    current.smsParserTester.copy(
+                        selectedAmountIndex = null,
+                        showInlineRuleForm = false,
+                        ruleSaved = false,
+                        ruleError = null,
+                    ),
+            )
+        }
+        runParserTesterDiagnosis(targetSender = state.sender, targetBody = state.body)
+    }
+
+    fun onToggleSmsParserTesterAmountIndex(index: Int) {
+        if (isFinanceLockedForParserTester()) return
+        _uiState.update { current ->
+            val currentIndex = current.smsParserTester.selectedAmountIndex
+            current.copy(
+                smsParserTester =
+                    current.smsParserTester.copy(
+                        selectedAmountIndex = if (currentIndex == index) null else index,
+                        ruleError = null,
+                    ),
+            )
+        }
+    }
+
+    fun onOpenSmsParserTesterInlineRuleForm() {
+        if (isFinanceLockedForParserTester()) return
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester =
+                    current.smsParserTester.copy(
+                        showInlineRuleForm = true,
+                        ruleError = null,
+                    ),
+            )
+        }
+    }
+
+    fun onSmsParserTesterDebitKeywordsChanged(value: String) {
+        if (isFinanceLockedForParserTester()) return
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester =
+                    current.smsParserTester.copy(
+                        debitKeywords = value,
+                        ruleError = null,
+                    ),
+            )
+        }
+    }
+
+    fun onSmsParserTesterCreditKeywordsChanged(value: String) {
+        if (isFinanceLockedForParserTester()) return
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester =
+                    current.smsParserTester.copy(
+                        creditKeywords = value,
+                        ruleError = null,
+                    ),
+            )
+        }
+    }
+
+    fun onSaveSmsParserTesterCustomRule() {
+        if (isFinanceLockedForParserTester()) return
+        val state = _uiState.value.smsParserTester
+        val validAmountIndex =
+            resolveValidAmountTokenIndex(
+                selectedAmountIndex = state.selectedAmountIndex,
+                diagnostic = state.diagnostic,
+            )
+        val now = System.currentTimeMillis()
+        val rule =
+            CustomSmsParserRule(
+                ruleId = "custom_sms_rule_${UUID.randomUUID()}",
+                senderPattern = state.sender.trim(),
+                senderMatchMode = CustomSmsSenderMatchMode.EXACT,
+                debitKeywords =
+                    state.debitKeywords
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() },
+                creditKeywords =
+                    state.creditKeywords
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() },
+                amountTokenIndex = validAmountIndex,
+                enabled = true,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        onSaveCustomSmsRuleFromTester(rule) { saveResult ->
+            if (isFinanceLockedForParserTester()) return@onSaveCustomSmsRuleFromTester
+            when (saveResult) {
+                is CustomSmsParserRuleSaveResult.Saved -> {
+                    val latest = _uiState.value.smsParserTester
+                    _uiState.update { current ->
+                        current.copy(
+                            smsParserTester =
+                                current.smsParserTester.copy(
+                                    ruleError = null,
+                                    showInlineRuleForm = false,
+                                    ruleSaved = true,
+                                ),
+                        )
+                    }
+                    runParserTesterDiagnosis(targetSender = latest.sender, targetBody = latest.body)
+                }
+                is CustomSmsParserRuleSaveResult.Invalid -> {
+                    _uiState.update { current ->
+                        current.copy(
+                            smsParserTester = current.smsParserTester.copy(ruleError = saveResult.error),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun runParserTesterDiagnosis(
+        targetSender: String,
+        targetBody: String,
+    ) {
+        parserTesterDiagnosisJob?.cancel()
+        val requestId = parserTesterDiagnosisRequestId.incrementAndGet()
+        _uiState.update { current ->
+            current.copy(
+                smsParserTester = current.smsParserTester.copy(isDiagnosing = true),
+            )
+        }
+        parserTesterDiagnosisJob =
+            viewModelScope.launch {
+                try {
+                    val result = diagnoseSmsOffline(sender = targetSender, body = targetBody)
+                    if (parserTesterDiagnosisRequestId.get() == requestId && !isFinanceLockedForParserTester()) {
+                        _uiState.update { current ->
+                            current.copy(
+                                smsParserTester =
+                                    current.smsParserTester.copy(
+                                        diagnostic = result,
+                                        isDiagnosing = false,
+                                        selectedAmountIndex =
+                                            resolveValidAmountTokenIndex(
+                                                selectedAmountIndex = current.smsParserTester.selectedAmountIndex,
+                                                diagnostic = result,
+                                            ),
+                                    ),
+                            )
+                        }
+                    }
+                } finally {
+                    if (parserTesterDiagnosisRequestId.get() == requestId) {
+                        _uiState.update { current ->
+                            if (current.smsParserTester.isDiagnosing) {
+                                current.copy(
+                                    smsParserTester = current.smsParserTester.copy(isDiagnosing = false),
+                                )
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                }
+            }
     }
 
     fun clearPromoOptOut(senderAddress: String) {

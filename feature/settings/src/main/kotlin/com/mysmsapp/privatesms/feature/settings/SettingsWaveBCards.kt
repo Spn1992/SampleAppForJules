@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -706,24 +707,94 @@ internal fun SettingsSmartSortingCard(
     onOpenEditCustomFolderDialog: ((CustomFolderSummary) -> Unit)? = null,
     onDismissCustomFolderDialog: (() -> Unit)? = null,
     onClearCustomFolderEditorError: (() -> Unit)? = null,
+    smartSortingEditorState: SmartSortingEditorUiState? = null,
+    smartSortingEditorActions: SmartSortingEditorActions? = null,
     initialExpanded: Boolean = false,
     showCollapseToggle: Boolean = !initialExpanded,
     showTitle: Boolean = true,
 ) {
-    var isManagerExpanded by remember(initialExpanded) { mutableStateOf(initialExpanded) }
-    val isEditorManagedExternally =
-        customFolderEditorState != null ||
+    val isSmartSortingManagedExternally =
+        smartSortingEditorState != null && smartSortingEditorActions != null
+    var localIsManagerExpanded by rememberSaveable(initialExpanded) { mutableStateOf(initialExpanded) }
+    val isManagerExpanded =
+        when {
+            !showCollapseToggle -> true
+            isSmartSortingManagedExternally -> smartSortingEditorState.isManagerExpanded
+            else -> localIsManagerExpanded
+        }
+    val effectiveCustomFolderEditorState =
+        if (isSmartSortingManagedExternally) {
+            smartSortingEditorState.customFolderEditor
+        } else {
+            customFolderEditorState
+        }
+    val isFolderEditorManagedExternally =
+        isSmartSortingManagedExternally ||
+            customFolderEditorState != null ||
             onOpenCreateCustomFolderDialog != null ||
             onOpenEditCustomFolderDialog != null ||
             onDismissCustomFolderDialog != null
-    var showCreateFolderDialog by remember { mutableStateOf(false) }
-    var renamingFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
-    var editingMoveRule by remember { mutableStateOf<SavedMoveRuleSummary?>(null) }
-    var showKeywordRuleEditor by remember { mutableStateOf(false) }
-    var editingKeywordRule by remember { mutableStateOf<SavedKeywordRuleSummary?>(null) }
-    var pendingDeleteMoveRule by remember { mutableStateOf<SavedMoveRuleSummary?>(null) }
-    var pendingDeleteKeywordRule by remember { mutableStateOf<SavedKeywordRuleSummary?>(null) }
-    var pendingDeleteFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
+    var localShowCreateFolderDialog by rememberSaveable { mutableStateOf(false) }
+    var localRenamingFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var localEditingMoveRuleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var localShowKeywordRuleEditor by rememberSaveable { mutableStateOf(false) }
+    var localEditingKeywordRuleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var localPendingDeleteMoveRuleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var localPendingDeleteKeywordRuleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var localPendingDeleteFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val moveRuleToEdit =
+        if (isSmartSortingManagedExternally) {
+            smartSortingEditorState.moveRuleEditor?.ruleId?.let { targetId ->
+                savedMoveRules.firstOrNull { it.ruleId == targetId }
+            }
+        } else {
+            localEditingMoveRuleId?.let { targetId ->
+                savedMoveRules.firstOrNull { it.ruleId == targetId }
+            }
+        }
+    val showKeywordRuleEditor =
+        if (isSmartSortingManagedExternally) {
+            val draft = smartSortingEditorState.keywordRuleEditor
+            draft != null && (draft.ruleId == null || savedKeywordRules.any { it.ruleId == draft.ruleId })
+        } else {
+            localShowKeywordRuleEditor &&
+                (localEditingKeywordRuleId == null || savedKeywordRules.any { it.ruleId == localEditingKeywordRuleId })
+        }
+    val editingKeywordRule =
+        if (isSmartSortingManagedExternally) {
+            smartSortingEditorState.keywordRuleEditor?.ruleId?.let { targetId ->
+                savedKeywordRules.firstOrNull { it.ruleId == targetId }
+            }
+        } else {
+            localEditingKeywordRuleId?.let { targetId ->
+                savedKeywordRules.firstOrNull { it.ruleId == targetId }
+            }
+        }
+    val pendingDeleteMoveRule =
+        (
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorState.pendingDeleteMoveRuleId
+            } else {
+                localPendingDeleteMoveRuleId
+            }
+        )?.let { targetId -> savedMoveRules.firstOrNull { it.ruleId == targetId } }
+    val pendingDeleteKeywordRule =
+        (
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorState.pendingDeleteKeywordRuleId
+            } else {
+                localPendingDeleteKeywordRuleId
+            }
+        )?.let { targetId -> savedKeywordRules.firstOrNull { it.ruleId == targetId } }
+    val pendingDeleteFolder =
+        (
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorState.pendingDeleteFolderId
+            } else {
+                localPendingDeleteFolderId
+            }
+        )?.let { targetId -> customFolders.firstOrNull { it.folderId == targetId } }
 
     SettingsCardSurface(
         modifier =
@@ -777,7 +848,14 @@ internal fun SettingsSmartSortingCard(
 
             if (showCollapseToggle) {
                 OutlinedButton(
-                    onClick = { isManagerExpanded = !isManagerExpanded },
+                    onClick = {
+                        val nextExpanded = !isManagerExpanded
+                        if (isSmartSortingManagedExternally) {
+                            smartSortingEditorActions.onToggleExpanded(nextExpanded)
+                        } else {
+                            localIsManagerExpanded = nextExpanded
+                        }
+                    },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -844,7 +922,13 @@ internal fun SettingsSmartSortingCard(
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
-                                    onClick = { editingMoveRule = rule },
+                                    onClick = {
+                                        if (isSmartSortingManagedExternally) {
+                                            smartSortingEditorActions.onOpenEditMoveRule(rule)
+                                        } else {
+                                            localEditingMoveRuleId = rule.ruleId
+                                        }
+                                    },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -861,7 +945,13 @@ internal fun SettingsSmartSortingCard(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { pendingDeleteMoveRule = rule },
+                                    onClick = {
+                                        if (isSmartSortingManagedExternally) {
+                                            smartSortingEditorActions.onRequestDeleteMoveRule(rule.ruleId)
+                                        } else {
+                                            localPendingDeleteMoveRuleId = rule.ruleId
+                                        }
+                                    },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -972,8 +1062,12 @@ internal fun SettingsSmartSortingCard(
                                 )
                                 IconButton(
                                     onClick = {
-                                        editingKeywordRule = kwRule
-                                        showKeywordRuleEditor = true
+                                        if (isSmartSortingManagedExternally) {
+                                            smartSortingEditorActions.onOpenEditKeywordRule(kwRule)
+                                        } else {
+                                            localEditingKeywordRuleId = kwRule.ruleId
+                                            localShowKeywordRuleEditor = true
+                                        }
                                     },
                                     modifier =
                                         Modifier
@@ -991,7 +1085,13 @@ internal fun SettingsSmartSortingCard(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { pendingDeleteKeywordRule = kwRule },
+                                    onClick = {
+                                        if (isSmartSortingManagedExternally) {
+                                            smartSortingEditorActions.onRequestDeleteKeywordRule(kwRule.ruleId)
+                                        } else {
+                                            localPendingDeleteKeywordRuleId = kwRule.ruleId
+                                        }
+                                    },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -1014,8 +1114,12 @@ internal fun SettingsSmartSortingCard(
 
                 OutlinedButton(
                     onClick = {
-                        editingKeywordRule = null
-                        showKeywordRuleEditor = true
+                        if (isSmartSortingManagedExternally) {
+                            smartSortingEditorActions.onOpenCreateKeywordRule()
+                        } else {
+                            localEditingKeywordRuleId = null
+                            localShowKeywordRuleEditor = true
+                        }
                     },
                     modifier =
                         Modifier
@@ -1047,23 +1151,33 @@ internal fun SettingsSmartSortingCard(
                             onMoveUp = { onMoveCustomFolder(folder.folderId, true) },
                             onMoveDown = { onMoveCustomFolder(folder.folderId, false) },
                             onEdit = {
-                                if (isEditorManagedExternally) {
-                                    onOpenEditCustomFolderDialog?.invoke(folder)
-                                } else {
-                                    renamingFolder = folder
+                                when {
+                                    isSmartSortingManagedExternally ->
+                                        smartSortingEditorActions.onOpenEditFolder(folder)
+                                    isFolderEditorManagedExternally ->
+                                        onOpenEditCustomFolderDialog?.invoke(folder)
+                                    else -> localRenamingFolderId = folder.folderId
                                 }
                             },
-                            onDelete = { pendingDeleteFolder = folder },
+                            onDelete = {
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onRequestDeleteFolder(folder.folderId)
+                                } else {
+                                    localPendingDeleteFolderId = folder.folderId
+                                }
+                            },
                         )
                     }
                 }
 
                 OutlinedButton(
                     onClick = {
-                        if (isEditorManagedExternally) {
-                            onOpenCreateCustomFolderDialog?.invoke()
-                        } else {
-                            showCreateFolderDialog = true
+                        when {
+                            isSmartSortingManagedExternally ->
+                                smartSortingEditorActions.onOpenCreateFolder()
+                            isFolderEditorManagedExternally ->
+                                onOpenCreateCustomFolderDialog?.invoke()
+                            else -> localShowCreateFolderDialog = true
                         }
                     },
                     modifier =
@@ -1097,85 +1211,128 @@ internal fun SettingsSmartSortingCard(
         }
     }
 
-    if (isEditorManagedExternally) {
-        when (customFolderEditorState?.mode) {
+    if (isFolderEditorManagedExternally) {
+        when (effectiveCustomFolderEditorState?.mode) {
             CustomFolderEditorMode.CREATE ->
                 CreateCustomFolderDialog(
                     customFolders = customFolders,
                     onCreate = onCreateCustomFolder,
                     onCreateWithStyle = onCreateCustomFolderWithStyle,
-                    onDismiss = { onDismissCustomFolderDialog?.invoke() },
-                    isSaving = customFolderEditorState.isSaving,
-                    errorMessage = customFolderEditorState.errorMessage,
-                    onClearError = { onClearCustomFolderEditorError?.invoke() },
+                    onDismiss = {
+                        if (isSmartSortingManagedExternally) {
+                            smartSortingEditorActions.onDismissCustomFolderDialog()
+                        } else {
+                            onDismissCustomFolderDialog?.invoke()
+                        }
+                    },
+                    isSaving = effectiveCustomFolderEditorState.isSaving,
+                    errorMessage = effectiveCustomFolderEditorState.errorMessage,
+                    onClearError = {
+                        if (isSmartSortingManagedExternally) {
+                            smartSortingEditorActions.onClearCustomFolderError()
+                        } else {
+                            onClearCustomFolderEditorError?.invoke()
+                        }
+                    },
+                    draft = smartSortingEditorState?.customFolderDraft,
+                    onDraftChange = smartSortingEditorActions?.onUpdateCustomFolderDraft,
                 )
             CustomFolderEditorMode.EDIT -> {
-                val targetFolder = customFolderEditorState.targetFolder
+                val targetFolder =
+                    effectiveCustomFolderEditorState.targetFolder
+                        ?: smartSortingEditorState?.customFolderTargetId?.let { targetId ->
+                            customFolders.firstOrNull { it.folderId == targetId }
+                        }
                 if (targetFolder != null) {
                     RenameCustomFolderDialog(
                         folder = targetFolder,
                         customFolders = customFolders,
                         onRename = onRenameCustomFolder,
                         onUpdateFolder = onUpdateCustomFolder,
-                        onDismiss = { onDismissCustomFolderDialog?.invoke() },
-                        isSaving = customFolderEditorState.isSaving,
-                        errorMessage = customFolderEditorState.errorMessage,
-                        onClearError = { onClearCustomFolderEditorError?.invoke() },
+                        onDismiss = {
+                            if (isSmartSortingManagedExternally) {
+                                smartSortingEditorActions.onDismissCustomFolderDialog()
+                            } else {
+                                onDismissCustomFolderDialog?.invoke()
+                            }
+                        },
+                        isSaving = effectiveCustomFolderEditorState.isSaving,
+                        errorMessage = effectiveCustomFolderEditorState.errorMessage,
+                        onClearError = {
+                            if (isSmartSortingManagedExternally) {
+                                smartSortingEditorActions.onClearCustomFolderError()
+                            } else {
+                                onClearCustomFolderEditorError?.invoke()
+                            }
+                        },
+                        draft = smartSortingEditorState?.customFolderDraft,
+                        onDraftChange = smartSortingEditorActions?.onUpdateCustomFolderDraft,
                     )
                 }
             }
             null -> Unit
         }
     } else {
-        if (showCreateFolderDialog) {
+        if (localShowCreateFolderDialog) {
             CreateCustomFolderDialog(
                 customFolders = customFolders,
                 onCreate = { trimmed ->
                     onCreateCustomFolder(trimmed)
-                    showCreateFolderDialog = false
+                    localShowCreateFolderDialog = false
                 },
                 onCreateWithStyle =
                     onCreateCustomFolderWithStyle?.let { handler ->
                         { trimmed, iconKey, accentColorKey ->
                             handler(trimmed, iconKey, accentColorKey)
-                            showCreateFolderDialog = false
+                            localShowCreateFolderDialog = false
                         }
                     },
-                onDismiss = { showCreateFolderDialog = false },
+                onDismiss = { localShowCreateFolderDialog = false },
             )
         }
 
-        val folderToRename = renamingFolder
+        val folderToRename = localRenamingFolderId?.let { id -> customFolders.firstOrNull { it.folderId == id } }
         if (folderToRename != null) {
             RenameCustomFolderDialog(
                 folder = folderToRename,
                 customFolders = customFolders,
                 onRename = { oldName, newName ->
                     onRenameCustomFolder(oldName, newName)
-                    renamingFolder = null
+                    localRenamingFolderId = null
                 },
                 onUpdateFolder =
                     onUpdateCustomFolder?.let { handler ->
                         { folderId, oldName, newName, iconKey, accentColorKey ->
                             handler(folderId, oldName, newName, iconKey, accentColorKey)
-                            renamingFolder = null
+                            localRenamingFolderId = null
                         }
                     },
-                onDismiss = { renamingFolder = null },
+                onDismiss = { localRenamingFolderId = null },
             )
         }
     }
 
-    val moveRuleToEdit = editingMoveRule
     if (moveRuleToEdit != null) {
         EditMoveRuleSheet(
             rule = moveRuleToEdit,
             customFolders = customFolders,
-            onDismiss = { editingMoveRule = null },
+            onDismiss = {
+                if (isSmartSortingManagedExternally) {
+                    smartSortingEditorActions.onDismissMoveRuleEditor()
+                } else {
+                    localEditingMoveRuleId = null
+                }
+            },
             onSave = { ruleId, category, scope, customFolder ->
-                editingMoveRule = null
+                if (isSmartSortingManagedExternally) {
+                    smartSortingEditorActions.onDismissMoveRuleEditor()
+                } else {
+                    localEditingMoveRuleId = null
+                }
                 onUpdateMoveRule(ruleId, category, scope, customFolder)
             },
+            draft = smartSortingEditorState?.moveRuleEditor,
+            onDraftChange = smartSortingEditorActions?.onUpdateMoveRuleDraft,
         )
     }
 
@@ -1184,14 +1341,24 @@ internal fun SettingsSmartSortingCard(
             editingRule = editingKeywordRule,
             customFolders = customFolders,
             onDismiss = {
-                showKeywordRuleEditor = false
-                editingKeywordRule = null
+                if (isSmartSortingManagedExternally) {
+                    smartSortingEditorActions.onDismissKeywordRuleEditor()
+                } else {
+                    localShowKeywordRuleEditor = false
+                    localEditingKeywordRuleId = null
+                }
             },
             onSave = { ruleId, keyword, strategy, category, customFolder ->
-                showKeywordRuleEditor = false
-                editingKeywordRule = null
+                if (isSmartSortingManagedExternally) {
+                    smartSortingEditorActions.onDismissKeywordRuleEditor()
+                } else {
+                    localShowKeywordRuleEditor = false
+                    localEditingKeywordRuleId = null
+                }
                 onSaveKeywordRule(ruleId, keyword, strategy, category, customFolder)
             },
+            draft = smartSortingEditorState?.keywordRuleEditor,
+            onDraftChange = smartSortingEditorActions?.onUpdateKeywordRuleDraft,
         )
     }
 
@@ -1199,19 +1366,49 @@ internal fun SettingsSmartSortingCard(
         pendingDeleteMoveRule = pendingDeleteMoveRule,
         pendingDeleteKeywordRule = pendingDeleteKeywordRule,
         pendingDeleteFolder = pendingDeleteFolder,
-        onDismissMoveRule = { pendingDeleteMoveRule = null },
+        onDismissMoveRule = {
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorActions.onDismissDeleteMoveRule()
+            } else {
+                localPendingDeleteMoveRuleId = null
+            }
+        },
         onConfirmDeleteMoveRule = { rule ->
-            pendingDeleteMoveRule = null
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorActions.onDismissDeleteMoveRule()
+            } else {
+                localPendingDeleteMoveRuleId = null
+            }
             onDeleteMoveRule(rule.ruleId)
         },
-        onDismissKeywordRule = { pendingDeleteKeywordRule = null },
+        onDismissKeywordRule = {
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorActions.onDismissDeleteKeywordRule()
+            } else {
+                localPendingDeleteKeywordRuleId = null
+            }
+        },
         onConfirmDeleteKeywordRule = { kwRule ->
-            pendingDeleteKeywordRule = null
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorActions.onDismissDeleteKeywordRule()
+            } else {
+                localPendingDeleteKeywordRuleId = null
+            }
             onDeleteKeywordRule(kwRule.ruleId)
         },
-        onDismissFolder = { pendingDeleteFolder = null },
+        onDismissFolder = {
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorActions.onDismissDeleteFolder()
+            } else {
+                localPendingDeleteFolderId = null
+            }
+        },
         onConfirmDeleteFolder = { folder ->
-            pendingDeleteFolder = null
+            if (isSmartSortingManagedExternally) {
+                smartSortingEditorActions.onDismissDeleteFolder()
+            } else {
+                localPendingDeleteFolderId = null
+            }
             onDeleteCustomFolder(folder.folderId, folder.displayName)
         },
     )

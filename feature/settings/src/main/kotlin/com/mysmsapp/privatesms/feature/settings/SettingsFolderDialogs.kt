@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderIconOption
 import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderPalette
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun CreateCustomFolderDialog(
     customFolders: List<CustomFolderSummary>,
@@ -70,11 +72,47 @@ internal fun CreateCustomFolderDialog(
     isSaving: Boolean = false,
     errorMessage: String? = null,
     onClearError: () -> Unit = {},
+    draft: CustomFolderEditorDraft? = null,
+    onDraftChange: ((CustomFolderEditorDraft) -> Unit)? = null,
 ) {
-    var input by remember { mutableStateOf("") }
-    var selectedIconKey by remember { mutableStateOf<String?>(null) }
-    var selectedAccentColorKey by remember { mutableStateOf<String?>(null) }
-    var validationError by remember { mutableStateOf<String?>(null) }
+    var localInput by rememberSaveable { mutableStateOf("") }
+    var localSelectedIconKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var localSelectedAccentColorKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var localValidationError by rememberSaveable { mutableStateOf<String?>(null) }
+    var localShowDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val input = draft?.input ?: localInput
+    val selectedIconKey = if (draft != null) draft.selectedIconKey else localSelectedIconKey
+    val selectedAccentColorKey = if (draft != null) draft.selectedAccentColorKey else localSelectedAccentColorKey
+    val validationError = if (draft != null) draft.validationError else localValidationError
+    val showDiscardConfirm = draft?.showDiscardConfirm ?: localShowDiscardConfirm
+
+    fun updateDraft(
+        nextInput: String = input,
+        nextIconKey: String? = selectedIconKey,
+        nextAccentColorKey: String? = selectedAccentColorKey,
+        nextValidationError: String? = validationError,
+        nextShowDiscardConfirm: Boolean = showDiscardConfirm,
+    ) {
+        if (draft != null && onDraftChange != null) {
+            onDraftChange(
+                CustomFolderEditorDraft(
+                    input = nextInput,
+                    selectedIconKey = nextIconKey,
+                    selectedAccentColorKey = nextAccentColorKey,
+                    validationError = nextValidationError,
+                    showDiscardConfirm = nextShowDiscardConfirm,
+                ),
+            )
+        } else {
+            localInput = nextInput
+            localSelectedIconKey = nextIconKey
+            localSelectedAccentColorKey = nextAccentColorKey
+            localValidationError = nextValidationError
+            localShowDiscardConfirm = nextShowDiscardConfirm
+        }
+    }
+
     val emptyError = stringResource(R.string.settings_smart_sorting_create_folder_empty_error)
     val duplicateError = stringResource(R.string.settings_smart_sorting_create_folder_duplicate_error)
     val hasUnsavedChanges =
@@ -85,8 +123,7 @@ internal fun CreateCustomFolderDialog(
         confirmLabel = stringResource(R.string.settings_smart_sorting_create_folder_confirm),
         inputValue = input,
         onInputChange = {
-            input = it
-            validationError = null
+            updateDraft(nextInput = it, nextValidationError = null)
             onClearError()
         },
         placeholder = stringResource(R.string.settings_smart_sorting_create_folder_input_placeholder),
@@ -99,11 +136,11 @@ internal fun CreateCustomFolderDialog(
         selectedIconKey = selectedIconKey,
         selectedAccentColorKey = selectedAccentColorKey,
         onSelectIconKey = {
-            selectedIconKey = it
+            updateDraft(nextIconKey = it)
             onClearError()
         },
         onSelectAccentColorKey = {
-            selectedAccentColorKey = it
+            updateDraft(nextAccentColorKey = it)
             onClearError()
         },
         errorMessage = validationError ?: errorMessage,
@@ -112,18 +149,22 @@ internal fun CreateCustomFolderDialog(
         onConfirm = {
             val trimmed = input.trim()
             when {
-                trimmed.isEmpty() -> validationError = emptyError
+                trimmed.isEmpty() -> updateDraft(nextValidationError = emptyError)
                 customFolders.any { it.displayName.trim().equals(trimmed, ignoreCase = true) } ->
-                    validationError = duplicateError
+                    updateDraft(nextValidationError = duplicateError)
                 onCreateWithStyle != null ->
                     onCreateWithStyle(trimmed, selectedIconKey, selectedAccentColorKey)
                 else -> onCreate(trimmed)
             }
         },
         onDismiss = onDismiss,
+        discardStateKey = "create_custom_folder",
+        showDiscardConfirm = showDiscardConfirm,
+        onShowDiscardConfirmChange = { updateDraft(nextShowDiscardConfirm = it) },
     )
 }
 
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun RenameCustomFolderDialog(
     folder: CustomFolderSummary,
@@ -142,16 +183,54 @@ internal fun RenameCustomFolderDialog(
     isSaving: Boolean = false,
     errorMessage: String? = null,
     onClearError: () -> Unit = {},
+    draft: CustomFolderEditorDraft? = null,
+    onDraftChange: ((CustomFolderEditorDraft) -> Unit)? = null,
 ) {
     val initialIconKey = remember(folder.folderId, folder.iconKey) { CustomFolderPalette.resolveIcon(folder.iconKey)?.key }
     val initialAccentKey =
         remember(folder.folderId, folder.accentColorKey) {
             CustomFolderPalette.resolveAccentColor(folder.accentColorKey)?.key
         }
-    var input by remember(folder.folderId, folder.displayName) { mutableStateOf(folder.displayName) }
-    var selectedIconKey by remember(folder.folderId, initialIconKey) { mutableStateOf(initialIconKey) }
-    var selectedAccentColorKey by remember(folder.folderId, initialAccentKey) { mutableStateOf(initialAccentKey) }
-    var validationError by remember(folder.folderId) { mutableStateOf<String?>(null) }
+    var localInput by rememberSaveable(folder.folderId, folder.displayName) { mutableStateOf(folder.displayName) }
+    var localSelectedIconKey by rememberSaveable(folder.folderId, initialIconKey) { mutableStateOf(initialIconKey) }
+    var localSelectedAccentColorKey by rememberSaveable(folder.folderId, initialAccentKey) {
+        mutableStateOf(initialAccentKey)
+    }
+    var localValidationError by rememberSaveable(folder.folderId) { mutableStateOf<String?>(null) }
+    var localShowDiscardConfirm by rememberSaveable(folder.folderId) { mutableStateOf(false) }
+
+    val input = draft?.input ?: localInput
+    val selectedIconKey = if (draft != null) draft.selectedIconKey else localSelectedIconKey
+    val selectedAccentColorKey = if (draft != null) draft.selectedAccentColorKey else localSelectedAccentColorKey
+    val validationError = if (draft != null) draft.validationError else localValidationError
+    val showDiscardConfirm = draft?.showDiscardConfirm ?: localShowDiscardConfirm
+
+    fun updateDraft(
+        nextInput: String = input,
+        nextIconKey: String? = selectedIconKey,
+        nextAccentColorKey: String? = selectedAccentColorKey,
+        nextValidationError: String? = validationError,
+        nextShowDiscardConfirm: Boolean = showDiscardConfirm,
+    ) {
+        if (draft != null && onDraftChange != null) {
+            onDraftChange(
+                CustomFolderEditorDraft(
+                    input = nextInput,
+                    selectedIconKey = nextIconKey,
+                    selectedAccentColorKey = nextAccentColorKey,
+                    validationError = nextValidationError,
+                    showDiscardConfirm = nextShowDiscardConfirm,
+                ),
+            )
+        } else {
+            localInput = nextInput
+            localSelectedIconKey = nextIconKey
+            localSelectedAccentColorKey = nextAccentColorKey
+            localValidationError = nextValidationError
+            localShowDiscardConfirm = nextShowDiscardConfirm
+        }
+    }
+
     val renameEmptyError = stringResource(R.string.settings_smart_sorting_rename_empty_error)
     val duplicateError = stringResource(R.string.settings_smart_sorting_create_folder_duplicate_error)
     val hasUnsavedChanges =
@@ -164,8 +243,7 @@ internal fun RenameCustomFolderDialog(
         confirmLabel = stringResource(R.string.settings_smart_sorting_rename_confirm),
         inputValue = input,
         onInputChange = {
-            input = it
-            validationError = null
+            updateDraft(nextInput = it, nextValidationError = null)
             onClearError()
         },
         placeholder = null,
@@ -178,11 +256,11 @@ internal fun RenameCustomFolderDialog(
         selectedIconKey = selectedIconKey,
         selectedAccentColorKey = selectedAccentColorKey,
         onSelectIconKey = {
-            selectedIconKey = it
+            updateDraft(nextIconKey = it)
             onClearError()
         },
         onSelectAccentColorKey = {
-            selectedAccentColorKey = it
+            updateDraft(nextAccentColorKey = it)
             onClearError()
         },
         errorMessage = validationError ?: errorMessage,
@@ -198,8 +276,8 @@ internal fun RenameCustomFolderDialog(
             val styleChanged =
                 selectedIconKey != initialIconKey || selectedAccentColorKey != initialAccentKey
             when {
-                trimmed.isEmpty() -> validationError = renameEmptyError
-                hasDuplicate -> validationError = duplicateError
+                trimmed.isEmpty() -> updateDraft(nextValidationError = renameEmptyError)
+                hasDuplicate -> updateDraft(nextValidationError = duplicateError)
                 onUpdateFolder != null && (trimmed != folder.displayName || styleChanged) ->
                     onUpdateFolder(
                         folder.folderId,
@@ -214,9 +292,12 @@ internal fun RenameCustomFolderDialog(
         },
         onDismiss = onDismiss,
         discardStateKey = folder.folderId,
+        showDiscardConfirm = showDiscardConfirm,
+        onShowDiscardConfirmChange = { updateDraft(nextShowDiscardConfirm = it) },
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun CustomFolderEditorDialog(
     title: String,
@@ -239,13 +320,23 @@ private fun CustomFolderEditorDialog(
     hasUnsavedChanges: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    discardStateKey: Any? = Unit,
+    discardStateKey: String = "custom_folder_editor",
+    showDiscardConfirm: Boolean? = null,
+    onShowDiscardConfirmChange: ((Boolean) -> Unit)? = null,
 ) {
-    var showDiscardConfirm by remember(discardStateKey) { mutableStateOf(false) }
+    var localShowDiscardConfirm by rememberSaveable(discardStateKey) { mutableStateOf(false) }
+    val effectiveShowDiscardConfirm = showDiscardConfirm ?: localShowDiscardConfirm
+    val setShowDiscardConfirm: (Boolean) -> Unit = { next ->
+        if (onShowDiscardConfirmChange != null) {
+            onShowDiscardConfirmChange(next)
+        } else {
+            localShowDiscardConfirm = next
+        }
+    }
     val requestDismiss: () -> Unit = {
         if (!isSaving) {
             if (hasUnsavedChanges) {
-                showDiscardConfirm = true
+                setShowDiscardConfirm(true)
             } else {
                 onDismiss()
             }
@@ -319,16 +410,16 @@ private fun CustomFolderEditorDialog(
         },
     )
 
-    if (showDiscardConfirm && !isSaving) {
+    if (effectiveShowDiscardConfirm && !isSaving) {
         RuleEditorDiscardDialog(
             dialogTestTag = discardDialogTestTag,
             confirmTestTag = discardConfirmTestTag,
             dismissTestTag = discardKeepTestTag,
             onConfirmDiscard = {
-                showDiscardConfirm = false
+                setShowDiscardConfirm(false)
                 onDismiss()
             },
-            onKeepEditing = { showDiscardConfirm = false },
+            onKeepEditing = { setShowDiscardConfirm(false) },
         )
     }
 }
