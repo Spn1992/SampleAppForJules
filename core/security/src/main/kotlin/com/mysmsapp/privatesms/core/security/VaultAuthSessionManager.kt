@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.security
 
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,7 @@ class VaultAuthSessionManager(
     inactivityTimeoutMillis: Long = DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
     private val pbkdf2Iterations: Int = DEFAULT_PBKDF2_ITERATIONS,
     ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+    private val elapsedRealtimeMillis: () -> Long = { defaultMonotonicClockMillis() },
 ) {
     @Inject
     constructor(
@@ -45,6 +47,7 @@ class VaultAuthSessionManager(
         inactivityTimeoutMillis = DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
         pbkdf2Iterations = DEFAULT_PBKDF2_ITERATIONS,
         ioDispatcher = Dispatchers.IO,
+        elapsedRealtimeMillis = { SystemClock.elapsedRealtime() },
     )
 
     private val defaultInactivityTimeoutMillis: Long = inactivityTimeoutMillis
@@ -53,6 +56,7 @@ class VaultAuthSessionManager(
     private var persistedAppLockEnabled: Boolean = false
     private var persistedBiometricUnlockEnabled: Boolean = true
     private var persistedInactivityTimeoutMillis: Long = inactivityTimeoutMillis
+    private var persistedBackgroundGraceTimeoutMillis: Long = DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
     private var persistedHideVaultEntryPoints: Boolean = false
     private var storedDecoySalt: ByteArray? = null
     private var storedDecoyPinHash: ByteArray? = null
@@ -60,10 +64,13 @@ class VaultAuthSessionManager(
     private var appLockMutatedBeforeHydration: Boolean = false
     private var biometricUnlockMutatedBeforeHydration: Boolean = false
     private var timeoutMutatedBeforeHydration: Boolean = false
+    private var backgroundGraceMutatedBeforeHydration: Boolean = false
     private var hideVaultEntryMutatedBeforeHydration: Boolean = false
     private var decoyPinMutatedBeforeHydration: Boolean = false
     private var sessionUnlockedBeforeHydration: Boolean = false
     private var pinConfigurationAuthorized: Boolean = false
+    private var backgroundGraceArmedAtMonotonicMillis: Long? = null
+    private var backgroundGraceDeadlineMonotonicMillis: Long? = null
 
     private val _vaultSessionMode = MutableStateFlow(VaultSessionMode.LOCKED)
     val vaultSessionMode: StateFlow<VaultSessionMode> = _vaultSessionMode.asStateFlow()
@@ -88,6 +95,9 @@ class VaultAuthSessionManager(
 
     private val _inactivityTimeoutMillis = MutableStateFlow(inactivityTimeoutMillis)
     val inactivityTimeoutMillis: StateFlow<Long> = _inactivityTimeoutMillis.asStateFlow()
+
+    private val _backgroundGraceTimeoutMillis = MutableStateFlow(DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS)
+    val backgroundGraceTimeoutMillis: StateFlow<Long> = _backgroundGraceTimeoutMillis.asStateFlow()
 
     private val sessionCore =
         PinAuthSessionCore(
@@ -146,6 +156,7 @@ class VaultAuthSessionManager(
                 appLockMutatedBeforeHydration = true
                 sessionUnlockedBeforeHydration = true
             }
+            clearBackgroundGraceDeadlineLocked()
             _isAppUnlocked.value = true
         }
     }
@@ -172,6 +183,21 @@ class VaultAuthSessionManager(
             persistedInactivityTimeoutMillis = timeoutMillis
             if (!sessionCore.isHydratedOnceLocked) {
                 timeoutMutatedBeforeHydration = true
+            }
+        }
+    }
+
+    fun setBackgroundGraceTimeoutMillis(timeoutMillis: Long) {
+        require(timeoutMillis in SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS) {
+            "Unsupported background grace timeout preset: $timeoutMillis ms."
+        }
+        sessionCore.mutateDomainAndEnqueueWrite {
+            persistedBackgroundGraceTimeoutMillis = timeoutMillis
+            if (timeoutMillis == BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                clearBackgroundGraceDeadlineLocked()
+            }
+            if (!sessionCore.isHydratedOnceLocked) {
+                backgroundGraceMutatedBeforeHydration = true
             }
         }
     }
@@ -505,6 +531,7 @@ class VaultAuthSessionManager(
 
             PinVerificationScope.APP -> {
                 lastAppActivityMillis = nowMillis
+                clearBackgroundGraceDeadlineLocked()
                 _isAppUnlocked.value = true
             }
 
@@ -540,6 +567,9 @@ class VaultAuthSessionManager(
 
     fun onAppUserInteraction() {
         sessionCore.withStateLock {
+            if (evaluateBackgroundGraceLocked(clearIfWithinGrace = true)) {
+                return@withStateLock
+            }
             val now = clockMillis()
             val appLockActive = persistedAppLockEnabled || sessionCore.hasReadErrorLocked
             if (_isAppUnlocked.value && appLockActive) {
@@ -566,7 +596,7 @@ class VaultAuthSessionManager(
                         lastVaultActivityMillis = now
                     }
                 }
-                if (_isAppUnlocked.value) {
+                if (!evaluateBackgroundGraceLocked(clearIfWithinGrace = true) && _isAppUnlocked.value) {
                     if (now - lastAppActivityMillis > persistedInactivityTimeoutMillis) {
                         _isAppUnlocked.value = false
                     } else {
@@ -597,6 +627,9 @@ class VaultAuthSessionManager(
 
     fun checkAppLockAutoLockOnTimeout() {
         sessionCore.withStateLock {
+            if (evaluateBackgroundGraceLocked(clearIfWithinGrace = true)) {
+                return@withStateLock
+            }
             val now = clockMillis()
             val appLockActive = persistedAppLockEnabled || sessionCore.hasReadErrorLocked
             if (_isAppUnlocked.value &&
@@ -616,7 +649,10 @@ class VaultAuthSessionManager(
                 if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
                     notifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
                 }
-                if (_isAppUnlocked.value && now - lastAppActivityMillis >= persistedInactivityTimeoutMillis) {
+                if (!evaluateBackgroundGraceLocked(clearIfWithinGrace = true) &&
+                    _isAppUnlocked.value &&
+                    now - lastAppActivityMillis >= persistedInactivityTimeoutMillis
+                ) {
                     _isAppUnlocked.value = false
                 }
                 notifyLocked
@@ -637,16 +673,53 @@ class VaultAuthSessionManager(
             }
             val appLockActive = persistedAppLockEnabled || sessionCore.hasReadErrorLocked
             if (_isAppUnlocked.value && appLockActive) {
-                val remaining = (timeout - (now - lastAppActivityMillis)).coerceAtLeast(0L)
+                var remaining = (timeout - (now - lastAppActivityMillis)).coerceAtLeast(0L)
+                val graceDeadline = backgroundGraceDeadlineMonotonicMillis
+                if (graceDeadline != null) {
+                    val nowMonotonic = elapsedRealtimeMillis()
+                    val armedAt = backgroundGraceArmedAtMonotonicMillis
+                    val graceRemaining =
+                        if (armedAt != null && nowMonotonic < armedAt) {
+                            0L
+                        } else {
+                            (graceDeadline - nowMonotonic).coerceAtLeast(0L)
+                        }
+                    remaining = minOf(remaining, graceRemaining)
+                }
                 smallestRemaining = smallestRemaining?.let { minOf(it, remaining) } ?: remaining
             }
             smallestRemaining
         }
 
+    fun lockSessionOnBackground() {
+        val shouldNotifyLocked =
+            sessionCore.withStateLock {
+                pinConfigurationAuthorized = false
+                val notifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                val graceMillis = persistedBackgroundGraceTimeoutMillis
+                val canDeferAppLock =
+                    _isAppUnlocked.value &&
+                        graceMillis > BACKGROUND_GRACE_IMMEDIATE_MILLIS &&
+                        sessionCore.isHydratedOnceLocked &&
+                        !sessionCore.hasReadErrorLocked
+                if (canDeferAppLock) {
+                    armOrTightenBackgroundGraceLocked(graceMillis)
+                } else {
+                    clearBackgroundGraceDeadlineLocked()
+                    _isAppUnlocked.value = false
+                }
+                notifyLocked
+            }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
+        }
+    }
+
     fun lockSession() {
         val shouldNotifyLocked =
             sessionCore.withStateLock {
                 pinConfigurationAuthorized = false
+                clearBackgroundGraceDeadlineLocked()
                 val notifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
                 _isAppUnlocked.value = false
                 notifyLocked
@@ -656,6 +729,66 @@ class VaultAuthSessionManager(
         }
     }
 
+    private fun armOrTightenBackgroundGraceLocked(graceMillis: Long) {
+        val nowWall = clockMillis()
+        val elapsedInactivity = (nowWall - lastAppActivityMillis).coerceAtLeast(0L)
+        val remainingInactivityMillis =
+            if (persistedAppLockEnabled) {
+                persistedInactivityTimeoutMillis - elapsedInactivity
+            } else {
+                graceMillis
+            }
+        if (remainingInactivityMillis <= 0L) {
+            clearBackgroundGraceDeadlineLocked()
+            _isAppUnlocked.value = false
+            return
+        }
+        val effectiveGraceMillis = minOf(graceMillis, remainingInactivityMillis)
+        val nowMonotonic = elapsedRealtimeMillis()
+        val existingDeadline = backgroundGraceDeadlineMonotonicMillis
+        val existingArmedAt = backgroundGraceArmedAtMonotonicMillis
+        if (existingDeadline != null) {
+            val clockRegressed = existingArmedAt != null && nowMonotonic < existingArmedAt
+            if (clockRegressed || nowMonotonic >= existingDeadline) {
+                clearBackgroundGraceDeadlineLocked()
+                _isAppUnlocked.value = false
+                return
+            }
+            val candidateDeadline = safeAddMillis(nowMonotonic, effectiveGraceMillis)
+            backgroundGraceDeadlineMonotonicMillis = minOf(existingDeadline, candidateDeadline)
+        } else {
+            backgroundGraceArmedAtMonotonicMillis = nowMonotonic
+            backgroundGraceDeadlineMonotonicMillis = safeAddMillis(nowMonotonic, effectiveGraceMillis)
+        }
+    }
+
+    private fun evaluateBackgroundGraceLocked(clearIfWithinGrace: Boolean): Boolean {
+        val deadline = backgroundGraceDeadlineMonotonicMillis ?: return false
+        val armedAt = backgroundGraceArmedAtMonotonicMillis
+        val nowMonotonic = elapsedRealtimeMillis()
+        val clockRegressed = armedAt != null && nowMonotonic < armedAt
+        val expired = nowMonotonic >= deadline
+        if (sessionCore.hasReadErrorLocked || clockRegressed || expired) {
+            clearBackgroundGraceDeadlineLocked()
+            _isAppUnlocked.value = false
+            return true
+        }
+        if (clearIfWithinGrace) {
+            clearBackgroundGraceDeadlineLocked()
+        }
+        return false
+    }
+
+    private fun clearBackgroundGraceDeadlineLocked() {
+        backgroundGraceArmedAtMonotonicMillis = null
+        backgroundGraceDeadlineMonotonicMillis = null
+    }
+
+    private fun safeAddMillis(
+        base: Long,
+        delta: Long,
+    ): Long = if (delta >= Long.MAX_VALUE - base) Long.MAX_VALUE else base + delta
+
     fun clearForErasure() {
         var shouldNotifyLocked = false
         sessionCore.clearForErasure {
@@ -664,13 +797,16 @@ class VaultAuthSessionManager(
             persistedAppLockEnabled = false
             persistedBiometricUnlockEnabled = true
             persistedInactivityTimeoutMillis = defaultInactivityTimeoutMillis
+            persistedBackgroundGraceTimeoutMillis = DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
             persistedHideVaultEntryPoints = false
             clearDecoyPinMaterialLocked()
+            clearBackgroundGraceDeadlineLocked()
             pinConfigurationAuthorized = false
             if (!sessionCore.isHydratedOnceLocked) {
                 appLockMutatedBeforeHydration = true
                 biometricUnlockMutatedBeforeHydration = true
                 timeoutMutatedBeforeHydration = true
+                backgroundGraceMutatedBeforeHydration = true
                 hideVaultEntryMutatedBeforeHydration = true
                 decoyPinMutatedBeforeHydration = true
                 sessionUnlockedBeforeHydration = true
@@ -711,6 +847,7 @@ class VaultAuthSessionManager(
                 throttledUntilMillis = snapshot.throttledUntilMillis,
                 appLockEnabled = persistedAppLockEnabled,
                 inactivityTimeoutMillis = persistedInactivityTimeoutMillis,
+                backgroundGraceTimeoutMillis = persistedBackgroundGraceTimeoutMillis,
                 unacknowledgedFailedAttempts = snapshot.unacknowledgedFailedAttempts,
                 intrusionAuditEntries = snapshot.intrusionAuditEntries,
                 hideVaultEntryPoints = persistedHideVaultEntryPoints,
@@ -728,6 +865,10 @@ class VaultAuthSessionManager(
             if (!biometricUnlockMutatedBeforeHydration) {
                 persistedBiometricUnlockEnabled = true
             }
+            if (!backgroundGraceMutatedBeforeHydration) {
+                persistedBackgroundGraceTimeoutMillis = DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
+            }
+            clearBackgroundGraceDeadlineLocked()
             if (!decoyPinMutatedBeforeHydration) {
                 clearDecoyPinMaterialLocked()
             }
@@ -762,6 +903,7 @@ class VaultAuthSessionManager(
                             ?: DEFAULT_INACTIVITY_TIMEOUT_MILLIS
                 }
             }
+            hydrateBackgroundGraceLocked(record = record, hasReadError = hasReadError)
             if (!hideVaultEntryMutatedBeforeHydration) {
                 persistedHideVaultEntryPoints = record.hideVaultEntryPoints
             }
@@ -770,6 +912,24 @@ class VaultAuthSessionManager(
             }
             if (!sessionUnlockedBeforeHydration) {
                 _isAppUnlocked.value = false
+            }
+        }
+
+        private fun hydrateBackgroundGraceLocked(
+            record: VaultPinRecord,
+            hasReadError: Boolean,
+        ) {
+            if (!backgroundGraceMutatedBeforeHydration) {
+                persistedBackgroundGraceTimeoutMillis =
+                    if (hasReadError) {
+                        DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
+                    } else {
+                        record.backgroundGraceTimeoutMillis.takeIf { it in SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS }
+                            ?: DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
+                    }
+            }
+            if (hasReadError) {
+                clearBackgroundGraceDeadlineLocked()
             }
         }
 
@@ -802,6 +962,12 @@ class VaultAuthSessionManager(
             _isAppLockEnabled.value = hasReadError || persistedAppLockEnabled
             _isBiometricUnlockEnabled.value = hasReadError || persistedBiometricUnlockEnabled
             _inactivityTimeoutMillis.value = persistedInactivityTimeoutMillis
+            _backgroundGraceTimeoutMillis.value =
+                if (hasReadError) {
+                    DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
+                } else {
+                    persistedBackgroundGraceTimeoutMillis
+                }
             _isHideVaultEntryPointsEnabled.value = persistedHideVaultEntryPoints
             _isDecoyPinConfigured.value = !hasReadError && hasDecoyPinMaterialLocked
         }
@@ -828,7 +994,26 @@ class VaultAuthSessionManager(
                 INACTIVITY_TIMEOUT_15_MIN_MILLIS,
                 INACTIVITY_TIMEOUT_30_MIN_MILLIS,
             )
+        const val BACKGROUND_GRACE_IMMEDIATE_MILLIS = 0L
+        const val DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS = BACKGROUND_GRACE_IMMEDIATE_MILLIS
+        const val BACKGROUND_GRACE_30_SEC_MILLIS = 30_000L
+        const val BACKGROUND_GRACE_1_MIN_MILLIS = 60_000L
+        const val BACKGROUND_GRACE_5_MIN_MILLIS = 5L * 60L * 1000L
+        val SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS: List<Long> =
+            listOf(
+                BACKGROUND_GRACE_IMMEDIATE_MILLIS,
+                BACKGROUND_GRACE_30_SEC_MILLIS,
+                BACKGROUND_GRACE_1_MIN_MILLIS,
+                BACKGROUND_GRACE_5_MIN_MILLIS,
+            )
         const val DEFAULT_PBKDF2_ITERATIONS = PinAuthSessionCore.DEFAULT_PBKDF2_ITERATIONS
+
+        private fun defaultMonotonicClockMillis(): Long =
+            try {
+                SystemClock.elapsedRealtime()
+            } catch (_: RuntimeException) {
+                System.nanoTime() / 1_000_000L
+            }
 
         private val lockListeners = CopyOnWriteArraySet<() -> Unit>()
 
