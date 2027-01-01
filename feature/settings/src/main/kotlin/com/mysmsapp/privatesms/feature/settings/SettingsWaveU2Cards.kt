@@ -32,6 +32,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -233,8 +236,8 @@ internal fun SettingsDataManagementCard(
     onEraseAllAppData: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showSelectiveDialog by remember { mutableStateOf(false) }
-    var showEraseAllDialog by remember { mutableStateOf(false) }
+    var showSelectiveDialog by rememberSaveable { mutableStateOf(false) }
+    var showEraseAllDialog by rememberSaveable { mutableStateOf(false) }
     val locale = LocalLocale.current.platformLocale
 
     SettingsCardSurface(
@@ -456,12 +459,24 @@ private fun StorageRow(
     }
 }
 
+private val SelectiveClearTargetSetSaver: Saver<Set<SelectiveClearTarget>, Any> =
+    listSaver(
+        save = { targets -> targets.map { it.name } },
+        restore = { saved ->
+            saved
+                .mapNotNull { name -> SelectiveClearTarget.entries.firstOrNull { it.name == name } }
+                .toSet()
+        },
+    )
+
 @Composable
 private fun SelectiveClearDialog(
     onDismiss: () -> Unit,
     onConfirm: (Set<SelectiveClearTarget>) -> Unit,
 ) {
-    var selected by remember { mutableStateOf(setOf(SelectiveClearTarget.CACHES)) }
+    var selected by rememberSaveable(stateSaver = SelectiveClearTargetSetSaver) {
+        mutableStateOf(setOf(SelectiveClearTarget.CACHES))
+    }
     PrivateSmsAlertDialog(
         modifier = Modifier.testTag(SettingsWaveU2TestTags.SELECTIVE_CLEAR_DIALOG),
         onDismissRequest = onDismiss,
@@ -543,8 +558,8 @@ internal fun SettingsAboutAndLegalCard(
         withContext(Dispatchers.IO) { SettingsLegalContent.loadOpenSourceLicenses(ctx) }
     },
 ) {
-    var showPrivacyPolicy by remember { mutableStateOf(false) }
-    var showLicenses by remember { mutableStateOf(false) }
+    var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
+    var showLicenses by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
 
     SettingsCardSurface(

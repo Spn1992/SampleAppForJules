@@ -29,7 +29,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -213,7 +212,7 @@ internal fun SettingsHelpAndSupportCard(
     modifier: Modifier = Modifier,
     showShareDiagnosticsButton: Boolean = false,
 ) {
-    var showTroubleshootingDialog by remember { mutableStateOf(false) }
+    var showTroubleshootingDialog by rememberSaveable { mutableStateOf(false) }
 
     SettingsCardSurface(
         modifier =
@@ -536,7 +535,7 @@ internal fun SettingsAutoDeleteCard(
     showTitle: Boolean = true,
     onOpenRecycleBinRecovery: (() -> Unit)? = null,
 ) {
-    var showRunCleanupConfirm by remember { mutableStateOf(false) }
+    var showRunCleanupConfirm by rememberSaveable { mutableStateOf(false) }
 
     SettingsCardSurface(
         modifier =

@@ -1442,7 +1442,7 @@ private fun AwayModeCustomExpiryDialog(
     onConfirmMinutes: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var rawMinutes by remember { mutableStateOf("60") }
+    var rawMinutes by rememberSaveable { mutableStateOf("60") }
     val parsedMinutes = rawMinutes.trim().toIntOrNull()
     val isValid = parsedMinutes != null && parsedMinutes in MIN_CUSTOM_EXPIRY_MINUTES..MAX_CUSTOM_EXPIRY_MINUTES
     val errorMessage =
