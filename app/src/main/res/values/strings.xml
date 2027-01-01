@@ -509,6 +509,8 @@
     <string name="widget_passbook_previews_hidden_subtitle">Tap to open Passbook</string>
     <string name="widget_passbook_balances_hidden_title">Balances hidden</string>
     <string name="widget_passbook_balances_hidden_subtitle">Tap Add Cash to log a cash expense</string>
+    <string name="widget_passbook_cash_wallet_hidden_title">Cash Wallet hidden</string>
+    <string name="widget_passbook_cash_wallet_hidden_subtitle">Tap to open Passbook</string>
     <string name="widget_passbook_load_error_title">Unable to load Passbook</string>
     <string name="widget_passbook_load_error_subtitle">Tap to open Passbook</string>
     <string name="widget_passbook_empty_title">No cash entries this month</string>
