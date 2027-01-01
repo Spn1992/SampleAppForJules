@@ -1,10 +1,21 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -188,5 +199,123 @@ class PassbookMomDeltaBadgesTest {
         assertFalse(rowCd.contains("20%"))
         assertFalse(rowCd.contains("200"))
         assertTrue(rowCd.contains("Swiggy"))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun momDeltaBadges_atNarrowWidthAndLargeFont_staySingleLineAndReflowWithoutOverlap() {
+        val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val foodItem =
+            PassbookCategorySpendBreakdownItem(
+                category = PassbookExpenseCategory.FOOD_AND_DINING,
+                categoryKey = foodKey,
+                categoryLabel = "Food & Dining",
+                amountPaise = 1_245_000L,
+                transactionCount = 14,
+                shareFraction = 1f,
+                sharePercent = 100,
+                priorPeriodAmountPaise = 925_000L,
+                momDeltaPaise = 320_000L,
+                momDeltaPercent = 35,
+            )
+        val merchantItem =
+            PassbookTopMerchantSpendItem(
+                merchantKey = "swiggy_instamart",
+                merchantDisplayName = "Swiggy Instamart",
+                amountPaise = 1_245_000L,
+                transactionCount = 14,
+                shareFraction = 1f,
+                sharePercent = 100,
+                priorPeriodAmountPaise = 925_000L,
+                momDeltaPaise = 320_000L,
+                momDeltaPercent = 35,
+            )
+        var maxContainerRightPx = 0f
+        var minTouchTargetPx = 0f
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            val largeFontDensity = Density(density = baseDensity.density, fontScale = 1.5f)
+            maxContainerRightPx = with(largeFontDensity) { 320.dp.toPx() }
+            minTouchTargetPx = with(largeFontDensity) { 48.dp.toPx() }
+            CompositionLocalProvider(LocalDensity provides largeFontDensity) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        Column {
+                            PassbookCategorySpendBreakdownCard(
+                                items = listOf(foodItem),
+                                selectedCategoryKey = null,
+                                hideBalances = false,
+                                onSelectCategory = {},
+                            )
+                            PassbookTopMerchantsCard(
+                                items = listOf(merchantItem),
+                                selectedMerchantKey = null,
+                                hideBalances = false,
+                                onSelectMerchant = {},
+                                onSetMerchantBudget = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val groupBadgeTag = PassbookAnalyticsTestTags.categoryGroupMomBadge(PassbookDefaultCategoryGroups.ESSENTIALS_ID)
+        val categoryBadgeTag = PassbookAnalyticsTestTags.categoryMomBadge(foodKey)
+        val merchantBadgeTag = PassbookAnalyticsTestTags.merchantMomBadge(0)
+
+        for (tag in listOf(groupBadgeTag, categoryBadgeTag, merchantBadgeTag)) {
+            val badgeNode =
+                composeRule
+                    .onNodeWithTag(tag, useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .fetchSemanticsNode()
+            assertTrue(
+                "Badge $tag exceeded 320dp viewport: right=${badgeNode.boundsInRoot.right}, max=$maxContainerRightPx",
+                badgeNode.boundsInRoot.right <= maxContainerRightPx + 1f,
+            )
+            val lineCount = resolveBadgeTextLineCount(badgeNode)
+            assertEquals("Badge $tag should stay on a single line", 1, lineCount)
+        }
+
+        val merchantBadgeBounds =
+            composeRule
+                .onNodeWithTag(merchantBadgeTag, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val budgetButtonBounds =
+            composeRule
+                .onNodeWithTag(PassbookAnalyticsTestTags.merchantBudgetAction(0), useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+        assertTrue(
+            "Merchant MoM badge ($merchantBadgeBounds) must not overlap budget button ($budgetButtonBounds)",
+            merchantBadgeBounds.right <= budgetButtonBounds.left + 1f,
+        )
+        assertTrue(
+            "Merchant budget button width must be >= 48dp",
+            budgetButtonBounds.width >= minTouchTargetPx - 1f,
+        )
+        assertTrue(
+            "Merchant budget button height must be >= 48dp",
+            budgetButtonBounds.height >= minTouchTargetPx - 1f,
+        )
+    }
+
+    private fun resolveBadgeTextLineCount(badgeNode: SemanticsNode): Int {
+        val textNode =
+            badgeNode.children.firstOrNull { child ->
+                child.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null
+            } ?: badgeNode
+        val layoutResults = mutableListOf<TextLayoutResult>()
+        val action = textNode.config.getOrNull(SemanticsActions.GetTextLayoutResult)
+        assertTrue("Expected GetTextLayoutResult semantics action on badge text", action != null)
+        action?.action?.invoke(layoutResults)
+        assertTrue("Expected at least one TextLayoutResult on badge text", layoutResults.isNotEmpty())
+        return layoutResults.first().lineCount
     }
 }

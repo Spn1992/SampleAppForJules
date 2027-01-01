@@ -158,6 +158,16 @@ internal data class BudgetPaceLineCopy(
     val spokenText: String,
 )
 
+internal fun isBudgetExceeded(progress: PassbookBudgetProgress): Boolean = progress.overspentPaise > 0L || progress.remainingPaise <= 0L
+
+@Composable
+internal fun budgetPaceLineColor(progress: PassbookBudgetProgress): Color =
+    if (isBudgetExceeded(progress) || progress.isPacingAhead) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
 @Composable
 internal fun budgetPaceLineCopy(
     progress: PassbookBudgetProgress,
@@ -166,10 +176,28 @@ internal fun budgetPaceLineCopy(
     if (hideBalances) return null
     val elapsedDays = progress.elapsedDays ?: return null
     val totalCycleDays = progress.totalCycleDays ?: return null
-    val dailySafePaise = progress.dailySafeToSpendPaise ?: return null
     val projectedPaise = progress.projectedMonthEndSpendPaise ?: return null
-    val dailyDisplay = passbookMaskedAmountDisplay(dailySafePaise, hideBalances = false)
     val projectedDisplay = passbookMaskedAmountDisplay(projectedPaise, hideBalances = false)
+    if (isBudgetExceeded(progress)) {
+        return BudgetPaceLineCopy(
+            visualText =
+                stringResource(
+                    R.string.passbook_budget_pace_line_exceeded,
+                    elapsedDays,
+                    totalCycleDays,
+                    projectedDisplay.visualText,
+                ),
+            spokenText =
+                stringResource(
+                    R.string.passbook_budget_pace_line_exceeded_cd,
+                    elapsedDays,
+                    totalCycleDays,
+                    projectedDisplay.spokenText,
+                ),
+        )
+    }
+    val dailySafePaise = progress.dailySafeToSpendPaise ?: return null
+    val dailyDisplay = passbookMaskedAmountDisplay(dailySafePaise, hideBalances = false)
     val visual =
         stringResource(
             if (progress.isPacingAhead) {

@@ -401,8 +401,175 @@ class PassbookBudgetPaceTest {
                 .getOrNull(SemanticsProperties.Text)
                 .orEmpty()
                 .joinToString(" ") { it.text }
+        assertTrue("On-track pace line should show On pace: $onTrackText", onTrackText.contains("On pace"))
         assertTrue(onTrackText.contains("Day 15/30"))
         assertFalse("On-track pace line should not show Ahead of pace: $onTrackText", onTrackText.contains("Ahead of pace"))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun paceLine_whenBudgetExceeded_omitsZeroDailyAllowanceInVisualAndTalkBack() {
+        val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val overallOverspent =
+            PassbookBudgetProgress(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = "2026-04",
+                isMonthOverride = false,
+                category = null,
+                limitPaise = 300_000L,
+                spentPaise = 350_000L,
+                remainingPaise = 0L,
+                overspentPaise = 50_000L,
+                utilizationRatio = 1.17f,
+                utilizationPercent = 117,
+                alertLevel = BudgetAlertLevel.EXCEEDED_100,
+                isAlertDismissed = false,
+                elapsedCycleFraction = 0.5f,
+                elapsedDays = 15,
+                totalCycleDays = 30,
+                remainingDays = 16,
+                dailySafeToSpendPaise = 0L,
+                projectedMonthEndSpendPaise = 700_000L,
+                isPacingAhead = true,
+            )
+        val categoryExactLimit =
+            overallOverspent.copy(
+                scopeKey = foodKey.rawKey,
+                category = PassbookExpenseCategory.FOOD_AND_DINING,
+                limitPaise = 100_000L,
+                spentPaise = 100_000L,
+                remainingPaise = 0L,
+                overspentPaise = 0L,
+                utilizationRatio = 1.0f,
+                utilizationPercent = 100,
+                projectedMonthEndSpendPaise = 200_000L,
+                isPacingAhead = false,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                androidx.compose.foundation.layout.Column {
+                    PassbookBudgetHeroStrip(
+                        overallProgress = overallOverspent,
+                        hasAnyBudget = true,
+                        monthLabel = "Apr 2026",
+                        hideBalances = false,
+                        onOpenBudgetEditor = {},
+                    )
+                    PassbookCategoryBudgetsCard(
+                        categoryProgresses = listOf(categoryExactLimit),
+                        hideBalances = false,
+                        onEditCategoryBudget = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val overallPaceText =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_LINE, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .joinToString(" ") { it.text }
+        assertTrue("Expected Budget exceeded cue: $overallPaceText", overallPaceText.contains("Budget exceeded"))
+        assertTrue(overallPaceText.contains("Day 15/30"))
+        assertTrue(overallPaceText.contains("Est."))
+        assertFalse("Exceeded budget must not show /day left: $overallPaceText", overallPaceText.contains("/day left"))
+
+        val categoryPaceText =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.paceLine(categoryExactLimit.scopeKey), useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .joinToString(" ") { it.text }
+        assertTrue("Expected Budget exceeded cue: $categoryPaceText", categoryPaceText.contains("Budget exceeded"))
+        assertFalse("Zero-remaining budget must not show /day left: $categoryPaceText", categoryPaceText.contains("/day left"))
+
+        val overallCd =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue("Expected budget exceeded in TalkBack: $overallCd", overallCd.contains("budget exceeded"))
+        assertTrue("Expected Projected in TalkBack: $overallCd", overallCd.contains("Projected"))
+        assertFalse("Exceeded TalkBack must not announce safe to spend: $overallCd", overallCd.contains("safe to spend"))
+
+        val categoryCd =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING))
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue("Expected budget exceeded in category TalkBack: $categoryCd", categoryCd.contains("budget exceeded"))
+        assertFalse("Exceeded category TalkBack must not announce safe to spend: $categoryCd", categoryCd.contains("safe to spend"))
+    }
+
+    @Test
+    fun paceLine_whenBudgetExceededAndHideBalancesTrue_hidesVisualAndTalkBackPaceCopy() {
+        val overallOverspent =
+            PassbookBudgetProgress(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = "2026-04",
+                isMonthOverride = false,
+                category = null,
+                limitPaise = 300_000L,
+                spentPaise = 350_000L,
+                remainingPaise = 0L,
+                overspentPaise = 50_000L,
+                utilizationRatio = 1.17f,
+                utilizationPercent = 117,
+                alertLevel = BudgetAlertLevel.EXCEEDED_100,
+                isAlertDismissed = false,
+                elapsedCycleFraction = 0.5f,
+                elapsedDays = 15,
+                totalCycleDays = 30,
+                remainingDays = 16,
+                dailySafeToSpendPaise = 0L,
+                projectedMonthEndSpendPaise = 700_000L,
+                isPacingAhead = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetHeroStrip(
+                    overallProgress = overallOverspent,
+                    hasAnyBudget = true,
+                    monthLabel = "Apr 2026",
+                    hideBalances = true,
+                    onOpenBudgetEditor = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_MARKER, useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_LINE, useUnmergedTree = true)
+            .assertDoesNotExist()
+        val overallCd =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertFalse(overallCd.contains("budget exceeded"))
+        assertFalse(overallCd.contains("7,000"))
     }
 
     private fun contrastRatio(
