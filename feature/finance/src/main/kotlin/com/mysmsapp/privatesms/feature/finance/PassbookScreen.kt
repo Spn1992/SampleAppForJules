@@ -2277,6 +2277,17 @@ fun PassbookScreen(
                                                 trend = overviewCashflowTrend,
                                                 forecast = overviewForwardCashflow,
                                                 hideBalances = hideBalances,
+                                                onIncomeSourceClick = { merchantKey ->
+                                                    val displayName =
+                                                        overviewCashflowTrend.incomeSources
+                                                            .firstOrNull { it.merchantKey == merchantKey }
+                                                            ?.merchantDisplayName
+                                                    if (effectiveState.selectedMerchantKey != merchantKey) {
+                                                        effectiveOnToggleMerchantFilter(merchantKey, displayName)
+                                                    }
+                                                    onSelectDirectionFilter(PassbookDirectionFilter.CREDIT)
+                                                    navigateToActivityTab()
+                                                },
                                                 modifier =
                                                     Modifier
                                                         .padding(horizontal = 16.dp)
