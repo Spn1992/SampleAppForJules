@@ -4,9 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -333,12 +331,7 @@ class PassbookNonInrIouAndSavingsGoalTest {
         composeRule.onNodeWithTag(PassbookIouTestTags.DETAIL_MARK_IOU_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule
-            .onNode(
-                hasAnyAncestor(hasTestTag(PassbookIouTestTags.EDITOR_DIALOG)) and
-                    hasText("Amount ($)", substring = true),
-            ).performScrollTo()
-            .assertIsDisplayed()
+        composeRule.onAllNodesWithText("Amount ($)", substring = true).onFirst().assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
 

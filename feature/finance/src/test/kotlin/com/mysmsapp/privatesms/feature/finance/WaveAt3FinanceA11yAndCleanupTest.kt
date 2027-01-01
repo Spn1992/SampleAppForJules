@@ -183,7 +183,6 @@ class WaveAt3FinanceA11yAndCleanupTest {
     private fun assertRadioChipSelectedWithCheckmark(chipTag: String) {
         composeRule
             .onNodeWithTag(chipTag)
-            .performScrollTo()
             .assertIsSelected()
             .assertHeightIsAtLeast(48.dp)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))

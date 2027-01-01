@@ -1011,30 +1011,43 @@ private fun PassbookBudgetProgressCard(
     }
 }
 
-internal fun buildPassbookCategoryBudgetRows(
+internal data class PassbookCategoryBudgetCardState(
+    val rows: List<PassbookBudgetCardRow>,
+    val canMoveMoney: Boolean,
+    val fallbackYearMonth: String?,
+)
+
+internal fun buildPassbookCategoryBudgetCardState(
     categoryProgresses: List<PassbookBudgetProgress>,
     customCategoriesById: Map<String, PassbookCustomCategory>,
     customGroupsById: Map<String, PassbookCategoryGroup>,
-    onInspectProgress: (PassbookBudgetProgress) -> Unit = {},
     onClickCategory: (PassbookCategoryKey, PassbookExpenseCategory?) -> Unit,
-): List<PassbookBudgetCardRow> =
-    categoryProgresses
-        .mapNotNull { progress ->
-            onInspectProgress(progress)
-            val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: return@mapNotNull null
-            val builtIn = progress.category
-            val resolvedCategory = resolvePassbookCategory(categoryKey, customCategoriesById)
-            val resolvedGroup = resolvePassbookCategoryGroup(resolvedCategory.groupId, customGroupsById)
-            val categoryLabel =
-                builtIn?.label
-                    ?: progress.categoryLabel
-                    ?: return@mapNotNull null
-            val rowTag =
-                if (builtIn != null) {
-                    PassbookBudgetTestTags.categoryRow(builtIn)
-                } else {
-                    PassbookBudgetTestTags.categoryRowByKey(categoryKey)
-                }
+): PassbookCategoryBudgetCardState {
+    var canMoveMoney = false
+    var fallbackYearMonth: String? = null
+    val rows = ArrayList<PassbookBudgetCardRow>(categoryProgresses.size)
+    for (progress in categoryProgresses) {
+        if (!canMoveMoney && progress.baseLimitPaise > 0L) {
+            canMoveMoney = true
+        }
+        if (fallbackYearMonth == null && progress.yearMonth.isNotBlank()) {
+            fallbackYearMonth = progress.yearMonth
+        }
+        val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: continue
+        val builtIn = progress.category
+        val resolvedCategory = resolvePassbookCategory(categoryKey, customCategoriesById)
+        val resolvedGroup = resolvePassbookCategoryGroup(resolvedCategory.groupId, customGroupsById)
+        val categoryLabel =
+            builtIn?.label
+                ?: progress.categoryLabel
+                ?: continue
+        val rowTag =
+            if (builtIn != null) {
+                PassbookBudgetTestTags.categoryRow(builtIn)
+            } else {
+                PassbookBudgetTestTags.categoryRowByKey(categoryKey)
+            }
+        rows +=
             PassbookBudgetCardRow(
                 progress = progress,
                 label = categoryLabel,
@@ -1046,10 +1059,30 @@ internal fun buildPassbookCategoryBudgetRows(
                 group = resolvedGroup,
                 labelResId = builtIn?.labelResId,
             )
-        }.sortedWith(
-            compareBy<PassbookBudgetCardRow> { it.group?.sortOrder ?: Int.MAX_VALUE }
-                .thenBy { it.group?.label.orEmpty() },
-        )
+    }
+    rows.sortWith(
+        compareBy<PassbookBudgetCardRow> { it.group?.sortOrder ?: Int.MAX_VALUE }
+            .thenBy { it.group?.label.orEmpty() },
+    )
+    return PassbookCategoryBudgetCardState(
+        rows = rows,
+        canMoveMoney = canMoveMoney,
+        fallbackYearMonth = fallbackYearMonth,
+    )
+}
+
+internal fun buildPassbookCategoryBudgetRows(
+    categoryProgresses: List<PassbookBudgetProgress>,
+    customCategoriesById: Map<String, PassbookCustomCategory>,
+    customGroupsById: Map<String, PassbookCategoryGroup>,
+    onClickCategory: (PassbookCategoryKey, PassbookExpenseCategory?) -> Unit,
+): List<PassbookBudgetCardRow> =
+    buildPassbookCategoryBudgetCardState(
+        categoryProgresses = categoryProgresses,
+        customCategoriesById = customCategoriesById,
+        customGroupsById = customGroupsById,
+        onClickCategory = onClickCategory,
+    ).rows
 
 internal fun buildPassbookMerchantBudgetRows(
     merchantProgresses: List<PassbookBudgetProgress>,
@@ -1068,42 +1101,6 @@ internal fun buildPassbookMerchantBudgetRows(
             onClick = { onClickMerchant(merchantKey, merchantLabel) },
         )
     }
-
-private data class PassbookCategoryBudgetCardData(
-    val rows: List<PassbookBudgetCardRow>,
-    val canMoveMoney: Boolean,
-    val fallbackYearMonth: String?,
-)
-
-private fun buildPassbookCategoryBudgetCardData(
-    categoryProgresses: List<PassbookBudgetProgress>,
-    customCategoriesById: Map<String, PassbookCustomCategory>,
-    customGroupsById: Map<String, PassbookCategoryGroup>,
-    onClickCategory: (PassbookCategoryKey, PassbookExpenseCategory?) -> Unit,
-): PassbookCategoryBudgetCardData {
-    var hasPositiveBaseLimit = false
-    var firstNonBlankYearMonth: String? = null
-    val builtRows =
-        buildPassbookCategoryBudgetRows(
-            categoryProgresses = categoryProgresses,
-            customCategoriesById = customCategoriesById,
-            customGroupsById = customGroupsById,
-            onInspectProgress = { progress ->
-                if (!hasPositiveBaseLimit && progress.baseLimitPaise > 0L) {
-                    hasPositiveBaseLimit = true
-                }
-                if (firstNonBlankYearMonth == null && progress.yearMonth.isNotBlank()) {
-                    firstNonBlankYearMonth = progress.yearMonth
-                }
-            },
-            onClickCategory = onClickCategory,
-        )
-    return PassbookCategoryBudgetCardData(
-        rows = builtRows,
-        canMoveMoney = hasPositiveBaseLimit,
-        fallbackYearMonth = firstNonBlankYearMonth,
-    )
-}
 
 @Suppress("LongParameterList")
 @Composable
@@ -1132,9 +1129,9 @@ internal fun PassbookCategoryBudgetsCard(
         remember(customCategoryGroups) {
             indexPassbookCategoryGroupsById(customCategoryGroups)
         }
-    val (rows, canMoveMoney, fallbackYearMonth) =
+    val cardState =
         remember(categoryProgresses, customCategoriesById, customGroupsById) {
-            buildPassbookCategoryBudgetCardData(
+            buildPassbookCategoryBudgetCardState(
                 categoryProgresses = categoryProgresses,
                 customCategoriesById = customCategoriesById,
                 customGroupsById = customGroupsById,
@@ -1148,14 +1145,16 @@ internal fun PassbookCategoryBudgetsCard(
                 },
             )
         }
+    val rows = cardState.rows
+    val canMoveMoney = cardState.canMoveMoney
     var showMoveMoneySheet by remember { mutableStateOf(false) }
     var completedStatusText by remember { mutableStateOf("") }
     var completedStatusNonce by remember { mutableIntStateOf(0) }
     val resolvedYearMonth =
-        remember(activeYearMonth, fallbackYearMonth) {
+        remember(activeYearMonth, cardState.fallbackYearMonth) {
             resolveMoveMoneyYearMonth(
                 explicitYearMonth = activeYearMonth,
-                fallbackYearMonth = fallbackYearMonth,
+                fallbackYearMonth = cardState.fallbackYearMonth,
             )
         }
     val resolvedStore =
