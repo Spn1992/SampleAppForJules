@@ -690,6 +690,11 @@
     <string name="backup_estimate_low_storage_title">Low storage space</string>
     <string name="backup_estimate_low_storage_body">Estimated backup (%1$s) is close to or exceeds available space (%2$s). Try narrowing the date range, choosing specific conversations, or excluding MMS attachments.</string>
     <string name="backup_scope_date_range_title">Date range</string>
+    <string name="backup_scope_exclude_clutter_title">Exclude from SMS backup</string>
+    <string name="backup_scope_exclude_clutter_subtitle">Skip disposable clutter. Personal, transactions, unclassified, and Private Vault messages are always kept.</string>
+    <string name="backup_scope_exclude_otp">OTPs</string>
+    <string name="backup_scope_exclude_promotions">Promotions</string>
+    <string name="backup_scope_exclude_spam">Spam</string>
     <string name="backup_scope_filter_applies_note">Selected date and conversation filters also apply to finance, reminders, and message metadata.</string>
     <string name="backup_scope_date_all_time">All time</string>
     <string name="backup_scope_date_30_days">Last 30 days</string>

@@ -153,6 +153,7 @@ internal fun BackupContentSelectionCard(
                 selection = selection,
                 onSelectDateRangePreset = onSelectDateRangePreset,
                 onOpenConversationPicker = onOpenConversationPicker,
+                onUpdateSelection = onUpdateSelection,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 

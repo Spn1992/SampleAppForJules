@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.worker
 
 import android.content.res.Resources
+import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.feature.backup.R
 import kotlinx.serialization.Serializable
 
@@ -17,31 +19,79 @@ enum class BackupDateRangePreset {
 }
 
 /**
- * Resolved timestamp and conversation thread filter evaluated during estimation and streaming export.
+ * Resolved timestamp, conversation thread, and optional SMS clutter exclusion filter
+ * evaluated during estimation and streaming export.
  */
 data class BackupScopeFilter(
     val startEpochMs: Long? = null,
     val endEpochMs: Long? = null,
     val includedThreadIds: Set<Long> = emptySet(),
+    val excludeOtp: Boolean = false,
+    val excludePromotions: Boolean = false,
+    val excludeSpam: Boolean = false,
 ) {
+    val hasClutterExclusions: Boolean
+        get() = excludeOtp || excludePromotions || excludeSpam
+
     val isUnfiltered: Boolean
-        get() = startEpochMs == null && endEpochMs == null && includedThreadIds.isEmpty()
+        get() = startEpochMs == null && endEpochMs == null && includedThreadIds.isEmpty() && !hasClutterExclusions
+
+    fun withoutClutterExclusions(): BackupScopeFilter =
+        if (!hasClutterExclusions) {
+            this
+        } else {
+            copy(
+                excludeOtp = false,
+                excludePromotions = false,
+                excludeSpam = false,
+            )
+        }
 
     fun matchesMessage(
         timestampEpochMs: Long,
         threadId: Long?,
+        category: String? = null,
+        labels: Collection<String> = emptyList(),
     ): Boolean {
         val afterStart = startEpochMs == null || timestampEpochMs >= startEpochMs
         val beforeEnd = endEpochMs == null || timestampEpochMs <= endEpochMs
         val matchesThread = includedThreadIds.isEmpty() || (threadId != null && threadId in includedThreadIds)
-        return afterStart && beforeEnd && matchesThread
+        if (!afterStart || !beforeEnd || !matchesThread) return false
+        return !isExcludedClutter(category = category, labels = labels)
+    }
+
+    private fun isExcludedClutter(
+        category: String?,
+        labels: Collection<String>,
+    ): Boolean {
+        if (!hasClutterExclusions) return false
+        val normalizedCategory = category?.trim().orEmpty()
+        val isPromo =
+            excludePromotions &&
+                (
+                    normalizedCategory.equals(SmsCategory.PROMOTIONS.name, ignoreCase = true) ||
+                        normalizedCategory.equals(SmsCategory.PROMOTIONS.displayName, ignoreCase = true)
+                )
+        val isSpam =
+            excludeSpam &&
+                (
+                    normalizedCategory.equals(SmsCategory.SPAM.name, ignoreCase = true) ||
+                        normalizedCategory.equals(SmsCategory.SPAM.displayName, ignoreCase = true)
+                )
+        val isOtp =
+            excludeOtp &&
+                labels.any { label ->
+                    label.trim().equals(MessageLabel.OTP.name, ignoreCase = true)
+                }
+        return isPromo || isSpam || isOtp
     }
 }
 
 /**
  * User-configurable dataset selection and optional message scope for encrypted `PSMSBK01` backups.
  * SMS messages are always included to preserve core messaging integrity; MMS attachments,
- * optional app-managed datasets, date-range cutoffs, and selected conversations can be configured cleanly.
+ * optional app-managed datasets, date-range cutoffs, selected conversations, and opt-in
+ * SMS clutter exclusions can be configured cleanly.
  */
 @Serializable
 data class BackupContentSelection(
@@ -54,11 +104,18 @@ data class BackupContentSelection(
     val customDateRangeStartEpochMs: Long? = null,
     val customDateRangeEndEpochMs: Long? = null,
     val includedThreadIds: Set<Long> = emptySet(),
+    val excludeOtp: Boolean = false,
+    val excludePromotions: Boolean = false,
+    val excludeSpam: Boolean = false,
 ) {
+    val hasClutterExclusions: Boolean
+        get() = excludeOtp || excludePromotions || excludeSpam
+
     val hasScopeFilters: Boolean
         get() =
             dateRangePreset != BackupDateRangePreset.ALL_TIME ||
-                includedThreadIds.isNotEmpty()
+                includedThreadIds.isNotEmpty() ||
+                hasClutterExclusions
 
     fun resolveScopeFilter(nowEpochMs: Long): BackupScopeFilter {
         val (startMs, endMs) =
@@ -81,6 +138,9 @@ data class BackupContentSelection(
             startEpochMs = startMs,
             endEpochMs = endMs,
             includedThreadIds = includedThreadIds,
+            excludeOtp = excludeOtp,
+            excludePromotions = excludePromotions,
+            excludeSpam = excludeSpam,
         )
     }
 
@@ -118,5 +178,8 @@ data class BackupContentSelection(
             endEpochMs = scopeFilter.endEpochMs,
             selectedConversationCount = scopeFilter.includedThreadIds.size.takeIf { it > 0 },
             includeMmsAttachments = includeMmsAttachments,
+            excludeOtp = excludeOtp,
+            excludePromotions = excludePromotions,
+            excludeSpam = excludeSpam,
         )
 }

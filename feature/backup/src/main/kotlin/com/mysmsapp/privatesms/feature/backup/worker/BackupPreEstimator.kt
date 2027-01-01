@@ -7,6 +7,7 @@ import android.os.StatFs
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -171,13 +172,23 @@ class DeviceBackupPreEstimator(
     ): Pair<MutableEstimateAccumulator, Long?> =
         coroutineScope {
             val suppressionDeferred = CompletableDeferred<TelephonySuppressionFilter>()
+            val auditDaoDeferred =
+                if (canReadSms && scopeFilter.hasClutterExclusions) {
+                    CompletableDeferred<ClassificationAuditDao?>()
+                } else {
+                    null
+                }
             val smsDeferred =
                 if (canReadSms) {
                     async(dispatcherProvider.io) {
                         MutableEstimateAccumulator().also { acc ->
-                            accumulateTelephonySmsEstimate(context.contentResolver, scopeFilter, acc) {
-                                suppressionDeferred.await()
-                            }
+                            accumulateTelephonySmsEstimate(
+                                contentResolver = context.contentResolver,
+                                scopeFilter = scopeFilter,
+                                acc = acc,
+                                awaitSuppressionFilter = { suppressionDeferred.await() },
+                                awaitClassificationAuditDao = auditDaoDeferred?.let { deferred -> { deferred.await() } },
+                            )
                         }
                     }
                 } else {
@@ -200,7 +211,7 @@ class DeviceBackupPreEstimator(
                 }
             val vaultTrashDeferred =
                 async(dispatcherProvider.io) {
-                    val db = loadDatabaseAndCompleteSuppression(canReadSms, suppressionDeferred)
+                    val db = loadDatabaseAndCompleteSuppression(canReadSms, suppressionDeferred, auditDaoDeferred)
                     MutableEstimateAccumulator().also { acc ->
                         accumulateVaultTrashEstimate(db, scopeFilter, includeMmsAttachments, includeVaultMetadata, acc)
                     }
@@ -218,6 +229,7 @@ class DeviceBackupPreEstimator(
     private suspend fun loadDatabaseAndCompleteSuppression(
         canReadSms: Boolean,
         suppressionDeferred: CompletableDeferred<TelephonySuppressionFilter>,
+        auditDaoDeferred: CompletableDeferred<ClassificationAuditDao?>? = null,
     ): PrivateSmsDatabase =
         try {
             val db = databaseProvider.get()
@@ -228,12 +240,15 @@ class DeviceBackupPreEstimator(
                     TelephonySuppressionFilter.EMPTY
                 }
             suppressionDeferred.complete(filter)
+            auditDaoDeferred?.complete(db.classificationAuditDao())
             db
         } catch (ce: CancellationException) {
             suppressionDeferred.cancel(ce)
+            auditDaoDeferred?.cancel(ce)
             throw ce
         } catch (t: Throwable) {
             suppressionDeferred.complete(TelephonySuppressionFilter.FAIL_CLOSED)
+            auditDaoDeferred?.complete(null)
             throw t
         }
 

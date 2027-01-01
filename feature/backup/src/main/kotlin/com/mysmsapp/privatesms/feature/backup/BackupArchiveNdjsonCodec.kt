@@ -28,6 +28,9 @@ data class BackupArchiveScopeSummary(
     val endEpochMs: Long? = null,
     val selectedConversationCount: Int? = null,
     val includeMmsAttachments: Boolean = true,
+    val excludeOtp: Boolean = false,
+    val excludePromotions: Boolean = false,
+    val excludeSpam: Boolean = false,
 )
 
 @Serializable

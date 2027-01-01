@@ -257,6 +257,9 @@ private fun appendSelection(
     digest.updateLightweightField(selection.customDateRangeStartEpochMs?.toString().orEmpty())
     digest.updateLightweightField(selection.customDateRangeEndEpochMs?.toString().orEmpty())
     digest.updateLightweightField(selection.includedThreadIds.sorted().joinToString(","))
+    digest.updateLightweightField(selection.excludeOtp.toString())
+    digest.updateLightweightField(selection.excludePromotions.toString())
+    digest.updateLightweightField(selection.excludeSpam.toString())
 }
 
 private suspend fun appendFilteredSettings(
