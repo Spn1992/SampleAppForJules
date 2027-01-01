@@ -1013,6 +1013,70 @@ class VaultPinBiometricUnlockPersistenceTest {
         readErrorSession.lockSessionOnBackground()
         assertFalse(readErrorSession.isAppUnlocked.value, "Storage read error must force immediate background lock")
     }
+
+    @Test
+    fun `disabled biometric unlock rejects biometric unlock, hidden vault recovery, and pin config authorization`() {
+        val session =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("4829".toCharArray(), hasExistingProtectedVaultItems = false)
+                configureDecoyVaultPin("9999".toCharArray())
+                setHideVaultEntryPoints(true)
+                setAppLockEnabled(true)
+                setBiometricUnlockEnabled(false)
+                lockSession()
+            }
+
+        assertThrows(IllegalStateException::class.java) { session.unlockAppWithBiometricSuccess() }
+        assertFalse(session.isAppUnlocked.value)
+
+        assertThrows(IllegalStateException::class.java) {
+            session.recoverHiddenVaultEntryPointsAfterBiometricVerification()
+        }
+        assertTrue(session.isHideVaultEntryPointsEnabled.value)
+
+        assertThrows(IllegalStateException::class.java) {
+            session.recordBiometricVerificationForAction(allowPinConfiguration = true)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            session.configureVaultPin("6543".toCharArray(), hasExistingProtectedVaultItems = false)
+        }
+
+        // Decoy session still cannot re-enable biometrics; UNLOCKED_REAL session can
+        assertEquals(VaultSessionMode.UNLOCKED_DECOY, session.unlockVaultWithPinForMode("9999".toCharArray()))
+        assertThrows(IllegalStateException::class.java) { session.setBiometricUnlockEnabled(true) }
+        assertFalse(session.isBiometricUnlockEnabled.value)
+
+        assertEquals(VaultSessionMode.UNLOCKED_REAL, session.unlockVaultWithPinForMode("4829".toCharArray()))
+        session.setBiometricUnlockEnabled(true)
+        assertTrue(session.isBiometricUnlockEnabled.value)
+    }
+
+    @Test
+    fun `biometric opt-out guard preserves storage read error recovery and initial no-PIN bootstrap`() {
+        val brokenStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+
+                override fun read(): VaultPinRecord = throw IOException("Simulated keystore read failure")
+
+                override fun write(record: VaultPinRecord) = Unit
+
+                override fun clear() = Unit
+            }
+        val readErrorSession = VaultAuthSessionManager(pinStore = brokenStore, pbkdf2Iterations = 10_000)
+        assertTrue(readErrorSession.hasPinStorageReadError.value)
+        readErrorSession.unlockAppWithBiometricSuccess()
+        assertTrue(readErrorSession.isAppUnlocked.value)
+        readErrorSession.recordBiometricVerificationForAction(allowPinConfiguration = true)
+        readErrorSession.recoverHiddenVaultEntryPointsAfterBiometricVerification()
+
+        val freshSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        assertFalse(freshSession.isPinConfigured.value)
+        assertTrue(freshSession.canBootstrapInitialPin(hasExistingProtectedVaultItems = false))
+        freshSession.recordBiometricVerificationForAction(allowPinConfiguration = true)
+        freshSession.configureVaultPin("2468".toCharArray(), hasExistingProtectedVaultItems = false)
+        assertTrue(freshSession.isPinConfigured.value)
+    }
 }
 
 internal class ThreadRecordingDelayedVaultPinStore(

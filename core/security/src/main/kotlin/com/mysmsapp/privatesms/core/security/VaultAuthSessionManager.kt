@@ -121,6 +121,12 @@ class VaultAuthSessionManager(
     private val hasDecoyPinMaterialLocked: Boolean
         get() = storedDecoySalt != null && storedDecoyPinHash != null
 
+    private val isBiometricUnlockAllowedLocked: Boolean
+        get() =
+            sessionCore.hasReadErrorLocked ||
+                !sessionCore.hasPinMaterialLocked ||
+                persistedBiometricUnlockEnabled
+
     private fun setVaultSessionModeLocked(mode: VaultSessionMode): Boolean {
         val previousMode = _vaultSessionMode.value
         _vaultSessionMode.value = mode
@@ -167,7 +173,10 @@ class VaultAuthSessionManager(
                 check(!sessionCore.hasReadErrorLocked && sessionCore.hasPinMaterialLocked) {
                     "Set up a Vault PIN before disabling biometric unlock."
                 }
-            } else if (sessionCore.hasPinMaterialLocked && !persistedBiometricUnlockEnabled) {
+            } else if (!sessionCore.hasReadErrorLocked &&
+                sessionCore.hasPinMaterialLocked &&
+                !persistedBiometricUnlockEnabled
+            ) {
                 check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
                     "Verify your Vault PIN or unlock Private Vault before re-enabling biometric unlock."
                 }
@@ -232,18 +241,18 @@ class VaultAuthSessionManager(
 
     fun recoverHiddenVaultEntryPointsAfterBiometricVerification() {
         sessionCore.withStateLock {
-            check(persistedBiometricUnlockEnabled) {
+            check(isBiometricUnlockAllowedLocked) {
                 "Biometric unlock is disabled. Verify your Vault PIN to recover hidden Vault access."
             }
         }
         sessionCore.recordBiometricSuccess { _ ->
-            check(persistedBiometricUnlockEnabled) {
+            check(isBiometricUnlockAllowedLocked) {
                 "Biometric unlock is disabled. Verify your Vault PIN to recover hidden Vault access."
             }
             // Do not unlock Private Vault; only restore visible entry points.
         }
         sessionCore.mutateDomainAndEnqueueWrite {
-            check(persistedBiometricUnlockEnabled) {
+            check(isBiometricUnlockAllowedLocked) {
                 "Biometric unlock is disabled. Verify your Vault PIN to recover hidden Vault access."
             }
             persistedHideVaultEntryPoints = false
@@ -500,12 +509,12 @@ class VaultAuthSessionManager(
         allowPinConfiguration: Boolean = false,
     ) {
         sessionCore.withStateLock {
-            check(persistedBiometricUnlockEnabled) {
+            check(isBiometricUnlockAllowedLocked) {
                 "Biometric unlock is disabled. Verify your Vault PIN instead."
             }
         }
         sessionCore.recordBiometricSuccess { now ->
-            check(persistedBiometricUnlockEnabled) {
+            check(isBiometricUnlockAllowedLocked) {
                 "Biometric unlock is disabled. Verify your Vault PIN instead."
             }
             if (!sessionCore.isHydratedOnceLocked && scope != PinVerificationScope.ACTION_ONLY) {
