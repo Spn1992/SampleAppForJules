@@ -67,6 +67,7 @@ import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.Trai1909ReportEntity
 import com.mysmsapp.privatesms.core.database.Trai1909ReportStatus
+import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
@@ -678,35 +679,32 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int {
+    override suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int =
+        restoreBlockRulesBatch(rules = rules, isAddressVaulted = null)
+
+    override suspend fun restoreBlockRulesBatch(
+        rules: List<BlockRuleBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int {
         if (rules.isEmpty()) return 0
         return withRestoreIoContext {
             val dao = databaseProvider.get().blockRuleDao()
+            val existingById =
+                if (isAddressVaulted != null) {
+                    dao
+                        .getRulesByIds(rules.mapNotNull { it.ruleId.trim().takeIf(String::isNotEmpty) })
+                        .associateBy { it.ruleId }
+                } else {
+                    emptyMap()
+                }
             var skippedCount = 0
             val entities =
                 rules.mapNotNull { record ->
-                    val ruleId = record.ruleId.trim()
-                    if (ruleId.isEmpty()) {
-                        skippedCount++
-                        return@mapNotNull null
-                    }
-                    val validated =
-                        BlockRuleValidator.validateAndNormalize(
-                            rawRuleType = record.ruleType,
-                            rawPattern = record.pattern,
-                        )
-                    if (validated == null) {
-                        skippedCount++
-                        return@mapNotNull null
-                    }
-                    BlockRuleEntity(
-                        ruleId = ruleId,
-                        ruleType = validated.ruleType,
-                        pattern = validated.displayPattern,
-                        normalizedPattern = validated.normalizedPattern,
-                        createdAtEpochMillis = record.createdAtEpochMillis,
-                        updatedAtEpochMillis = record.updatedAtEpochMillis,
-                        isEnabled = record.isEnabled,
+                    buildRestoredBlockRuleEntity(
+                        record = record,
+                        existingById = existingById,
+                        isAddressVaulted = isAddressVaulted,
+                        onInvalid = { skippedCount++ },
                     )
                 }
             if (skippedCount > 0) {
@@ -720,6 +718,70 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             entities.size
         }
+    }
+
+    @Suppress("ReturnCount")
+    private fun buildRestoredBlockRuleEntity(
+        record: BlockRuleBackupRecord,
+        existingById: Map<String, BlockRuleEntity>,
+        isAddressVaulted: ((String) -> Boolean)?,
+        onInvalid: () -> Unit,
+    ): BlockRuleEntity? {
+        val ruleId = record.ruleId.trim()
+        if (ruleId.isEmpty()) {
+            onInvalid()
+            return null
+        }
+        val validated =
+            BlockRuleValidator.validateAndNormalize(
+                rawRuleType = record.ruleType,
+                rawPattern = record.pattern,
+            )
+        if (validated == null) {
+            onInvalid()
+            return null
+        }
+        if (isBlockRuleRestoreBlockedByVault(
+                displayPattern = validated.displayPattern,
+                normalizedPattern = validated.normalizedPattern,
+                existing = existingById[ruleId],
+                isAddressVaulted = isAddressVaulted,
+            )
+        ) {
+            return null
+        }
+        return BlockRuleEntity(
+            ruleId = ruleId,
+            ruleType = validated.ruleType,
+            pattern = validated.displayPattern,
+            normalizedPattern = validated.normalizedPattern,
+            createdAtEpochMillis = record.createdAtEpochMillis,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+            isEnabled = record.isEnabled,
+        )
+    }
+
+    private fun isBlockRuleRestoreBlockedByVault(
+        displayPattern: String,
+        normalizedPattern: String,
+        existing: BlockRuleEntity?,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Boolean {
+        if (isAddressVaulted == null) return false
+        if (BackupVaultIsolationPolicy.isBlockRuleVaulted(
+                pattern = displayPattern,
+                normalizedPattern = normalizedPattern,
+                isVaultedAddress = isAddressVaulted,
+            )
+        ) {
+            return true
+        }
+        return existing != null &&
+            BackupVaultIsolationPolicy.isBlockRuleVaulted(
+                pattern = existing.pattern,
+                normalizedPattern = existing.normalizedPattern,
+                isVaultedAddress = isAddressVaulted,
+            )
     }
 
     override suspend fun purgeDerivedArtifactsForActiveBlockRules() {
@@ -3350,31 +3412,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int {
+    override suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int =
+        restoreTrustedSendersBatch(senders = senders, isAddressVaulted = null)
+
+    override suspend fun restoreTrustedSendersBatch(
+        senders: List<TrustedSenderBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int {
         if (senders.isEmpty()) return 0
         return withRestoreIoContext {
-            val candidates =
-                senders.mapNotNull { record ->
-                    val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(record.normalizedAddress)
-                    val display = record.displayAddress.trim()
-                    val trustedId = record.trustedId.trim()
-                    if (normalized.isEmpty() || display.isEmpty() || trustedId.isEmpty()) return@mapNotNull null
-                    Triple(normalized, display, trustedId) to record
-                }
+            val candidates = filterTrustedSenderRestoreCandidates(senders, isAddressVaulted)
             if (candidates.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().trustedSenderDao()
             val existingByNormalized =
                 dao
                     .getByNormalizedAddresses(candidates.map { it.first.first })
                     .associateByTo(mutableMapOf()) { BlockRuleMatcher.normalizeTrustedSenderAddress(it.normalizedAddress) }
+            val existingVaultedIds = loadVaultedTrustedSenderIds(dao, isAddressVaulted)
             val pendingByNormalized = LinkedHashMap<String, TrustedSenderEntity>()
             var restored = 0
             for ((keys, record) in candidates) {
                 val (normalized, display, trustedId) = keys
                 val existing = existingByNormalized[normalized]
-                if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
-                    continue
-                }
+                if (isTrustedSenderCandidateSkipped(trustedId, existing, record, existingVaultedIds)) continue
                 val entity =
                     TrustedSenderEntity(
                         trustedId = existing?.trustedId ?: trustedId,
@@ -3397,7 +3457,60 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override suspend fun restoreTrai1909ReportsBatch(reports: List<Trai1909ReportBackupRecord>): Int {
+    private fun filterTrustedSenderRestoreCandidates(
+        senders: List<TrustedSenderBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): List<Pair<Triple<String, String, String>, TrustedSenderBackupRecord>> =
+        senders.mapNotNull { record ->
+            val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(record.normalizedAddress)
+            val display = record.displayAddress.trim()
+            val trustedId = record.trustedId.trim()
+            if (normalized.isEmpty() || display.isEmpty() || trustedId.isEmpty()) return@mapNotNull null
+            if (isAddressVaulted != null &&
+                BackupVaultIsolationPolicy.isTrustedSenderVaulted(
+                    normalizedAddress = normalized,
+                    displayAddress = display,
+                    isVaultedAddress = isAddressVaulted,
+                )
+            ) {
+                return@mapNotNull null
+            }
+            Triple(normalized, display, trustedId) to record
+        }
+
+    private fun isTrustedSenderCandidateSkipped(
+        trustedId: String,
+        existing: TrustedSenderEntity?,
+        record: TrustedSenderBackupRecord,
+        existingVaultedIds: Set<String>,
+    ): Boolean =
+        trustedId in existingVaultedIds ||
+            (existing != null && existing.trustedId in existingVaultedIds) ||
+            (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis)
+
+    private suspend fun loadVaultedTrustedSenderIds(
+        dao: TrustedSenderDao,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Set<String> {
+        if (isAddressVaulted == null) return emptySet()
+        return dao
+            .getAll()
+            .filter { entity ->
+                BackupVaultIsolationPolicy.isTrustedSenderVaulted(
+                    normalizedAddress = entity.normalizedAddress,
+                    displayAddress = entity.displayAddress,
+                    isVaultedAddress = isAddressVaulted,
+                )
+            }.mapTo(HashSet()) { it.trustedId }
+    }
+
+    override suspend fun restoreTrai1909ReportsBatch(reports: List<Trai1909ReportBackupRecord>): Int =
+        restoreTrai1909ReportsBatch(reports = reports, isAddressVaulted = null)
+
+    override suspend fun restoreTrai1909ReportsBatch(
+        reports: List<Trai1909ReportBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int {
         if (reports.isEmpty()) return 0
         return withRestoreIoContext {
             val validReports =
@@ -3412,7 +3525,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     .associateByTo(mutableMapOf()) { it.reportId }
             val pendingById = LinkedHashMap<String, Trai1909ReportEntity>()
             for (record in validReports) {
-                val merged = mergeTrai1909ReportEntity(record = record, existingById = existingById) ?: continue
+                val merged =
+                    mergeTrai1909ReportEntity(
+                        record = record,
+                        existingById = existingById,
+                        isAddressVaulted = isAddressVaulted,
+                    ) ?: continue
                 existingById[merged.reportId] = merged
                 pendingById[merged.reportId] = merged
             }
@@ -3428,12 +3546,24 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private fun mergeTrai1909ReportEntity(
         record: Trai1909ReportBackupRecord,
         existingById: Map<String, Trai1909ReportEntity>,
+        isAddressVaulted: ((String) -> Boolean)? = null,
     ): Trai1909ReportEntity? {
         val reportId = record.reportId.trim()
         val senderAddress = record.senderAddress.trim()
         if (reportId.isEmpty() || senderAddress.isEmpty()) return null
-        val normalizedStatus = Trai1909ReportStatus.fromStorageValue(record.status)
         val existing = existingById[reportId]
+        val normalizedSender =
+            record.normalizedSender.trim().ifEmpty { addressNormalizer.normalize(senderAddress) }
+        if (isTrai1909ReportRestoreBlockedByVault(
+                senderAddress = senderAddress,
+                normalizedSender = normalizedSender,
+                existing = existing,
+                isAddressVaulted = isAddressVaulted,
+            )
+        ) {
+            return null
+        }
+        val normalizedStatus = Trai1909ReportStatus.fromStorageValue(record.status)
         val existingStatus = existing?.let { Trai1909ReportStatus.fromStorageValue(it.status) }
         if (existingStatus == Trai1909ReportStatus.ACKNOWLEDGED &&
             normalizedStatus != Trai1909ReportStatus.ACKNOWLEDGED
@@ -3443,8 +3573,6 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
             return null
         }
-        val normalizedSender =
-            record.normalizedSender.trim().ifEmpty { addressNormalizer.normalize(senderAddress) }
         val isAcknowledged = normalizedStatus == Trai1909ReportStatus.ACKNOWLEDGED
         val carrierReferenceId =
             record.carrierReferenceId?.trim()?.takeIf { it.isNotEmpty() }
@@ -3474,6 +3602,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             updatedAtEpochMillis = record.updatedAtEpochMillis,
             acknowledgedAtEpochMillis = acknowledgedAtEpochMillis,
         )
+    }
+
+    private fun isTrai1909ReportRestoreBlockedByVault(
+        senderAddress: String,
+        normalizedSender: String,
+        existing: Trai1909ReportEntity?,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Boolean {
+        if (isAddressVaulted == null) return false
+        if (BackupVaultIsolationPolicy.isTrai1909ReportVaulted(
+                senderAddress = senderAddress,
+                normalizedSender = normalizedSender,
+                isVaultedAddress = isAddressVaulted,
+            )
+        ) {
+            return true
+        }
+        return existing != null &&
+            BackupVaultIsolationPolicy.isTrai1909ReportVaulted(
+                senderAddress = existing.senderAddress,
+                normalizedSender = existing.normalizedSender,
+                isVaultedAddress = isAddressVaulted,
+            )
     }
 
     override suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int {

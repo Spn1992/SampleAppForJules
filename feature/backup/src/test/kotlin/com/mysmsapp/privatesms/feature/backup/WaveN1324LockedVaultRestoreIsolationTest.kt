@@ -5,8 +5,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
+import com.mysmsapp.privatesms.core.database.Trai1909ReportEntity
+import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
@@ -287,6 +290,67 @@ class WaveN1324LockedVaultRestoreIsolationTest {
             ),
         )
     }
+
+    @Test
+    fun persistentStoreLockedRestore_guardsVaultedBlockRulesOnRuleIdCollisionAndPostNormalizationMatch() =
+        runBlocking {
+            val recoveryKey = RecoveryKey.generate()
+            N1381CollisionFixtures.seedVaultedBlockRules(database)
+            val archiveBytes = N1381CollisionFixtures.buildBlockRuleCollisionArchive(recoveryKey)
+
+            val persistentStore = buildPersistentRestoreStore(application, database, immediateDispatchers)
+            createRestoreManager(persistentStore).restoreFromArchiveStream(
+                openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
+                conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                contentSelection = RestoreContentSelection(includeProtectedVault = false),
+            ) as RestoreOutcome.Completed
+
+            val rulesById = database.blockRuleDao().getAllRules().associateBy { it.ruleId }
+            val senderCollision = rulesById["n1381-vault-br-sender"]
+            assertNotNull(senderCollision)
+            assertEquals("SENDER", senderCollision?.ruleType)
+            assertEquals(N1324_LOCAL_VAULT_ADDR, senderCollision?.normalizedPattern)
+
+            val keywordCollision = rulesById["n1381-vault-br-keyword"]
+            assertNotNull(keywordCollision)
+            assertEquals("SENDER", keywordCollision?.ruleType)
+            assertEquals("+15550100777", keywordCollision?.normalizedPattern)
+
+            assertNull(rulesById["n1381-parenthesized-vault-br"])
+            assertEquals(N1324_PUBLIC_ADDR, rulesById["n1381-public-br-ok"]?.normalizedPattern)
+        }
+
+    @Test
+    fun persistentStoreLockedRestore_guardsVaultedTrustedSendersAndTrai1909ReportsOnPrimaryKeyCollision() =
+        runBlocking {
+            val recoveryKey = RecoveryKey.generate()
+            N1381CollisionFixtures.seedVaultedTrustedSenderAndTraiReport(database)
+            val archiveBytes = N1381CollisionFixtures.buildTrustedAndTraiCollisionArchive(recoveryKey)
+
+            val persistentStore = buildPersistentRestoreStore(application, database, immediateDispatchers)
+            createRestoreManager(persistentStore).restoreFromArchiveStream(
+                openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
+                conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                contentSelection = RestoreContentSelection(includeProtectedVault = false),
+            ) as RestoreOutcome.Completed
+
+            val trustedById = database.trustedSenderDao().getAll().associateBy { it.trustedId }
+            val preservedTrusted = trustedById["n1381-vault-ts-collision"]
+            assertNotNull(preservedTrusted)
+            assertEquals(N1324_LOCAL_VAULT_ADDR, preservedTrusted?.normalizedAddress)
+            assertEquals("local-vault-note", preservedTrusted?.note)
+            assertEquals("+15550100222", trustedById["n1381-public-ts-ok"]?.normalizedAddress)
+
+            val traiById = database.trai1909ReportDao().getAll().associateBy { it.reportId }
+            val preservedTrai = traiById["n1381-vault-trai-collision"]
+            assertNotNull(preservedTrai)
+            assertEquals(N1324_LOCAL_VAULT_ADDR, preservedTrai?.senderAddress)
+            assertEquals("DRAFT", preservedTrai?.status)
+            assertEquals(N1324_BASE_TS, preservedTrai?.updatedAtEpochMillis)
+            assertEquals(N1324_PUBLIC_ADDR, traiById["n1381-public-trai-ok"]?.senderAddress)
+        }
 }
 
 private fun createRestoreManager(store: SmsRestoreStore): BackupRestoreManager =
@@ -527,17 +591,26 @@ private class RecordingRestoreStore(
 
     override suspend fun currentOnDeviceVaultScope(): OnDeviceVaultScope? = onDeviceVaultScope
 
-    override suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int {
+    override suspend fun restoreBlockRulesBatch(
+        rules: List<BlockRuleBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int {
         recordedBlockRules.addAll(rules)
         return rules.size
     }
 
-    override suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int {
+    override suspend fun restoreTrustedSendersBatch(
+        senders: List<TrustedSenderBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int {
         recordedTrustedSenders.addAll(senders)
         return senders.size
     }
 
-    override suspend fun restoreTrai1909ReportsBatch(reports: List<Trai1909ReportBackupRecord>): Int {
+    override suspend fun restoreTrai1909ReportsBatch(
+        reports: List<Trai1909ReportBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int {
         recordedTrai1909Reports.addAll(reports)
         return reports.size
     }
@@ -564,5 +637,226 @@ private class RecordingRestoreStore(
     ): Int {
         recordedSettings.putAll(settings)
         return settings.size
+    }
+}
+
+private object N1381CollisionFixtures {
+    suspend fun seedVaultedBlockRules(database: PrivateSmsDatabase) {
+        database.vaultTrashDao().upsertVaultedThread(
+            VaultedThreadEntity(
+                threadId = 88L,
+                normalizedAddressKey = N1324_LOCAL_VAULT_ADDR,
+                lockedAtMillis = N1324_BASE_TS,
+            ),
+        )
+        database.vaultTrashDao().upsertVaultedThread(
+            VaultedThreadEntity(
+                threadId = 90L,
+                normalizedAddressKey = "+15550100777",
+                lockedAtMillis = N1324_BASE_TS,
+            ),
+        )
+        database.blockRuleDao().upsertRulesInTransaction(
+            listOf(
+                BlockRuleEntity(
+                    ruleId = "n1381-vault-br-sender",
+                    ruleType = "SENDER",
+                    pattern = N1324_LOCAL_VAULT_ADDR,
+                    normalizedPattern = N1324_LOCAL_VAULT_ADDR,
+                    createdAtEpochMillis = N1324_BASE_TS,
+                    updatedAtEpochMillis = N1324_BASE_TS,
+                    isEnabled = true,
+                ),
+                BlockRuleEntity(
+                    ruleId = "n1381-vault-br-keyword",
+                    ruleType = "SENDER",
+                    pattern = "+15550100777",
+                    normalizedPattern = "+15550100777",
+                    createdAtEpochMillis = N1324_BASE_TS,
+                    updatedAtEpochMillis = N1324_BASE_TS,
+                    isEnabled = true,
+                ),
+            ),
+        )
+    }
+
+    suspend fun seedVaultedTrustedSenderAndTraiReport(database: PrivateSmsDatabase) {
+        database.vaultTrashDao().upsertVaultedThread(
+            VaultedThreadEntity(
+                threadId = 89L,
+                normalizedAddressKey = N1324_LOCAL_VAULT_ADDR,
+                lockedAtMillis = N1324_BASE_TS,
+            ),
+        )
+        database.trustedSenderDao().upsert(
+            TrustedSenderEntity(
+                trustedId = "n1381-vault-ts-collision",
+                displayAddress = N1324_LOCAL_VAULT_ADDR,
+                normalizedAddress = N1324_LOCAL_VAULT_ADDR,
+                note = "local-vault-note",
+                createdAtEpochMillis = N1324_BASE_TS,
+                updatedAtEpochMillis = N1324_BASE_TS,
+            ),
+        )
+        database.trai1909ReportDao().upsert(
+            Trai1909ReportEntity(
+                reportId = "n1381-vault-trai-collision",
+                senderAddress = N1324_LOCAL_VAULT_ADDR,
+                normalizedSender = N1324_LOCAL_VAULT_ADDR,
+                complaintExcerpt = "Vault local complaint",
+                dispatchedPayload = "Vault local payload",
+                status = "DRAFT",
+                createdAtEpochMillis = N1324_BASE_TS,
+                updatedAtEpochMillis = N1324_BASE_TS,
+            ),
+        )
+    }
+
+    fun buildBlockRuleCollisionArchive(recoveryKey: RecoveryKey): ByteArray =
+        writeArchive(recoveryKey) { write ->
+            write(
+                NdjsonArchiveRecord.BlockRule(
+                    BlockRuleBackupRecord(
+                        ruleId = "n1381-vault-br-sender",
+                        ruleType = "SENDER",
+                        pattern = N1324_PUBLIC_ADDR,
+                        normalizedPattern = N1324_PUBLIC_ADDR,
+                        createdAtEpochMillis = N1324_BASE_TS,
+                        updatedAtEpochMillis = N1324_BASE_TS + 10_000L,
+                        isEnabled = true,
+                    ),
+                ),
+            )
+            write(
+                NdjsonArchiveRecord.BlockRule(
+                    BlockRuleBackupRecord(
+                        ruleId = "n1381-vault-br-keyword",
+                        ruleType = "KEYWORD",
+                        pattern = "lottery",
+                        normalizedPattern = "lottery",
+                        createdAtEpochMillis = N1324_BASE_TS,
+                        updatedAtEpochMillis = N1324_BASE_TS + 10_000L,
+                        isEnabled = true,
+                    ),
+                ),
+            )
+            write(
+                NdjsonArchiveRecord.BlockRule(
+                    BlockRuleBackupRecord(
+                        ruleId = "n1381-parenthesized-vault-br",
+                        ruleType = "SENDER",
+                        pattern = "(+1) 555-010-0888",
+                        normalizedPattern = "(+1) 555-010-0888",
+                        createdAtEpochMillis = N1324_BASE_TS,
+                        updatedAtEpochMillis = N1324_BASE_TS + 10_000L,
+                        isEnabled = true,
+                    ),
+                ),
+            )
+            write(
+                NdjsonArchiveRecord.BlockRule(
+                    BlockRuleBackupRecord(
+                        ruleId = "n1381-public-br-ok",
+                        ruleType = "SENDER",
+                        pattern = N1324_PUBLIC_ADDR,
+                        normalizedPattern = N1324_PUBLIC_ADDR,
+                        createdAtEpochMillis = N1324_BASE_TS,
+                        updatedAtEpochMillis = N1324_BASE_TS,
+                        isEnabled = true,
+                    ),
+                ),
+            )
+        }
+
+    fun buildTrustedAndTraiCollisionArchive(recoveryKey: RecoveryKey): ByteArray =
+        writeArchive(recoveryKey) { write ->
+            write(
+                NdjsonArchiveRecord.TrustedSender(
+                    TrustedSenderBackupRecord(
+                        trustedId = "n1381-vault-ts-collision",
+                        displayAddress = N1324_PUBLIC_ADDR,
+                        normalizedAddress = N1324_PUBLIC_ADDR,
+                        note = "overwritten-public-note",
+                        createdAtEpochMillis = N1324_BASE_TS,
+                        updatedAtEpochMillis = N1324_BASE_TS + 10_000L,
+                    ),
+                ),
+            )
+            write(
+                NdjsonArchiveRecord.TrustedSender(
+                    TrustedSenderBackupRecord(
+                        trustedId = "n1381-public-ts-ok",
+                        displayAddress = "+15550100222",
+                        normalizedAddress = "+15550100222",
+                        note = "public-note",
+                        createdAtEpochMillis = N1324_BASE_TS,
+                        updatedAtEpochMillis = N1324_BASE_TS,
+                    ),
+                ),
+            )
+            write(
+                NdjsonArchiveRecord.Trai1909Report(
+                    Trai1909ReportBackupRecord(
+                        reportId = "n1381-vault-trai-collision",
+                        senderAddress = N1324_PUBLIC_ADDR,
+                        normalizedSender = N1324_PUBLIC_ADDR,
+                        complaintExcerpt = "Overwritten public complaint",
+                        dispatchedPayload = "Overwritten public payload",
+                        status = "ACKNOWLEDGED",
+                        createdAtEpochMillis = N1324_BASE_TS,
+                        updatedAtEpochMillis = N1324_BASE_TS + 10_000L,
+                        acknowledgedAtEpochMillis = N1324_BASE_TS + 10_000L,
+                    ),
+                ),
+            )
+            write(
+                NdjsonArchiveRecord.Trai1909Report(
+                    Trai1909ReportBackupRecord(
+                        reportId = "n1381-public-trai-ok",
+                        senderAddress = N1324_PUBLIC_ADDR,
+                        normalizedSender = N1324_PUBLIC_ADDR,
+                        complaintExcerpt = "Public complaint",
+                        dispatchedPayload = "Public payload",
+                        status = "DRAFT",
+                        createdAtEpochMillis = N1324_BASE_TS,
+                        updatedAtEpochMillis = N1324_BASE_TS,
+                    ),
+                ),
+            )
+        }
+
+    private fun writeArchive(
+        recoveryKey: RecoveryKey,
+        writeRecords: ((NdjsonArchiveRecord) -> Unit) -> Unit,
+    ): ByteArray {
+        val baos = ByteArrayOutputStream()
+        val sink =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream(): OutputStream = baos
+
+                override fun openInputStream(): InputStream = ByteArrayInputStream(baos.toByteArray())
+            }
+        StreamingBackupEngine().createAndVerifyBackup(
+            destinationStore = sink,
+            passphrase = "wave-n1381-passphrase".toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = N1324_FAST_ARGON2,
+            backupId = UUID.randomUUID(),
+            createdAtEpochMillis = N1324_BASE_TS,
+        ) { output ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(output)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+                    backupId = UUID.randomUUID().toString(),
+                    createdAtEpochMs = N1324_BASE_TS,
+                ),
+            )
+            writeRecords(writer::writeRecord)
+            writer.flush()
+        }
+        return baos.toByteArray()
     }
 }

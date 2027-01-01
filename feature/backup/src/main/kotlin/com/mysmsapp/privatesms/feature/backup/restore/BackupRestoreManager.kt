@@ -626,6 +626,11 @@ interface SmsRestoreStore {
 
     suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int = 0
 
+    suspend fun restoreBlockRulesBatch(
+        rules: List<BlockRuleBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int = restoreBlockRulesBatch(rules)
+
     suspend fun purgeDerivedArtifactsForActiveBlockRules(): Unit = Unit
 
     suspend fun restoreKeywordSortingRulesBatch(rules: List<KeywordSortingRuleBackupRecord>): Int = 0
@@ -733,7 +738,17 @@ interface SmsRestoreStore {
 
     suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int = 0
 
+    suspend fun restoreTrustedSendersBatch(
+        senders: List<TrustedSenderBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int = restoreTrustedSendersBatch(senders)
+
     suspend fun restoreTrai1909ReportsBatch(reports: List<Trai1909ReportBackupRecord>): Int = 0
+
+    suspend fun restoreTrai1909ReportsBatch(
+        reports: List<Trai1909ReportBackupRecord>,
+        isAddressVaulted: ((String) -> Boolean)?,
+    ): Int = restoreTrai1909ReportsBatch(reports)
 
     suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int = 0
 
@@ -3266,9 +3281,13 @@ private suspend fun flushImmediateOrganizationBuffers(
                         )
                 }
             }
+            val isAddressVaulted = vaultGate?.let { it::isAddressVaulted }
             acc.blockRulesRestored +=
                 flushChunkedOrgBuffer(acc.blockRuleBuffer) { chunk ->
-                    store.restoreBlockRulesBatch(chunk)
+                    store.restoreBlockRulesBatch(
+                        rules = chunk,
+                        isAddressVaulted = isAddressVaulted,
+                    )
                 }
         }
     }
@@ -3753,13 +3772,20 @@ private suspend fun flushRuleLedgerBuffers(
             )
         }
     }
+    val isAddressVaulted = vaultGate?.let { it::isAddressVaulted }
     acc.trustedSendersRestored +=
         flushChunkedOrgBuffer(acc.trustedSenderBuffer) { chunk ->
-            store.restoreTrustedSendersBatch(chunk)
+            store.restoreTrustedSendersBatch(
+                senders = chunk,
+                isAddressVaulted = isAddressVaulted,
+            )
         }
     acc.trai1909ReportsRestored +=
         flushChunkedOrgBuffer(acc.trai1909ReportBuffer) { chunk ->
-            store.restoreTrai1909ReportsBatch(chunk)
+            store.restoreTrai1909ReportsBatch(
+                reports = chunk,
+                isAddressVaulted = isAddressVaulted,
+            )
         }
 }
 
