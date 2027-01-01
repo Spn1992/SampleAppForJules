@@ -127,6 +127,8 @@ class WaveN976InboxSnoozePersistenceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:402")).performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_SNOOZE_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_snooze_sheet").assertIsDisplayed()

@@ -290,7 +290,9 @@ class InboxTriageAndSwipeAcceptanceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_MARK_READ_BUTTON).assertIsEnabled()
 
-        // Click Move To -> opens Move-To bottom sheet, capture screenshot, select Promotions & confirm
+        // Click Move To via selection More overflow menu -> opens Move-To bottom sheet, capture screenshot, select Promotions & confirm
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_MOVE_TO_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.MOVE_TO_SHEET).assertIsDisplayed()
@@ -302,14 +304,18 @@ class InboxTriageAndSwipeAcceptanceTest {
         assertEquals(SmsCategory.PROMOTIONS, movedCategory)
         assertEquals(RuleScope.SIMILAR_MESSAGES, movedScope)
 
-        // Re-select and verify Pin, Star, Archive callbacks
+        // Re-select and verify Pin, Star (via More overflow), and Archive (primary action) callbacks
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:201")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_PIN_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(1, pinnedCount)
 
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:201")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_STAR_BUTTON).performClick()
         composeRule.waitForIdle()

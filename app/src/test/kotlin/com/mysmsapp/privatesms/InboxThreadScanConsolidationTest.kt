@@ -223,6 +223,8 @@ class InboxThreadScanConsolidationTest {
 
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:10")).performTouchInput { longClick() }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_PIN_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(listOf("thread:10")), pinnedKeys)

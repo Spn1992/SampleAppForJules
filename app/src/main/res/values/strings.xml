@@ -38,6 +38,7 @@
     <string name="inbox_action_move_to_trash">Move to Trash</string>
     <string name="inbox_action_block">Block</string>
     <string name="inbox_action_block_unavailable_cd">No blockable single-sender conversations selected</string>
+    <string name="inbox_selection_more_actions_cd">More selection actions</string>
 
     <!-- Inbox unread filter & badge -->
     <string name="inbox_unread_filter_label">Unread</string>

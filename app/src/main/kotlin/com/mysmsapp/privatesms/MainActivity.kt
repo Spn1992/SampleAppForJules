@@ -76,12 +76,12 @@ import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -315,6 +315,7 @@ import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
 import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
+import com.mysmsapp.privatesms.feature.search.OfflineSearchViewModel
 import com.mysmsapp.privatesms.feature.settings.AppIconDisguiseRoute
 import com.mysmsapp.privatesms.feature.settings.InboxPreferencesStore
 import com.mysmsapp.privatesms.feature.settings.LauncherIconSwitchResult
@@ -475,6 +476,8 @@ object InboxTestTags {
     const val SELECTION_ARCHIVE_BUTTON = "inbox_action_archive"
     const val SELECTION_MARK_READ_BUTTON = "inbox_action_mark_read"
     const val SELECTION_MOVE_TO_BUTTON = "inbox_action_move_to"
+    const val SELECTION_MORE_BUTTON = "inbox_action_more"
+    const val SELECTION_MORE_MENU = "inbox_selection_more_menu"
     const val UNREAD_FILTER_CHIP = "inbox_filter_chip_unread"
     const val DRAFTS_FILTER_CHIP = "inbox_filter_chip_drafts"
     const val SORT_FILTER_CHIP = "inbox_filter_chip_sort"
@@ -1674,12 +1677,54 @@ class MainActivity : FragmentActivity() {
                             },
                         )
 
+                        val reducedMotion = rememberReducedMotionEnabled()
+                        val onboardingTransitions = remember(reducedMotion) { AppNavigationTransitions.onboardingSpecs(reducedMotion) }
+                        val modalTransitions = remember(reducedMotion) { AppNavigationTransitions.modalSpecs(reducedMotion) }
+                        val securityTransitions = AppNavigationTransitions.securitySpecs()
+                        var inboxFilterResetToken by rememberSaveable { mutableIntStateOf(0) }
+                        val currentSecuritySnapshot =
+                            SecuritySessionSnapshot(
+                                isAppLocked = isAppLocked,
+                                isVaultUnlocked = isVaultUnlocked,
+                                isDecoyMode = vaultSessionMode == VaultSessionMode.UNLOCKED_DECOY,
+                            )
+                        var previousSecuritySnapshot by remember { mutableStateOf(currentSecuritySnapshot) }
+                        LaunchedEffect(currentSecuritySnapshot) {
+                            val shouldReset =
+                                shouldResetInboxFiltersForSecurityTransition(
+                                    previous = previousSecuritySnapshot,
+                                    current = currentSecuritySnapshot,
+                                )
+                            previousSecuritySnapshot = currentSecuritySnapshot
+                            if (shouldReset) {
+                                selectedSimSubscriptionId = null
+                                inboxFilterResetToken += 1
+                            }
+                        }
+
                         Box(modifier = Modifier.fillMaxSize()) {
                             NavHost(
                                 navController = navController,
                                 startDestination = startDestination,
+                                enterTransition = {
+                                    AppNavigationTransitions.defaultSpecs(this, reducedMotion).enter
+                                },
+                                exitTransition = {
+                                    AppNavigationTransitions.defaultSpecs(this, reducedMotion).exit
+                                },
+                                popEnterTransition = {
+                                    AppNavigationTransitions.defaultSpecs(this, reducedMotion).popEnter
+                                },
+                                popExitTransition = {
+                                    AppNavigationTransitions.defaultSpecs(this, reducedMotion).popExit
+                                },
                             ) {
-                                composable<AppRoutes.Onboarding> {
+                                composable<AppRoutes.Onboarding>(
+                                    enterTransition = { onboardingTransitions.enter },
+                                    exitTransition = { onboardingTransitions.exit },
+                                    popEnterTransition = { onboardingTransitions.popEnter },
+                                    popExitTransition = { onboardingTransitions.popExit },
+                                ) {
                                     val vm: OnboardingViewModel = hiltViewModel()
                                     LaunchedEffect(completedBackupRestoreDuringOnboarding) {
                                         if (completedBackupRestoreDuringOnboarding) {
@@ -2681,6 +2726,7 @@ class MainActivity : FragmentActivity() {
                                         availableSims = availableSims,
                                         selectedSimSubscriptionId = selectedSimSubscriptionId,
                                         onSelectSimFilter = { selectedSimSubscriptionId = it },
+                                        filterResetToken = inboxFilterResetToken,
                                         otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                         otpExpiryMinutes = otpExpiryMinutes,
                                         onOtpExpiryMinutesChange = { minutes ->
@@ -3204,7 +3250,12 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable<ComposeDestination> { backStackEntry ->
+                                composable<ComposeDestination>(
+                                    enterTransition = { modalTransitions.enter },
+                                    exitTransition = { modalTransitions.exit },
+                                    popEnterTransition = { modalTransitions.popEnter },
+                                    popExitTransition = { modalTransitions.popExit },
+                                ) { backStackEntry ->
                                     val vm: ComposeViewModel = hiltViewModel()
                                     val route = backStackEntry.toRoute<ComposeDestination>()
                                     val recipientsArg = route.recipients
@@ -3582,7 +3633,12 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
 
-                                composable<ApplockDestination> {
+                                composable<ApplockDestination>(
+                                    enterTransition = { securityTransitions.enter },
+                                    exitTransition = { securityTransitions.exit },
+                                    popEnterTransition = { securityTransitions.popEnter },
+                                    popExitTransition = { securityTransitions.popExit },
+                                ) {
                                     val hasExistingProtectedVaultItems =
                                         rememberHasExistingProtectedVaultItems(privateSmsDatabase)
                                     val aliasManager = remember { launcherAliasManager.get() }
@@ -3671,7 +3727,12 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
 
-                                composable<AppRoutes.VaultAndRecycleBin> {
+                                composable<AppRoutes.VaultAndRecycleBin>(
+                                    enterTransition = { securityTransitions.enter },
+                                    exitTransition = { securityTransitions.exit },
+                                    popEnterTransition = { securityTransitions.popEnter },
+                                    popExitTransition = { securityTransitions.popExit },
+                                ) {
                                     FlagSecureScreenEffect(enabled = true)
                                     val authSessionManager = remember { vaultAuthSessionManager.get() }
                                     VaultRouteLifecycleEffect(
@@ -5088,7 +5149,16 @@ internal fun MainWorkspaceShell(
     onUnlockFinanceClick: (() -> Unit)? = null,
     isAppLockEnabled: Boolean = false,
     onLockAppNow: (() -> Unit)? = null,
+    filterResetToken: Int = 0,
 ) {
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var lastAppliedSearchResetToken by rememberSaveable { mutableIntStateOf(filterResetToken) }
+    LaunchedEffect(filterResetToken) {
+        if (filterResetToken != lastAppliedSearchResetToken) {
+            searchQuery = ""
+            lastAppliedSearchResetToken = filterResetToken
+        }
+    }
     BackHandler(enabled = activeSection != PrimarySectionTab.MESSAGES) {
         onSelectSection(PrimarySectionTab.MESSAGES)
     }
@@ -5195,6 +5265,7 @@ internal fun MainWorkspaceShell(
                                 onRequestDefaultSmsRole = onRequestDefaultSmsRole,
                                 isAppLockEnabled = isAppLockEnabled,
                                 onLockAppNow = onLockAppNow,
+                                filterResetToken = filterResetToken,
                             )
                         }
                     }
@@ -5229,10 +5300,9 @@ internal fun MainWorkspaceShell(
                                 remember(visibleMessages, blockedSenderFilter) {
                                     blockedSenderFilter.filterVisibleSearchMessages(visibleMessages)
                                 }
-                            var query by remember { mutableStateOf("") }
                             val filtered =
-                                remember(unblockedMessages, query) {
-                                    val trimmed = query.trim()
+                                remember(unblockedMessages, searchQuery) {
+                                    val trimmed = searchQuery.trim()
                                     if (trimmed.isEmpty()) {
                                         unblockedMessages
                                     } else {
@@ -5245,8 +5315,8 @@ internal fun MainWorkspaceShell(
                                 }
                             FeatureOfflineSearchTab(
                                 results = filtered,
-                                query = query,
-                                onQueryChange = { query = it },
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
                                 onOpenConversation = { sender -> onOpenSearchConversation(sender, -1L, null) },
                                 onOpenConversationThread = { sender, threadId ->
                                     onOpenSearchConversation(sender, threadId, null)
@@ -5254,8 +5324,20 @@ internal fun MainWorkspaceShell(
                                 onOpenConversationResult = onOpenSearchConversation,
                             )
                         } else {
+                            val searchViewModel: OfflineSearchViewModel = hiltViewModel()
+                            var lastAppliedOfflineVmResetToken by rememberSaveable {
+                                mutableIntStateOf(filterResetToken)
+                            }
+                            LaunchedEffect(filterResetToken, searchViewModel) {
+                                if (filterResetToken != lastAppliedOfflineVmResetToken) {
+                                    searchViewModel.clearQuery()
+                                    searchViewModel.clearFilters()
+                                    lastAppliedOfflineVmResetToken = filterResetToken
+                                }
+                            }
                             OfflineSearchRoute(
                                 onOpenConversation = onOpenSearchConversation,
+                                viewModel = searchViewModel,
                             )
                         }
                     }
@@ -5338,6 +5420,7 @@ fun InboxHomeScreen(
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     isAppLockEnabled: Boolean = false,
     onLockAppNow: (() -> Unit)? = null,
+    filterResetToken: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val inboxContext = LocalContext.current
@@ -5386,7 +5469,13 @@ fun InboxHomeScreen(
             )
         }
     val latestThreads by rememberUpdatedState(threads)
-    var localSelectedSimId by remember(availableSims) { mutableStateOf<Int?>(null) }
+    var localSelectedSimId by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(availableSims) {
+        val currentSim = localSelectedSimId
+        if (currentSim != null && availableSims.none { it.subscriptionId == currentSim }) {
+            localSelectedSimId = null
+        }
+    }
     val activeSimFilterId = if (onSelectSimFilter != null) selectedSimSubscriptionId else localSelectedSimId
     val handleSelectSimFilter: (Int?) -> Unit =
         remember(onSelectSimFilter) {
@@ -5401,8 +5490,17 @@ fun InboxHomeScreen(
     var selectedTab by rememberSaveable { mutableStateOf(defaultInboxTab) }
     var lastAppliedDefaultTab by rememberSaveable { mutableStateOf(defaultInboxTab) }
     var selectedCustomFolder by rememberSaveable { mutableStateOf<String?>(null) }
-    var unreadOnly by remember { mutableStateOf(false) }
-    var draftsOnly by remember { mutableStateOf(false) }
+    var unreadOnly by rememberSaveable { mutableStateOf(false) }
+    var draftsOnly by rememberSaveable { mutableStateOf(false) }
+    var lastAppliedFilterResetToken by rememberSaveable { mutableIntStateOf(filterResetToken) }
+    LaunchedEffect(filterResetToken) {
+        if (filterResetToken != lastAppliedFilterResetToken) {
+            unreadOnly = false
+            draftsOnly = false
+            localSelectedSimId = null
+            lastAppliedFilterResetToken = filterResetToken
+        }
+    }
     val selectedThreadKeysState = remember { mutableStateOf(setOf<String>()) }
     val isSelectionModeState =
         remember {
@@ -5671,6 +5769,13 @@ fun InboxHomeScreen(
                 val allDisplayedSelected =
                     displayedThreadKeys.isNotEmpty() && displayedThreadKeys.all { it in selectedKeys }
 
+                var showSelectionMoreMenu by remember { mutableStateOf(false) }
+                val selectionIconButtonColors =
+                    IconButtonDefaults.iconButtonColors(
+                        contentColor = selectionContentColor,
+                        disabledContentColor = selectionContentColor.copy(alpha = 0.45f),
+                    )
+
                 PrivateSmsSelectionTopBar(
                     selectedCount = selectedKeys.size,
                     onCloseSelection = clearSelection,
@@ -5692,252 +5797,280 @@ fun InboxHomeScreen(
                         },
                     allSelected = allDisplayedSelected,
                     selectAllButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON),
-                    bottomContent = {
-                        FlowRow(
+                ) {
+                    IconButton(
+                        onClick = {
+                            val targets = selectedThreads
+                            selectedThreadKeysState.value = emptySet()
+                            onToggleArchiveThreads(targets, !allArchived)
+                        },
+                        colors = selectionIconButtonColors,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(InboxTestTags.SELECTION_ARCHIVE_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = if (allArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                            contentDescription =
+                                stringResource(
+                                    if (allArchived) {
+                                        R.string.inbox_action_unarchive
+                                    } else {
+                                        R.string.inbox_action_archive
+                                    },
+                                ),
+                        )
+                    }
+
+                    IconButton(
+                        enabled = isSmsRoleHeld,
+                        onClick = {
+                            val targets = selectedThreads
+                            selectedThreadKeysState.value = emptySet()
+                            onToggleReadThreads(targets, anyUnread)
+                        },
+                        colors = selectionIconButtonColors,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(InboxTestTags.SELECTION_MARK_READ_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = if (anyUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
+                            contentDescription =
+                                stringResource(
+                                    if (anyUnread) {
+                                        R.string.inbox_action_mark_read
+                                    } else {
+                                        R.string.inbox_action_mark_unread
+                                    },
+                                ),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            val targets = selectedThreads
+                            selectedThreadKeysState.value = emptySet()
+                            onMoveThreadsToTrash(targets)
+                        },
+                        colors = selectionIconButtonColors,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(InboxTestTags.SELECTION_MOVE_TO_TRASH_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.inbox_action_move_to_trash),
+                        )
+                    }
+
+                    if (!hideVaultEntryPoints) {
+                        IconButton(
+                            onClick = { requestLockThreadsToVault(selectedThreads, true) },
+                            colors = selectionIconButtonColors,
                             modifier =
                                 Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON),
                         ) {
-                            TextButton(
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = stringResource(R.string.inbox_action_lock_to_vault),
+                            )
+                        }
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { showSelectionMoreMenu = true },
+                            colors = selectionIconButtonColors,
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(InboxTestTags.SELECTION_MORE_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.inbox_selection_more_actions_cd),
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showSelectionMoreMenu,
+                            onDismissRequest = { showSelectionMoreMenu = false },
+                            modifier = Modifier.testTag(InboxTestTags.SELECTION_MORE_MENU),
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                if (allPinned) R.string.inbox_action_unpin else R.string.inbox_action_pin,
+                                            ),
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.PushPin,
+                                        contentDescription = null,
+                                    )
+                                },
                                 onClick = {
+                                    showSelectionMoreMenu = false
                                     val targets = selectedThreads
                                     selectedThreadKeysState.value = emptySet()
                                     onTogglePinThreads(targets, !allPinned)
                                 },
-                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag(InboxTestTags.SELECTION_PIN_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PushPin,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text =
-                                        stringResource(
-                                            if (allPinned) R.string.inbox_action_unpin else R.string.inbox_action_pin,
-                                        ),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
+                            )
 
-                            TextButton(
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                if (allStarred) R.string.inbox_action_unstar else R.string.inbox_action_star,
+                                            ),
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (allStarred) Icons.Outlined.StarOutline else Icons.Filled.Star,
+                                        contentDescription = null,
+                                    )
+                                },
                                 onClick = {
+                                    showSelectionMoreMenu = false
                                     val targets = selectedThreads
                                     selectedThreadKeysState.value = emptySet()
                                     onToggleStarThreads(targets, !allStarred)
                                 },
-                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag(InboxTestTags.SELECTION_STAR_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = if (allStarred) Icons.Outlined.StarOutline else Icons.Filled.Star,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text =
-                                        stringResource(
-                                            if (allStarred) R.string.inbox_action_unstar else R.string.inbox_action_star,
-                                        ),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
+                            )
 
-                            TextButton(
-                                onClick = {
-                                    val targets = selectedThreads
-                                    selectedThreadKeysState.value = emptySet()
-                                    onToggleArchiveThreads(targets, !allArchived)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(text = stringResource(R.string.inbox_action_move_to))
                                 },
-                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag(InboxTestTags.SELECTION_ARCHIVE_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = if (allArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text =
-                                        stringResource(
-                                            if (allArchived) {
-                                                R.string.inbox_action_unarchive
-                                            } else {
-                                                R.string.inbox_action_archive
-                                            },
-                                        ),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
-
-                            TextButton(
-                                enabled = isSmsRoleHeld,
-                                onClick = {
-                                    val targets = selectedThreads
-                                    selectedThreadKeysState.value = emptySet()
-                                    onToggleReadThreads(targets, anyUnread)
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                                        contentDescription = null,
+                                    )
                                 },
-                                colors =
-                                    ButtonDefaults.textButtonColors(
-                                        contentColor = selectionContentColor,
-                                        disabledContentColor = selectionContentColor.copy(alpha = 0.45f),
-                                    ),
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag(InboxTestTags.SELECTION_MARK_READ_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = if (anyUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text =
-                                        stringResource(
-                                            if (anyUnread) {
-                                                R.string.inbox_action_mark_read
-                                            } else {
-                                                R.string.inbox_action_mark_unread
-                                            },
-                                        ),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
-
-                            TextButton(
                                 onClick = {
+                                    showSelectionMoreMenu = false
                                     val targets = selectedThreads
                                     selectedThreadKeysState.value = emptySet()
                                     moveToSheetThreads = targets
                                 },
-                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag(InboxTestTags.SELECTION_MOVE_TO_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.inbox_action_move_to),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
+                            )
 
-                            TextButton(
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                if (allMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute,
+                                            ),
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector =
+                                            if (allMuted) {
+                                                Icons.Outlined.NotificationsActive
+                                            } else {
+                                                Icons.Outlined.NotificationsOff
+                                            },
+                                        contentDescription = null,
+                                    )
+                                },
                                 onClick = {
+                                    showSelectionMoreMenu = false
                                     val targets = selectedThreads
                                     selectedThreadKeysState.value = emptySet()
                                     onToggleMuteThreads(targets, !allMuted)
                                 },
-                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag(InboxTestTags.SELECTION_MUTE_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector =
-                                        if (allMuted) {
-                                            Icons.Outlined.NotificationsActive
-                                        } else {
-                                            Icons.Outlined.NotificationsOff
-                                        },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text =
-                                        stringResource(
-                                            if (allMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute,
-                                        ),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
+                            )
 
-                            TextButton(
+                            DropdownMenuItem(
+                                text = {
+                                    Text(text = stringResource(R.string.inbox_action_snooze))
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Snooze,
+                                        contentDescription = null,
+                                    )
+                                },
                                 onClick = {
+                                    showSelectionMoreMenu = false
                                     val targets = selectedThreads
                                     selectedThreadKeysState.value = emptySet()
                                     snoozeSheetThreads = targets
                                 },
-                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag(InboxTestTags.SELECTION_SNOOZE_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Snooze,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.inbox_action_snooze),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
+                            )
 
                             if (draftSelectedThreads.isNotEmpty()) {
-                                TextButton(
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(text = stringResource(R.string.inbox_action_discard_draft))
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteSweep,
+                                            contentDescription = null,
+                                        )
+                                    },
                                     onClick = {
+                                        showSelectionMoreMenu = false
                                         pendingDiscardDraftConfirmThreads = draftSelectedThreads
                                         clearSelectionOnDiscardDraftConfirm = true
                                     },
-                                    colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                     modifier =
                                         Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag(InboxTestTags.SELECTION_DISCARD_DRAFT_BUTTON),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteSweep,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.inbox_action_discard_draft),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        modifier = Modifier.padding(start = 4.dp),
-                                    )
-                                }
+                                )
                             }
 
-                            TextButton(
+                            DropdownMenuItem(
                                 enabled = canBlockSelected,
+                                text = {
+                                    Text(text = stringResource(R.string.inbox_action_block))
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Block,
+                                        contentDescription = null,
+                                    )
+                                },
                                 onClick = {
+                                    showSelectionMoreMenu = false
                                     pendingBlockConfirmThreads = selectedThreads
                                 },
-                                colors =
-                                    ButtonDefaults.textButtonColors(
-                                        contentColor = selectionContentColor,
-                                        disabledContentColor = selectionContentColor.copy(alpha = 0.45f),
-                                    ),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
@@ -5946,62 +6079,8 @@ fun InboxHomeScreen(
                                                 stateDescription = blockUnavailableDescription
                                             }
                                         }.testTag(InboxTestTags.SELECTION_BLOCK_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Block,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.inbox_action_block),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
+                            )
                         }
-                    },
-                ) {
-                    TextButton(
-                        onClick = { requestLockThreadsToVault(selectedThreads, true) },
-                        colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.inbox_action_lock_to_vault),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            val targets = selectedThreads
-                            selectedThreadKeysState.value = emptySet()
-                            onMoveThreadsToTrash(targets)
-                        },
-                        colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(InboxTestTags.SELECTION_MOVE_TO_TRASH_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.inbox_action_move_to_trash),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
                     }
                 }
             } else {

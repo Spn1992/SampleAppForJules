@@ -125,14 +125,24 @@ class InboxDiscardDraftTest {
         }
         composeRule.waitForIdle()
 
-        // Selecting only non-draft thread hides selection Discard draft button
+        // Selecting only non-draft thread hides selection Discard draft item in More overflow
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:704")).performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_TOP_BAR).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_DISCARD_DRAFT_BUTTON).assertDoesNotExist()
+        // Exit selection mode via back press, then select both non-draft + draft thread -> Discard draft appears
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
 
-        // Adding draft thread shows selection Discard draft button
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:704")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:703")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_DISCARD_DRAFT_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()

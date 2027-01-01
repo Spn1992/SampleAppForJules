@@ -208,6 +208,11 @@ class WaveO3InboxPerfOrgContrastTest {
                 .performTouchInput { longClick() }
             composeRule.waitForIdle()
             composeRule
+                .onNodeWithTag(InboxTestTags.SELECTION_MORE_BUTTON)
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+            composeRule
                 .onNodeWithTag(InboxTestTags.SELECTION_MUTE_BUTTON)
                 .assertIsDisplayed()
                 .performClick()
