@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.applock
 
 import android.content.res.Resources
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -14,7 +15,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -36,15 +37,24 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractive
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 
 @Composable
-internal fun BackgroundGraceSelectorCard(
-    selectedGraceMillis: Long,
-    onSelectGrace: (Long) -> Unit,
+internal fun AppLockPresetSelectorCard(
+    cardTestTag: String,
+    icon: ImageVector,
+    title: String,
+    helperText: String,
+    presets: List<Long>,
+    selectedPresetMillis: Long,
+    formatPresetLabel: @Composable (Long) -> String,
+    @StringRes selectedContentDescriptionRes: Int,
+    @StringRes unselectedContentDescriptionRes: Int,
+    optionTestTag: (Long) -> String,
+    onSelectPreset: (Long) -> Unit,
 ) {
     Surface(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(AppLockTestTags.BACKGROUND_GRACE_CARD),
+                .testTag(cardTestTag),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
@@ -57,13 +67,13 @@ internal fun BackgroundGraceSelectorCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Lock,
+                    imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = stringResource(R.string.applock_background_grace_title),
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
@@ -77,16 +87,19 @@ internal fun BackgroundGraceSelectorCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                VaultAuthSessionManager.SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS.forEach { presetMillis ->
-                    BackgroundGracePresetChip(
-                        presetMillis = presetMillis,
-                        isSelected = selectedGraceMillis == presetMillis,
-                        onSelect = { onSelectGrace(presetMillis) },
+                presets.forEach { presetMillis ->
+                    AppLockPresetChip(
+                        label = formatPresetLabel(presetMillis),
+                        isSelected = selectedPresetMillis == presetMillis,
+                        selectedContentDescriptionRes = selectedContentDescriptionRes,
+                        unselectedContentDescriptionRes = unselectedContentDescriptionRes,
+                        testTag = optionTestTag(presetMillis),
+                        onSelect = { onSelectPreset(presetMillis) },
                     )
                 }
             }
             Text(
-                text = stringResource(R.string.applock_background_grace_helper),
+                text = helperText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -95,17 +108,19 @@ internal fun BackgroundGraceSelectorCard(
 }
 
 @Composable
-private fun BackgroundGracePresetChip(
-    presetMillis: Long,
+private fun AppLockPresetChip(
+    label: String,
     isSelected: Boolean,
+    @StringRes selectedContentDescriptionRes: Int,
+    @StringRes unselectedContentDescriptionRes: Int,
+    testTag: String,
     onSelect: () -> Unit,
 ) {
-    val label = formatBackgroundGraceLabel(presetMillis)
     val optionContentDescription =
         if (isSelected) {
-            stringResource(R.string.applock_background_grace_selected_cd_format, label)
+            stringResource(selectedContentDescriptionRes, label)
         } else {
-            stringResource(R.string.applock_background_grace_set_cd_format, label)
+            stringResource(unselectedContentDescriptionRes, label)
         }
     Surface(
         shape = CircleShape,
@@ -131,7 +146,7 @@ private fun BackgroundGracePresetChip(
                     onClick = onSelect,
                 ).semantics {
                     contentDescription = optionContentDescription
-                }.testTag(AppLockTestTags.backgroundGraceOption(presetMillis)),
+                }.testTag(testTag),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),

@@ -5,7 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,12 +16,9 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -46,12 +42,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -62,12 +55,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
-import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveTopBarWithBadge
 import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinModalSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
@@ -1162,14 +1153,37 @@ fun AppLockScreen(
                 )
             }
 
-            InactivityTimeoutSelectorCard(
-                selectedTimeoutMillis = inactivityTimeoutMillis,
-                onSelectTimeout = onSelectInactivityTimeout,
+            AppLockPresetSelectorCard(
+                cardTestTag = AppLockTestTags.TIMEOUT_CARD,
+                icon = Icons.Outlined.Schedule,
+                title = stringResource(R.string.applock_timeout_title),
+                helperText = stringResource(R.string.applock_timeout_helper),
+                presets = VaultAuthSessionManager.SUPPORTED_INACTIVITY_TIMEOUTS_MILLIS,
+                selectedPresetMillis = inactivityTimeoutMillis,
+                formatPresetLabel = { presetMillis ->
+                    stringResource(
+                        R.string.applock_timeout_minutes_format,
+                        (presetMillis / 60_000L).coerceAtLeast(1L),
+                    )
+                },
+                selectedContentDescriptionRes = R.string.applock_timeout_selected_cd_format,
+                unselectedContentDescriptionRes = R.string.applock_timeout_set_cd_format,
+                optionTestTag = AppLockTestTags::timeoutOption,
+                onSelectPreset = onSelectInactivityTimeout,
             )
 
-            BackgroundGraceSelectorCard(
-                selectedGraceMillis = backgroundGraceTimeoutMillis,
-                onSelectGrace = onSelectBackgroundGraceTimeout,
+            AppLockPresetSelectorCard(
+                cardTestTag = AppLockTestTags.BACKGROUND_GRACE_CARD,
+                icon = Icons.Outlined.Lock,
+                title = stringResource(R.string.applock_background_grace_title),
+                helperText = stringResource(R.string.applock_background_grace_helper),
+                presets = VaultAuthSessionManager.SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS,
+                selectedPresetMillis = backgroundGraceTimeoutMillis,
+                formatPresetLabel = { presetMillis -> formatBackgroundGraceLabel(presetMillis) },
+                selectedContentDescriptionRes = R.string.applock_background_grace_selected_cd_format,
+                unselectedContentDescriptionRes = R.string.applock_background_grace_set_cd_format,
+                optionTestTag = AppLockTestTags::backgroundGraceOption,
+                onSelectPreset = onSelectBackgroundGraceTimeout,
             )
 
             Surface(
@@ -1426,124 +1440,4 @@ internal fun AppLockFeedbackBanner(
             }
         },
     )
-}
-
-@Composable
-private fun InactivityTimeoutSelectorCard(
-    selectedTimeoutMillis: Long,
-    onSelectTimeout: (Long) -> Unit,
-) {
-    Surface(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag(AppLockTestTags.TIMEOUT_CARD),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Schedule,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = stringResource(R.string.applock_timeout_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.semantics { heading() },
-                )
-            }
-            FlowRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                VaultAuthSessionManager.SUPPORTED_INACTIVITY_TIMEOUTS_MILLIS.forEach { presetMillis ->
-                    val isSelected = selectedTimeoutMillis == presetMillis
-                    val label =
-                        stringResource(
-                            R.string.applock_timeout_minutes_format,
-                            (presetMillis / 60_000L).coerceAtLeast(1L),
-                        )
-                    val optionContentDescription =
-                        if (isSelected) {
-                            stringResource(R.string.applock_timeout_selected_cd_format, label)
-                        } else {
-                            stringResource(R.string.applock_timeout_set_cd_format, label)
-                        }
-                    Surface(
-                        shape = CircleShape,
-                        color =
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                        border =
-                            if (isSelected) {
-                                PrivateSmsInteractiveSurfaceDefaults.prominentBorder()
-                            } else {
-                                PrivateSmsInteractiveSurfaceDefaults.border()
-                            },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(CircleShape)
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = { onSelectTimeout(presetMillis) },
-                                ).semantics {
-                                    contentDescription = optionContentDescription
-                                }.testTag(AppLockTestTags.timeoutOption(presetMillis)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            val relaxLineCaps =
-                                LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color =
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
-                            )
-                        }
-                    }
-                }
-            }
-            Text(
-                text = stringResource(R.string.applock_timeout_helper),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
 }
