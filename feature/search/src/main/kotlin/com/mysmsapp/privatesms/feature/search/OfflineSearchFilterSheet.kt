@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Drafts
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -93,6 +94,7 @@ internal data class OfflineSearchFilterCallbacks(
     val onToggleStarredOnly: (() -> Unit)? = null,
     val onToggleUnreadOnly: (() -> Unit)? = null,
     val onToggleDraftsOnly: (() -> Unit)? = null,
+    val onToggleFailedOnly: (() -> Unit)? = null,
     val onToggleLinksOnly: (() -> Unit)? = null,
     val onToggleAmountOnly: (() -> Unit)? = null,
     val onSetAmountRange: ((Double?, Double?) -> Unit)? = null,
@@ -119,6 +121,7 @@ internal data class OfflineSearchFilterCallbacks(
                 onToggleStarredOnly != null ||
                 onToggleUnreadOnly != null ||
                 onToggleDraftsOnly != null ||
+                onToggleFailedOnly != null ||
                 onToggleLinksOnly != null ||
                 onToggleAmountOnly != null ||
                 onSetAmountRange != null ||
@@ -855,6 +858,20 @@ private fun StatusAndContentFilterSection(
                 },
                 label = { Text(stringResource(R.string.offline_search_filter_drafts)) },
                 modifier = Modifier.testTag("search_filter_drafts"),
+            )
+            PrivateSmsFilterChip(
+                selected = filters.failedOnly,
+                onClick = { callbacks.onToggleFailedOnly?.invoke() },
+                enabled = callbacks.onToggleFailedOnly != null,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text(stringResource(R.string.offline_search_filter_failed)) },
+                modifier = Modifier.testTag("search_filter_failed"),
             )
             PrivateSmsFilterChip(
                 selected = filters.linksOnly,

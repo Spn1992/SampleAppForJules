@@ -38,6 +38,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -80,6 +81,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 
+@Suppress("LargeClass")
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -708,6 +710,199 @@ class OfflineSearchSheetAndNewFiltersTest {
         }
     }
 
+    private suspend fun seedFailedSearchFixture(): Pair<Long, Long> {
+        val failedUnreadId = insertMessage(101L, "+15550009001", "Failed urgent text", isRead = false)
+        val failedReadId = insertMessage(102L, "+15550009002", "Failed read text", isRead = true)
+        insertMessage(103L, "+15550009003", "Healthy text", isRead = false)
+        insertMessage(104L, "+15550009004", "Vault failed text", isRead = false, storageState = MessageStorageState.VAULT_OWNED)
+        insertMessage(105L, "+15550009005", "Trash failed text", isRead = false, storageState = MessageStorageState.TRASH_OWNED)
+        db.inboxThreadSummaryDao().upsertAll(
+            listOf(
+                sampleSummaryEntity(threadId = 101L, address = "+15550009001", failedMessageCount = 1),
+                sampleSummaryEntity(threadId = 102L, address = "+15550009002", failedMessageCount = 2),
+                sampleSummaryEntity(threadId = 103L, address = "+15550009003", failedMessageCount = 0),
+                sampleSummaryEntity(threadId = 104L, address = "+15550009004", failedMessageCount = 1),
+                sampleSummaryEntity(threadId = 105L, address = "+15550009005", failedMessageCount = 1),
+            ),
+        )
+        return failedUnreadId to failedReadId
+    }
+
+    @Test
+    fun repository_failedOnlyFiltersByInboxThreadSummaryFailedCount_andExcludesVaultAndTrash() =
+        runTest {
+            val (failedUnreadId, failedReadId) = seedFailedSearchFixture()
+            val boundedRepo = MessageSearchRepository(dao = db.vaultTrashDao(), database = db)
+            val unboundedRepo =
+                MessageSearchRepository(
+                    dao = db.vaultTrashDao(),
+                    boundedQueryDao = null,
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    database = db,
+                )
+
+            val failedCriteria = SearchFilterCriteria(failedOnly = true)
+            assertEquals(1, failedCriteria.activeFilterCount)
+            assertEquals(
+                setOf(failedUnreadId, failedReadId),
+                boundedRepo
+                    .searchFilteredInboxMessagesWithMetadata("", failedCriteria)
+                    .records
+                    .map { it.messageMetaId }
+                    .toSet(),
+            )
+            assertEquals(
+                setOf(failedUnreadId, failedReadId),
+                unboundedRepo
+                    .searchFilteredInboxMessagesWithMetadata("", failedCriteria)
+                    .records
+                    .map { it.messageMetaId }
+                    .toSet(),
+            )
+            assertEquals(
+                setOf(101L, 102L),
+                boundedRepo
+                    .searchFilteredInboxMessagesWithMetadata("", failedCriteria.copy(resultGrouping = SearchResultGrouping.CONVERSATIONS))
+                    .conversationGroups
+                    .map { it.threadId }
+                    .toSet(),
+            )
+            assertEquals(
+                listOf(failedUnreadId),
+                boundedRepo
+                    .searchFilteredInboxMessagesWithMetadata("", SearchFilterCriteria(failedOnly = true, unreadOnly = true))
+                    .records
+                    .map { it.messageMetaId },
+            )
+        }
+
+    @Test
+    fun savedSearchStore_persistsFailedOnly_andDefaultsMissingKeyToFalseForBackwardCompatibility() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val store = SearchPreferencesAndSavedSearchStore(db.appMetadataDao(), context.resources)
+
+            val saved =
+                store.saveSearch(
+                    name = null,
+                    query = "",
+                    filters = SearchFilterCriteria(failedOnly = true, unreadOnly = true),
+                    nowMillis = 1_765_300_000_000L,
+                )
+            assertNotNull(saved)
+            assertTrue(saved!!.filters.failedOnly)
+            assertTrue(formatSavedSearchSubtitle(context.resources, saved).contains("Failed"))
+
+            val reloaded = store.getSavedSearches()
+            assertEquals(1, reloaded.size)
+            assertTrue(reloaded.first().filters.failedOnly)
+            assertTrue(reloaded.first().filters.unreadOnly)
+
+            // Backward compatibility: legacy JSON payload without "failedOnly" key defaults to false
+            val legacyJson =
+                """
+                [
+                  {
+                    "id": "legacy-1",
+                    "name": "Legacy Unread",
+                    "query": "bank",
+                    "createdAt": 1765200000000,
+                    "unreadOnly": true,
+                    "draftsOnly": false
+                  }
+                ]
+                """.trimIndent()
+            val decoded = SearchPreferencesAndSavedSearchStore.decodeSavedSearches(legacyJson)
+            assertEquals(1, decoded.size)
+            assertTrue(decoded.first().filters.unreadOnly)
+            assertFalse(decoded.first().filters.failedOnly)
+        }
+
+    @Test
+    fun filterSheetAndViewModel_toggleFailedOnlyUpdatesActiveChipAndResults() =
+        runTest {
+            val mainDispatcher = UnconfinedTestDispatcher(testScheduler)
+            Dispatchers.setMain(mainDispatcher)
+            try {
+                insertMessage(201L, "+15550009101", "Unsent payment alert")
+                insertMessage(202L, "+15550009102", "Delivered receipt")
+                db.inboxThreadSummaryDao().upsertAll(
+                    listOf(
+                        sampleSummaryEntity(threadId = 201L, address = "+15550009101", failedMessageCount = 1),
+                        sampleSummaryEntity(threadId = 202L, address = "+15550009102", failedMessageCount = 0),
+                    ),
+                )
+                val repo = MessageSearchRepository(dao = db.vaultTrashDao(), database = db)
+                val viewModel =
+                    OfflineSearchViewModel(
+                        repository = repo,
+                        activeSimProvider = EmptyActiveSimProvider,
+                        contactsResolver = FakeContactsResolver(permissionGranted = true),
+                    )
+
+                composeRule.setContent {
+                    MySmsTheme {
+                        OfflineSearchRoute(
+                            viewModel = viewModel,
+                            onOpenConversation = { _, _, _ -> },
+                        )
+                    }
+                }
+                composeRule.waitForIdle()
+
+                composeRule.onNodeWithTag("search_filters_trigger").performClick()
+                composeRule.waitForIdle()
+                composeRule
+                    .onNodeWithTag("search_filter_failed")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                advanceUntilIdle()
+                composeRule.waitForIdle()
+
+                assertTrue(viewModel.uiState.value.filters.failedOnly)
+                assertEquals(
+                    listOf(201L),
+                    viewModel.uiState.value.results
+                        .map { it.providerMessageId },
+                )
+
+                composeRule.onNodeWithTag("search_sheet_done_button").performScrollTo().performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("search_active_filter_failed").assertIsDisplayed().performClick()
+                advanceUntilIdle()
+                composeRule.waitForIdle()
+                assertFalse(viewModel.uiState.value.filters.failedOnly)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    private fun sampleSummaryEntity(
+        threadId: Long,
+        address: String,
+        failedMessageCount: Int,
+        timestampEpochMs: Long = 1_765_200_000_000L,
+    ): InboxThreadSummaryEntity =
+        InboxThreadSummaryEntity(
+            threadKey = "thread:$threadId",
+            threadId = threadId,
+            latestMessageRowId = threadId,
+            latestMessageIsMms = false,
+            senderAddress = address,
+            snippet = "Snippet $threadId",
+            timestampEpochMs = timestampEpochMs,
+            latestMessageIsRead = true,
+            subId = -1,
+            mmsDownloadState = "NONE",
+            unreadCount = 0,
+            isOtp = false,
+            hasAutoPayNotice = false,
+            category = SmsCategory.PERSONAL.name,
+            updatedAtEpochMs = timestampEpochMs,
+            failedMessageCount = failedMessageCount,
+        )
+
     private fun createBoundedRepository(
         contactsResolver: ContactsResolver,
         activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
@@ -741,6 +936,7 @@ class OfflineSearchSheetAndNewFiltersTest {
         protocol: MessageProtocol = MessageProtocol.SMS,
         attachmentCount: Int = 0,
         mmsPhotoCount: Int = 0,
+        isRead: Boolean = true,
         timestampMillis: Long = 1_765_200_000_000L,
         storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
     ): Long {
@@ -753,7 +949,7 @@ class OfflineSearchSheetAndNewFiltersTest {
                     providerMessageId = providerId,
                     storageState = storageState,
                     timestampMillis = timestampMillis,
-                    isRead = true,
+                    isRead = isRead,
                     displayTitle = address,
                     previewSummary = body,
                     attachmentCount = attachmentCount,
