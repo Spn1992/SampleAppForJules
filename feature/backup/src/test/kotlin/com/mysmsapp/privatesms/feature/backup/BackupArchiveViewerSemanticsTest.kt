@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -337,6 +338,9 @@ class BackupArchiveViewerSemanticsTest {
             "Attachment-only bubble with blank subject/body must not expose click semantics",
             bubbleNode.config.getOrNull(SemanticsActions.OnClick),
         )
+        composeRule
+            .onNodeWithTag("${BackupArchiveViewerTestTags.MESSAGE_COPY_BTN_PREFIX}88")
+            .assertDoesNotExist()
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -385,9 +389,33 @@ class BackupArchiveViewerSemanticsTest {
         assertEquals(listOf("Copy message"), customActions.map { it.label })
         assertTrue(customActions.single().action())
 
+        assertInlineCopyButtonSemantics(composeRule = composeRule, messageId = 77L)
         val expectedText = "Trip receipt\nAttached is the hotel invoice."
-        assertEquals(List(6) { expectedText }, copied)
+        assertEquals(List(7) { expectedText }, copied)
     }
+}
+
+private fun assertInlineCopyButtonSemantics(
+    composeRule: ComposeContentTestRule,
+    messageId: Long,
+) {
+    val copyTag = "${BackupArchiveViewerTestTags.MESSAGE_COPY_BTN_PREFIX}$messageId"
+    val copyButton = composeRule.onNodeWithTag(copyTag)
+    copyButton
+        .assertIsDisplayed()
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+        .assertWidthIsAtLeast(48.dp)
+        .assertHeightIsAtLeast(48.dp)
+    assertEquals(
+        listOf("Copy message"),
+        copyButton.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription),
+    )
+    composeRule
+        .onNode(hasTestTag(copyTag) and hasAnyAncestor(hasTestTag("archive_viewer_message_$messageId")))
+        .assertDoesNotExist()
+    copyButton.performClick()
+    composeRule.waitForIdle()
 }
 
 private fun sampleMmsVaultMessage() =

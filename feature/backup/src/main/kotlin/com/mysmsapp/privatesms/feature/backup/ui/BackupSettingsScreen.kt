@@ -255,6 +255,7 @@ fun BackupSettingsRoute(
     hasExistingProtectedVaultItems: Boolean = false,
     financeAuthSessionManager: FinanceAuthSessionManager? = viewModel.financeAuthSessionManager,
     onRequestDefaultSmsRole: (() -> Unit)? = null,
+    otpClipboardAutoClearSeconds: Int = 0,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
@@ -988,6 +989,7 @@ fun BackupSettingsRoute(
             onRetryArchiveViewer = viewModel::onRetryArchiveViewer,
             onCloseArchiveViewer = viewModel::onCloseArchiveViewer,
             onLoadArchiveViewerAttachmentPreview = viewModel::loadArchiveViewerPreviewBitmap,
+            otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
             onRetryFailedOperation = {
                 when (val op = state.failedOperation) {
                     BackupRetryOperation.LocalBackup,
@@ -1302,6 +1304,7 @@ fun BackupSettingsScreen(
     onRetryArchiveViewer: () -> Unit = {},
     onCloseArchiveViewer: () -> Unit = {},
     onLoadArchiveViewerAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
+    otpClipboardAutoClearSeconds: Int = 0,
 ) {
     var currentSubScreen by rememberSaveable { mutableStateOf(BackupSubScreen.HUB) }
     val scrollState = rememberScrollState()
@@ -1400,6 +1403,7 @@ fun BackupSettingsScreen(
                         onCloseArchiveViewer()
                         currentSubScreen = BackupSubScreen.HUB
                     },
+                    otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                     onLoadAttachmentPreview = onLoadArchiveViewerAttachmentPreview,
                     modifier =
                         Modifier
