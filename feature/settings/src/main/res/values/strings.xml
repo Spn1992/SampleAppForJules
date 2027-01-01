@@ -852,6 +852,8 @@
     <string name="private_vault_clear_search_cta">Clear Search</string>
     <string name="private_vault_select_cta">Select</string>
     <string name="private_vault_lock_now_cd">Lock Private Vault</string>
+    <string name="private_vault_settings_cd">Private Vault settings</string>
+    <string name="private_vault_settings_sheet_title">Private Vault settings</string>
     <string name="private_vault_select_all_cta">Select All</string>
     <string name="private_vault_clear_selection_cta">Clear</string>
     <string name="private_vault_reader_close_cd">Close private message reader</string>
