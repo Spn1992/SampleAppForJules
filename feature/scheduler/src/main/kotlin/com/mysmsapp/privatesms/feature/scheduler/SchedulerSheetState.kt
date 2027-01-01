@@ -24,12 +24,30 @@ enum class ReschedulePreset {
     CUSTOM,
 }
 
+enum class SchedulerPendingActionType {
+    CANCEL,
+    SEND_NOW,
+    SKIP_NEXT,
+}
+
+@Serializable
+data class SchedulerPendingActionConfirmation(
+    val scheduleUuid: String,
+    val actionType: SchedulerPendingActionType,
+)
+
 data class SchedulerSheetHostState(
     val activeSheetUuid: String? = null,
     val editingUuid: String? = null,
     val needsAttentionSheetUuid: String? = null,
-    val pendingCancelUuid: String? = null,
-)
+    val pendingConfirmation: SchedulerPendingActionConfirmation? = null,
+) {
+    val pendingCancelUuid: String?
+        get() =
+            pendingConfirmation
+                ?.takeIf { it.actionType == SchedulerPendingActionType.CANCEL }
+                ?.scheduleUuid
+}
 
 @Serializable
 data class SchedulerActionSheetDraftState(
@@ -37,6 +55,7 @@ data class SchedulerActionSheetDraftState(
     val openedDirectlyInEditMode: Boolean = false,
     val mode: ActionSheetMode = ActionSheetMode.ACTIONS,
     val showCancelConfirmDialog: Boolean = false,
+    val pendingActionConfirmation: SchedulerPendingActionType? = null,
     val showDatePicker: Boolean = false,
     val showTimePicker: Boolean = false,
     val draftBody: String = "",
@@ -102,6 +121,8 @@ internal object SchedulerSheetSavedStateCodec {
     private const val KEY_EDITING_UUID = "scheduler_editing_uuid"
     private const val KEY_NEEDS_ATTENTION_SHEET_UUID = "scheduler_needs_attention_sheet_uuid"
     private const val KEY_PENDING_CANCEL_UUID = "scheduler_pending_cancel_uuid"
+    private const val KEY_PENDING_ACTION_UUID = "scheduler_pending_action_uuid"
+    private const val KEY_PENDING_ACTION_TYPE = "scheduler_pending_action_type"
     private const val KEY_ACTION_SHEET_DRAFT_JSON = "scheduler_action_sheet_draft_json"
 
     private val json =
@@ -110,14 +131,35 @@ internal object SchedulerSheetSavedStateCodec {
             encodeDefaults = true
         }
 
-    fun restoreHostState(savedStateHandle: SavedStateHandle): SchedulerSheetHostState =
-        SchedulerSheetHostState(
+    fun restoreHostState(savedStateHandle: SavedStateHandle): SchedulerSheetHostState {
+        val pendingActionUuid = savedStateHandle.get<String>(KEY_PENDING_ACTION_UUID)?.takeIf { it.isNotBlank() }
+        val pendingActionType =
+            savedStateHandle
+                .get<String>(KEY_PENDING_ACTION_TYPE)
+                ?.let { raw -> SchedulerPendingActionType.entries.firstOrNull { it.name == raw } }
+        val legacyCancelUuid = savedStateHandle.get<String>(KEY_PENDING_CANCEL_UUID)?.takeIf { it.isNotBlank() }
+        val pendingConfirmation =
+            when {
+                pendingActionUuid != null && pendingActionType != null ->
+                    SchedulerPendingActionConfirmation(
+                        scheduleUuid = pendingActionUuid,
+                        actionType = pendingActionType,
+                    )
+                legacyCancelUuid != null ->
+                    SchedulerPendingActionConfirmation(
+                        scheduleUuid = legacyCancelUuid,
+                        actionType = SchedulerPendingActionType.CANCEL,
+                    )
+                else -> null
+            }
+        return SchedulerSheetHostState(
             activeSheetUuid = savedStateHandle.get<String>(KEY_ACTIVE_SHEET_UUID)?.takeIf { it.isNotBlank() },
             editingUuid = savedStateHandle.get<String>(KEY_EDITING_UUID)?.takeIf { it.isNotBlank() },
             needsAttentionSheetUuid =
                 savedStateHandle.get<String>(KEY_NEEDS_ATTENTION_SHEET_UUID)?.takeIf { it.isNotBlank() },
-            pendingCancelUuid = savedStateHandle.get<String>(KEY_PENDING_CANCEL_UUID)?.takeIf { it.isNotBlank() },
+            pendingConfirmation = pendingConfirmation,
         )
+    }
 
     fun saveHostState(
         savedStateHandle: SavedStateHandle,
@@ -126,7 +168,9 @@ internal object SchedulerSheetSavedStateCodec {
         putOrRemove(savedStateHandle, KEY_ACTIVE_SHEET_UUID, state.activeSheetUuid)
         putOrRemove(savedStateHandle, KEY_EDITING_UUID, state.editingUuid)
         putOrRemove(savedStateHandle, KEY_NEEDS_ATTENTION_SHEET_UUID, state.needsAttentionSheetUuid)
-        putOrRemove(savedStateHandle, KEY_PENDING_CANCEL_UUID, state.pendingCancelUuid)
+        putOrRemove(savedStateHandle, KEY_PENDING_ACTION_UUID, state.pendingConfirmation?.scheduleUuid)
+        putOrRemove(savedStateHandle, KEY_PENDING_ACTION_TYPE, state.pendingConfirmation?.actionType?.name)
+        savedStateHandle.remove<String>(KEY_PENDING_CANCEL_UUID)
     }
 
     fun restoreDraft(savedStateHandle: SavedStateHandle): SchedulerActionSheetDraftState? {
@@ -231,12 +275,19 @@ internal class SchedulerSheetStateController(
             }
     }
 
-    fun requestCancelConfirmation(scheduleUuid: String) {
+    fun requestActionConfirmation(
+        scheduleUuid: String,
+        actionType: SchedulerPendingActionType,
+    ) {
         val current = hostStateInternal.value
         hostStateInternal.value =
             current
                 .copy(
-                    pendingCancelUuid = scheduleUuid,
+                    pendingConfirmation =
+                        SchedulerPendingActionConfirmation(
+                            scheduleUuid = scheduleUuid,
+                            actionType = actionType,
+                        ),
                     needsAttentionSheetUuid =
                         if (current.needsAttentionSheetUuid == scheduleUuid) null else current.needsAttentionSheetUuid,
                 ).also {
@@ -244,12 +295,16 @@ internal class SchedulerSheetStateController(
                 }
     }
 
-    fun dismissCancelConfirmation() {
+    fun dismissActionConfirmation() {
         hostStateInternal.value =
-            hostStateInternal.value.copy(pendingCancelUuid = null).also {
+            hostStateInternal.value.copy(pendingConfirmation = null).also {
                 SchedulerSheetSavedStateCodec.saveHostState(savedStateHandle, it)
             }
     }
+
+    fun requestCancelConfirmation(scheduleUuid: String) = requestActionConfirmation(scheduleUuid, SchedulerPendingActionType.CANCEL)
+
+    fun dismissCancelConfirmation() = dismissActionConfirmation()
 
     fun updateDraft(draft: SchedulerActionSheetDraftState?) {
         draftStateInternal.value = draft

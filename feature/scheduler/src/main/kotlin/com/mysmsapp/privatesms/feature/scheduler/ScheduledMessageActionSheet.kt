@@ -100,6 +100,12 @@ object ScheduledMessageActionSheetTestTags {
     const val CANCEL_CONFIRM_DIALOG = "scheduled_cancel_confirm_dialog"
     const val CANCEL_CONFIRM_BUTTON = "scheduled_cancel_confirm_button"
     const val CANCEL_DISMISS_BUTTON = "scheduled_cancel_dismiss_button"
+    const val SEND_NOW_CONFIRM_DIALOG = "scheduled_send_now_confirm_dialog"
+    const val SEND_NOW_CONFIRM_BUTTON = "scheduled_send_now_confirm_button"
+    const val SEND_NOW_DISMISS_BUTTON = "scheduled_send_now_dismiss_button"
+    const val SKIP_NEXT_CONFIRM_DIALOG = "scheduled_skip_next_confirm_dialog"
+    const val SKIP_NEXT_CONFIRM_BUTTON = "scheduled_skip_next_confirm_button"
+    const val SKIP_NEXT_DISMISS_BUTTON = "scheduled_skip_next_dismiss_button"
     const val BODY_LOCKED_BANNER = "scheduled_action_sheet_body_locked_banner"
     const val CLONE_MMS_ATTACHMENT_WARNING = "scheduled_action_sheet_clone_mms_warning"
     const val SIM_SELECTOR_ROW = "scheduled_action_sheet_sim_selector_row"
@@ -276,7 +282,9 @@ fun ScheduledMessageActionSheet(
     val isCloneMode = mode == ActionSheetMode.DUPLICATE
     val isFormMode = mode == ActionSheetMode.EDIT || isCloneMode
     val isBodyLocked = !isCloneMode && target.sentPartCount > 0
-    val showCancelConfirmDialog = effectiveDraft.showCancelConfirmDialog
+    val pendingActionConfirmation =
+        effectiveDraft.pendingActionConfirmation
+            ?: if (effectiveDraft.showCancelConfirmDialog) SchedulerPendingActionType.CANCEL else null
     val showDatePicker = effectiveDraft.showDatePicker
     val showTimePicker = effectiveDraft.showTimePicker
     val draftBody = effectiveDraft.draftBody
@@ -323,7 +331,7 @@ fun ScheduledMessageActionSheet(
 
     val latestHasUnsavedEditChanges by rememberUpdatedState(hasUnsavedEditChanges)
     val latestHasInnerModal by rememberUpdatedState(
-        showCancelConfirmDialog || showDatePicker || showTimePicker || pendingDiscardTarget != null,
+        pendingActionConfirmation != null || showDatePicker || showTimePicker || pendingDiscardTarget != null,
     )
     val latestMode by rememberUpdatedState(mode)
 
@@ -401,8 +409,17 @@ fun ScheduledMessageActionSheet(
                     onSendNowClick =
                         if (canManagePending && !target.isPaused && onSendNow != null) {
                             {
-                                onSendNow(target.scheduleUuid)
-                                onDismiss()
+                                if (confirmCancelInternally) {
+                                    updateDraft {
+                                        copy(
+                                            showCancelConfirmDialog = false,
+                                            pendingActionConfirmation = SchedulerPendingActionType.SEND_NOW,
+                                        )
+                                    }
+                                } else {
+                                    onSendNow(target.scheduleUuid)
+                                    onDismiss()
+                                }
                             }
                         } else {
                             null
@@ -410,8 +427,17 @@ fun ScheduledMessageActionSheet(
                     onSkipNextClick =
                         if (canManageRecurring && onSkipNext != null) {
                             {
-                                onSkipNext(target.scheduleUuid)
-                                onDismiss()
+                                if (confirmCancelInternally) {
+                                    updateDraft {
+                                        copy(
+                                            showCancelConfirmDialog = false,
+                                            pendingActionConfirmation = SchedulerPendingActionType.SKIP_NEXT,
+                                        )
+                                    }
+                                } else {
+                                    onSkipNext(target.scheduleUuid)
+                                    onDismiss()
+                                }
                             }
                         } else {
                             null
@@ -469,7 +495,12 @@ fun ScheduledMessageActionSheet(
                         if (!target.isSentHistory) {
                             {
                                 if (confirmCancelInternally) {
-                                    updateDraft { copy(showCancelConfirmDialog = true) }
+                                    updateDraft {
+                                        copy(
+                                            showCancelConfirmDialog = true,
+                                            pendingActionConfirmation = SchedulerPendingActionType.CANCEL,
+                                        )
+                                    }
                                 } else {
                                     onConfirmCancel(target.scheduleUuid)
                                     onDismiss()
@@ -672,23 +703,24 @@ fun ScheduledMessageActionSheet(
         }
     }
 
-    if (showCancelConfirmDialog) {
-        DestructiveActionConfirmDialog(
-            title = stringResource(R.string.scheduler_cancel_confirm_title),
-            impactSummary =
-                stringResource(
-                    R.string.scheduler_cancel_confirm_body_format,
-                    target.recipientTitle,
-                ),
-            confirmLabel = stringResource(R.string.scheduler_cancel_confirm_cta),
-            cancelLabel = stringResource(R.string.scheduler_cancel_dismiss_cta),
-            dialogTestTag = ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_DIALOG,
-            confirmTestTag = ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_BUTTON,
-            dismissTestTag = ScheduledMessageActionSheetTestTags.CANCEL_DISMISS_BUTTON,
-            onDismiss = { updateDraft { copy(showCancelConfirmDialog = false) } },
+    if (pendingActionConfirmation != null) {
+        ActionSheetPendingActionConfirmDialog(
+            actionType = pendingActionConfirmation,
+            recipientTitle = target.recipientTitle,
+            onDismiss = {
+                updateDraft {
+                    copy(showCancelConfirmDialog = false, pendingActionConfirmation = null)
+                }
+            },
             onConfirm = {
-                updateDraft { copy(showCancelConfirmDialog = false) }
-                onConfirmCancel(target.scheduleUuid)
+                updateDraft {
+                    copy(showCancelConfirmDialog = false, pendingActionConfirmation = null)
+                }
+                when (pendingActionConfirmation) {
+                    SchedulerPendingActionType.CANCEL -> onConfirmCancel(target.scheduleUuid)
+                    SchedulerPendingActionType.SEND_NOW -> onSendNow?.invoke(target.scheduleUuid)
+                    SchedulerPendingActionType.SKIP_NEXT -> onSkipNext?.invoke(target.scheduleUuid)
+                }
                 onDismiss()
             },
         )

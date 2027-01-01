@@ -289,8 +289,11 @@ class WaveN278RecurringSchedulerControlsUiTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SKIP_NEXT_ROW).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PAUSE_RESUME_ROW).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
 
-        // 1. Skip next
+        // 1. Skip next (requires confirmation)
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SKIP_NEXT_ROW).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SchedulerTestTags.SKIP_NEXT_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(SchedulerTestTags.SKIP_NEXT_CONFIRM_BUTTON).performClick()
         composeRule.waitForIdle()
         val afterSkip = runBlocking { database.scheduledMessageLedgerDao().getWithParts(uuid) }
         assertTrue(afterSkip!!.message.scheduledForEpochMillis > initialDue)
@@ -314,10 +317,13 @@ class WaveN278RecurringSchedulerControlsUiTest {
         val afterResume = runBlocking { database.scheduledMessageLedgerDao().getWithParts(uuid) }
         assertEquals(ScheduledMessageState.SCHEDULED.name, afterResume!!.message.state)
 
-        // 4. Send now
+        // 4. Send now (requires confirmation)
         composeRule.onNodeWithTag("scheduled_queue_card_$uuid").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SEND_NOW_ROW).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SchedulerTestTags.SEND_NOW_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(SchedulerTestTags.SEND_NOW_CONFIRM_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(1, sentSmsCount.get())
     }

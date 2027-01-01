@@ -23,9 +23,12 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,16 +51,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.YearMonth
 import java.util.Locale
 import kotlin.math.abs
 
 object PassbookAnalyticsTestTags {
+    const val OVERVIEW_EMPTY_ANALYTICS_CARD = "passbook_overview_empty_analytics_card"
+    const val OVERVIEW_EMPTY_ADD_CASH_BUTTON = "passbook_overview_empty_add_cash_btn"
+    const val OVERVIEW_EMPTY_IMPORT_CSV_BUTTON = "passbook_overview_empty_import_csv_btn"
+    const val OVERVIEW_EMPTY_PREVIOUS_PERIOD_BUTTON = "passbook_overview_empty_previous_period_btn"
     const val CATEGORY_BREAKDOWN_CARD = "passbook_category_breakdown_card"
     const val CATEGORY_BREAKDOWN_EMPTY = "passbook_category_breakdown_empty"
+    const val CATEGORY_BREAKDOWN_EXPAND_ALL_TOGGLE = "passbook_category_breakdown_expand_all_toggle"
     const val TOP_MERCHANTS_CARD = "passbook_top_merchants_card"
     const val TOP_MERCHANTS_EMPTY = "passbook_top_merchants_empty"
     const val TAG_BREAKDOWN_CARD = "passbook_tag_breakdown_card"
@@ -123,6 +134,121 @@ object PassbookAnalyticsTestTags {
     fun merchantMomBadge(index: Int): String = "passbook_insights_merchant_mom_badge_$index"
 }
 
+internal data class PassbookOverviewEmptyActions(
+    val onAddCashClick: () -> Unit,
+    val onImportCsvClick: (() -> Unit)? = null,
+    val onPreviousPeriodClick: (() -> Unit)? = null,
+    val canNavigatePreviousPeriod: Boolean = false,
+)
+
+internal data class PassbookOverviewAnalyticsData(
+    val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem> = emptyList(),
+    val topMerchantSpends: List<PassbookTopMerchantSpendItem> = emptyList(),
+    val tagSpendBreakdown: List<PassbookTagSpendBreakdownItem> = emptyList(),
+    val spendTrendComparison: PassbookSpendTrendComparison = PassbookSpendTrendComparison(),
+    val cashflowTrendSummary: PassbookCashflowTrendSummary = PassbookCashflowTrendSummary(),
+    val forwardCashflowSummary: PassbookForwardCashflowSummary = PassbookForwardCashflowSummary.EMPTY,
+) {
+    val isAllEmpty: Boolean
+        get() {
+            val hasBreakdownData =
+                categorySpendBreakdown.isNotEmpty() ||
+                    topMerchantSpends.isNotEmpty() ||
+                    tagSpendBreakdown.isNotEmpty()
+            val hasTrendData =
+                spendTrendComparison.points.isNotEmpty() ||
+                    !cashflowTrendSummary.isEmpty ||
+                    hasForwardForecastData(forwardCashflowSummary)
+            return !hasBreakdownData && !hasTrendData
+        }
+}
+
+private fun hasForwardForecastData(summary: PassbookForwardCashflowSummary): Boolean =
+    summary.billsOnlyByHorizon.values.any { !it.isEmpty } ||
+        summary.withIncomeByHorizon.values.any { !it.isEmpty }
+
+@Composable
+internal fun PassbookOverviewEmptyAnalyticsCard(
+    actions: PassbookOverviewEmptyActions,
+    isFinanceLocked: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_ANALYTICS_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_overview_empty_analytics_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.passbook_overview_empty_analytics_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            AdaptiveActionRow(modifier = Modifier.fillMaxWidth()) {
+                PrivateSmsTonalButton(
+                    onClick = {
+                        if (!isFinanceLocked) {
+                            actions.onAddCashClick()
+                        }
+                    },
+                    enabled = !isFinanceLocked,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_ADD_CASH_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.passbook_add_cash_button))
+                }
+                actions.onImportCsvClick?.let { onImportCsv ->
+                    OutlinedButton(
+                        onClick = {
+                            if (!isFinanceLocked) {
+                                onImportCsv()
+                            }
+                        },
+                        enabled = !isFinanceLocked,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_IMPORT_CSV_BUTTON),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_overview_empty_import_csv_button))
+                    }
+                }
+                actions.onPreviousPeriodClick?.let { onPreviousPeriod ->
+                    val canGoPrevious = !isFinanceLocked && actions.canNavigatePreviousPeriod
+                    OutlinedButton(
+                        onClick = {
+                            if (canGoPrevious) {
+                                onPreviousPeriod()
+                            }
+                        },
+                        enabled = canGoPrevious,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_PREVIOUS_PERIOD_BUTTON),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_overview_empty_previous_period_button))
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Suppress("LongMethod")
 @Composable
 internal fun PassbookCategorySpendBreakdownCard(
@@ -141,7 +267,30 @@ internal fun PassbookCategorySpendBreakdownCard(
                 customGroups = customCategoryGroups,
             )
         }
-    var collapsedGroupIds by remember { mutableStateOf(emptySet<String>()) }
+    val selectedGroupId =
+        remember(groupRollups, selectedCategoryKey) {
+            selectedCategoryKey?.let { key ->
+                groupRollups
+                    .firstOrNull { rollup ->
+                        rollup.children.any { it.categoryKey == key }
+                    }?.group
+                    ?.id
+            }
+        }
+    val allGroupIds = remember(groupRollups) { groupRollups.map { it.group.id }.toSet() }
+    var collapsedGroupIds by
+        remember(allGroupIds) {
+            mutableStateOf(
+                if (selectedGroupId == null) allGroupIds else allGroupIds - selectedGroupId,
+            )
+        }
+    LaunchedEffect(selectedGroupId) {
+        if (selectedGroupId != null && selectedGroupId in collapsedGroupIds) {
+            collapsedGroupIds = collapsedGroupIds - selectedGroupId
+        }
+    }
+    val allGroupsExpanded =
+        groupRollups.isNotEmpty() && groupRollups.all { it.group.id !in collapsedGroupIds }
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -156,10 +305,17 @@ internal fun PassbookCategorySpendBreakdownCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SectionHeader(
-                title = stringResource(R.string.passbook_insights_category_title),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
+            CategoryBreakdownHeader(
+                hasGroups = groupRollups.isNotEmpty(),
+                allGroupsExpanded = allGroupsExpanded,
+                onToggleExpandAll = {
+                    collapsedGroupIds =
+                        if (allGroupsExpanded) {
+                            allGroupIds
+                        } else {
+                            emptySet()
+                        }
+                },
             )
             if (items.isEmpty()) {
                 AccessibleInlineStatusText(
@@ -207,6 +363,52 @@ internal fun PassbookCategorySpendBreakdownCard(
             }
         }
     }
+}
+
+@Composable
+private fun CategoryBreakdownHeader(
+    hasGroups: Boolean,
+    allGroupsExpanded: Boolean,
+    onToggleExpandAll: () -> Unit,
+) {
+    if (!hasGroups) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_insights_category_title),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        return
+    }
+    AdaptiveActionRow(
+        leadingContent = {
+            SectionHeader(
+                title = stringResource(R.string.passbook_insights_category_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        trailingContent = {
+            TextButton(
+                onClick = onToggleExpandAll,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .disclosureState(allGroupsExpanded)
+                        .testTag(PassbookAnalyticsTestTags.CATEGORY_BREAKDOWN_EXPAND_ALL_TOGGLE),
+            ) {
+                Text(
+                    text =
+                        stringResource(
+                            if (allGroupsExpanded) {
+                                R.string.passbook_insights_category_collapse_all
+                            } else {
+                                R.string.passbook_insights_category_expand_all
+                            },
+                        ),
+                )
+            }
+        },
+    )
 }
 
 @Composable

@@ -190,6 +190,7 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
         assertAnalyticsDrillDownToggles(
             sourceTabTag = PassbookTabTestTags.OVERVIEW_TAB,
             cardKey = "category_spend_breakdown",
+            preClickRowTag = PassbookAnalyticsTestTags.categoryGroupRow(PassbookDefaultCategoryGroups.ESSENTIALS_ID),
             rowTag = PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING),
             activeChipTag = PassbookActiveFiltersTestTags.CATEGORY_CHIP,
         )
@@ -218,11 +219,16 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
         cardKey: String,
         rowTag: String,
         activeChipTag: String,
+        preClickRowTag: String? = null,
     ) {
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
         composeRule.onNodeWithTag(sourceTabTag).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(cardKey)
+        if (preClickRowTag != null) {
+            composeRule.onNodeWithTag(preClickRowTag).performScrollTo().performClick()
+            composeRule.waitForIdle()
+        }
         composeRule.onNodeWithTag(rowTag).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()

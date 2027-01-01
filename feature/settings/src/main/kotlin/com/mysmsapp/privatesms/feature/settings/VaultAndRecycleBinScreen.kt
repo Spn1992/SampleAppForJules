@@ -476,8 +476,6 @@ private fun RecycleBinInventoryCard(
                 PrivateSmsInteractiveRowSurface(
                     onClick = { showRetentionSheet = true },
                     shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, extended.cardBorder),
                     modifier =
                         Modifier
                             .fillMaxWidth()

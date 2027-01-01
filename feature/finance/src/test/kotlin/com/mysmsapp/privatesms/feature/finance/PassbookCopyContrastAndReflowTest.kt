@@ -723,6 +723,9 @@ class PassbookCopyContrastAndReflowTest {
             groupBadgeNode.getBoundsInRoot().right <= containerBounds.right + 1.dp,
         )
 
+        groupRowNode.performClick()
+        composeRule.waitForIdle()
+
         val categoryRowNode = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.categoryRowByKey(foodKey))
         val categoryBadgeNode =
             composeRule.onNodeWithTag(PassbookAnalyticsTestTags.categoryMomBadge(foodKey), useUnmergedTree = true)
@@ -759,6 +762,75 @@ class PassbookCopyContrastAndReflowTest {
             "Expected merchant MoM badge ($merchantBadgeBounds) not to overlap budget button ($merchantBudgetBounds)",
             merchantBadgeBounds.overlaps(merchantBudgetBounds),
         )
+    }
+
+    @Test
+    fun overviewEmptyAnalyticsCard_reflowsAt100And200PercentFontScaleWithoutClipping() {
+        assertOverviewEmptyCardReflowAtFontScale(fontScale = 1.0f)
+    }
+
+    @Test
+    fun overviewEmptyAnalyticsCard_at200PercentFontScale_keepsTouchTargetsAndZeroOverflow() {
+        assertOverviewEmptyCardReflowAtFontScale(fontScale = 2.0f)
+    }
+
+    private fun assertOverviewEmptyCardReflowAtFontScale(fontScale: Float) {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = fontScale)) {
+                MySmsTheme {
+                    Column(
+                        modifier =
+                            Modifier
+                                .width(320.dp)
+                                .verticalScroll(rememberScrollState())
+                                .testTag("overview_empty_reflow_container"),
+                    ) {
+                        PassbookOverviewEmptyAnalyticsCard(
+                            actions =
+                                PassbookOverviewEmptyActions(
+                                    onAddCashClick = {},
+                                    onImportCsvClick = {},
+                                    onPreviousPeriodClick = {},
+                                    canNavigatePreviousPeriod = true,
+                                ),
+                            isFinanceLocked = false,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val containerBounds = composeRule.onNodeWithTag("overview_empty_reflow_container").getBoundsInRoot()
+        val actionTags =
+            listOf(
+                PassbookAnalyticsTestTags.OVERVIEW_EMPTY_ADD_CASH_BUTTON,
+                PassbookAnalyticsTestTags.OVERVIEW_EMPTY_IMPORT_CSV_BUTTON,
+                PassbookAnalyticsTestTags.OVERVIEW_EMPTY_PREVIOUS_PERIOD_BUTTON,
+            )
+        val bounds =
+            actionTags.map { tag ->
+                val node = composeRule.onNodeWithTag(tag)
+                node.performScrollTo().assertIsDisplayed()
+                val rect = node.getBoundsInRoot()
+                assertTrue("Expected $tag height >= 48.dp, got ${rect.height}", rect.height >= 48.dp)
+                assertTrue(
+                    "Expected $tag right (${rect.right}) within container (${containerBounds.right}) at ${fontScale}x",
+                    rect.right <= containerBounds.right + 1.dp,
+                )
+                tag to rect
+            }
+        for (i in bounds.indices) {
+            for (j in i + 1 until bounds.size) {
+                val (tagA, rectA) = bounds[i]
+                val (tagB, rectB) = bounds[j]
+                assertFalse(
+                    "Expected $tagA ($rectA) not to overlap $tagB ($rectB) at ${fontScale}x",
+                    rectA.overlaps(rectB),
+                )
+            }
+        }
     }
 
     private fun DpRect.overlaps(other: DpRect): Boolean =

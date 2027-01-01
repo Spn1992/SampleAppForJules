@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -847,4 +848,53 @@ private fun EditScheduledMessageActionButtons(
             }
         },
     )
+}
+
+enum class InlineScheduledActionConfirmType {
+    SEND_NOW,
+    CANCEL,
+}
+
+object InlineScheduledActionConfirmTestTags {
+    const val SEND_NOW_DIALOG = "inline_scheduled_send_now_confirm_dialog"
+    const val SEND_NOW_CONFIRM_BUTTON = "inline_scheduled_send_now_confirm_button"
+    const val SEND_NOW_DISMISS_BUTTON = "inline_scheduled_send_now_dismiss_button"
+    const val CANCEL_DIALOG = "inline_scheduled_cancel_confirm_dialog"
+    const val CANCEL_CONFIRM_BUTTON = "inline_scheduled_cancel_confirm_button"
+    const val CANCEL_DISMISS_BUTTON = "inline_scheduled_cancel_dismiss_button"
+}
+
+@Composable
+internal fun ConversationInlineScheduledActionConfirmDialog(
+    actionType: InlineScheduledActionConfirmType,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    when (actionType) {
+        InlineScheduledActionConfirmType.SEND_NOW ->
+            DestructiveActionConfirmDialog(
+                title = stringResource(R.string.inbox_inline_scheduled_send_now_confirm_title),
+                impactSummary = stringResource(R.string.inbox_inline_scheduled_send_now_confirm_body),
+                confirmLabel = stringResource(R.string.inbox_inline_scheduled_send_now_confirm_cta),
+                cancelLabel = stringResource(R.string.inbox_inline_scheduled_confirm_keep_cta),
+                onConfirm = onConfirm,
+                onDismiss = onDismiss,
+                dialogTestTag = InlineScheduledActionConfirmTestTags.SEND_NOW_DIALOG,
+                confirmTestTag = InlineScheduledActionConfirmTestTags.SEND_NOW_CONFIRM_BUTTON,
+                dismissTestTag = InlineScheduledActionConfirmTestTags.SEND_NOW_DISMISS_BUTTON,
+            )
+
+        InlineScheduledActionConfirmType.CANCEL ->
+            DestructiveActionConfirmDialog(
+                title = stringResource(R.string.inbox_inline_scheduled_cancel_confirm_title),
+                impactSummary = stringResource(R.string.inbox_inline_scheduled_cancel_confirm_body),
+                confirmLabel = stringResource(R.string.inbox_inline_scheduled_cancel_confirm_cta),
+                cancelLabel = stringResource(R.string.inbox_inline_scheduled_confirm_keep_cta),
+                onConfirm = onConfirm,
+                onDismiss = onDismiss,
+                dialogTestTag = InlineScheduledActionConfirmTestTags.CANCEL_DIALOG,
+                confirmTestTag = InlineScheduledActionConfirmTestTags.CANCEL_CONFIRM_BUTTON,
+                dismissTestTag = InlineScheduledActionConfirmTestTags.CANCEL_DISMISS_BUTTON,
+            )
+    }
 }

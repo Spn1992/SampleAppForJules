@@ -670,8 +670,16 @@ class VaultAuthSessionManager(
     }
 
     fun checkAppLockAutoLockOnTimeout() {
+        enforceAppLockTimeouts(clearGraceIfWithinWindow = true)
+    }
+
+    fun enforceExpiredAppLockTimeouts() {
+        enforceAppLockTimeouts(clearGraceIfWithinWindow = false)
+    }
+
+    private fun enforceAppLockTimeouts(clearGraceIfWithinWindow: Boolean) {
         sessionCore.withStateLock {
-            if (evaluateBackgroundGraceLocked(clearIfWithinGrace = true)) {
+            if (evaluateBackgroundGraceLocked(clearIfWithinGrace = clearGraceIfWithinWindow)) {
                 return@withStateLock
             }
             val now = clockMillis()
@@ -680,6 +688,7 @@ class VaultAuthSessionManager(
                 appLockActive &&
                 now - lastAppActivityMillis >= persistedInactivityTimeoutMillis
             ) {
+                clearBackgroundGraceDeadlineLocked()
                 _isAppUnlocked.value = false
             }
         }

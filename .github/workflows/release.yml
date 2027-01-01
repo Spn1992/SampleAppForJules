@@ -187,9 +187,12 @@ jobs:
         shard:
           - app-standard
           - app-offline-and-features
-          - backup-standard
-          - backup-offline-and-security
-          - settings-and-features
+          - backup-standard-debug
+          - backup-standard-release
+          - backup-offline-debug
+          - backup-offline-release
+          - settings-standard
+          - settings-offline
           - finance-and-design
           - telephony-and-messaging
     steps:

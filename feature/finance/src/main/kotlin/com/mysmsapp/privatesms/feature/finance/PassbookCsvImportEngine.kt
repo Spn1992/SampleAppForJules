@@ -442,18 +442,6 @@ object PassbookCsvImportEngine {
         )
     }
 
-    internal fun buildOfxDryRunPreview(
-        fileName: String,
-        parseResult: OfxParseResult,
-        existingIndex: DuplicateLookupIndex,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-    ): CsvImportDryRunPreview =
-        annotateDryRunPreview(
-            preview = buildOfxPreviewWithoutDuplicateCheck(fileName = fileName, parseResult = parseResult),
-            existingIndex = existingIndex,
-            zoneId = zoneId,
-        )
-
     internal fun parseQifPreviewWithoutDuplicateCheck(
         fileName: String,
         qifRecords: List<QifRawRecord>,

@@ -331,7 +331,11 @@ class PassbookNonInrIouAndSavingsGoalTest {
         composeRule.onNodeWithTag(PassbookIouTestTags.DETAIL_MARK_IOU_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onAllNodesWithText("Amount ($)", substring = true).onFirst().assertIsDisplayed()
+        composeRule
+            .onAllNodesWithText("Amount ($)", substring = true)
+            .onFirst()
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
 

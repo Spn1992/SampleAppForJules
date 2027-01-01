@@ -165,6 +165,59 @@ class PassbookFeedContentTypeTest {
     }
 
     @Test
+    fun passbookOverviewTab_whenEmptyAnalyticsState_emitsSingleGuidedEmptySlot() {
+        val scope = RecordingLazyListScope()
+        scope.passbookOverviewTabItems(
+            showLiquidPositionSummary = false,
+            showAccountAndCardGrid = false,
+            showEmptyAnalyticsState = true,
+            slots =
+                PassbookOverviewTabSlots(
+                    netSpendHero = {},
+                    liquidPositionSummary = {},
+                    accountAndCardGrid = {},
+                    categorySpendBreakdown = {},
+                    topMerchantsCard = {},
+                    tagSpendBreakdown = {},
+                    spendTrendsCard = {},
+                    cashflowTrendCard = {},
+                    emptyAnalyticsCard = {},
+                ),
+        )
+        scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
+        assertEquals(
+            listOf(
+                RecordedSlot("net_spend_hero", PassbookListContentType.NET_SPEND_HERO),
+                RecordedSlot("overview_empty_analytics_card", PassbookOverviewEmptyAnalyticsContentType),
+            ),
+            scope.slots,
+        )
+    }
+
+    @Test
+    fun passbookOverviewAnalyticsData_isAllEmptyOnlyWhenAllFiveSectionsLackData() {
+        assertEquals(true, PassbookOverviewAnalyticsData().isAllEmpty)
+        val nonEmptyForecast =
+            PassbookForwardCashflowSummary(
+                billsOnlyByHorizon =
+                    mapOf(
+                        PassbookForecastHorizon.DAYS_30 to
+                            PassbookHorizonForecast(
+                                horizon = PassbookForecastHorizon.DAYS_30,
+                                includeRecurringIncome = false,
+                                startingLiquidBalancePaise = null,
+                                billCount = 1,
+                                totalProjectedBillsPaise = 50_000L,
+                            ),
+                    ),
+            )
+        assertEquals(
+            false,
+            PassbookOverviewAnalyticsData(forwardCashflowSummary = nonEmptyForecast).isAllEmpty,
+        )
+    }
+
+    @Test
     fun passbookBudgetsAndBillsTab_emitsNonNullLayoutMatchedContentTypes() {
         val scope = RecordingLazyListScope()
         scope.passbookBudgetsAndBillsTabItems(

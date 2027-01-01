@@ -214,6 +214,10 @@ class PassbookPrivacyRatioMaskingTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.categoryGroupRow(PassbookDefaultCategoryGroups.ESSENTIALS_ID))
+            .performClick()
+        composeRule.waitForIdle()
 
         assertZeroPercentageLeaks()
         assertZeroProgressBarSemantics()

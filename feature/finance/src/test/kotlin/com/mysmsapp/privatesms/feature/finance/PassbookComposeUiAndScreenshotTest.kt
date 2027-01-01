@@ -43,7 +43,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -824,6 +826,82 @@ class PassbookComposeUiAndScreenshotTest {
         assertStateChipsAccessibleAt200PercentFontScale()
 
         composeRule.saveScreenshot("src/test/screenshots/passbook_detail_reclassify_font200.png")
+    }
+
+    @Test
+    fun `empty Overview period renders unified guided card, hides zero exclusion copy, and invokes recovery actions`() {
+        val vm = createSeededViewModel(messages = emptyList())
+        var importCsvClicks = 0
+        var previousPeriodClicks = 0
+
+        composeRule.setContent {
+            val uiState by vm.uiState.collectAsState()
+            MySmsTheme {
+                PassbookScreen(
+                    state = uiState,
+                    onPreviousMonthClick = { previousPeriodClicks += 1 },
+                    onNextMonthClick = {},
+                    onToggleHideBalances = {},
+                    onToggleAccountFilter = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onOpenCsvImportSheet = { importCsvClicks += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("net_spend_card").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Excludes ", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_ANALYTICS_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CATEGORY_BREAKDOWN_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.TOP_MERCHANTS_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.TAG_BREAKDOWN_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.SPEND_TRENDS_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_TREND_CARD).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_IMPORT_CSV_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, importCsvClicks)
+
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_PREVIOUS_PERIOD_BUTTON).assertIsNotEnabled()
+        assertEquals(0, previousPeriodClicks)
+    }
+
+    @Test
+    fun `PassbookOverviewEmptyAnalyticsCard blocks recovery actions while finance is locked`() {
+        var addCashClicks = 0
+        var importCsvClicks = 0
+        var previousPeriodClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookOverviewEmptyAnalyticsCard(
+                    actions =
+                        PassbookOverviewEmptyActions(
+                            onAddCashClick = { addCashClicks += 1 },
+                            onImportCsvClick = { importCsvClicks += 1 },
+                            onPreviousPeriodClick = { previousPeriodClicks += 1 },
+                            canNavigatePreviousPeriod = true,
+                        ),
+                    isFinanceLocked = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_ADD_CASH_BUTTON).assertIsNotEnabled().performClick()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_IMPORT_CSV_BUTTON).assertIsNotEnabled().performClick()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.OVERVIEW_EMPTY_PREVIOUS_PERIOD_BUTTON).assertIsNotEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, addCashClicks)
+        assertEquals(0, importCsvClicks)
+        assertEquals(0, previousPeriodClicks)
     }
 
     private fun assertStateChipsAccessibleAndNonOverlapping() {

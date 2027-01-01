@@ -202,7 +202,7 @@ class WaveAk4RemindersTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("reminder_edit_snoozed-1").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
 
         assertEquals(snoozedTrigger, savedEpochMillis)
@@ -284,7 +284,7 @@ class WaveAk4RemindersTest {
                 useUnmergedTree = true,
             ).assertIsDisplayed()
         currentNow = Instant.parse("2026-05-15T10:10:00Z").toEpochMilli()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
 
         assertTrue("Save must be blocked when live clock has passed trigger time", !saved)

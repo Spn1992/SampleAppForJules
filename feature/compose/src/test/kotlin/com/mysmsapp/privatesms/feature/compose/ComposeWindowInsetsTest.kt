@@ -4,7 +4,9 @@ import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,6 +44,37 @@ class ComposeWindowInsetsTest {
         assertComposeActionsAboveIme(fontScale = 1.3f)
     }
 
+    @Test
+    fun `compose pinned actions stay displayed in single row above IME at 2_0x font scale`() {
+        assertComposeActionsAboveIme(fontScale = 2.0f)
+    }
+
+    @Test
+    fun `compose idle empty draft hides schedule button and zero counter above IME`() {
+        val (view, dens) =
+            setComposeScreenContent(
+                fontScale = 1.3f,
+                uiState = ComposeUiState(),
+            )
+        dispatchWindowInsets(view = view, density = dens)
+
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertDoesNotExist()
+        composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON).assertDoesNotExist()
+
+        val rootHeight = composeRule.onRoot().getUnclippedBoundsInRoot().bottom
+        val imeTop = rootHeight - 280.dp
+        val sendBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected SEND_BUTTON bottom (${sendBounds.bottom}) to stay above IME top ($imeTop)",
+            sendBounds.bottom <= imeTop + 1.dp,
+        )
+    }
+
     private fun assertComposeActionsAboveIme(fontScale: Float) {
         val (view, dens) = setComposeScreenContent(fontScale)
         val baselineBackTop =
@@ -66,7 +99,14 @@ class ComposeWindowInsetsTest {
         assertPinnedActionsAboveIme(fontScale)
     }
 
-    private fun setComposeScreenContent(fontScale: Float): Pair<View, Density> {
+    private fun setComposeScreenContent(
+        fontScale: Float,
+        uiState: ComposeUiState =
+            ComposeUiState(
+                recipients = "1909",
+                body = "Hello from Compose",
+            ),
+    ): Pair<View, Density> {
         var hostView: View? = null
         var density: Density? = null
         composeRule.setContent {
@@ -77,11 +117,7 @@ class ComposeWindowInsetsTest {
             CompositionLocalProvider(LocalDensity provides effectiveDensity) {
                 MySmsTheme {
                     ComposeScreen(
-                        uiState =
-                            ComposeUiState(
-                                recipients = "1909",
-                                body = "Hello from Compose",
-                            ),
+                        uiState = uiState,
                         onRecipientsChanged = {},
                         onBodyChanged = {},
                         onSendClick = {},
@@ -120,12 +156,20 @@ class ComposeWindowInsetsTest {
 
         val scheduleNode = composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON)
         val sendNode = composeRule.onNodeWithTag(ComposeTestTags.SEND_BUTTON)
-        scheduleNode.assertIsDisplayed()
-        sendNode.assertIsDisplayed()
+        scheduleNode.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        sendNode.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
 
         val scheduleBounds = scheduleNode.getUnclippedBoundsInRoot()
         val sendBounds = sendNode.getUnclippedBoundsInRoot()
 
+        assertTrue(
+            "Expected SCHEDULE_BUTTON (${scheduleBounds.right}) to sit left of SEND_BUTTON (${sendBounds.left}) in a single row at fontScale=$fontScale",
+            scheduleBounds.right <= sendBounds.left + 1.dp,
+        )
+        assertTrue(
+            "Expected SCHEDULE_BUTTON and SEND_BUTTON to share a single horizontal row at fontScale=$fontScale",
+            scheduleBounds.top < sendBounds.bottom && sendBounds.top < scheduleBounds.bottom,
+        )
         assertTrue(
             "Expected SCHEDULE_BUTTON bottom (${scheduleBounds.bottom}) to stay above IME top ($imeTop) at fontScale=$fontScale",
             scheduleBounds.bottom <= imeTop + 1.dp,

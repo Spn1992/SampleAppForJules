@@ -187,6 +187,9 @@ class WaveD4RemindersContrastAndMultiAlertTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("new_reminder_repeat_alerts_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         // Default at-event chip is selected; tapping it when it's the only alert keeps it selected
         composeRule
             .onNodeWithTag("new_reminder_alert_offset_at_event")
@@ -214,7 +217,7 @@ class WaveD4RemindersContrastAndMultiAlertTest {
         composeRule.onNodeWithTag("new_reminder_alert_offset_at_event").performScrollTo().performClick()
         composeRule.onNodeWithTag("new_reminder_alert_offset_at_event").assertIsNotSelected()
 
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
 
         assertEquals(
@@ -509,17 +512,18 @@ class WaveD4RemindersContrastAndMultiAlertTest {
         }
         composeRule.waitForIdle()
 
-        // Add 1h before offset (which falls 30 min in the past while event time is still 30 min in the future)
+        // Expand Repeat & alerts disclosure, then add 1h before offset (which falls 30 min in the past while event time is still 30 min in the future)
+        composeRule.onNodeWithTag("new_reminder_repeat_alerts_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_alert_offset_1h").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val futureFormatted = formatReminderTriggerTimestamp(eventIn30Min)
         composeRule
             .onNodeWithTag("new_reminder_trigger_preview")
-            .performScrollTo()
             .assertTextContains(futureFormatted, substring = true)
             .assertTextContains("1 earlier already passed", substring = true)
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("new_reminder_save_button").assertIsEnabled()
 
         // Remove At-event offset so only the past 1h-before alert remains
         composeRule.onNodeWithTag("new_reminder_alert_offset_at_event").performScrollTo().performClick()
@@ -527,10 +531,9 @@ class WaveD4RemindersContrastAndMultiAlertTest {
 
         composeRule
             .onNodeWithTag("new_reminder_trigger_preview")
-            .performScrollTo()
             .assertTextContains("All selected alert times are in the past", substring = true)
-        composeRule.onNodeWithTag("new_reminder_past_time_error").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("new_reminder_past_time_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_reminder_save_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertFalse("Save must not invoke callback when all alert triggers are in the past", savedCalled)

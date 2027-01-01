@@ -49,8 +49,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -73,7 +75,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -5583,7 +5584,7 @@ fun ComposeScreen(
             },
             bottomBar = {
                 val scheduleSendLabel = stringResource(R.string.compose_schedule_send_cta)
-                val fontScale = LocalDensity.current.fontScale
+                val showScheduleButton = uiState.canSchedule || uiState.isEditingScheduledSms
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth(),
@@ -5603,37 +5604,34 @@ fun ComposeScreen(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
-                            val stackActions = fontScale >= 1.3f || maxWidth < 260.dp
+                            val stackActions = showScheduleButton && maxWidth < 200.dp
+                            val scheduleIconButton: @Composable () -> Unit = {
+                                OutlinedIconButton(
+                                    onClick = onScheduleClick,
+                                    enabled = uiState.canSchedule,
+                                    modifier =
+                                        Modifier
+                                            .size(48.dp)
+                                            .testTag(ComposeTestTags.SCHEDULE_BUTTON)
+                                            .semantics { contentDescription = scheduleSendLabel },
+                                    shape = CircleShape,
+                                    border = IconButtonDefaults.outlinedIconButtonBorder(enabled = uiState.canSchedule),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Schedule,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                             if (stackActions) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    OutlinedButton(
-                                        onClick = onScheduleClick,
-                                        enabled = uiState.canSchedule,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .testTag(ComposeTestTags.SCHEDULE_BUTTON)
-                                                .semantics { contentDescription = scheduleSendLabel },
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Schedule,
-                                            contentDescription = null,
-                                            modifier =
-                                                Modifier
-                                                    .padding(end = 6.dp)
-                                                    .size(18.dp),
-                                        )
-                                        Text(scheduleSendLabel)
-                                    }
-
+                                    scheduleIconButton()
                                     ComposeSendActionButton(
                                         uiState = uiState,
                                         onSendClick = onSendClick,
@@ -5644,32 +5642,12 @@ fun ComposeScreen(
                             } else {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    OutlinedButton(
-                                        onClick = onScheduleClick,
-                                        enabled = uiState.canSchedule,
-                                        modifier =
-                                            Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag(ComposeTestTags.SCHEDULE_BUTTON)
-                                                .semantics { contentDescription = scheduleSendLabel },
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Schedule,
-                                            contentDescription = null,
-                                            modifier =
-                                                Modifier
-                                                    .padding(end = 6.dp)
-                                                    .size(18.dp),
-                                        )
-                                        Text(scheduleSendLabel)
+                                    if (showScheduleButton) {
+                                        scheduleIconButton()
                                     }
-
                                     ComposeSendActionButton(
                                         uiState = uiState,
                                         onSendClick = onSendClick,

@@ -1705,6 +1705,12 @@
     <string name="passbook_insights_group_row_masked_cd">%1$s group, %2$s, %3$d transactions</string>
     <string name="passbook_insights_group_expanded_state">Expanded</string>
     <string name="passbook_insights_group_collapsed_state">Collapsed</string>
+    <string name="passbook_insights_category_expand_all">Expand all</string>
+    <string name="passbook_insights_category_collapse_all">Collapse all</string>
+    <string name="passbook_overview_empty_analytics_title">No insights for this period yet</string>
+    <string name="passbook_overview_empty_analytics_body">Add a cash expense, import a statement, or check an earlier period to see category breakdowns, top merchants, and cashflow trends.</string>
+    <string name="passbook_overview_empty_import_csv_button">Import CSV</string>
+    <string name="passbook_overview_empty_previous_period_button">Previous period</string>
 
     <!-- Running Balances & Per-Account Balance History -->
     <string name="passbook_running_balance_short">Bal %1$s</string>

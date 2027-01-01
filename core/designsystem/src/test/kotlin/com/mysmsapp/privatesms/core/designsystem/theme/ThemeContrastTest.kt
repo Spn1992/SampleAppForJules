@@ -2131,11 +2131,46 @@ class PrivateVaultBubbleContrastTest {
     }
 }
 
+class InteractiveSurfaceCardBorderDetectorTest {
+    @Test
+    fun `interactive cardBorder detector catches PrivateSmsInteractiveRowSurface and PrivateSmsInteractiveTonalSurface overrides`() {
+        val rowWithCardBorder =
+            "PrivateSmsInteractiveRowSurface(onClick = {}, shape = MaterialTheme.shapes.small, " +
+                "border = BorderStroke(1.dp, extended.cardBorder)) {}"
+        val defaultRow =
+            "PrivateSmsInteractiveRowSurface(onClick = {}, shape = MaterialTheme.shapes.small, " +
+                "modifier = Modifier.fillMaxWidth()) {}"
+        val tonalWithCardBorder =
+            "PrivateSmsInteractiveTonalSurface(onClick = {}, border = BorderStroke(1.dp, extended.cardBorder)) {}"
+        val defaultTonal =
+            "PrivateSmsInteractiveTonalSurface(onClick = {}, modifier = Modifier.testTag(\"chip\")) {}"
+
+        assertTrue(
+            NonTextContrastDetectors.findInteractiveCardBorderSurfaces(rowWithCardBorder).isNotEmpty(),
+            "Expected detector to catch PrivateSmsInteractiveRowSurface with extended.cardBorder",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findInteractiveCardBorderSurfaces(defaultRow).isEmpty(),
+            "Expected detector to allow default PrivateSmsInteractiveRowSurface",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findInteractiveCardBorderSurfaces(tonalWithCardBorder).isNotEmpty(),
+            "Expected detector to catch PrivateSmsInteractiveTonalSurface with extended.cardBorder",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findInteractiveCardBorderSurfaces(defaultTonal).isEmpty(),
+            "Expected detector to allow default PrivateSmsInteractiveTonalSurface",
+        )
+    }
+}
+
 private object NonTextContrastDetectors {
     private val interactiveSurfaceRegex =
         Regex(
             """(\bonClick\s*=|\.clickable\s*\(|\.combinedClickable\s*\(|\.selectable\s*\(|\.selectableRadioOption\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""",
         )
+    private val interactiveWrapperSurfaceRegex =
+        Regex("""(?<![A-Za-z0-9_])(?:PrivateSmsInteractiveRowSurface|PrivateSmsInteractiveTonalSurface)\s*\(""")
     private val borderStrokeCallRegex = Regex("""\bBorderStroke\s*\(""")
     private val cardBorderTokenRegex = Regex("""\bcardBorder\b""")
     private val borderParamRegex = Regex("""\bborder\s*=""")
@@ -2168,15 +2203,24 @@ private object NonTextContrastDetectors {
 
     val LEGACY_RAW_OUTLINED_BUTTON_ON_SECONDARY_CONTAINER_COUNTS: Map<String, Int> = emptyMap()
 
-    fun findInteractiveCardBorderSurfaces(source: String): List<String> =
-        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
-            .filter { args ->
-                interactiveSurfaceRegex.containsMatchIn(args) &&
+    fun findInteractiveCardBorderSurfaces(source: String): List<String> {
+        val rawSurfaceViolations =
+            extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
+                .filter { args ->
+                    interactiveSurfaceRegex.containsMatchIn(args) &&
+                        borderParamRegex.containsMatchIn(args) &&
+                        extractCallBlocks(args, borderStrokeCallRegex).any { borderArgs ->
+                            cardBorderTokenRegex.containsMatchIn(borderArgs)
+                        }
+                }.map { "Surface(..., border = BorderStroke(..., cardBorder))" }
+        val wrapperSurfaceViolations =
+            extractCallBlocks(source, interactiveWrapperSurfaceRegex)
+                .filter { args ->
                     borderParamRegex.containsMatchIn(args) &&
-                    extractCallBlocks(args, borderStrokeCallRegex).any { borderArgs ->
-                        cardBorderTokenRegex.containsMatchIn(borderArgs)
-                    }
-            }.map { "Surface(..., border = BorderStroke(..., cardBorder))" }
+                        cardBorderTokenRegex.containsMatchIn(args)
+                }.map { "PrivateSmsInteractive*Surface(..., border = ...cardBorder...)" }
+        return rawSurfaceViolations + wrapperSurfaceViolations
+    }
 
     fun findTranslucentPrimaryContainerWithOnPrimaryContainer(source: String): List<String> {
         val withoutBorders = stripCallBlocks(source, borderStrokeCallRegex)

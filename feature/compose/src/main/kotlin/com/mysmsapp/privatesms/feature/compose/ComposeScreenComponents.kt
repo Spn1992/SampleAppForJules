@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.SmsSegmentMetrics
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionReason
@@ -225,22 +226,24 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
         } else {
             null
         }
+    val isSmsDraft = effectiveMmsBudget == null && !uiState.isMmsMode
     val segmentMetrics =
-        if (effectiveMmsBudget == null && !uiState.isMmsMode) {
+        if (isSmsDraft) {
             remember(effectiveText) {
                 SmsSegmentCounter.calculate(effectiveText)
             }
         } else {
             null
         }
+    val isIdleEmptySmsDraft = isSmsDraft && segmentMetrics?.charCount == 0
     val statusCounterText =
-        when {
-            effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
-            uiState.hasMultipleRecipients && !uiState.isMassSmsMode ->
-                stringResource(R.string.compose_group_mms_label)
-            uiState.isMmsMode -> stringResource(R.string.compose_mms_mode_label)
-            else -> segmentMetrics?.formatUserSummary().orEmpty()
-        }
+        ComposeStatusCounterFormat.resolveText(
+            uiState = uiState,
+            effectiveMmsBudget = effectiveMmsBudget,
+            segmentMetrics = segmentMetrics,
+            isIdleEmptySmsDraft = isIdleEmptySmsDraft,
+        )
+    if (statusCounterText.isEmpty()) return
     val warningLevel = segmentMetrics?.let(::resolveSmsSegmentWarningLevel) ?: SmsSegmentWarningLevel.NONE
     val (counterColor, counterFontWeight) =
         resolveComposeStatusCounterStyle(
@@ -271,6 +274,24 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
             )
         }
     }
+}
+
+private object ComposeStatusCounterFormat {
+    @Composable
+    fun resolveText(
+        uiState: ComposeUiState,
+        effectiveMmsBudget: MmsDraftBudgetState?,
+        segmentMetrics: SmsSegmentMetrics?,
+        isIdleEmptySmsDraft: Boolean,
+    ): String =
+        when {
+            effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
+            uiState.hasMultipleRecipients && !uiState.isMassSmsMode ->
+                stringResource(R.string.compose_group_mms_label)
+            uiState.isMmsMode -> stringResource(R.string.compose_mms_mode_label)
+            isIdleEmptySmsDraft -> ""
+            else -> segmentMetrics?.formatUserSummary().orEmpty()
+        }
 }
 
 @Composable

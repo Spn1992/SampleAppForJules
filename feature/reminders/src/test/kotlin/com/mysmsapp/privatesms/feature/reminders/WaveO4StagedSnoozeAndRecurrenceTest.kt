@@ -369,7 +369,7 @@ class WaveO4StagedSnoozeAndRecurrenceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_repeat_QUARTERLY").performScrollTo().assertIsSelected()
         composeRule.onNodeWithTag("new_reminder_repeat_BIMONTHLY").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals("FREQ=MONTHLY;INTERVAL=2", editedRule)
 
@@ -377,8 +377,10 @@ class WaveO4StagedSnoozeAndRecurrenceTest {
         composeRule.onNodeWithTag("reminders_new_reminder_fab").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_title_input").performTextInput("Water Bill")
+        composeRule.onNodeWithTag("new_reminder_repeat_alerts_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_repeat_QUARTERLY").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals("FREQ=MONTHLY;INTERVAL=3", createdRule)
     }
