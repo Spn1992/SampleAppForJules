@@ -3830,6 +3830,7 @@ class MainActivity : FragmentActivity() {
                                         biometricAuthenticator = vaultBiometricAuthenticator,
                                         hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
                                         onRequestDefaultSmsRole = ::requestDefaultSmsRoleInline,
+                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                     )
                                 }
 

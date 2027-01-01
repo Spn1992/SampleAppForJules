@@ -815,6 +815,7 @@
     <string name="backup_viewer_copy_message_action">Copy message</string>
     <string name="backup_viewer_copy_message_clipboard_label">Archived message</string>
     <string name="backup_viewer_message_copied_snackbar">Message copied to clipboard</string>
+    <string name="backup_viewer_message_copied_auto_clear_snackbar">Copied securely. Clipboard clears in %1$d seconds.</string>
     <string name="backup_viewer_message_copy_failed_snackbar">Could not copy message to clipboard</string>
     <string name="backup_viewer_restore_conversation_btn">Restore this conversation</string>
     <string name="backup_viewer_export_thread_btn">Export thread</string>

@@ -3,7 +3,14 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -18,7 +25,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -215,6 +224,98 @@ class DateTimePickerFoundationTest {
         }
         composeRule.waitForIdle()
         assertEquals(2, dismissCount)
+    }
+
+    @Test
+    fun `MySmsTimePickerModal keeps footer actions inline at standard width and wraps cleanly at 320dp and 200 percent font scale`() {
+        var modalWidthDp by mutableStateOf(360.dp)
+        var modalFontScale by mutableStateOf(1.0f)
+        var dismissLabel by mutableStateOf("Cancel")
+        var confirmLabel by mutableStateOf("Set time")
+        var confirmedTime: Pair<Int, Int>? = null
+        var dismissCount = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = modalFontScale)) {
+                MySmsTheme {
+                    MySmsTimePickerModal(
+                        initialHour = 9,
+                        initialMinute = 45,
+                        onDismiss = { dismissCount += 1 },
+                        onConfirmTime = { hour, minute -> confirmedTime = hour to minute },
+                        modifier = Modifier.width(modalWidthDp),
+                        confirmLabel = confirmLabel,
+                        dismissLabel = dismissLabel,
+                        modalTestTag = "reflow_time_modal",
+                        confirmTestTag = "reflow_time_confirm",
+                        dismissTestTag = "reflow_time_dismiss",
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val dismissInline = boundsOfTag("reflow_time_dismiss")
+        val confirmInline = boundsOfTag("reflow_time_confirm")
+        assertTrue(
+            "Expected inline footer actions at 360.dp/1.0f (dismiss=$dismissInline, confirm=$confirmInline)",
+            confirmInline.left >= dismissInline.right && confirmInline.top < dismissInline.bottom,
+        )
+
+        modalWidthDp = 320.dp
+        modalFontScale = 2.0f
+        dismissLabel = "Cancel reminder"
+        confirmLabel = "Confirm scheduled time"
+        composeRule.waitForIdle()
+
+        assertTimePickerActionsWrappedWithinModal(
+            modalTag = "reflow_time_modal",
+            dismissTag = "reflow_time_dismiss",
+            confirmTag = "reflow_time_confirm",
+        )
+
+        composeRule
+            .onNodeWithTag("reflow_time_dismiss")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, dismissCount)
+        composeRule
+            .onNodeWithTag("reflow_time_confirm")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(9 to 45, confirmedTime)
+    }
+
+    private fun boundsOfTag(tag: String) = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+
+    private fun assertTimePickerActionsWrappedWithinModal(
+        modalTag: String,
+        dismissTag: String,
+        confirmTag: String,
+    ) {
+        composeRule.onNodeWithTag(confirmTag).performScrollTo()
+        composeRule.waitForIdle()
+
+        val modalBounds = boundsOfTag(modalTag)
+        val dismissBounds = boundsOfTag(dismissTag)
+        val confirmBounds = boundsOfTag(confirmTag)
+        assertTrue(
+            "Expected wrapped footer actions at 320.dp/2.0f (dismiss=$dismissBounds, confirm=$confirmBounds)",
+            confirmBounds.top >= dismissBounds.bottom,
+        )
+        assertTrue(
+            "Expected dismiss button within modal bounds (dismiss=$dismissBounds, modal=$modalBounds)",
+            dismissBounds.left >= modalBounds.left - 1f && dismissBounds.right <= modalBounds.right + 1f,
+        )
+        assertTrue(
+            "Expected confirm button within modal bounds (confirm=$confirmBounds, modal=$modalBounds)",
+            confirmBounds.left >= modalBounds.left - 1f && confirmBounds.right <= modalBounds.right + 1f,
+        )
     }
 
     @Test

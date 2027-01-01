@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -18,9 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,8 +90,9 @@ internal fun ArchiveViewerMessageBubble(
     val copyableText = remember(message.subject, message.body) { extractArchiveViewerCopyableText(message) }
     val hapticFeedback = LocalHapticFeedback.current
     val copyLongClickLabel = stringResource(R.string.backup_viewer_copy_message_action)
+    val canCopy = copyableText != null && onCopyMessage != null
     val copyModifier =
-        if (copyableText != null && onCopyMessage != null) {
+        if (canCopy) {
             Modifier
                 .clip(bubbleShape)
                 .longClickOnlyAction(
@@ -110,33 +114,59 @@ internal fun ArchiveViewerMessageBubble(
         Surface(
             color = bubbleColor,
             shape = bubbleShape,
-            modifier =
-                Modifier
-                    .widthIn(max = 320.dp)
-                    .then(copyModifier)
-                    .semantics(mergeDescendants = true) {}
-                    .testTag("archive_viewer_message_${message.id}"),
+            modifier = Modifier.widthIn(max = 320.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+                verticalAlignment = Alignment.Bottom,
             ) {
-                ArchiveViewerMessageBodyContent(
-                    message = message,
-                    locale = locale,
-                    highlightTerms = highlightTerms,
-                    textColor = textColor,
-                    metaColor = metaColor,
-                    highlightBg = highlightBg,
-                    highlightFg = highlightFg,
-                    onLoadAttachmentPreview = onLoadAttachmentPreview,
-                    onOpenPhotoLightbox = onOpenPhotoLightbox,
-                )
-                ArchiveViewerMessageMetadataRow(
-                    message = message,
-                    locale = locale,
-                    metaColor = metaColor,
-                )
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f, fill = false)
+                            .then(copyModifier)
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("archive_viewer_message_${message.id}")
+                            .padding(
+                                start = 14.dp,
+                                top = 10.dp,
+                                end = if (canCopy) 4.dp else 14.dp,
+                                bottom = 10.dp,
+                            ),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ArchiveViewerMessageBodyContent(
+                        message = message,
+                        locale = locale,
+                        highlightTerms = highlightTerms,
+                        textColor = textColor,
+                        metaColor = metaColor,
+                        highlightBg = highlightBg,
+                        highlightFg = highlightFg,
+                        onLoadAttachmentPreview = onLoadAttachmentPreview,
+                        onOpenPhotoLightbox = onOpenPhotoLightbox,
+                    )
+                    ArchiveViewerMessageMetadataRow(
+                        message = message,
+                        locale = locale,
+                        metaColor = metaColor,
+                    )
+                }
+                if (canCopy) {
+                    IconButton(
+                        onClick = { onCopyMessage(copyableText) },
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("${BackupArchiveViewerTestTags.MESSAGE_COPY_BTN_PREFIX}${message.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = copyLongClickLabel,
+                            tint = metaColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -370,7 +400,7 @@ internal fun ArchiveViewerThreadMessageList(
     highlightTerms: List<String>,
     prefetchThreshold: Int,
     onLoadMoreMessages: () -> Unit,
-    onCopyMessage: (String) -> Unit,
+    onCopyMessage: (ArchiveViewerMessage, String) -> Unit,
     onLoadAttachmentPreview: (suspend (String) -> Bitmap?)?,
     onOpenPhotoLightbox: (List<ArchiveAttachmentMetadata>, Int) -> Unit,
     loadingFooterContent: @Composable () -> Unit,
@@ -399,7 +429,7 @@ internal fun ArchiveViewerThreadMessageList(
                     message = message,
                     locale = locale,
                     highlightTerms = highlightTerms,
-                    onCopyMessage = onCopyMessage,
+                    onCopyMessage = { text -> onCopyMessage(message, text) },
                     onLoadAttachmentPreview = onLoadAttachmentPreview,
                     onOpenPhotoLightbox = onOpenPhotoLightbox,
                 )
