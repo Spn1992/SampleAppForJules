@@ -291,6 +291,7 @@ class BubbleConversationActivity : FragmentActivity() {
             onHandoffMessageParticipant = { participantAddress ->
                 handoffMessageParticipant(target.threadId, participantAddress, onShowError)
             },
+            onHandoffAddPeopleToGroup = { handoffAddPeopleToGroup(it, onShowError) },
             onOpenSystemNotificationSettings = {
                 val result = openAppSystemNotificationSettings(this)
                 if (!result.isSuccess) {
@@ -378,6 +379,20 @@ class BubbleConversationActivity : FragmentActivity() {
             } else {
                 BubbleMainActivityHandoff.createComposeToRecipientIntent(this, participantAddress)
             }
+        launchBubbleHandoffOrReport(handoffIntent, onShowError)
+    }
+
+    private fun handoffAddPeopleToGroup(
+        recipientAddresses: List<String>,
+        onShowError: (String) -> Unit,
+    ) {
+        val prefilledRecipients =
+            recipientAddresses
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ")
+        val handoffIntent = BubbleMainActivityHandoff.createComposeToRecipientIntent(this, prefilledRecipients)
         launchBubbleHandoffOrReport(handoffIntent, onShowError)
     }
 
@@ -473,6 +488,7 @@ internal data class BubbleConversationHostActions(
     ) -> Unit,
     val onHandoffScheduler: () -> Unit,
     val onHandoffMessageParticipant: suspend (participantAddress: String) -> Unit,
+    val onHandoffAddPeopleToGroup: ((recipientAddresses: List<String>) -> Unit)? = null,
     val onOpenSystemNotificationSettings: () -> Unit,
     val onFallbackOpenDefaultSmsSettings: () -> Unit = {},
     val onUndoArchiveThread: (suspend (threadId: Long, senderAddress: String) -> Boolean)? = null,
@@ -625,6 +641,7 @@ internal fun BubbleConversationContent(
                 onOpenBlocking = actions.onHandoffBlocking,
                 onOpenScheduler = actions.onHandoffScheduler,
                 onMessageParticipant = actions.onHandoffMessageParticipant,
+                onAddPeopleToGroup = actions.onHandoffAddPeopleToGroup,
                 onOpenSystemNotificationSettings = {
                     actions.onOpenSystemNotificationSettings()
                     ActivityLaunchResult.LaunchedPrimary

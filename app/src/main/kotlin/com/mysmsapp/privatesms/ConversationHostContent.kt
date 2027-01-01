@@ -76,10 +76,22 @@ internal data class ConversationHostCallbacks(
     ) -> Unit,
     val onOpenScheduler: () -> Unit,
     val onMessageParticipant: suspend (participantAddress: String) -> Unit,
+    val onAddPeopleToGroup: ((recipientAddresses: List<String>) -> Unit)? = null,
     val onOpenSystemNotificationSettings: () -> ActivityLaunchResult,
     val onThreadMarkedUnread: ((threadId: Long, senderAddress: String) -> Unit)? = null,
     val onThreadArchived: ((threadId: Long, senderAddress: String) -> Unit)? = null,
 )
+
+private fun createAddPeopleToGroupHandler(
+    conversationViewModel: LiveConversationViewModel,
+    onAddPeopleToGroup: ((List<String>) -> Unit)?,
+): ((List<String>) -> Unit)? =
+    onAddPeopleToGroup?.let { addPeopleCallback ->
+        { recipientAddresses ->
+            conversationViewModel.dismissSheet()
+            addPeopleCallback(recipientAddresses)
+        }
+    }
 
 internal fun copyConversationOtpWithFeedback(
     context: Context,
@@ -451,6 +463,13 @@ internal fun ConversationHostContent(
                 }
             }
         }
+    val onAddPeopleToGroup =
+        remember(conversationViewModel, callbacks.onAddPeopleToGroup) {
+            createAddPeopleToGroupHandler(
+                conversationViewModel = conversationViewModel,
+                onAddPeopleToGroup = callbacks.onAddPeopleToGroup,
+            )
+        }
     val onLockConversationToVault =
         remember(callbacks, conversationScope, conversationViewModel, lockVaultFailedMessage) {
             {
@@ -609,6 +628,7 @@ internal fun ConversationHostContent(
             onBlockSenderAddress = onBlockSenderAddress,
             onReportSpam1909Address = onReportSpam1909Address,
             onMessageParticipant = onMessageParticipant,
+            onAddPeopleToGroup = onAddPeopleToGroup,
             onSelectCustomFolder = conversationViewModel::selectCustomFolder,
             onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
             onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
