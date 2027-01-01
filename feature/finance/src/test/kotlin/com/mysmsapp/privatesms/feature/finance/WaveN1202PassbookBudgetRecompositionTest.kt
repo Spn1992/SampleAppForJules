@@ -72,6 +72,7 @@ class WaveN1202PassbookBudgetRecompositionTest {
         }
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_MOVE_MONEY_BUTTON).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING)).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.categoryRowByKey(customKey)).assertIsDisplayed()
         composeRule
@@ -85,6 +86,7 @@ class WaveN1202PassbookBudgetRecompositionTest {
         hideBalances = true
         callbackGeneration = 2
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_MOVE_MONEY_BUTTON).assertIsDisplayed()
         assertEquals(listOf(1, 1, 1), listOf(progresses.iterationCount, customCategories.iterationCount, customGroups.iterationCount))
 
         val builtInRow = composeRule.onNodeWithTag(PassbookBudgetTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING))
@@ -95,6 +97,7 @@ class WaveN1202PassbookBudgetRecompositionTest {
         hideBalances = false
         callbackGeneration = 3
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_MOVE_MONEY_BUTTON).assertIsDisplayed()
         assertEquals(listOf(1, 1, 1), listOf(progresses.iterationCount, customCategories.iterationCount, customGroups.iterationCount))
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.categoryRowByKey(customKey)).performClick()
@@ -106,6 +109,38 @@ class WaveN1202PassbookBudgetRecompositionTest {
             ),
             clickedKeys,
         )
+    }
+
+    @Test
+    fun buildPassbookCategoryBudgetCardState_evaluatesMoveMoneyAndFallbackYearMonthBeforeSkippingOrSortingInSinglePass() {
+        val skippedWithYearMonthAndBaseLimit =
+            sampleBuiltInCategoryProgress().copy(
+                yearMonth = "2026-03",
+                category = null,
+                categoryKey = null,
+                categoryLabel = null,
+                baseLimitPaise = 50_000L,
+            )
+        val builtInWithLaterYearMonth =
+            sampleBuiltInCategoryProgress().copy(
+                yearMonth = "2026-04",
+                baseLimitPaise = 0L,
+            )
+        val progresses = CountingList(listOf(skippedWithYearMonthAndBaseLimit, builtInWithLaterYearMonth))
+
+        val state =
+            buildPassbookCategoryBudgetCardState(
+                categoryProgresses = progresses,
+                customCategoriesById = emptyMap(),
+                customGroupsById = emptyMap(),
+                onClickCategory = { _, _ -> },
+            )
+
+        assertEquals(1, progresses.iterationCount)
+        assertTrue(state.canMoveMoney)
+        assertEquals("2026-03", state.fallbackYearMonth)
+        assertEquals(1, state.rows.size)
+        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING.label, state.rows.single().label)
     }
 
     @Test
