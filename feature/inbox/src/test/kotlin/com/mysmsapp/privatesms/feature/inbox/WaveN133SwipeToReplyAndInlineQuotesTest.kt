@@ -46,15 +46,15 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
-import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
-import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsPolicy
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
@@ -71,7 +71,6 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatch
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -92,9 +91,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
-import java.lang.reflect.Proxy
 import java.time.ZoneId
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import javax.inject.Provider
 
 @RunWith(RobolectricTestRunner::class)
@@ -974,10 +973,7 @@ private fun createTestScheduledDispatcher(
 
             override fun createRequestExactAlarmIntent(): Intent = Intent()
         }
-    val notificationHelper =
-        ScheduleNotificationHelper::class.java.constructors
-            .first { it.parameterCount == 3 && it.parameterTypes[1].name.endsWith("VaultAuthSessionManager") }
-            .newInstance(context, null, null) as ScheduleNotificationHelper
+    val notificationHelper = ScheduleNotificationHelper(context = context)
     val smsRoleController = createHeldSmsRoleController(context)
     val smsRadioTransport =
         object : SmsRadioTransport {
@@ -1001,32 +997,19 @@ private fun createTestScheduledDispatcher(
             database.scheduledMessageLedgerDao()
         }
     lateinit var coordinator: DirectBootScheduleCoordinator
-    val dispatcherCtor =
-        ScheduledSmsRadioDispatcher::class.java.constructors.first { ctor ->
-            ctor.parameterCount == 19 && ctor.parameterTypes[9] == CoroutineDispatcher::class.java
-        }
     val dispatcher =
-        dispatcherCtor.newInstance(
-            context,
-            ledgerProvider,
-            directBootIndexStore,
-            notificationHelper,
-            exactAlarmCapability,
-            smsRadioTransport,
-            TelephonySmsProviderStore(context, noOpInboxSorter()),
-            smsRoleController,
-            Provider { coordinator },
-            Dispatchers.Unconfined,
-            TelephonyMetadataPreferenceReader.defaultDisabled(),
-            EmptyActiveSimProvider,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-        ) as ScheduledSmsRadioDispatcher
+        ScheduledSmsRadioDispatcher(
+            context = context,
+            ledgerDaoProvider = ledgerProvider,
+            directBootIndexStore = directBootIndexStore,
+            notificationHelper = notificationHelper,
+            exactAlarmCapability = exactAlarmCapability,
+            smsRadioTransport = smsRadioTransport,
+            providerStore = TelephonySmsProviderStore(context, noOpInboxSorter()),
+            smsRoleController = smsRoleController,
+            coordinatorProvider = Provider { coordinator },
+            ioDispatcher = Dispatchers.Unconfined,
+        )
     coordinator =
         createTestScheduleCoordinator(
             context = context,
@@ -1039,30 +1022,27 @@ private fun createTestScheduledDispatcher(
     return dispatcher
 }
 
-private fun createTestDirectBootTriggerIndexStore(context: Context): Any {
+private fun createTestDirectBootTriggerIndexStore(context: Context): DirectBootTriggerIndexStore {
     val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-    val providerInterface = Class.forName("com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider")
     val wrappingKeyProvider =
-        Proxy.newProxyInstance(providerInterface.classLoader, arrayOf(providerInterface)) { _, _, _ ->
-            wrappingKey
+        object : DirectBootWrappingKeyProvider {
+            override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
         }
-    val storeClass = Class.forName("com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore")
-    return storeClass.getConstructor(Context::class.java, providerInterface).newInstance(context, wrappingKeyProvider)
+    return DirectBootTriggerIndexStore(
+        context = context,
+        wrappingKeyProvider = wrappingKeyProvider,
+    )
 }
 
 @Suppress("LongParameterList")
 private fun createTestScheduleCoordinator(
     context: Context,
-    directBootIndexStore: Any,
+    directBootIndexStore: DirectBootTriggerIndexStore,
     notificationHelper: ScheduleNotificationHelper,
     exactAlarmCapability: ExactAlarmCapability,
     database: PrivateSmsDatabase,
     dispatcher: ScheduledSmsRadioDispatcher,
 ): DirectBootScheduleCoordinator {
-    val coordinatorCtor =
-        DirectBootScheduleCoordinator::class.java.constructors.first { ctor ->
-            ctor.parameterCount == 11 && ctor.parameterTypes[9] == CoroutineDispatcher::class.java
-        }
     val userUnlockedChecker =
         object : UserUnlockedChecker {
             override fun isUserUnlocked(): Boolean = true
@@ -1076,19 +1056,19 @@ private fun createTestScheduleCoordinator(
 
             override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
         }
-    return coordinatorCtor.newInstance(
-        context,
-        directBootIndexStore,
-        notificationHelper,
-        exactAlarmCapability,
-        userUnlockedChecker,
-        fallbackWorkScheduler,
-        Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
-        Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
-        Provider { dispatcher },
-        Dispatchers.Unconfined,
-        { ZoneId.systemDefault() },
-    ) as DirectBootScheduleCoordinator
+    return DirectBootScheduleCoordinator(
+        context = context,
+        directBootIndexStore = directBootIndexStore,
+        notificationHelper = notificationHelper,
+        exactAlarmCapability = exactAlarmCapability,
+        userUnlockedChecker = userUnlockedChecker,
+        fallbackWorkScheduler = fallbackWorkScheduler,
+        reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
+        ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+        radioDispatcherProvider = Provider { dispatcher },
+        ioDispatcher = Dispatchers.Unconfined,
+        zoneIdProvider = { ZoneId.systemDefault() },
+    )
 }
 
 private fun createHeldSmsRoleController(context: Context): SmsRoleController =

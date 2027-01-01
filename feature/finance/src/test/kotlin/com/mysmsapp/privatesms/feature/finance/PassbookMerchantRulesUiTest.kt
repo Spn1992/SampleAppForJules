@@ -217,12 +217,13 @@ class PassbookMerchantRulesUiTest {
             }
         }
 
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.OPEN_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SHEET).assertDoesNotExist()
 
         locked = false
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.OPEN_BUTTON).assertIsDisplayed().performClick()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SHEET).assertIsDisplayed()
