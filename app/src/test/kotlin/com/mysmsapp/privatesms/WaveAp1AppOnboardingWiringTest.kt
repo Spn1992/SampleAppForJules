@@ -41,6 +41,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -80,15 +83,26 @@ class WaveAp1AppOnboardingWiringTest {
             }
         }
 
-    private fun samplePassbookRecords(now: Long): List<PassbookSmsRecord> =
-        listOf(
+    private fun samplePassbookRecords(now: Long): List<PassbookSmsRecord> {
+        val passbookZone = ZoneId.of("Asia/Kolkata")
+        val latestTimestamp = now - 30_000L
+        val prevMonthTimestamp =
+            YearMonth
+                .from(Instant.ofEpochMilli(latestTimestamp).atZone(passbookZone))
+                .minusMonths(1)
+                .atDay(15)
+                .atTime(12, 0)
+                .atZone(passbookZone)
+                .toInstant()
+                .toEpochMilli()
+        return listOf(
             PassbookSmsRecord(
                 smsId = "sms-debit-prev-month",
                 senderAddress = "AX-HDFCBK-S",
                 body =
                     "Rs 300.00 debited from A/c XX4821 on 06-11-25 to VPA zomato@okaxis " +
                         "(UPI Ref No 501512345600). Avl Bal Rs 18,250.00.",
-                timestampEpochMillis = now - 35L * 86_400_000L,
+                timestampEpochMillis = prevMonthTimestamp,
             ),
             PassbookSmsRecord(
                 smsId = "sms-debit-1",
@@ -104,9 +118,10 @@ class WaveAp1AppOnboardingWiringTest {
                 body =
                     "Rs 1200.00 credited to A/c XX4821 on 06-12-25 by NEFT ACME PAYROLL. " +
                         "Avl Bal Rs 19,750.00.",
-                timestampEpochMillis = now - 30_000L,
+                timestampEpochMillis = latestTimestamp,
             ),
         )
+    }
 
     private fun sampleOtpThreads(now: Long): List<InboxThreadSummary> =
         listOf(

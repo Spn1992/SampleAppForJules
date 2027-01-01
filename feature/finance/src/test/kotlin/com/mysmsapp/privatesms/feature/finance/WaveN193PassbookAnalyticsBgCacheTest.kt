@@ -24,6 +24,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
@@ -143,22 +145,38 @@ class WaveN193PassbookAnalyticsBgCacheTest {
         assertEquals(totalsByKey.values.sum(), breakdown.sumOf { it.amountPaise })
         assertEquals(totalsBuiltIn.values.sum(), breakdown.sumOf { it.amountPaise })
 
+        val categorizer: (FinancialTransaction) -> PassbookResolvedCategory = { txn ->
+            state.derivedCache.categorizeResolved(
+                summary = state.summary,
+                categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                manualCategories = state.manualCashCategories,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
+                txn = txn,
+            )
+        }
+        val priorMonth = YearMonth.of(2026, 2)
+        val priorCategoryTotals =
+            PassbookAnalyticsCalculator
+                .computeHistoricalMonthlySpend(
+                    settledActivity = state.summary.settledActivity,
+                    lookbackMonths = listOf(priorMonth),
+                    selectedAccountId = state.selectedAccountId,
+                    categorizer = categorizer,
+                    financialMonthStartDay = state.financialMonthStartDay,
+                    zoneId = ZoneId.of("Asia/Kolkata"),
+                    includeZeroSpendMonths = true,
+                )[priorMonth.toString()]
+                ?.categoryTotalsByKeyPaise
+                ?: emptyMap()
         val expectedBreakdown =
             PassbookAnalyticsCalculator
                 .computeCategoryAggregation(
                     settledActivity = state.summary.settledActivity,
                     periodBounds = state.activePeriodBounds,
                     selectedAccountId = state.selectedAccountId,
-                    categorizer = { txn ->
-                        state.derivedCache.categorizeResolved(
-                            summary = state.summary,
-                            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
-                            manualCategories = state.manualCashCategories,
-                            merchantCategoryRules = state.merchantCategoryRules,
-                            customCategories = state.customCategories,
-                            txn = txn,
-                        )
-                    },
+                    categorizer = categorizer,
+                    priorCategoryTotalsByKeyPaise = priorCategoryTotals,
                 ).breakdown
         assertEquals(expectedBreakdown, breakdown)
     }
