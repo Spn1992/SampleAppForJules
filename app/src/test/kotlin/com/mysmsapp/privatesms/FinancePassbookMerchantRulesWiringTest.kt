@@ -145,10 +145,12 @@ class FinancePassbookMerchantRulesWiringTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Open Merchant Rules sheet from FinancePassbookSection
+        // 1. Open Merchant Rules sheet from FinancePassbookSection overflow menu
         composeRule
             .onNodeWithTag("passbook_lazy_list")
-            .performScrollToNode(hasTestTag("passbook_open_merchant_rules_button"))
+            .performScrollToNode(hasTestTag("passbook_activity_more_btn"))
+        composeRule.onNodeWithTag("passbook_activity_more_btn").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_open_merchant_rules_button").performClick()
         composeRule.waitForIdle()
 

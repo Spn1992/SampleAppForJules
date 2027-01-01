@@ -1003,7 +1003,7 @@ private fun createTestScheduledDispatcher(
     lateinit var coordinator: DirectBootScheduleCoordinator
     val dispatcherCtor =
         ScheduledSmsRadioDispatcher::class.java.constructors.first { ctor ->
-            ctor.parameterCount == 18 && ctor.parameterTypes[9] == CoroutineDispatcher::class.java
+            ctor.parameterCount == 19 && ctor.parameterTypes[9] == CoroutineDispatcher::class.java
         }
     val dispatcher =
         dispatcherCtor.newInstance(
@@ -1019,6 +1019,7 @@ private fun createTestScheduledDispatcher(
             Dispatchers.Unconfined,
             TelephonyMetadataPreferenceReader.defaultDisabled(),
             EmptyActiveSimProvider,
+            null,
             null,
             null,
             null,

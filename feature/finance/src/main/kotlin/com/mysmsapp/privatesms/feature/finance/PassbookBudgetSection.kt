@@ -1110,15 +1110,18 @@ internal fun PassbookCategoryBudgetsCard(
                 },
             )
         }
-    val canMoveMoney = categoryProgresses.any { it.baseLimitPaise > 0L }
+    val canMoveMoney =
+        remember(rows) {
+            rows.any { it.progress.baseLimitPaise > 0L }
+        }
     var showMoveMoneySheet by remember { mutableStateOf(false) }
     var completedStatusText by remember { mutableStateOf("") }
     var completedStatusNonce by remember { mutableIntStateOf(0) }
     val resolvedYearMonth =
-        remember(activeYearMonth, categoryProgresses) {
+        remember(activeYearMonth, rows) {
             resolveMoveMoneyYearMonth(
                 explicitYearMonth = activeYearMonth,
-                fallbackYearMonth = categoryProgresses.firstNotNullOfOrNull { it.yearMonth.takeIf(String::isNotBlank) },
+                fallbackYearMonth = rows.firstNotNullOfOrNull { it.progress.yearMonth.takeIf(String::isNotBlank) },
             )
         }
     val resolvedStore =
