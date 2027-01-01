@@ -71,7 +71,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
-import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
@@ -217,6 +216,15 @@ object SchedulerTestTags {
     const val FILTER_ROW = "scheduler_filter_row"
     const val FILTERED_EMPTY_STATE = "scheduler_filtered_empty_state"
     const val FILTERED_EMPTY_RESET_BUTTON = "scheduler_filtered_empty_reset_button"
+    const val CANCEL_CONFIRM_DIALOG = "scheduler_cancel_confirm_dialog"
+    const val CANCEL_CONFIRM_BUTTON = "scheduler_cancel_confirm_button"
+    const val CANCEL_DISMISS_BUTTON = "scheduler_cancel_keep_button"
+    const val SEND_NOW_CONFIRM_DIALOG = "scheduler_send_now_confirm_dialog"
+    const val SEND_NOW_CONFIRM_BUTTON = "scheduler_send_now_confirm_button"
+    const val SEND_NOW_DISMISS_BUTTON = "scheduler_send_now_dismiss_button"
+    const val SKIP_NEXT_CONFIRM_DIALOG = "scheduler_skip_next_confirm_dialog"
+    const val SKIP_NEXT_CONFIRM_BUTTON = "scheduler_skip_next_confirm_button"
+    const val SKIP_NEXT_DISMISS_BUTTON = "scheduler_skip_next_dismiss_button"
 
     fun filterChip(filter: SchedulerStatusFilter): String =
         when (filter) {
@@ -324,8 +332,8 @@ fun SchedulerRoute(
             onSaveScheduledSmsEditWithRecurrence = screenEditCallbacks.onSaveScheduledSmsEditWithRecurrence,
             onSaveScheduledSmsEditWithRecurrenceEndRules =
                 screenEditCallbacks.onSaveScheduledSmsEditWithRecurrenceEndRules,
-            onSendNowScheduledSmsClick = viewModel::onSendScheduledMessageNow,
-            onSkipNextScheduledSmsClick = viewModel::onSkipNextOccurrence,
+            onSendNowScheduledSmsClick = viewModel::requestSendNowConfirmation,
+            onSkipNextScheduledSmsClick = viewModel::requestSkipNextConfirmation,
             onTogglePauseScheduledSmsClick = viewModel::onTogglePauseScheduledMessage,
             onDuplicateScheduledSmsClick = {
                 sourceUuid,
@@ -434,21 +442,22 @@ fun SchedulerRoute(
             )
         }
 
-        val cancelTargetUuid = sheetHostState.pendingCancelUuid
-        if (cancelTargetUuid != null) {
-            DestructiveActionConfirmDialog(
-                title = stringResource(R.string.scheduler_cancel_route_title),
-                impactSummary = stringResource(R.string.scheduler_cancel_route_body),
-                confirmLabel = stringResource(R.string.scheduler_cancel_confirm_cta),
-                cancelLabel = stringResource(R.string.scheduler_cancel_route_keep),
+        val pendingConfirmation = sheetHostState.pendingConfirmation
+        if (pendingConfirmation != null) {
+            SchedulerPendingActionConfirmDialog(
+                pendingConfirmation = pendingConfirmation,
                 onConfirm = {
-                    viewModel.dismissCancelConfirmation()
-                    viewModel.onCancelScheduledMessage(cancelTargetUuid)
+                    viewModel.dismissActionConfirmation()
+                    when (pendingConfirmation.actionType) {
+                        SchedulerPendingActionType.CANCEL ->
+                            viewModel.onCancelScheduledMessage(pendingConfirmation.scheduleUuid)
+                        SchedulerPendingActionType.SEND_NOW ->
+                            viewModel.onSendScheduledMessageNow(pendingConfirmation.scheduleUuid)
+                        SchedulerPendingActionType.SKIP_NEXT ->
+                            viewModel.onSkipNextOccurrence(pendingConfirmation.scheduleUuid)
+                    }
                 },
-                onDismiss = viewModel::dismissCancelConfirmation,
-                dialogTestTag = "scheduler_cancel_confirm_dialog",
-                confirmTestTag = "scheduler_cancel_confirm_button",
-                dismissTestTag = "scheduler_cancel_keep_button",
+                onDismiss = viewModel::dismissActionConfirmation,
             )
         }
     }
