@@ -15,7 +15,6 @@ import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferCounts
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferError
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferGateway
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
-import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeMetadataKeys
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -263,45 +262,16 @@ private fun putFilteredExportSetting(
     value: String,
     visibility: TransferVaultVisibility,
 ) {
-    val filteredValue = filterMetadataValueForExport(key = key, value = value, visibility = visibility)
+    val filteredValue =
+        SettingsAndRulesTransferVaultPolicy.resolveMetadataEntryForExport(
+            key = key,
+            value = value,
+            visibility = visibility,
+        )
     if (filteredValue != null) {
         destination[key] = filteredValue
     }
 }
-
-private fun filterMetadataValueForExport(
-    key: String,
-    value: String,
-    visibility: TransferVaultVisibility,
-): String? =
-    when (visibility) {
-        TransferVaultVisibility.Unrestricted -> value
-        TransferVaultVisibility.FailClosed ->
-            if (key.startsWith(BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX) ||
-                key == AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS
-            ) {
-                null
-            } else {
-                value
-            }
-        is TransferVaultVisibility.Filtered ->
-            when {
-                key.startsWith(BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX) ->
-                    value.takeUnless {
-                        SettingsAndRulesTransferVaultPolicy.isPromoOptOutVaulted(
-                            key = key,
-                            value = it,
-                            snapshot = visibility.snapshot,
-                        )
-                    }
-                key == AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS ->
-                    SettingsAndRulesTransferVaultPolicy.filterAwayModeExclusionsForExport(
-                        rawValue = value,
-                        snapshot = visibility.snapshot,
-                    )
-                else -> value
-            }
-    }
 
 private suspend fun exportCustomFolders(db: PrivateSmsDatabase): List<CustomFolderBackupRecord> =
     db.customFolderDao().getAllFolders().map { entity ->
@@ -322,13 +292,11 @@ private suspend fun exportSenderRules(
     visibility: TransferVaultVisibility,
 ): List<ScopedSenderRuleBackupRecord> {
     if (visibility == TransferVaultVisibility.FailClosed) return emptyList()
-    val snapshot = (visibility as? TransferVaultVisibility.Filtered)?.snapshot
     return db.scopedMoveRuleDao().getAllRules().mapNotNull { entity ->
-        if (snapshot != null &&
-            SettingsAndRulesTransferVaultPolicy.isSenderRuleVaulted(
+        if (SettingsAndRulesTransferVaultPolicy.isSenderRuleHidden(
                 normalizedSender = entity.normalizedSender,
                 displaySender = entity.displaySender,
-                snapshot = snapshot,
+                visibility = visibility,
             )
         ) {
             return@mapNotNull null
@@ -367,19 +335,13 @@ private suspend fun exportKeywordRules(db: PrivateSmsDatabase): List<KeywordSort
 private suspend fun exportBlockRules(
     db: PrivateSmsDatabase,
     visibility: TransferVaultVisibility,
-): List<BlockRuleBackupRecord> {
-    val snapshot = (visibility as? TransferVaultVisibility.Filtered)?.snapshot
-    return db.blockRuleDao().getAllRules().mapNotNull { entity ->
-        if (visibility == TransferVaultVisibility.FailClosed &&
-            !SettingsAndRulesTransferVaultPolicy.isNonContactBlockRuleType(entity.ruleType)
-        ) {
-            return@mapNotNull null
-        }
-        if (snapshot != null &&
-            SettingsAndRulesTransferVaultPolicy.isBlockRuleVaulted(
+): List<BlockRuleBackupRecord> =
+    db.blockRuleDao().getAllRules().mapNotNull { entity ->
+        if (SettingsAndRulesTransferVaultPolicy.isBlockRuleHidden(
+                ruleType = entity.ruleType,
                 pattern = entity.pattern,
                 normalizedPattern = entity.normalizedPattern,
-                snapshot = snapshot,
+                visibility = visibility,
             )
         ) {
             return@mapNotNull null
@@ -394,20 +356,17 @@ private suspend fun exportBlockRules(
             isEnabled = entity.isEnabled,
         )
     }
-}
 
 private suspend fun exportTrustedSenders(
     db: PrivateSmsDatabase,
     visibility: TransferVaultVisibility,
 ): List<TrustedSenderBackupRecord> {
     if (visibility == TransferVaultVisibility.FailClosed) return emptyList()
-    val snapshot = (visibility as? TransferVaultVisibility.Filtered)?.snapshot
     return db.trustedSenderDao().getAll().mapNotNull { entity ->
-        if (snapshot != null &&
-            SettingsAndRulesTransferVaultPolicy.isTrustedSenderVaulted(
+        if (SettingsAndRulesTransferVaultPolicy.isTrustedSenderHidden(
                 normalizedAddress = entity.normalizedAddress,
                 displayAddress = entity.displayAddress,
-                snapshot = snapshot,
+                visibility = visibility,
             )
         ) {
             return@mapNotNull null
