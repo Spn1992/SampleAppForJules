@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
@@ -26,6 +27,11 @@ class ComposeSmsEntryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val draft = ComposeSmsUriParser.parseComposeIntent(intent)
+        val directShareShortcutId =
+            intent
+                ?.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
         val rawAttachmentUris = ComposeSmsUriParser.parseComposeAttachmentUris(intent)
         val attachmentUris =
             IncomingComposeUriValidator.filterValidIncomingAttachmentUris(
@@ -54,6 +60,9 @@ class ComposeSmsEntryActivity : ComponentActivity() {
                 putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
                 putExtra(ComposeDestination.EXTRA_RECIPIENTS, draft.recipients)
                 putExtra(ComposeDestination.EXTRA_BODY, draft.body)
+                if (directShareShortcutId != null) {
+                    putExtra(ComposeDestination.EXTRA_DIRECT_SHARE_SHORTCUT_ID, directShareShortcutId)
+                }
                 if (attachmentUris.isNotEmpty()) {
                     putStringArrayListExtra(
                         ComposeDestination.EXTRA_ATTACHMENT_URIS,

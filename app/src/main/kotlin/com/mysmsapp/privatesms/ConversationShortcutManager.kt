@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms
 
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.Person
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -14,6 +15,7 @@ import java.util.Locale
 
 internal const val MAX_DYNAMIC_CONVERSATION_SHORTCUTS = 4
 internal const val LAUNCHER_CONVERSATION_SHORTCUT_PREFIX = "chat_"
+internal const val DIRECT_SHARE_SHORTCUT_CATEGORY = "com.mysmsapp.privatesms.category.DIRECT_SHARE_TARGET"
 private const val NOTIFICATION_CONVERSATION_SHORTCUT_PREFIX = "conv_"
 private const val SHORTCUT_HASH_HEX_LENGTH = 16
 
@@ -67,7 +69,14 @@ internal object ConversationShortcutManager {
         isAppLockEnabled: Boolean,
         isAuthStateHydrated: Boolean,
         hasPinStorageReadError: Boolean,
-    ): Boolean = !isAuthStateHydrated || isAppLockEnabled || hasPinStorageReadError
+        isDisguisedLauncherAliasActive: Boolean = false,
+        isDecoyVaultActive: Boolean = false,
+    ): Boolean =
+        !isAuthStateHydrated ||
+            isAppLockEnabled ||
+            hasPinStorageReadError ||
+            isDisguisedLauncherAliasActive ||
+            isDecoyVaultActive
 
     @Suppress("LongParameterList")
     fun selectCandidates(
@@ -80,8 +89,17 @@ internal object ConversationShortcutManager {
         trashedThreadIds: Set<Long> = emptySet(),
         isBlocked: (InboxThreadSummary) -> Boolean = { false },
         maxCount: Int = MAX_DYNAMIC_CONVERSATION_SHORTCUTS,
+        isDisguisedLauncherAliasActive: Boolean = false,
+        isDecoyVaultActive: Boolean = false,
     ): List<ConversationShortcutCandidate> {
-        val suppressed = areShortcutsSuppressed(isAppLockEnabled, isAuthStateHydrated, hasPinStorageReadError)
+        val suppressed =
+            areShortcutsSuppressed(
+                isAppLockEnabled = isAppLockEnabled,
+                isAuthStateHydrated = isAuthStateHydrated,
+                hasPinStorageReadError = hasPinStorageReadError,
+                isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
+                isDecoyVaultActive = isDecoyVaultActive,
+            )
         if (suppressed || maxCount <= 0) {
             return emptyList()
         }
@@ -139,8 +157,17 @@ internal object ConversationShortcutManager {
         hasPinStorageReadError: Boolean = false,
         revokedThreadIds: Collection<Long> = emptyList(),
         revokedSenderAddresses: Collection<String> = emptyList(),
+        isDisguisedLauncherAliasActive: Boolean = false,
+        isDecoyVaultActive: Boolean = false,
     ): Boolean {
-        val suppressed = areShortcutsSuppressed(isAppLockEnabled, isAuthStateHydrated, hasPinStorageReadError)
+        val suppressed =
+            areShortcutsSuppressed(
+                isAppLockEnabled = isAppLockEnabled,
+                isAuthStateHydrated = isAuthStateHydrated,
+                hasPinStorageReadError = hasPinStorageReadError,
+                isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
+                isDecoyVaultActive = isDecoyVaultActive,
+            )
         if (suppressed || candidates.isEmpty()) {
             clearAllShortcuts(context)
             return false
@@ -356,10 +383,20 @@ private fun buildShortcutInfo(
             candidate.senderAddress,
         )
     val icon = IconCompat.createWithResource(context, android.R.drawable.sym_action_chat)
+    val person =
+        Person
+            .Builder()
+            .setName(candidate.displayTitle)
+            .setKey(candidate.shortcutId)
+            .setIcon(icon)
+            .build()
     return ShortcutInfoCompat
         .Builder(context, candidate.shortcutId)
         .setShortLabel(candidate.displayTitle)
         .setLongLabel(candidate.displayTitle)
+        .setLongLived(true)
+        .setPerson(person)
+        .setCategories(setOf(DIRECT_SHARE_SHORTCUT_CATEGORY))
         .setIcon(icon)
         .setRank(rank)
         .setIntent(intent)
