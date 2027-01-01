@@ -413,6 +413,7 @@ class PrivateSmsApplication :
                     merchantCategoryRulesFlow = customCategoryStore?.merchantRules ?: flowOf(emptyMap()),
                     merchantPatternRulesFlow = customCategoryStore?.merchantPatternRules ?: flowOf(emptyList()),
                     exactMerchantRuleActionsFlow = customCategoryStore?.exactMerchantRuleActions ?: flowOf(emptyMap()),
+                    hiddenAccountIdsFlow = metadataStore.hiddenAccountIds,
                     debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
                     onRefresh = {
                         PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)

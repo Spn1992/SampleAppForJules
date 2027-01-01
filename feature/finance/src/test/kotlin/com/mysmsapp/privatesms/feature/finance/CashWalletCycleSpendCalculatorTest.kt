@@ -243,6 +243,29 @@ class CashWalletCycleSpendCalculatorTest {
     }
 
     @Test
+    fun refreshSignatureTracksCashWalletHiddenStateAndIgnoresUnrelatedHiddenAccounts() {
+        val sample = expense("cash_1", "Coffee Shop", 25_000L, nowEpochMs)
+        val base = projectCashWalletCycleRefreshSignature(expenses = listOf(sample))
+        assertEquals(false, base.isCashWalletHidden)
+
+        val unrelatedHidden =
+            projectCashWalletCycleRefreshSignature(
+                expenses = listOf(sample),
+                hiddenAccountIds = setOf("bank_hdfc_1234", "card_icici_5678"),
+            )
+        assertEquals(base, unrelatedHidden)
+        assertEquals(false, unrelatedHidden.isCashWalletHidden)
+
+        val cashWalletHidden =
+            projectCashWalletCycleRefreshSignature(
+                expenses = listOf(sample),
+                hiddenAccountIds = setOf("bank_hdfc_1234", MANUAL_CASH_ACCOUNT_ID),
+            )
+        assertNotEquals(base, cashWalletHidden)
+        assertEquals(true, cashWalletHidden.isCashWalletHidden)
+    }
+
+    @Test
     fun calculatorMatchesPassbookViewModelPeriodTotalsAcrossAllSpendModifiers() {
         val inCycleNov18 = ZonedDateTime.parse("2026-11-18T11:00:00+05:30").toInstant().toEpochMilli()
         val (localStore, customCategoryStore) = seedParityStores(inCycleNov18)

@@ -278,6 +278,7 @@ data class CashWalletCycleRefreshSignature(
     val excludingExactMerchantKeys: List<String> = emptyList(),
     val excludingPatternMerchantKeys: List<String> = emptyList(),
     val shadowingExactMerchantKeys: List<String> = emptyList(),
+    val isCashWalletHidden: Boolean = false,
 )
 
 fun projectCashWalletManualExpenseSignature(expenses: List<ManualCashExpense>): List<CashWalletManualExpenseSignature> =
@@ -305,6 +306,7 @@ fun projectCashWalletCycleRefreshSignature(
     merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+    hiddenAccountIds: Set<String> = emptySet(),
 ): CashWalletCycleRefreshSignature {
     val manualSignatures = projectCashWalletManualExpenseSignature(expenses)
     val manualIds = manualSignatures.mapTo(HashSet(manualSignatures.size)) { it.id }
@@ -327,6 +329,7 @@ fun projectCashWalletCycleRefreshSignature(
                     exactMerchantRuleActions = exactMerchantRuleActions,
                 )
             },
+        isCashWalletHidden = MANUAL_CASH_ACCOUNT_ID in hiddenAccountIds,
     )
 }
 
