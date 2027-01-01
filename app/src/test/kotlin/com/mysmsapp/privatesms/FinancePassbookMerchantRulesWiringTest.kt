@@ -146,7 +146,7 @@ class FinancePassbookMerchantRulesWiringTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Open Merchant Rules sheet from FinancePassbookSection
+        // 1. Open Merchant Rules sheet from FinancePassbookSection overflow menu
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.HEADER_MORE_BUTTON))
