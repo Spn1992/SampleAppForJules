@@ -9,7 +9,7 @@ set -euo pipefail
 # gradle/verification-metadata.xml.
 #
 # Usage:
-#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|lint-standard|lint-offline|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|release-assemble|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|lint-standard|lint-offline|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 #
 # Examples:
 #   ./scripts/ci/verify_gradle_gates.sh
@@ -20,6 +20,7 @@ set -euo pipefail
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track standard-release --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track offline-release --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage release-assemble --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --pr --skip-roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --shard app-standard --pr --skip-roborazzi --max-workers=2
@@ -49,19 +50,22 @@ GRADLE_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|lint-standard|lint-offline|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|release-assemble|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|lint-standard|lint-offline|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 
 Stages:
-  build          Run architecture, dependency, bytecode, manifest, and network isolation
-                 gates, assemble debug/AndroidTest/release APKs, and verify 16 KB alignment.
-                 In --pr mode, skips androidTest APKs and offlineRelease R8 assembly, and
-                 runs verifyStandardNative16KbAlignment alongside standardRelease
-                 (preserving standardDebug, offlineDebug, and standardRelease).
-                 When --build-track / BUILD_TRACK is set, runs only that scoped build track
-                 (isolation, debug, standard-release, or offline-release) for parallel CI jobs.
-  release-build  Run architecture, dependency, bytecode, manifest, and network isolation
-                 gates, assemble serialized release APKs, and verify 16 KB alignment
-                 (without debug or AndroidTest APKs).
+  build             Run architecture, dependency, bytecode, manifest, and network isolation
+                    gates, assemble debug/AndroidTest/release APKs, and verify 16 KB alignment.
+                    In --pr mode, skips androidTest APKs and offlineRelease R8 assembly, and
+                    runs verifyStandardNative16KbAlignment alongside standardRelease
+                    (preserving standardDebug, offlineDebug, and standardRelease).
+                    When --build-track / BUILD_TRACK is set, runs only that scoped build track
+                    (isolation, debug, standard-release, or offline-release) for parallel CI jobs.
+  release-build     Run architecture, dependency, bytecode, manifest, and network isolation
+                    gates, assemble serialized release APKs, and verify 16 KB alignment
+                    (without debug or AndroidTest APKs).
+  release-assemble  Assemble serialized release APKs and verify 16 KB alignment without
+                    repeating isolation checks (used by release.yml sign-and-package after
+                    Phase 1 verify-isolation-gates succeeds).
   test           Run `:build-logic:convention:check`, unit tests across all 25 active Gradle
                  modules (debug unit tests across both `standard` and `offline` flavors plus
                  `:app:testStandardReleaseUnitTest` in --pr mode, full root `test` otherwise),
@@ -107,7 +111,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --stage)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --stage (expected build, release-build, test, roborazzi, static, or all)" >&2
+        echo "Missing value for --stage (expected build, release-build, release-assemble, test, roborazzi, static, or all)" >&2
         exit 2
       fi
       STAGE="$2"
@@ -280,6 +284,10 @@ run_build_stage() {
 
 run_release_build_stage() {
   run_isolation_checks
+  run_serialized_release_assembly
+}
+
+run_release_assemble_stage() {
   run_serialized_release_assembly
 }
 
@@ -668,6 +676,9 @@ case "$STAGE" in
   release-build)
     run_release_build_stage
     ;;
+  release-assemble)
+    run_release_assemble_stage
+    ;;
   test)
     run_test_stage
     ;;
@@ -683,7 +694,7 @@ case "$STAGE" in
     run_static_stage
     ;;
   *)
-    echo "Invalid --stage '$STAGE' (expected build, release-build, test, roborazzi, static, or all)" >&2
+    echo "Invalid --stage '$STAGE' (expected build, release-build, release-assemble, test, roborazzi, static, or all)" >&2
     exit 2
     ;;
 esac

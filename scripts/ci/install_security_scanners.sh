@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Downloads and installs CI security scanners (gitleaks and/or osv-scanner) after
-# verifying downloaded artifacts against pinned official SHA-256 digests with sha256sum -c.
+# Downloads and installs CI security and lint tools (gitleaks, osv-scanner, and/or actionlint)
+# after verifying downloaded artifacts against pinned official SHA-256 digests with sha256sum -c.
 #
 # Usage:
-#   ./scripts/ci/install_security_scanners.sh [--only gitleaks|osv-scanner|all] [--cache-dir <dir>] <dest-dir>
-#   ./scripts/ci/install_security_scanners.sh <dest-dir> [--only gitleaks|osv-scanner|all] [--cache-dir <dir>]
+#   ./scripts/ci/install_security_scanners.sh [--only gitleaks|osv-scanner|actionlint|all] [--cache-dir <dir>] <dest-dir>
+#   ./scripts/ci/install_security_scanners.sh <dest-dir> [--only gitleaks|osv-scanner|actionlint|all] [--cache-dir <dir>]
 #   ./scripts/ci/install_security_scanners.sh --self-test
 #
 # Optional environment variables:
 #   SECURITY_SCANNER_CACHE_DIR  Cache directory for verified release artifacts (overridden by --cache-dir)
 #   GITHUB_TOKEN                Bearer token sent via curl -K - only for https://github.com/ downloads
 #
-# When upgrading gitleaks or osv-scanner, update both the version constant and
+# When upgrading gitleaks, osv-scanner, or actionlint, update both the version constant and
 # its corresponding pinned SHA-256 digest from the official release checksum manifest.
 
 readonly GITLEAKS_VERSION="8.24.2"
@@ -25,6 +25,11 @@ readonly OSV_SCANNER_VERSION="2.0.2"
 readonly OSV_SCANNER_ASSET="osv-scanner_linux_amd64"
 readonly OSV_SCANNER_URL="https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/${OSV_SCANNER_ASSET}"
 readonly OSV_SCANNER_SHA256="3abcfd7126c453a00421487e721b296e0cb68085bd431d6cef60872774170fc8"
+
+readonly ACTIONLINT_VERSION="1.7.12"
+readonly ACTIONLINT_ARCHIVE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+readonly ACTIONLINT_URL="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ACTIONLINT_ARCHIVE}"
+readonly ACTIONLINT_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
 
 readonly -a CURL_FLAGS=(
   -fsSL
@@ -38,15 +43,15 @@ readonly -a CURL_FLAGS=(
 usage() {
   cat >&2 <<EOF
 Usage:
-  $0 [--only gitleaks|osv-scanner|all] [--cache-dir <dir>] <dest-dir>
-  $0 <dest-dir> [--only gitleaks|osv-scanner|all] [--cache-dir <dir>]
+  $0 [--only gitleaks|osv-scanner|actionlint|all] [--cache-dir <dir>] <dest-dir>
+  $0 <dest-dir> [--only gitleaks|osv-scanner|actionlint|all] [--cache-dir <dir>]
   $0 --self-test
 EOF
 }
 
 is_valid_scanner_selection() {
   case "$1" in
-    all|gitleaks|osv-scanner) return 0 ;;
+    all|gitleaks|osv-scanner|actionlint) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -194,8 +199,10 @@ install_verified_scanners() {
   local gitleaks_sha256="$3"
   local osv_url="$4"
   local osv_sha256="$5"
-  local selection="${6:-all}"
-  local cache_dir="${7:-${SECURITY_SCANNER_CACHE_DIR:-}}"
+  local actionlint_url="$6"
+  local actionlint_sha256="$7"
+  local selection="${8:-all}"
+  local cache_dir="${9:-${SECURITY_SCANNER_CACHE_DIR:-}}"
 
   if ! is_valid_scanner_selection "$selection"; then
     usage
@@ -204,16 +211,21 @@ install_verified_scanners() {
 
   local install_gitleaks=0
   local install_osv=0
+  local install_actionlint=0
   case "$selection" in
     all)
       install_gitleaks=1
       install_osv=1
+      install_actionlint=1
       ;;
     gitleaks)
       install_gitleaks=1
       ;;
     osv-scanner)
       install_osv=1
+      ;;
+    actionlint)
+      install_actionlint=1
       ;;
   esac
 
@@ -226,6 +238,7 @@ install_verified_scanners() {
 
     local gitleaks_archive_path="${work_dir}/${GITLEAKS_ARCHIVE}"
     local osv_binary_path="${work_dir}/${OSV_SCANNER_ASSET}"
+    local actionlint_archive_path="${work_dir}/${ACTIONLINT_ARCHIVE}"
     local checksum_manifest=""
 
     if [[ "$install_gitleaks" -eq 1 ]]; then
@@ -236,6 +249,11 @@ install_verified_scanners() {
     if [[ "$install_osv" -eq 1 ]]; then
       fetch_verified_artifact "$OSV_SCANNER_ASSET" "$osv_url" "$osv_sha256" "$osv_binary_path" "$cache_dir" || exit 1
       checksum_manifest+="${osv_sha256}  ${osv_binary_path}"$'\n'
+    fi
+
+    if [[ "$install_actionlint" -eq 1 ]]; then
+      fetch_verified_artifact "$ACTIONLINT_ARCHIVE" "$actionlint_url" "$actionlint_sha256" "$actionlint_archive_path" "$cache_dir" || exit 1
+      checksum_manifest+="${actionlint_sha256}  ${actionlint_archive_path}"$'\n'
     fi
 
     printf '%s' "$checksum_manifest" | sha256sum -c - || exit 1
@@ -249,6 +267,10 @@ install_verified_scanners() {
     if [[ "$install_osv" -eq 1 ]]; then
       cp "$osv_binary_path" "${dest_dir}/osv-scanner" || exit 1
       installed_bins+=("${dest_dir}/osv-scanner")
+    fi
+    if [[ "$install_actionlint" -eq 1 ]]; then
+      tar -xzf "$actionlint_archive_path" -C "$dest_dir" actionlint || exit 1
+      installed_bins+=("${dest_dir}/actionlint")
     fi
     chmod +x "${installed_bins[@]}" || exit 1
   )
@@ -318,14 +340,24 @@ EOF
 echo "fake-osv-scanner 2.0.2"
 EOF
 
+  mkdir -p "${fixtures_dir}/actionlint_src"
+  cat > "${fixtures_dir}/actionlint_src/actionlint" <<'EOF'
+#!/usr/bin/env bash
+echo "fake-actionlint 1.7.12"
+EOF
+  tar -czf "${fixtures_dir}/${ACTIONLINT_ARCHIVE}" -C "${fixtures_dir}/actionlint_src" actionlint
+
   # Build tampered fixture artifacts
   printf 'tampered-gitleaks-payload\n' > "${fixtures_dir}/${GITLEAKS_ARCHIVE}.tampered"
   printf 'tampered-osv-payload\n' > "${fixtures_dir}/${OSV_SCANNER_ASSET}.tampered"
+  printf 'tampered-actionlint-payload\n' > "${fixtures_dir}/${ACTIONLINT_ARCHIVE}.tampered"
 
   local valid_gitleaks_sha256
   valid_gitleaks_sha256="$(sha256sum "${fixtures_dir}/${GITLEAKS_ARCHIVE}" | awk '{print $1}')"
   local valid_osv_sha256
   valid_osv_sha256="$(sha256sum "${fixtures_dir}/${OSV_SCANNER_ASSET}" | awk '{print $1}')"
+  local valid_actionlint_sha256
+  valid_actionlint_sha256="$(sha256sum "${fixtures_dir}/${ACTIONLINT_ARCHIVE}" | awk '{print $1}')"
 
   local real_tar real_chmod
   real_tar="$(command -v tar)"
@@ -383,7 +415,7 @@ exec "${real_chmod}" "\$@"
 EOF
   "$real_chmod" +x "${bin_dir}/chmod"
 
-  # 1) Default (both scanners) succeeds, passes retry/timeout flags, and installs both binaries
+  # 1) Default (all tools) succeeds, passes retry/timeout flags, and installs all three binaries
   local valid_dest="${tmp_dir}/dest_valid"
   : > "$spy_log"
   : > "$curl_log"
@@ -396,11 +428,14 @@ EOF
       "https://example.invalid/${GITLEAKS_ARCHIVE}" \
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
-      "$valid_osv_sha256"
+      "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256"
 
   test -x "${valid_dest}/gitleaks"
   test -x "${valid_dest}/osv-scanner"
-  assert_curl_flags_present "$curl_log" 2
+  test -x "${valid_dest}/actionlint"
+  assert_curl_flags_present "$curl_log" 3
   grep -Fq "tar -xzf" "$spy_log"
   grep -Fq "chmod +x" "$spy_log"
   if [[ -n "$(ls -A "$runner_temp")" ]]; then
@@ -422,14 +457,17 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "gitleaks"
 
   test -x "${gitleaks_only_dest}/gitleaks"
   test ! -e "${gitleaks_only_dest}/osv-scanner"
+  test ! -e "${gitleaks_only_dest}/actionlint"
   assert_curl_flags_present "$curl_log" 1
   grep -Fq "${GITLEAKS_ARCHIVE}" "$curl_log"
-  if grep -Fq "${OSV_SCANNER_ASSET}" "$curl_log"; then
-    echo "osv-scanner must not be downloaded when --only gitleaks is selected" >&2
+  if grep -Fq "${OSV_SCANNER_ASSET}" "$curl_log" || grep -Fq "${ACTIONLINT_ARCHIVE}" "$curl_log"; then
+    echo "osv-scanner and actionlint must not be downloaded when --only gitleaks is selected" >&2
     exit 1
   fi
   if [[ -n "$(ls -A "$runner_temp")" ]]; then
@@ -451,14 +489,17 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "osv-scanner"
 
   test -x "${osv_only_dest}/osv-scanner"
   test ! -e "${osv_only_dest}/gitleaks"
+  test ! -e "${osv_only_dest}/actionlint"
   assert_curl_flags_present "$curl_log" 1
   grep -Fq "${OSV_SCANNER_ASSET}" "$curl_log"
-  if grep -Fq "${GITLEAKS_ARCHIVE}" "$curl_log"; then
-    echo "gitleaks must not be downloaded when --only osv-scanner is selected" >&2
+  if grep -Fq "${GITLEAKS_ARCHIVE}" "$curl_log" || grep -Fq "${ACTIONLINT_ARCHIVE}" "$curl_log"; then
+    echo "gitleaks and actionlint must not be downloaded when --only osv-scanner is selected" >&2
     exit 1
   fi
   if grep -Fq "tar -xzf" "$spy_log"; then
@@ -470,6 +511,39 @@ EOF
     exit 1
   fi
 
+  # 3b) Selective actionlint install downloads and installs only actionlint
+  local actionlint_only_dest="${tmp_dir}/dest_actionlint_only"
+  : > "$spy_log"
+  : > "$curl_log"
+  PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    MOCK_CURL_LOG="$curl_log" \
+    install_verified_scanners \
+      "$actionlint_only_dest" \
+      "https://example.invalid/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://example.invalid/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
+      "actionlint"
+
+  test -x "${actionlint_only_dest}/actionlint"
+  test ! -e "${actionlint_only_dest}/gitleaks"
+  test ! -e "${actionlint_only_dest}/osv-scanner"
+  assert_curl_flags_present "$curl_log" 1
+  grep -Fq "${ACTIONLINT_ARCHIVE}" "$curl_log"
+  if grep -Fq "${GITLEAKS_ARCHIVE}" "$curl_log" || grep -Fq "${OSV_SCANNER_ASSET}" "$curl_log"; then
+    echo "gitleaks and osv-scanner must not be downloaded when --only actionlint is selected" >&2
+    exit 1
+  fi
+  grep -Fq "tar -xzf" "$spy_log"
+  if [[ -n "$(ls -A "$runner_temp")" ]]; then
+    echo "Expected temporary staging directories to be cleaned up after actionlint-only install" >&2
+    exit 1
+  fi
+
   # 4) CLI parser accepts --only and --cache-dir in any position, plus SECURITY_SCANNER_CACHE_DIR fallback
   parse_args "/tmp/bin"
   test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "all" && test -z "$PARSED_CACHE_DIR"
@@ -477,6 +551,10 @@ EOF
   test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "gitleaks"
   parse_args "/tmp/bin" --only osv-scanner
   test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "osv-scanner"
+  parse_args --only actionlint "/tmp/bin"
+  test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "actionlint"
+  parse_args "/tmp/bin" --only=actionlint
+  test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "actionlint"
   parse_args --only=all "/tmp/bin"
   test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "all"
   parse_args --cache-dir "/tmp/cache" "/tmp/bin"
@@ -519,7 +597,9 @@ EOF
       "https://example.invalid/${GITLEAKS_ARCHIVE}.tampered" \
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
-      "$valid_osv_sha256" >/dev/null 2>&1; then
+      "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" >/dev/null 2>&1; then
     echo "Expected tampered gitleaks archive to fail checksum verification" >&2
     exit 1
   fi
@@ -528,7 +608,7 @@ EOF
     cat "$spy_log" >&2
     exit 1
   fi
-  if [[ -e "${bad_gitleaks_dest}/gitleaks" || -e "${bad_gitleaks_dest}/osv-scanner" ]]; then
+  if [[ -e "${bad_gitleaks_dest}/gitleaks" || -e "${bad_gitleaks_dest}/osv-scanner" || -e "${bad_gitleaks_dest}/actionlint" ]]; then
     echo "Binaries must not be installed when gitleaks checksum fails" >&2
     exit 1
   fi
@@ -548,7 +628,9 @@ EOF
       "https://example.invalid/${GITLEAKS_ARCHIVE}" \
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}.tampered" \
-      "$valid_osv_sha256" >/dev/null 2>&1; then
+      "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" >/dev/null 2>&1; then
     echo "Expected tampered osv-scanner binary to fail checksum verification" >&2
     exit 1
   fi
@@ -557,12 +639,34 @@ EOF
     cat "$spy_log" >&2
     exit 1
   fi
-  if [[ -e "${bad_osv_dest}/gitleaks" || -e "${bad_osv_dest}/osv-scanner" ]]; then
+  if [[ -e "${bad_osv_dest}/gitleaks" || -e "${bad_osv_dest}/osv-scanner" || -e "${bad_osv_dest}/actionlint" ]]; then
     echo "Binaries must not be installed when osv-scanner checksum fails" >&2
     exit 1
   fi
   if [[ -n "$(ls -A "$runner_temp")" ]]; then
     echo "Expected temporary staging directories to be cleaned up after osv-scanner failure" >&2
+    exit 1
+  fi
+
+  # 7b) Tampered actionlint archive is rejected before tar or chmod (all mode)
+  local bad_actionlint_dest="${tmp_dir}/dest_bad_actionlint"
+  : > "$spy_log"
+  if PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    install_verified_scanners \
+      "$bad_actionlint_dest" \
+      "https://example.invalid/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://example.invalid/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}.tampered" \
+      "$valid_actionlint_sha256" >/dev/null 2>&1; then
+    echo "Expected tampered actionlint archive to fail checksum verification" >&2
+    exit 1
+  fi
+  if [[ -s "$spy_log" || -e "${bad_actionlint_dest}/gitleaks" || -e "${bad_actionlint_dest}/osv-scanner" || -e "${bad_actionlint_dest}/actionlint" || -n "$(ls -A "$runner_temp")" ]]; then
+    echo "Tampered actionlint archive must reject before install and clean temp dir" >&2
     exit 1
   fi
 
@@ -578,6 +682,8 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "gitleaks" >/dev/null 2>&1; then
     echo "Expected tampered gitleaks archive to fail checksum verification in selective mode" >&2
     exit 1
@@ -598,12 +704,36 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}.tampered" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "osv-scanner" >/dev/null 2>&1; then
     echo "Expected tampered osv-scanner binary to fail checksum verification in selective mode" >&2
     exit 1
   fi
   if [[ -s "$spy_log" || -e "${bad_selective_osv_dest}/osv-scanner" || -n "$(ls -A "$runner_temp")" ]]; then
     echo "Selective osv-scanner checksum failure must reject before install and clean temp dir" >&2
+    exit 1
+  fi
+
+  local bad_selective_actionlint_dest="${tmp_dir}/dest_bad_selective_actionlint"
+  : > "$spy_log"
+  if PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    install_verified_scanners \
+      "$bad_selective_actionlint_dest" \
+      "https://example.invalid/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://example.invalid/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}.tampered" \
+      "$valid_actionlint_sha256" \
+      "actionlint" >/dev/null 2>&1; then
+    echo "Expected tampered actionlint archive to fail checksum verification in selective mode" >&2
+    exit 1
+  fi
+  if [[ -s "$spy_log" || -e "${bad_selective_actionlint_dest}/actionlint" || -n "$(ls -A "$runner_temp")" ]]; then
+    echo "Selective actionlint checksum failure must reject before install and clean temp dir" >&2
     exit 1
   fi
 
@@ -623,14 +753,18 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "all" \
       "$cache_dir"
 
   test -x "${cache_cold_dest}/gitleaks"
   test -x "${cache_cold_dest}/osv-scanner"
+  test -x "${cache_cold_dest}/actionlint"
   test -f "${cache_dir}/${GITLEAKS_ARCHIVE}"
   test -f "${cache_dir}/${OSV_SCANNER_ASSET}"
-  assert_curl_flags_present "$curl_log" 2
+  test -f "${cache_dir}/${ACTIONLINT_ARCHIVE}"
+  assert_curl_flags_present "$curl_log" 3
 
   : > "$spy_log"
   : > "$curl_log"
@@ -645,10 +779,13 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "all"
 
   test -x "${cache_warm_dest}/gitleaks"
   test -x "${cache_warm_dest}/osv-scanner"
+  test -x "${cache_warm_dest}/actionlint"
   assert_curl_flags_present "$curl_log" 0
   grep -Fq "tar -xzf" "$spy_log"
   grep -Fq "chmod +x" "$spy_log"
@@ -672,6 +809,8 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "gitleaks" \
       "$cache_dir" 2>/dev/null
 
@@ -694,6 +833,8 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}.tampered" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "osv-scanner" \
       "$cache_dir" >/dev/null 2>&1; then
     echo "Expected tampered cache + tampered remote to fail checksum verification" >&2
@@ -720,6 +861,8 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "gitleaks"
 
   assert_curl_flags_present "$curl_log" 1
@@ -746,6 +889,8 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://example.invalid/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://example.invalid/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "gitleaks"
 
   assert_curl_flags_present "$curl_log" 1
@@ -770,6 +915,8 @@ EOF
       "$valid_gitleaks_sha256" \
       "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/${OSV_SCANNER_ASSET}" \
       "$valid_osv_sha256" \
+      "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ACTIONLINT_ARCHIVE}" \
+      "$valid_actionlint_sha256" \
       "gitleaks"
 
   assert_curl_flags_present "$curl_log" 1
@@ -778,7 +925,7 @@ EOF
     exit 1
   fi
 
-  echo "Self-test passed: verified curl exponential backoff, verified cache reuse and recovery, conditional GITHUB_TOKEN auth, selective installation, CLI validation, SHA-256 enforcement, and temp cleanup."
+  echo "Self-test passed: verified curl exponential backoff, verified cache reuse and recovery, conditional GITHUB_TOKEN auth, selective installation (gitleaks, osv-scanner, actionlint), CLI validation, SHA-256 enforcement, and temp cleanup."
 }
 
 parse_args "$@" || exit $?
@@ -794,5 +941,7 @@ install_verified_scanners \
   "$GITLEAKS_SHA256" \
   "$OSV_SCANNER_URL" \
   "$OSV_SCANNER_SHA256" \
+  "$ACTIONLINT_URL" \
+  "$ACTIONLINT_SHA256" \
   "$PARSED_ONLY" \
   "$PARSED_CACHE_DIR"

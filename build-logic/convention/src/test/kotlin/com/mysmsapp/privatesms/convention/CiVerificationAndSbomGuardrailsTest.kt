@@ -368,23 +368,65 @@ class CiVerificationAndSbomGuardrailsTest {
         assertTrue(syntaxScript.contains("sh -n"), "verify_ci_syntax.sh must run sh -n on .githooks/pre-commit")
         assertTrue(syntaxScript.contains("bash -n"), "verify_ci_syntax.sh must run bash -n on scripts/ci/*.sh")
         assertTrue(syntaxScript.contains("safe_load"), "verify_ci_syntax.sh must parse GitHub YAML files with safe_load")
+        assertTrue(
+            syntaxScript.contains("shellcheck --shell=sh"),
+            "verify_ci_syntax.sh must run shellcheck --shell=sh on .githooks/pre-commit",
+        )
+        assertTrue(
+            syntaxScript.contains("shellcheck --shell=bash"),
+            "verify_ci_syntax.sh must run shellcheck --shell=bash on scripts/ci/*.sh",
+        )
+        assertTrue(syntaxScript.contains("actionlint"), "verify_ci_syntax.sh must run actionlint on workflow YAML files")
+
+        val installerScript = File(repoRoot, "scripts/ci/install_security_scanners.sh").readText()
+        assertTrue(
+            installerScript.contains("ACTIONLINT_SHA256=") && installerScript.contains("actionlint)"),
+            "install_security_scanners.sh must pin ACTIONLINT_SHA256 and support --only actionlint",
+        )
 
         val ciQuickJob = extractWorkflowJobBlock(File(repoRoot, ".github/workflows/ci.yml").readText(), "quick-checks")
-        assertTrue(ciQuickJob.contains("./scripts/ci/verify_ci_syntax.sh"), "ci.yml quick-checks must run verify_ci_syntax.sh")
-        assertTrue(
-            ciQuickJob.contains("./scripts/ci/verify_ci_syntax.sh --self-test"),
-            "ci.yml quick-checks must run verify_ci_syntax.sh --self-test",
-        )
+        assertQuickJobSyntaxAndActionlintWiring("ci.yml:quick-checks", ciQuickJob)
 
         val releaseQuickJob =
             extractWorkflowJobBlock(File(repoRoot, ".github/workflows/release.yml").readText(), "verify-quick-and-version")
+        assertQuickJobSyntaxAndActionlintWiring("release.yml:verify-quick-and-version", releaseQuickJob)
+
+        val preCommitHook = File(repoRoot, ".githooks/pre-commit").readText()
+        assertTrue(preCommitHook.contains("shellcheck --shell=sh"), ".githooks/pre-commit must run shellcheck --shell=sh")
+        assertTrue(preCommitHook.contains("shellcheck --shell=bash"), ".githooks/pre-commit must run shellcheck --shell=bash")
+        assertTrue(preCommitHook.contains("actionlint"), ".githooks/pre-commit must run actionlint on staged workflows")
+
+        val agentsDoc = File(repoRoot, "AGENTS.md").readText()
         assertTrue(
-            releaseQuickJob.contains("./scripts/ci/verify_ci_syntax.sh"),
-            "release.yml verify-quick-and-version must run verify_ci_syntax.sh",
+            agentsDoc.contains("shellcheck") &&
+                agentsDoc.contains("actionlint") &&
+                agentsDoc.contains("--only actionlint"),
+            "AGENTS.md must document shellcheck and SHA-256-verified actionlint setup",
         )
         assertTrue(
-            releaseQuickJob.contains("./scripts/ci/verify_ci_syntax.sh --self-test"),
-            "release.yml verify-quick-and-version must run verify_ci_syntax.sh --self-test",
+            agentsDoc.contains("--stage release-assemble") && agentsDoc.contains("verify-isolation-gates"),
+            "AGENTS.md must document --stage release-assemble and verify-isolation-gates",
+        )
+    }
+
+    private fun assertQuickJobSyntaxAndActionlintWiring(
+        jobLabel: String,
+        jobBlock: String,
+    ) {
+        val actionlintInstallToken = "./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\" --only actionlint"
+        val syntaxScriptToken = "./scripts/ci/verify_ci_syntax.sh"
+        val installIdx = jobBlock.indexOf(actionlintInstallToken)
+        val syntaxIdx = jobBlock.indexOf(syntaxScriptToken)
+        assertTrue(
+            jobBlock.contains("key: security-scanners-"),
+            "$jobLabel must use the security-scanners- cache key prefix for automatic cache pruning",
+        )
+        assertTrue(installIdx >= 0, "$jobLabel must install SHA-256-verified actionlint via install_security_scanners.sh --only actionlint")
+        assertTrue(syntaxIdx >= 0, "$jobLabel must run verify_ci_syntax.sh")
+        assertTrue(installIdx < syntaxIdx, "$jobLabel must install actionlint before running verify_ci_syntax.sh")
+        assertTrue(
+            jobBlock.contains("./scripts/ci/verify_ci_syntax.sh --self-test"),
+            "$jobLabel must run verify_ci_syntax.sh --self-test",
         )
     }
 
@@ -757,6 +799,18 @@ class CiVerificationAndSbomGuardrailsTest {
         assertTrue(
             buildStageBody.contains("run_build_track_stage"),
             "run_build_stage() must delegate to run_build_track_stage when BUILD_TRACK is set",
+        )
+        val releaseBuildBody = extractShellFunctionBody(script, "run_release_build_stage")
+        assertTrue(
+            releaseBuildBody.contains("run_isolation_checks") &&
+                releaseBuildBody.contains("run_serialized_release_assembly"),
+            "run_release_build_stage() must run both run_isolation_checks and run_serialized_release_assembly",
+        )
+        val releaseAssembleBody = extractShellFunctionBody(script, "run_release_assemble_stage")
+        assertTrue(
+            releaseAssembleBody.contains("run_serialized_release_assembly") &&
+                !releaseAssembleBody.contains("run_isolation_checks"),
+            "run_release_assemble_stage() must run run_serialized_release_assembly without repeating run_isolation_checks",
         )
         assertParallelCiApkTracks(script)
     }
@@ -1399,6 +1453,72 @@ class CiVerificationAndSbomGuardrailsTest {
         assertFalse(harness.gradlewMarker.exists(), "./gradlew must not run for non-Gradle commits")
     }
 
+    @Test
+    fun `pre-commit hook enforces shellcheck and actionlint on staged shell and workflow files`(
+        @TempDir tempDir: File,
+    ) {
+        val harness = createPreCommitTestHarness(tempDir)
+        val shellcheckMarker = File(harness.repoDir, "shellcheck.marker")
+        val actionlintMarker = File(harness.repoDir, "actionlint.marker")
+        writeMockPreCommitLinter(harness.binDir, "shellcheck", shellcheckMarker, "MOCK_SHELLCHECK_FAIL", "SC2155 mocked failure")
+        writeMockPreCommitLinter(harness.binDir, "actionlint", actionlintMarker, "MOCK_ACTIONLINT_FAIL", "mocked workflow error")
+
+        // 1. Staged shell script fails when shellcheck reports an error
+        File(harness.repoDir, "scripts/ci/sample.sh").apply {
+            parentFile.mkdirs()
+            writeText("#!/usr/bin/env bash\nset -euo pipefail\necho ok\n")
+        }
+        runProcess(harness.repoDir, listOf("git", "add", "scripts/ci/sample.sh"))
+        val shellFail = harness.runPreCommit(mapOf("MOCK_SHELLCHECK_FAIL" to "1"))
+        assertEquals(1, shellFail.exitCode, "Staged script with shellcheck failure must fail pre-commit: ${shellFail.output}")
+        assertTrue(shellcheckMarker.exists(), "shellcheck must be invoked on staged scripts/*.sh")
+
+        val shellPass = harness.runPreCommit()
+        assertEquals(0, shellPass.exitCode, "Clean staged script must pass pre-commit: ${shellPass.output}")
+        runProcess(harness.repoDir, listOf("git", "commit", "-m", "Add sample.sh"))
+
+        // 2. Staged workflow fails when actionlint reports an error
+        File(harness.repoDir, "scripts/ci/verify_action_pins.sh").apply {
+            parentFile.mkdirs()
+            writeText("#!/usr/bin/env bash\nexit 0\n")
+            setExecutable(true)
+        }
+        File(harness.repoDir, ".github/workflows/sample.yml").apply {
+            parentFile.mkdirs()
+            writeText("name: Sample\non: [push]\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n")
+        }
+        runProcess(harness.repoDir, listOf("git", "add", ".github/workflows/sample.yml"))
+        val workflowFail = harness.runPreCommit(mapOf("MOCK_ACTIONLINT_FAIL" to "1"))
+        assertEquals(1, workflowFail.exitCode, "Staged workflow with actionlint failure must fail pre-commit: ${workflowFail.output}")
+        assertTrue(actionlintMarker.exists(), "actionlint must be invoked on staged .github/workflows/*.yml")
+
+        val workflowPass = harness.runPreCommit()
+        assertEquals(0, workflowPass.exitCode, "Clean staged workflow must pass pre-commit: ${workflowPass.output}")
+    }
+
+    private fun writeMockPreCommitLinter(
+        binDir: File,
+        toolName: String,
+        markerFile: File,
+        failEnvVar: String,
+        errorMessage: String,
+    ) {
+        File(binDir, toolName).apply {
+            writeText(
+                """
+                #!/usr/bin/env sh
+                echo "$*" > "${markerFile.absolutePath}"
+                if [ "${'$'}{$failEnvVar:-0}" = "1" ]; then
+                  echo "$errorMessage" >&2
+                  exit 1
+                fi
+                exit 0
+                """.trimIndent() + "\n",
+            )
+            setExecutable(true)
+        }
+    }
+
     private data class ProcessResult(
         val exitCode: Int,
         val output: String,
@@ -1406,12 +1526,13 @@ class CiVerificationAndSbomGuardrailsTest {
 
     private inner class PreCommitTestHarness(
         val repoDir: File,
-        private val binDir: File,
+        val binDir: File,
         val gradlewMarker: File,
     ) {
-        fun runPreCommit(): ProcessResult {
+        fun runPreCommit(extraEnv: Map<String, String> = emptyMap()): ProcessResult {
             val basePath = System.getenv("PATH") ?: ""
-            val env = mapOf("PATH" to "${binDir.absolutePath}${File.pathSeparator}$basePath")
+            val env = mutableMapOf("PATH" to "${binDir.absolutePath}${File.pathSeparator}$basePath")
+            env.putAll(extraEnv)
             return runProcess(repoDir, listOf("sh", ".githooks/pre-commit"), env)
         }
     }
@@ -1845,22 +1966,29 @@ class CiVerificationAndSbomGuardrailsTest {
         jobName: String,
         jobBlock: String,
     ) {
-        val exportStatement = """export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)""""
+        val assignStatement = """SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)""""
+        val exportStatement = "export SOURCE_DATE_EPOCH"
+        val maskedExportStatement = """export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)""""
         val staticStageCommand = "./scripts/ci/verify_gradle_gates.sh --stage static"
 
+        assertFalse(
+            jobBlock.contains(maskedExportStatement),
+            "$workflowPath job '$jobName' must assign SOURCE_DATE_EPOCH before exporting it (avoid SC2155 masked return code)",
+        )
+        val assignIndex = jobBlock.indexOf(assignStatement)
         val exportIndex = jobBlock.indexOf(exportStatement)
         val staticStageIndex = jobBlock.indexOf(staticStageCommand)
 
         assertTrue(
-            exportIndex >= 0,
-            "$workflowPath job '$jobName' must export SOURCE_DATE_EPOCH from git commit timestamp",
+            assignIndex >= 0,
+            "$workflowPath job '$jobName' must assign SOURCE_DATE_EPOCH from git commit timestamp",
         )
         assertTrue(
-            staticStageIndex >= 0,
-            "$workflowPath job '$jobName' must invoke $staticStageCommand",
+            exportIndex > assignIndex,
+            "$workflowPath job '$jobName' must export SOURCE_DATE_EPOCH after assigning it",
         )
         assertTrue(
-            exportIndex < staticStageIndex,
+            staticStageIndex > exportIndex,
             "$workflowPath job '$jobName' must export SOURCE_DATE_EPOCH before running $staticStageCommand",
         )
     }
