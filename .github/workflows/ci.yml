@@ -362,7 +362,8 @@ jobs:
           - settings-standard
           - settings-offline
           - finance-and-design
-          - telephony-and-messaging
+          - telephony
+          - inbox
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -454,16 +455,44 @@ jobs:
         with:
           cache-read-only: ${{ github.event.repository != null && github.ref_name != github.event.repository.default_branch }}
 
-      - name: Run release Android Lint
+      - name: Run standardRelease Android Lint
         env:
-          STATIC_TRACK: lint
+          STATIC_TRACK: lint-standard
         run: ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
 
-      - name: Upload Android Lint reports
+      - name: Upload standardRelease Android Lint reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-lint-reports
+          name: android-lint-standard-reports
+          path: |
+            **/build/reports/lint-results*
+          if-no-files-found: ignore
+          retention-days: 14
+
+  android-lint-offline:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Run offlineRelease Android Lint
+        env:
+          STATIC_TRACK: lint-offline
+        run: ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
+
+      - name: Upload offlineRelease Android Lint reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-lint-offline-reports
           path: |
             **/build/reports/lint-results*
           if-no-files-found: ignore
@@ -551,6 +580,7 @@ jobs:
       - unit-tests
       - roborazzi-tests
       - android-lint
+      - android-lint-offline
       - static-analysis-and-sbom
       - instrumented-sideload-matrix
     runs-on: ubuntu-latest
@@ -566,6 +596,7 @@ jobs:
           UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
           ROBORAZZI_TESTS_RESULT: ${{ needs.roborazzi-tests.result }}
           ANDROID_LINT_RESULT: ${{ needs.android-lint.result }}
+          ANDROID_LINT_OFFLINE_RESULT: ${{ needs.android-lint-offline.result }}
           STATIC_ANALYSIS_AND_SBOM_RESULT: ${{ needs.static-analysis-and-sbom.result }}
           INSTRUMENTED_SIDELOAD_MATRIX_RESULT: ${{ needs.instrumented-sideload-matrix.result }}
         run: |
@@ -577,6 +608,7 @@ jobs:
           echo "unit-tests: $UNIT_TESTS_RESULT"
           echo "roborazzi-tests: $ROBORAZZI_TESTS_RESULT"
           echo "android-lint: $ANDROID_LINT_RESULT"
+          echo "android-lint-offline: $ANDROID_LINT_OFFLINE_RESULT"
           echo "static-analysis-and-sbom: $STATIC_ANALYSIS_AND_SBOM_RESULT"
           echo "instrumented-sideload-matrix: $INSTRUMENTED_SIDELOAD_MATRIX_RESULT"
           OFFLINE_RELEASE_OK="false"
@@ -584,6 +616,12 @@ jobs:
             OFFLINE_RELEASE_OK="true"
           elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ "$BUILD_OFFLINE_RELEASE_APK_RESULT" = "skipped" ]; then
             OFFLINE_RELEASE_OK="true"
+          fi
+          ANDROID_LINT_OFFLINE_OK="false"
+          if [ "$ANDROID_LINT_OFFLINE_RESULT" = "success" ]; then
+            ANDROID_LINT_OFFLINE_OK="true"
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ "$ANDROID_LINT_OFFLINE_RESULT" = "skipped" ]; then
+            ANDROID_LINT_OFFLINE_OK="true"
           fi
           SIDELOAD_MATRIX_OK="false"
           if [ "$INSTRUMENTED_SIDELOAD_MATRIX_RESULT" = "success" ]; then
@@ -599,6 +637,7 @@ jobs:
              [ "$UNIT_TESTS_RESULT" != "success" ] || \
              [ "$ROBORAZZI_TESTS_RESULT" != "success" ] || \
              [ "$ANDROID_LINT_RESULT" != "success" ] || \
+             [ "$ANDROID_LINT_OFFLINE_OK" != "true" ] || \
              [ "$STATIC_ANALYSIS_AND_SBOM_RESULT" != "success" ] || \
              [ "$SIDELOAD_MATRIX_OK" != "true" ]; then
             echo "One or more parallel CI jobs did not succeed." >&2

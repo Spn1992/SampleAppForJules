@@ -296,9 +296,9 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verifyScript.contains("release-build"))
         assertTrue(verifyScript.contains("assembleStandardRelease"))
         assertTrue(verifyScript.contains("assembleOfflineRelease"))
-        assertTrue(verifyScript.contains("lintRelease"))
-        assertTrue(verifyScript.contains("lintStandardRelease"))
-        assertTrue(verifyScript.contains("lintOfflineRelease"))
+        assertFalse(Regex("""\blintRelease\b""").containsMatchIn(verifyScript))
+        assertTrue(verifyScript.contains(":app:lintStandardRelease"))
+        assertTrue(verifyScript.contains(":app:lintOfflineRelease"))
         assertTrue(verifyScript.contains("detekt"))
         assertTrue(verifyScript.contains("spotlessCheck"))
         assertTrue(verifyScript.contains(":app:licensee"))
@@ -386,6 +386,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val verifyUnitTests = extractWorkflowJobBlock(jobsSection, "verify-unit-tests")
         val verifyRoborazziTests = extractWorkflowJobBlock(jobsSection, "verify-roborazzi-tests")
         val verifyAndroidLint = extractWorkflowJobBlock(jobsSection, "verify-android-lint")
+        val verifyAndroidLintOffline = extractWorkflowJobBlock(jobsSection, "verify-android-lint-offline")
         val verifyStaticAndSbom = extractWorkflowJobBlock(jobsSection, "verify-static-and-sbom")
         val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
 
@@ -394,6 +395,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "verify-unit-tests" to verifyUnitTests,
             "verify-roborazzi-tests" to verifyRoborazziTests,
             "verify-android-lint" to verifyAndroidLint,
+            "verify-android-lint-offline" to verifyAndroidLintOffline,
             "verify-static-and-sbom" to verifyStaticAndSbom,
             "publish-release" to publishRelease,
         ).forEach { (jobName, jobBody) ->
@@ -412,10 +414,8 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verifyRoborazziTests.contains("./.github/actions/setup-android-gradle"))
         assertTrue(verifyRoborazziTests.contains("./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2"))
         assertTrue(verifyRoborazziTests.contains("name: roborazzi-diffs"))
-        assertTrue(verifyAndroidLint.contains("./.github/actions/setup-android-gradle"))
-        assertTrue(verifyAndroidLint.contains("STATIC_TRACK: lint"))
-        assertTrue(verifyAndroidLint.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
-        assertTrue(verifyAndroidLint.contains("name: android-lint-reports"))
+        assertReleaseAndroidLintJobConfig(verifyAndroidLint, "lint-standard", "android-lint-standard-reports")
+        assertReleaseAndroidLintJobConfig(verifyAndroidLintOffline, "lint-offline", "android-lint-offline-reports")
         assertTrue(verifyStaticAndSbom.contains("./.github/actions/setup-android-gradle"))
         assertTrue(verifyStaticAndSbom.contains("STATIC_TRACK: quality-and-sbom"))
         assertTrue(verifyStaticAndSbom.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
@@ -426,6 +426,17 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertFalse(release.contains("./gradlew"), "release.yml must delegate Gradle invocations to verify_gradle_gates.sh")
     }
 
+    private fun assertReleaseAndroidLintJobConfig(
+        jobBody: String,
+        expectedTrack: String,
+        expectedArtifactName: String,
+    ) {
+        assertTrue(jobBody.contains("./.github/actions/setup-android-gradle"))
+        assertTrue(jobBody.contains("STATIC_TRACK: $expectedTrack"))
+        assertTrue(jobBody.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
+        assertTrue(jobBody.contains("name: $expectedArtifactName"))
+    }
+
     @Test
     fun `release workflow shreds keystore in sign-and-package and wires split outputs to publish-release`() {
         val release = File(repoRoot, ".github/workflows/release.yml").readText()
@@ -434,8 +445,14 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
 
         val signNeeds = signAndPackage.substringAfter("needs:").substringBefore("runs-on:")
-        listOf("verify-quick-and-version", "verify-unit-tests", "verify-roborazzi-tests", "verify-android-lint", "verify-static-and-sbom")
-            .forEach { dep -> assertTrue(signNeeds.contains(dep), "sign-and-package must depend on '$dep'") }
+        listOf(
+            "verify-quick-and-version",
+            "verify-unit-tests",
+            "verify-roborazzi-tests",
+            "verify-android-lint",
+            "verify-android-lint-offline",
+            "verify-static-and-sbom",
+        ).forEach { dep -> assertTrue(signNeeds.contains(dep), "sign-and-package must depend on '$dep'") }
 
         listOf(
             "secrets.RELEASE_KEYSTORE_BASE64",
@@ -884,6 +901,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "unit-tests",
             "roborazzi-tests",
             "android-lint",
+            "android-lint-offline",
             "static-analysis-and-sbom",
             "instrumented-sideload-matrix",
         ).forEach { dep -> assertTrue(buildAndVerifyNeeds.contains(dep), "build-and-verify must depend on '$dep'") }
@@ -937,6 +955,20 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             buildAndVerifyJob.contains("ANDROID_LINT_RESULT: \${{ needs.android-lint.result }}") &&
                 buildAndVerifyJob.contains("""[ "${'$'}ANDROID_LINT_RESULT" != "success" ]"""),
             "build-and-verify must validate ANDROID_LINT_RESULT == success",
+        )
+        assertTrue(
+            buildAndVerifyJob.contains("ANDROID_LINT_OFFLINE_RESULT: \${{ needs.android-lint-offline.result }}") &&
+                buildAndVerifyJob.contains("""echo "android-lint-offline: ${'$'}ANDROID_LINT_OFFLINE_RESULT""""),
+            "build-and-verify must bind and log ANDROID_LINT_OFFLINE_RESULT",
+        )
+        val offlineLintPrSkipCheck =
+            """elif [ "${'$'}{GITHUB_EVENT_NAME:-}" = "pull_request" ] && """ +
+                """[ "${'$'}ANDROID_LINT_OFFLINE_RESULT" = "skipped" ]; then"""
+        assertTrue(
+            buildAndVerifyJob.contains("""if [ "${'$'}ANDROID_LINT_OFFLINE_RESULT" = "success" ]; then""") &&
+                buildAndVerifyJob.contains(offlineLintPrSkipCheck) &&
+                buildAndVerifyJob.contains("""[ "${'$'}ANDROID_LINT_OFFLINE_OK" != "true" ]"""),
+            "build-and-verify must require android-lint-offline success on non-PR runs and allow skipped only on pull_request",
         )
         assertTrue(
             buildAndVerifyJob.contains("INSTRUMENTED_SIDELOAD_MATRIX_RESULT: \${{ needs.instrumented-sideload-matrix.result }}"),
@@ -1181,10 +1213,13 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             runGradleCalls,
             "run_static_quality_and_sbom_phases must invoke run_gradle separately for code-quality and supply-chain phases",
         )
+        assertFalse(
+            Regex("""\blintRelease\b""").containsMatchIn(staticFn),
+            "run_static_stage must not invoke standalone library lintRelease",
+        )
         listOf(
-            "lintRelease",
-            "lintStandardRelease",
-            "lintOfflineRelease",
+            ":app:lintStandardRelease",
+            ":app:lintOfflineRelease",
             "detekt",
             "verifyDetektBaseline",
             "spotlessCheck",
@@ -1196,8 +1231,11 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "run_static_stage must support STATIC_TRACK delegation and decoupled quality/supply-chain execution",
         )
         assertTrue(
-            staticTrackFn.contains("lint)") && staticTrackFn.contains("quality-and-sbom)"),
-            "run_static_track_stage must support lint and quality-and-sbom tracks",
+            staticTrackFn.contains("lint)") &&
+                staticTrackFn.contains("lint-standard)") &&
+                staticTrackFn.contains("lint-offline)") &&
+                staticTrackFn.contains("quality-and-sbom)"),
+            "run_static_track_stage must support lint, lint-standard, lint-offline, and quality-and-sbom tracks",
         )
         listOf(":app:licensee", "generateReleaseCycloneDxSbom").forEach { task ->
             assertTrue(qualityAndSbomFn.contains(task), "run_static_quality_and_sbom_phases must include $task")
@@ -1215,19 +1253,42 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     private fun assertCiAndroidLintJob(ciJobs: Map<String, String>) {
         val lintJob = ciJobs.getValue("android-lint")
         assertTrue(lintJob.contains("timeout-minutes: 40"), "ci.yml android-lint must set timeout-minutes: 40")
-        assertTrue(lintJob.contains("STATIC_TRACK: lint"), "ci.yml android-lint must set STATIC_TRACK: lint")
+        assertTrue(lintJob.contains("STATIC_TRACK: lint-standard"), "ci.yml android-lint must set STATIC_TRACK: lint-standard")
         assertTrue(
             lintJob.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"),
             "ci.yml android-lint must run verify_gradle_gates.sh --stage static --max-workers=2",
         )
         assertTrue(
-            lintJob.contains("name: android-lint-reports") && lintJob.contains("**/build/reports/lint-results*"),
-            "ci.yml android-lint must upload lint outputs as android-lint-reports",
+            lintJob.contains("name: android-lint-standard-reports") && lintJob.contains("**/build/reports/lint-results*"),
+            "ci.yml android-lint must upload lint outputs as android-lint-standard-reports",
         )
         val defaultBranchGuard = "github.event.repository != null && github.ref_name != github.event.repository.default_branch"
         assertTrue(
             lintJob.contains("cache-read-only: \${{ $defaultBranchGuard }}"),
             "ci.yml android-lint must be the default-branch Gradle cache writer",
+        )
+
+        val offlineLintJob = ciJobs.getValue("android-lint-offline")
+        assertTrue(
+            offlineLintJob.contains("if: github.event_name != 'pull_request'"),
+            "ci.yml android-lint-offline must gate on non-PR events",
+        )
+        assertTrue(offlineLintJob.contains("timeout-minutes: 40"), "ci.yml android-lint-offline must set timeout-minutes: 40")
+        assertTrue(
+            offlineLintJob.contains("STATIC_TRACK: lint-offline"),
+            "ci.yml android-lint-offline must set STATIC_TRACK: lint-offline",
+        )
+        assertTrue(
+            offlineLintJob.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"),
+            "ci.yml android-lint-offline must run verify_gradle_gates.sh --stage static --max-workers=2",
+        )
+        assertTrue(
+            offlineLintJob.contains("name: android-lint-offline-reports") && offlineLintJob.contains("**/build/reports/lint-results*"),
+            "ci.yml android-lint-offline must upload lint outputs as android-lint-offline-reports",
+        )
+        assertFalse(
+            offlineLintJob.contains("cache-read-only:"),
+            "ci.yml android-lint-offline must remain read-only",
         )
     }
 
@@ -1290,19 +1351,29 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         )
     }
 
+    private fun assertReleaseAndroidLintJobs(releaseJobs: Map<String, String>) {
+        listOf(
+            Triple("verify-android-lint", "lint-standard", "android-lint-standard-reports"),
+            Triple("verify-android-lint-offline", "lint-offline", "android-lint-offline-reports"),
+        ).forEach { (jobName, track, artifactName) ->
+            val job = releaseJobs.getValue(jobName)
+            assertTrue(job.contains("timeout-minutes: 40"), "release.yml $jobName must set timeout-minutes: 40")
+            assertTrue(job.contains("STATIC_TRACK: $track"), "release.yml $jobName must set STATIC_TRACK: $track")
+            assertTrue(
+                job.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"),
+                "release.yml $jobName must run verify_gradle_gates.sh --stage static --max-workers=2",
+            )
+            assertTrue(
+                job.contains("name: $artifactName") && job.contains("**/build/reports/lint-results*"),
+                "release.yml $jobName must upload lint outputs as $artifactName",
+            )
+            assertFalse(job.contains("cache-read-only:"), "release.yml $jobName must remain read-only")
+        }
+    }
+
     private fun assertReleaseStaticJobDecouplesOsvScanner() {
         val releaseJobs = parseWorkflowJobs(File(repoRoot, ".github/workflows/release.yml"))
-        val verifyLintJob = releaseJobs.getValue("verify-android-lint")
-        assertTrue(verifyLintJob.contains("timeout-minutes: 40"), "release.yml verify-android-lint must set timeout-minutes: 40")
-        assertTrue(verifyLintJob.contains("STATIC_TRACK: lint"), "release.yml verify-android-lint must set STATIC_TRACK: lint")
-        assertTrue(
-            verifyLintJob.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"),
-            "release.yml verify-android-lint must run verify_gradle_gates.sh --stage static --max-workers=2",
-        )
-        assertTrue(
-            verifyLintJob.contains("name: android-lint-reports") && verifyLintJob.contains("**/build/reports/lint-results*"),
-            "release.yml verify-android-lint must upload lint outputs as android-lint-reports",
-        )
+        assertReleaseAndroidLintJobs(releaseJobs)
 
         val verifyStaticJob = releaseJobs.getValue("verify-static-and-sbom")
         val steps = extractWorkflowStepBlocks(verifyStaticJob)

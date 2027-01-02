@@ -571,6 +571,7 @@ class CiVerificationAndSbomGuardrailsTest {
                 "`backup-standard`" to "backup-standard",
                 "backup-offline-and-security" to "backup-offline-and-security",
                 "settings-and-features" to "settings-and-features",
+                "telephony-and-messaging" to "telephony-and-messaging",
             )
         removedShards.forEach { (needle, label) ->
             assertFalse(
@@ -1017,7 +1018,7 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
-    fun `verify_gradle_gates static stage runs lintRelease and lintStandardRelease in PR mode and all lint tasks in full mode`() {
+    fun `verify_gradle_gates static stage runs app-scoped standardRelease lint in PR mode and both flavors in full mode`() {
         val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
         val staticStageBody = extractShellFunctionBody(script, "run_static_stage")
 
@@ -1029,30 +1030,26 @@ class CiVerificationAndSbomGuardrailsTest {
         val prBranch = staticStageBody.substringBefore("else")
         val fullBranch = staticStageBody.substringAfter("else")
 
-        assertTrue(
-            Regex("""\blintRelease\b""").containsMatchIn(prBranch),
-            "verify_gradle_gates.sh static stage PR mode must invoke lintRelease to cover unflavored Android library modules",
+        assertFalse(
+            Regex("""\blintRelease\b""").containsMatchIn(staticStageBody),
+            "verify_gradle_gates.sh static stage must not invoke standalone library lintRelease (:app has checkDependencies = true)",
         )
         assertTrue(
-            Regex("""\blintStandardRelease\b""").containsMatchIn(prBranch),
-            "verify_gradle_gates.sh static stage PR mode must invoke lintStandardRelease to cover flavored Android modules",
+            prBranch.contains(":app:lintStandardRelease"),
+            "verify_gradle_gates.sh static stage PR mode must invoke :app:lintStandardRelease",
         )
         assertFalse(
-            Regex("""\blintOfflineRelease\b""").containsMatchIn(prBranch),
-            "verify_gradle_gates.sh static stage PR mode should skip lintOfflineRelease on pull requests",
+            prBranch.contains(":app:lintOfflineRelease"),
+            "verify_gradle_gates.sh static stage PR mode should skip :app:lintOfflineRelease on pull requests",
         )
 
         assertTrue(
-            Regex("""\blintRelease\b""").containsMatchIn(fullBranch),
-            "verify_gradle_gates.sh static stage full mode must invoke lintRelease",
+            fullBranch.contains(":app:lintStandardRelease"),
+            "verify_gradle_gates.sh static stage full mode must invoke :app:lintStandardRelease",
         )
         assertTrue(
-            Regex("""\blintStandardRelease\b""").containsMatchIn(fullBranch),
-            "verify_gradle_gates.sh static stage full mode must invoke lintStandardRelease",
-        )
-        assertTrue(
-            Regex("""\blintOfflineRelease\b""").containsMatchIn(fullBranch),
-            "verify_gradle_gates.sh static stage full mode must invoke lintOfflineRelease",
+            fullBranch.contains(":app:lintOfflineRelease"),
+            "verify_gradle_gates.sh static stage full mode must invoke :app:lintOfflineRelease",
         )
         assertTrue(
             staticStageBody.contains("run_static_track_stage"),
@@ -1067,23 +1064,39 @@ class CiVerificationAndSbomGuardrailsTest {
         val lintTasksBody = extractShellFunctionBody(script, "run_static_lint_tasks")
         val lintPrBranch = lintTasksBody.substringBefore("else")
         val lintFullBranch = lintTasksBody.substringAfter("else")
-        assertTrue(
-            Regex("""\blintRelease\b""").containsMatchIn(lintPrBranch) &&
-                Regex("""\blintStandardRelease\b""").containsMatchIn(lintPrBranch) &&
-                !Regex("""\blintOfflineRelease\b""").containsMatchIn(lintPrBranch),
-            "run_static_lint_tasks() PR branch must run lintRelease and lintStandardRelease without lintOfflineRelease",
+        assertFalse(
+            Regex("""\blintRelease\b""").containsMatchIn(lintTasksBody),
+            "run_static_lint_tasks() must not invoke standalone library lintRelease",
         )
         assertTrue(
-            Regex("""\blintRelease\b""").containsMatchIn(lintFullBranch) &&
-                Regex("""\blintStandardRelease\b""").containsMatchIn(lintFullBranch) &&
-                Regex("""\blintOfflineRelease\b""").containsMatchIn(lintFullBranch),
-            "run_static_lint_tasks() full branch must run lintRelease, lintStandardRelease, and lintOfflineRelease",
+            lintPrBranch.contains(":app:lintStandardRelease") &&
+                !lintPrBranch.contains(":app:lintOfflineRelease"),
+            "run_static_lint_tasks() PR branch must run :app:lintStandardRelease without :app:lintOfflineRelease",
+        )
+        assertTrue(
+            lintFullBranch.contains(":app:lintStandardRelease") &&
+                lintFullBranch.contains(":app:lintOfflineRelease"),
+            "run_static_lint_tasks() full branch must run :app:lintStandardRelease and :app:lintOfflineRelease",
         )
 
         val staticTrackBody = extractShellFunctionBody(script, "run_static_track_stage")
+        val lintStandardBranch = staticTrackBody.substringAfter("lint-standard)").substringBefore(";;")
+        val lintOfflineBranch = staticTrackBody.substringAfter("lint-offline)").substringBefore(";;")
         assertTrue(
             staticTrackBody.contains("lint)") && staticTrackBody.contains("run_static_lint_tasks"),
             "run_static_track_stage() lint track must invoke run_static_lint_tasks",
+        )
+        assertTrue(
+            staticTrackBody.contains("lint-standard)") &&
+                lintStandardBranch.contains(":app:lintStandardRelease") &&
+                !lintStandardBranch.contains(":app:lintOfflineRelease"),
+            "run_static_track_stage() lint-standard track must run only :app:lintStandardRelease",
+        )
+        assertTrue(
+            staticTrackBody.contains("lint-offline)") &&
+                lintOfflineBranch.contains(":app:lintOfflineRelease") &&
+                !lintOfflineBranch.contains(":app:lintStandardRelease"),
+            "run_static_track_stage() lint-offline track must run only :app:lintOfflineRelease",
         )
         assertTrue(
             staticTrackBody.contains("quality-and-sbom)") &&
@@ -1098,12 +1111,22 @@ class CiVerificationAndSbomGuardrailsTest {
     private fun assertParallelStaticWorkflowJobs() {
         val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
         val ciLintJob = extractWorkflowJobBlock(ciWorkflow, "android-lint")
+        val ciLintOfflineJob = extractWorkflowJobBlock(ciWorkflow, "android-lint-offline")
         val ciStaticJob = extractWorkflowJobBlock(ciWorkflow, "static-analysis-and-sbom")
         assertTrue(
             ciLintJob.contains("timeout-minutes: 40") &&
-                ciLintJob.contains("STATIC_TRACK: lint") &&
-                ciLintJob.contains("name: android-lint-reports"),
-            "ci.yml android-lint must run STATIC_TRACK: lint with timeout-minutes: 40 and upload android-lint-reports",
+                ciLintJob.contains("STATIC_TRACK: lint-standard") &&
+                ciLintJob.contains("name: android-lint-standard-reports"),
+            "ci.yml android-lint must run STATIC_TRACK: lint-standard with timeout-minutes: 40 and upload android-lint-standard-reports",
+        )
+        assertTrue(
+            ciLintOfflineJob.contains("if: github.event_name != 'pull_request'") &&
+                ciLintOfflineJob.contains("timeout-minutes: 40") &&
+                ciLintOfflineJob.contains("STATIC_TRACK: lint-offline") &&
+                ciLintOfflineJob.contains("name: android-lint-offline-reports") &&
+                !ciLintOfflineJob.contains("cache-read-only:"),
+            "ci.yml android-lint-offline must gate on non-PR events, keep read-only cache, run STATIC_TRACK: lint-offline, " +
+                "and upload android-lint-offline-reports",
         )
         assertTrue(
             ciStaticJob.contains("STATIC_TRACK: quality-and-sbom") &&
@@ -1113,12 +1136,21 @@ class CiVerificationAndSbomGuardrailsTest {
 
         val releaseWorkflow = File(repoRoot, ".github/workflows/release.yml").readText()
         val releaseLintJob = extractWorkflowJobBlock(releaseWorkflow, "verify-android-lint")
+        val releaseLintOfflineJob = extractWorkflowJobBlock(releaseWorkflow, "verify-android-lint-offline")
         val releaseStaticJob = extractWorkflowJobBlock(releaseWorkflow, "verify-static-and-sbom")
         assertTrue(
             releaseLintJob.contains("timeout-minutes: 40") &&
-                releaseLintJob.contains("STATIC_TRACK: lint") &&
-                releaseLintJob.contains("name: android-lint-reports"),
-            "release.yml verify-android-lint must run STATIC_TRACK: lint with timeout-minutes: 40 and upload android-lint-reports",
+                releaseLintJob.contains("STATIC_TRACK: lint-standard") &&
+                releaseLintJob.contains("name: android-lint-standard-reports"),
+            "release.yml verify-android-lint must run STATIC_TRACK: lint-standard with timeout-minutes: 40 " +
+                "and upload android-lint-standard-reports",
+        )
+        assertTrue(
+            releaseLintOfflineJob.contains("timeout-minutes: 40") &&
+                releaseLintOfflineJob.contains("STATIC_TRACK: lint-offline") &&
+                releaseLintOfflineJob.contains("name: android-lint-offline-reports"),
+            "release.yml verify-android-lint-offline must run STATIC_TRACK: lint-offline with timeout-minutes: 40 " +
+                "and upload android-lint-offline-reports",
         )
         assertTrue(
             releaseStaticJob.contains("STATIC_TRACK: quality-and-sbom") &&
@@ -1165,10 +1197,11 @@ class CiVerificationAndSbomGuardrailsTest {
                 "settings-standard",
                 "settings-offline",
                 "finance-and-design",
-                "telephony-and-messaging",
+                "telephony",
+                "inbox",
             ),
             shardNames,
-            "UNIT_TEST_SHARD_NAMES must define the 10 balanced unit-test shards",
+            "UNIT_TEST_SHARD_NAMES must define the 11 balanced unit-test shards",
         )
 
         val modulesByShard =
@@ -1525,8 +1558,21 @@ class CiVerificationAndSbomGuardrailsTest {
         assertTrue(extra.isEmpty(), "Unknown module(s) configured in unit-test shards: $extra")
         assertEquals(activeModules.size, coveredModules.size)
 
+        assertHeavyModuleShardIsolation(shardsByModule)
+        assertShardModuleConcentration(modulesByShard)
+    }
+
+    private fun assertHeavyModuleShardIsolation(shardsByModule: Map<String, List<String>>) {
         // Heavy modules must not stack on the same shard runner
-        val heavyModules = listOf(":app", ":feature:backup", ":feature:settings", ":feature:finance", ":core:telephony")
+        val heavyModules =
+            listOf(
+                ":app",
+                ":feature:backup",
+                ":feature:settings",
+                ":feature:finance",
+                ":core:telephony",
+                ":feature:inbox",
+            )
         val heavyModuleShardSets =
             heavyModules.associateWith { module ->
                 shardsByModule.getValue(module).toSet()
@@ -1538,7 +1584,19 @@ class CiVerificationAndSbomGuardrailsTest {
             "Heavy modules $heavyModules must be assigned to disjoint shards, got $heavyModuleShardSets",
         )
 
-        assertShardModuleConcentration(modulesByShard)
+        val databaseShards = shardsByModule.getValue(":core:database").toSet()
+        val prActiveBackupDebugShards = setOf("backup-standard-debug", "backup-offline-debug")
+        val nonBackupHeavyShards =
+            heavyModuleShardSets
+                .filterKeys { it != ":feature:backup" }
+                .values
+                .flatten()
+                .toSet()
+        assertTrue(
+            databaseShards.intersect(prActiveBackupDebugShards).isEmpty() &&
+                databaseShards.intersect(nonBackupHeavyShards).isEmpty(),
+            ":core:database must not be paired with PR-active :feature:backup debug shards or other heavy modules, got $databaseShards",
+        )
     }
 
     private fun assertShardModuleConcentration(modulesByShard: Map<String, List<String>>) {
@@ -1547,14 +1605,15 @@ class CiVerificationAndSbomGuardrailsTest {
             mapOf(
                 "app-standard" to 6,
                 "app-offline-and-features" to 3,
-                "backup-standard-debug" to 3,
+                "backup-standard-debug" to 2,
                 "backup-standard-release" to 5,
                 "backup-offline-debug" to 2,
-                "backup-offline-release" to 2,
+                "backup-offline-release" to 3,
                 "settings-standard" to 2,
                 "settings-offline" to 2,
                 "finance-and-design" to 3,
-                "telephony-and-messaging" to 2,
+                "telephony" to 1,
+                "inbox" to 1,
             )
 
         modulesByShard.forEach { (shard, modules) ->
