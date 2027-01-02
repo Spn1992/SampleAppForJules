@@ -86,8 +86,12 @@ object SettingsWaveU2TestTags {
     const val DB_INTEGRITY_CHECK_BUTTON = "settings_db_integrity_check_button"
     const val DB_VACUUM_BUTTON = "settings_db_vacuum_button"
     const val DB_MAINTENANCE_STATUS = "settings_db_maintenance_status"
+    const val DB_MAINTENANCE_PROGRESS_INDICATOR = "settings_db_maintenance_progress_indicator"
+    const val DB_HEALTH_HEADER = "settings_db_health_header"
+    const val ROUTINE_CLEANUP_HEADER = "settings_routine_cleanup_header"
     const val CLEAR_CACHES_BUTTON = "settings_clear_caches_button"
     const val SELECTIVE_CLEAR_BUTTON = "settings_selective_clear_button"
+    const val DANGER_ZONE_CARD = "settings_danger_zone_card"
     const val ERASE_ALL_DATA_BUTTON = "settings_erase_all_data_button"
     const val ERASE_ALL_CONFIRM_DIALOG = "settings_erase_all_confirm_dialog"
     const val ERASE_ALL_CONFIRM_BUTTON = "settings_erase_all_confirm_button"
@@ -224,7 +228,7 @@ internal fun SettingsIncognitoKeyboardCard(
 }
 
 @Composable
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 internal fun SettingsDataManagementCard(
     storageBreakdown: LocalStorageBreakdown,
     maintenanceResult: DbMaintenanceResult,
@@ -233,11 +237,9 @@ internal fun SettingsDataManagementCard(
     onRunVacuum: () -> Unit,
     onClearCaches: () -> Unit,
     onSelectiveClear: (Set<SelectiveClearTarget>) -> Unit,
-    onEraseAllAppData: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showSelectiveDialog by rememberSaveable { mutableStateOf(false) }
-    var showEraseAllDialog by rememberSaveable { mutableStateOf(false) }
     val locale = LocalLocale.current.platformLocale
 
     SettingsCardSurface(
@@ -274,8 +276,9 @@ internal fun SettingsDataManagementCard(
 
             Text(
                 text = stringResource(R.string.settings_data_management_storage_header),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             StorageRow(
                 stringResource(R.string.settings_storage_encrypted_database),
@@ -296,6 +299,16 @@ internal fun SettingsDataManagementCard(
             )
 
             HorizontalDivider()
+
+            Text(
+                text = stringResource(R.string.settings_data_management_db_health_header),
+                modifier =
+                    Modifier
+                        .testTag(SettingsWaveU2TestTags.DB_HEALTH_HEADER)
+                        .semantics { heading() },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
 
             val isRunning = maintenanceResult.status == DbMaintenanceStatus.RUNNING
             FlowRow(
@@ -327,38 +340,26 @@ internal fun SettingsDataManagementCard(
                 }
             }
 
-            if (maintenanceResult.status != DbMaintenanceStatus.IDLE && maintenanceResult.message.isNotBlank()) {
-                val badgeLabel =
-                    when (maintenanceResult.status) {
-                        DbMaintenanceStatus.RUNNING -> stringResource(R.string.settings_db_status_running)
-                        DbMaintenanceStatus.PASS -> stringResource(R.string.settings_db_status_passed)
-                        DbMaintenanceStatus.WARNING -> stringResource(R.string.settings_db_status_warning)
-                        DbMaintenanceStatus.ERROR -> stringResource(R.string.settings_db_status_error)
-                        DbMaintenanceStatus.IDLE -> ""
-                    }
-                Text(
-                    text =
-                        stringResource(
-                            R.string.settings_db_status_format,
-                            badgeLabel,
-                            maintenanceResult.message,
-                        ),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsWaveU2TestTags.DB_MAINTENANCE_STATUS)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodySmall,
-                    color =
-                        when (maintenanceResult.status) {
-                            DbMaintenanceStatus.ERROR -> MaterialTheme.colorScheme.error
-                            DbMaintenanceStatus.WARNING -> MaterialTheme.colorScheme.tertiary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                )
-            }
+            DbMaintenanceStatusFeedback(maintenanceResult = maintenanceResult)
 
             HorizontalDivider()
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_data_management_cleanup_header),
+                    modifier =
+                        Modifier
+                            .testTag(SettingsWaveU2TestTags.ROUTINE_CLEANUP_HEADER)
+                            .semantics { heading() },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_data_management_cleanup_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             OutlinedButton(
                 onClick = onClearCaches,
@@ -383,7 +384,113 @@ internal fun SettingsDataManagementCard(
             ) {
                 Text(stringResource(R.string.settings_selective_clear_cta))
             }
+        }
+    }
 
+    if (showSelectiveDialog) {
+        SelectiveClearDialog(
+            onDismiss = { showSelectiveDialog = false },
+            onConfirm = { targets ->
+                showSelectiveDialog = false
+                onSelectiveClear(targets)
+            },
+        )
+    }
+}
+
+@Composable
+private fun DbMaintenanceStatusFeedback(maintenanceResult: DbMaintenanceResult) {
+    val isRunning = maintenanceResult.status == DbMaintenanceStatus.RUNNING
+    val shouldShow =
+        isRunning || (maintenanceResult.status != DbMaintenanceStatus.IDLE && maintenanceResult.message.isNotBlank())
+    if (!shouldShow) return
+    val badgeLabel =
+        when (maintenanceResult.status) {
+            DbMaintenanceStatus.RUNNING -> stringResource(R.string.settings_db_status_running)
+            DbMaintenanceStatus.PASS -> stringResource(R.string.settings_db_status_passed)
+            DbMaintenanceStatus.WARNING -> stringResource(R.string.settings_db_status_warning)
+            DbMaintenanceStatus.ERROR -> stringResource(R.string.settings_db_status_error)
+            DbMaintenanceStatus.IDLE -> ""
+        }
+    val statusText =
+        if (maintenanceResult.message.isNotBlank()) {
+            stringResource(R.string.settings_db_status_format, badgeLabel, maintenanceResult.message)
+        } else {
+            badgeLabel
+        }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (isRunning) {
+            AccessibleProgressIndicator(
+                contentDescription =
+                    maintenanceResult.message.ifBlank {
+                        stringResource(R.string.settings_db_maintenance_in_progress_cd)
+                    },
+                variant = AccessibleProgressIndicatorVariant.Circular,
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .testTag(SettingsWaveU2TestTags.DB_MAINTENANCE_PROGRESS_INDICATOR),
+                strokeWidth = 2.dp,
+            )
+        }
+        Text(
+            text = statusText,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag(SettingsWaveU2TestTags.DB_MAINTENANCE_STATUS)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall,
+            color =
+                when (maintenanceResult.status) {
+                    DbMaintenanceStatus.ERROR -> MaterialTheme.colorScheme.error
+                    DbMaintenanceStatus.WARNING -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+        )
+    }
+}
+
+@Composable
+internal fun SettingsDangerZoneCard(
+    onEraseAllAppData: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showEraseAllDialog by rememberSaveable { mutableStateOf(false) }
+
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveU2TestTags.DANGER_ZONE_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.WarningAmber,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.settings_danger_zone_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Text(
+                text = stringResource(R.string.settings_danger_zone_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Button(
                 onClick = { showEraseAllDialog = true },
                 modifier =
@@ -402,16 +509,6 @@ internal fun SettingsDataManagementCard(
                 Text(stringResource(R.string.settings_erase_all_data_cta))
             }
         }
-    }
-
-    if (showSelectiveDialog) {
-        SelectiveClearDialog(
-            onDismiss = { showSelectiveDialog = false },
-            onConfirm = { targets ->
-                showSelectiveDialog = false
-                onSelectiveClear(targets)
-            },
-        )
     }
 
     if (showEraseAllDialog) {

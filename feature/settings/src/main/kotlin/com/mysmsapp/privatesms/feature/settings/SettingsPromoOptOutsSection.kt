@@ -38,6 +38,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 internal object SettingsPromoOptOutsTestTags {
     const val SECTION = "settings_promo_opt_outs_section"
@@ -105,8 +106,18 @@ internal fun SettingsPromoOptOutsSection(
     }
 }
 
+internal fun promoOptOutItemKey(
+    record: PromoOptOutRecord,
+    index: Int,
+): String =
+    if (record.normalizedSenderKey.isNotBlank()) {
+        "promo_opt_out_${record.normalizedSenderKey}"
+    } else {
+        "promo_opt_out_blank_$index"
+    }
+
 @Composable
-private fun PromoOptOutSenderRow(
+internal fun PromoOptOutSenderRow(
     record: PromoOptOutRecord,
     zoneId: ZoneId,
     onReenableClick: () -> Unit,
@@ -213,15 +224,21 @@ private fun PromoOptOutModeBadge(
     }
 }
 
+private val PROMO_OPT_OUT_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+internal fun cachedPromoOptOutDateFormatter(locale: Locale): DateTimeFormatter =
+    PROMO_OPT_OUT_DATE_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+        DateTimeFormatter
+            .ofLocalizedDate(FormatStyle.MEDIUM)
+            .withLocale(targetLocale)
+    }
+
 private fun formatPromoOptOutDate(
     epochMillis: Long,
     zoneId: ZoneId,
     locale: Locale,
 ): String {
-    val formatter =
-        DateTimeFormatter
-            .ofLocalizedDate(FormatStyle.MEDIUM)
-            .withLocale(locale)
+    val formatter = cachedPromoOptOutDateFormatter(locale)
     return Instant
         .ofEpochMilli(epochMillis)
         .atZone(zoneId)

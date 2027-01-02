@@ -41,6 +41,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -60,6 +62,7 @@ object SettingsWaveAj1TestTags {
     const val REKEY_SQLCIPHER_CONFIRM_BUTTON = "settings_rekey_sqlcipher_confirm_button"
     const val REKEY_SQLCIPHER_DISMISS_BUTTON = "settings_rekey_sqlcipher_dismiss_button"
     const val DB_ENCRYPTION_OPERATION_FEEDBACK = "settings_db_encryption_operation_feedback"
+    const val DB_ENCRYPTION_PROGRESS_INDICATOR = "settings_db_encryption_progress_indicator"
 
     const val OTP_CLIPBOARD_AUTO_CLEAR_CARD = "settings_otp_clipboard_auto_clear_card"
 
@@ -221,23 +224,7 @@ internal fun SettingsDatabaseEncryptionCard(
                 )
             }
 
-            if (encryptionState.operationMessage.isNotBlank()) {
-                Text(
-                    text = encryptionState.operationMessage,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_OPERATION_FEEDBACK)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodySmall,
-                    color =
-                        when (encryptionState.operationStatus) {
-                            DatabaseKeyOperationStatus.ERROR -> MaterialTheme.colorScheme.error
-                            DatabaseKeyOperationStatus.SUCCESS -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                )
-            }
+            DatabaseEncryptionOperationFeedback(encryptionState = encryptionState)
         }
     }
 
@@ -255,6 +242,57 @@ internal fun SettingsDatabaseEncryptionCard(
             onRekeyDatabaseClick()
         },
     )
+}
+
+@Composable
+private fun DatabaseEncryptionOperationFeedback(encryptionState: DatabaseEncryptionUiState) {
+    val isOperationRunning =
+        encryptionState.operationStatus == DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY ||
+            encryptionState.operationStatus == DatabaseKeyOperationStatus.REKEYING_DATABASE
+    val feedbackMessage =
+        encryptionState.operationMessage.ifBlank {
+            when (encryptionState.operationStatus) {
+                DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY ->
+                    stringResource(R.string.settings_db_encryption_rotating_progress)
+                DatabaseKeyOperationStatus.REKEYING_DATABASE ->
+                    stringResource(R.string.settings_db_encryption_rekeying_progress)
+                else -> ""
+            }
+        }
+    if (!isOperationRunning && feedbackMessage.isBlank()) return
+    val feedbackColor =
+        when (encryptionState.operationStatus) {
+            DatabaseKeyOperationStatus.ERROR -> MaterialTheme.colorScheme.error
+            DatabaseKeyOperationStatus.SUCCESS -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (isOperationRunning) {
+            AccessibleProgressIndicator(
+                contentDescription = feedbackMessage,
+                variant = AccessibleProgressIndicatorVariant.Circular,
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_PROGRESS_INDICATOR),
+                strokeWidth = 2.dp,
+            )
+        }
+        Text(
+            text = feedbackMessage,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_OPERATION_FEEDBACK)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall,
+            color = feedbackColor,
+        )
+    }
 }
 
 @Composable

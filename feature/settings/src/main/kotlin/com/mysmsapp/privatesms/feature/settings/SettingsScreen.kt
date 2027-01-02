@@ -171,6 +171,7 @@ object SettingsTestTags {
     const val SETTINGS_NETWORK_ACCESS_SUMMARY = "settings_network_access_summary"
     const val SETTINGS_DEFAULT_TAB_CARD = "settings_default_tab_card"
     const val SETTINGS_NOTIFICATIONS_CARD = "settings_notifications_card"
+    const val SETTINGS_NOTIFICATION_PREVIEW_PRIVACY_CARD = "settings_notification_preview_privacy_card"
     const val SETTINGS_NOTIFICATIONS_SYSTEM_BUTTON = "settings_notifications_system_button"
     const val SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON = "settings_notifications_all_channels_button"
     const val SETTINGS_NOTIFICATION_ACTIONS_SECTION = "settings_notification_actions_section"
@@ -1205,6 +1206,7 @@ fun SettingsScreen(
     var showDiscardSmsSignatureDialog by rememberSaveable { mutableStateOf(false) }
     var hasUnsavedAwayModeChanges by rememberSaveable { mutableStateOf(false) }
     var showDiscardAwayModeDialog by rememberSaveable { mutableStateOf(false) }
+    val smartSortingLocalModalState = rememberSmartSortingLocalModalState()
     val listState = rememberLazyListState()
 
     fun navigateToSubScreen(
@@ -1374,660 +1376,745 @@ fun SettingsScreen(
                 emptyList()
             }
 
-        LazyColumn(
-            state = listState,
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(bottom = snackbarClearance)
-                    .testTag(SettingsTestTags.SETTINGS_HUB_LIST),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            when (currentSubScreen) {
-                SettingsSubScreen.HUB -> {
-                    item(
-                        key = "settings_search_bar",
-                        contentType = SettingsListContentType.SEARCH_BAR,
-                    ) {
-                        SettingsSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                        )
-                    }
+        val usesSegmentedCardList =
+            currentSubScreen == SettingsSubScreen.SMART_SORTING_RULES ||
+                currentSubScreen == SettingsSubScreen.PROMO_OPT_OUTS
+        val listContainerModifier =
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(bottom = snackbarClearance)
+                .then(
+                    when (currentSubScreen) {
+                        SettingsSubScreen.PROMO_OPT_OUTS ->
+                            Modifier.testTag(SettingsPromoOptOutsTestTags.SECTION)
+                        SettingsSubScreen.SMART_SORTING_RULES ->
+                            Modifier.testTag(SettingsTestTags.SETTINGS_SMART_SORTING_CARD)
+                        else -> Modifier
+                    },
+                )
 
-                    if (isSearching) {
-                        if (!visibility.hasAnyMatch) {
-                            item(
-                                key = "settings_search_empty",
-                                contentType = SettingsListContentType.SEARCH_EMPTY_STATE,
-                            ) {
-                                SettingsSearchEmptyState(query = searchQuery.trim())
+        Box(modifier = listContainerModifier) {
+            LazyColumn(
+                state = listState,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .testTag(SettingsTestTags.SETTINGS_HUB_LIST),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement =
+                    if (usesSegmentedCardList) {
+                        Arrangement.Top
+                    } else {
+                        Arrangement.spacedBy(16.dp)
+                    },
+            ) {
+                when (currentSubScreen) {
+                    SettingsSubScreen.HUB -> {
+                        item(
+                            key = "settings_search_bar",
+                            contentType = SettingsListContentType.SEARCH_BAR,
+                        ) {
+                            SettingsSearchBar(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                            )
+                        }
+
+                        if (isSearching) {
+                            if (!visibility.hasAnyMatch) {
+                                item(
+                                    key = "settings_search_empty",
+                                    contentType = SettingsListContentType.SEARCH_EMPTY_STATE,
+                                ) {
+                                    SettingsSearchEmptyState(query = searchQuery.trim())
+                                }
+                            } else {
+                                items(
+                                    items = searchResults,
+                                    key = { "search_result_${it.key}" },
+                                    contentType = { SettingsListContentType.DRILL_DOWN_CARD },
+                                ) { result ->
+                                    SettingsSubScreenDrillDownCard(
+                                        title = result.title,
+                                        summary = result.categoryTitle,
+                                        testTag = SettingsTestTags.searchResultItem(result.key),
+                                        onClick = {
+                                            searchQuery = ""
+                                            val direct = result.directAction
+                                            if (direct != null) {
+                                                direct()
+                                            } else {
+                                                navigateToSubScreen(
+                                                    target = result.targetSubScreen,
+                                                    from = SettingsSubScreen.HUB,
+                                                    targetItemKey = result.targetItemKey,
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         } else {
-                            items(
-                                items = searchResults,
-                                key = { "search_result_${it.key}" },
-                                contentType = { SettingsListContentType.DRILL_DOWN_CARD },
-                            ) { result ->
-                                SettingsSubScreenDrillDownCard(
-                                    title = result.title,
-                                    summary = result.categoryTitle,
-                                    testTag = SettingsTestTags.searchResultItem(result.key),
+                            // Conditional urgent status banners only when action is required
+                            if (!uiState.isSmsRoleHeld) {
+                                item(
+                                    key = "hub_urgent_default_sms",
+                                    contentType = SettingsListContentType.DEFAULT_SMS_ROLE_CARD,
+                                ) {
+                                    SettingsDefaultSmsRoleCard(
+                                        uiState = uiState,
+                                        onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                                    )
+                                }
+                                if (uiState.showRestrictedUnlockGuide) {
+                                    item(
+                                        key = "hub_urgent_restricted_unlock",
+                                        contentType = SettingsListContentType.RESTRICTED_UNLOCK_CARD,
+                                    ) {
+                                        SettingsRestrictedUnlockChecklistCard(
+                                            uiState = uiState,
+                                            onToggleOemGuide = onToggleOemGuide,
+                                            onSelectOemSkin = onSelectOemSkin,
+                                            onOpenAppInfoClick = onOpenAppInfoClick,
+                                            onRetryRolePromptClick = onRetryRolePromptClick,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed) {
+                                item(
+                                    key = "hub_urgent_root_warning",
+                                    contentType = SettingsListContentType.ROOT_WARNING_BANNER,
+                                ) {
+                                    SettingsRootTamperWarningBanner(
+                                        indicators = uiState.rootTamperStatus.indicators,
+                                        onDismiss = onDismissRootWarning,
+                                    )
+                                }
+                            }
+
+                            if (!uiState.isContactsGranted) {
+                                item(
+                                    key = "hub_urgent_contacts",
+                                    contentType = SettingsListContentType.CONTACTS_CARD,
+                                ) {
+                                    SettingsContactsCard(
+                                        hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
+                                        onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+                                        onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+                                    )
+                                }
+                            }
+
+                            item(
+                                key = "hub_card_appearance_inbox",
+                                contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                            ) {
+                                SettingsHubCategoryCard(
+                                    title = stringResource(R.string.settings_section_appearance_inbox),
+                                    summary = summaries.appearanceInbox,
+                                    icon = Icons.Filled.Palette,
+                                    cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX,
+                                    headingTestTag = SettingsTestTags.SETTINGS_SECTION_APPEARANCE_INBOX,
                                     onClick = {
-                                        searchQuery = ""
-                                        val direct = result.directAction
-                                        if (direct != null) {
-                                            direct()
+                                        navigateToSubScreen(
+                                            target = SettingsSubScreen.APPEARANCE_INBOX,
+                                            from = SettingsSubScreen.HUB,
+                                        )
+                                    },
+                                )
+                            }
+
+                            item(
+                                key = "hub_card_messaging",
+                                contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                            ) {
+                                SettingsHubCategoryCard(
+                                    title = stringResource(R.string.settings_section_messaging),
+                                    summary = summaries.messagingSim,
+                                    icon = Icons.Filled.ChatBubbleOutline,
+                                    cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING,
+                                    headingTestTag = SettingsTestTags.SETTINGS_SECTION_MESSAGING,
+                                    onClick = {
+                                        navigateToSubScreen(
+                                            target = SettingsSubScreen.MESSAGING_SIM,
+                                            from = SettingsSubScreen.HUB,
+                                        )
+                                    },
+                                )
+                            }
+
+                            item(
+                                key = "hub_card_notifications",
+                                contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                            ) {
+                                SettingsHubCategoryCard(
+                                    title = stringResource(R.string.settings_section_notifications),
+                                    summary = summaries.notifications,
+                                    icon = Icons.Filled.NotificationsNone,
+                                    cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS,
+                                    headingTestTag = SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS,
+                                    onClick = {
+                                        navigateToSubScreen(
+                                            target = SettingsSubScreen.NOTIFICATIONS,
+                                            from = SettingsSubScreen.HUB,
+                                        )
+                                    },
+                                )
+                            }
+
+                            item(
+                                key = "hub_card_privacy_security",
+                                contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                            ) {
+                                SettingsHubCategoryCard(
+                                    title = stringResource(R.string.settings_section_privacy_security),
+                                    summary = summaries.privacySecurity,
+                                    icon = Icons.Filled.Shield,
+                                    cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY,
+                                    headingTestTag = SettingsTestTags.SETTINGS_SECTION_PRIVACY_SECURITY,
+                                    onClick = {
+                                        navigateToSubScreen(
+                                            target = SettingsSubScreen.PRIVACY_SECURITY,
+                                            from = SettingsSubScreen.HUB,
+                                        )
+                                    },
+                                )
+                            }
+
+                            item(
+                                key = "hub_card_backup_storage",
+                                contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                            ) {
+                                SettingsHubCategoryCard(
+                                    title = stringResource(R.string.settings_section_backup_storage),
+                                    summary = summaries.backupStorage,
+                                    icon = Icons.Filled.Storage,
+                                    cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE,
+                                    headingTestTag = SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE,
+                                    onClick = {
+                                        navigateToSubScreen(
+                                            target = SettingsSubScreen.BACKUP_STORAGE,
+                                            from = SettingsSubScreen.HUB,
+                                        )
+                                    },
+                                )
+                            }
+
+                            item(
+                                key = "hub_card_advanced",
+                                contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                            ) {
+                                SettingsHubCategoryCard(
+                                    title = stringResource(R.string.settings_section_advanced),
+                                    summary = summaries.advanced,
+                                    icon = Icons.Filled.Build,
+                                    cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED,
+                                    headingTestTag = SettingsTestTags.SETTINGS_SECTION_ADVANCED,
+                                    onClick = {
+                                        navigateToSubScreen(
+                                            target = SettingsSubScreen.ADVANCED_MAINTENANCE,
+                                            from = SettingsSubScreen.HUB,
+                                        )
+                                    },
+                                )
+                            }
+
+                            item(
+                                key = "hub_card_about_support",
+                                contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                            ) {
+                                val healthChecklist = uiState.systemHealthChecklist
+                                SettingsHubCategoryCard(
+                                    title = stringResource(R.string.settings_section_about_support),
+                                    summary = summaries.aboutSupport,
+                                    icon = Icons.Filled.Info,
+                                    cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT,
+                                    headingTestTag = SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT,
+                                    trailingContent =
+                                        if (healthChecklist.warningCount > 0) {
+                                            {
+                                                SettingsHubHealthWarningBadge(
+                                                    warningCount = healthChecklist.warningCount,
+                                                    hasCritical = healthChecklist.criticalCount > 0,
+                                                )
+                                            }
                                         } else {
-                                            navigateToSubScreen(
-                                                target = result.targetSubScreen,
-                                                from = SettingsSubScreen.HUB,
-                                                targetItemKey = result.targetItemKey,
-                                            )
-                                        }
+                                            null
+                                        },
+                                    onClick = {
+                                        navigateToSubScreen(
+                                            target = SettingsSubScreen.ABOUT_SUPPORT,
+                                            from = SettingsSubScreen.HUB,
+                                        )
                                     },
                                 )
                             }
                         }
-                    } else {
-                        // Conditional urgent status banners only when action is required
-                        if (!uiState.isSmsRoleHeld) {
-                            item(
-                                key = "hub_urgent_default_sms",
-                                contentType = SettingsListContentType.DEFAULT_SMS_ROLE_CARD,
-                            ) {
-                                SettingsDefaultSmsRoleCard(
-                                    uiState = uiState,
-                                    onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                    }
+
+                    SettingsSubScreen.APPEARANCE_INBOX -> {
+                        appearanceInboxSubScreenItems(
+                            uiState = uiState,
+                            summaries = summaries,
+                            showDynamicColorToggle = showDynamicColorToggle,
+                            onSelectThemePreference = onSelectThemePreference,
+                            onSelectChatFontSize = onSelectChatFontSize,
+                            onToggleDynamicColor = onToggleDynamicColor,
+                            onSelectLeftSwipeOption = onSelectLeftSwipeOption,
+                            onSelectRightSwipeOption = onSelectRightSwipeOption,
+                            onSelectDoubleTapMessageAction = onSelectDoubleTapMessageAction,
+                            onSelectDefaultInboxTab = onSelectDefaultInboxTab,
+                            onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
+                            onSelectInboxSortMode = onSelectInboxSortMode,
+                            onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
+                            onToggleUnansweredNudges = onToggleUnansweredNudges,
+                            onToggleKeepArchivedChatsArchived = onToggleKeepArchivedChatsArchived,
+                            onOpenSmartSorting = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.SMART_SORTING_RULES,
+                                    from = SettingsSubScreen.APPEARANCE_INBOX,
                                 )
-                            }
-                            if (uiState.showRestrictedUnlockGuide) {
-                                item(
-                                    key = "hub_urgent_restricted_unlock",
-                                    contentType = SettingsListContentType.RESTRICTED_UNLOCK_CARD,
-                                ) {
-                                    SettingsRestrictedUnlockChecklistCard(
-                                        uiState = uiState,
-                                        onToggleOemGuide = onToggleOemGuide,
-                                        onSelectOemSkin = onSelectOemSkin,
-                                        onOpenAppInfoClick = onOpenAppInfoClick,
-                                        onRetryRolePromptClick = onRetryRolePromptClick,
+                            },
+                        )
+                    }
+
+                    SettingsSubScreen.MESSAGING_SIM -> {
+                        messagingSimSubScreenItems(
+                            uiState = uiState,
+                            summaries = summaries,
+                            onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                            onToggleOemGuide = onToggleOemGuide,
+                            onSelectOemSkin = onSelectOemSkin,
+                            onOpenAppInfoClick = onOpenAppInfoClick,
+                            onRetryRolePromptClick = onRetryRolePromptClick,
+                            onToggleSmsDeliveryReports = onToggleSmsDeliveryReports,
+                            onToggleSimpleCharacters = onToggleSimpleCharacters,
+                            onToggleEnterKeySendsMessage = onToggleEnterKeySendsMessage,
+                            onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
+                            onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
+                            onSelectSmsSendDelay = onSelectSmsSendDelay,
+                            onToggleAskSimEveryTime = onToggleAskSimEveryTime,
+                            onToggleAutoDownloadMms = onToggleAutoDownloadMms,
+                            onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
+                            onToggleGroupMmsDefault = onToggleGroupMmsDefault,
+                            onOpenSmsSignatures = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.SMS_SIGNATURES,
+                                    from = SettingsSubScreen.MESSAGING_SIM,
+                                )
+                            },
+                            onOpenQuickReplies = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.QUICK_REPLIES,
+                                    from = SettingsSubScreen.MESSAGING_SIM,
+                                )
+                            },
+                            onOpenAutoReply = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.AUTO_REPLY,
+                                    from = SettingsSubScreen.MESSAGING_SIM,
+                                )
+                            },
+                        )
+                    }
+
+                    SettingsSubScreen.NOTIFICATIONS -> {
+                        notificationsSubScreenItems(
+                            uiState = uiState,
+                            summaries = summaries,
+                            onOpenAppNotificationSettings = onOpenAppNotificationSettings,
+                            onOpenChannelSettings = onOpenChannelSettings,
+                            onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
+                            onSelectNotificationPreviewPrivacyMode = onSelectNotificationPreviewPrivacyMode,
+                            onOpenRepeatUnreadAlerts = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.REPEAT_UNREAD_ALERTS,
+                                    from = SettingsSubScreen.NOTIFICATIONS,
+                                )
+                            },
+                            onOpenNotificationActionButtons = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
+                                    from = SettingsSubScreen.NOTIFICATIONS,
+                                )
+                            },
+                            onOpenQuietHours = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.QUIET_HOURS,
+                                    from = SettingsSubScreen.NOTIFICATIONS,
+                                )
+                            },
+                            onOpenPerSimNotificationChannels = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
+                                    from = SettingsSubScreen.NOTIFICATIONS,
+                                )
+                            },
+                            onOpenPromoOptOuts = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.PROMO_OPT_OUTS,
+                                    from = SettingsSubScreen.NOTIFICATIONS,
+                                )
+                            },
+                            onSelectOemSkin = onSelectOemSkin,
+                            onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+                        )
+                    }
+
+                    SettingsSubScreen.PRIVACY_SECURITY -> {
+                        privacySecuritySubScreenItems(
+                            uiState = uiState,
+                            onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+                            onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+                            onDismissRootWarning = onDismissRootWarning,
+                            onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
+                            onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
+                            onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
+                            onOpenAppLockClick = onOpenAppLockClick,
+                            onOpenVaultAndRecycleBinClick = effectiveVaultAndBinClick,
+                            onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+                            onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
+                        )
+                    }
+
+                    SettingsSubScreen.BACKUP_STORAGE -> {
+                        backupStorageSubScreenItems(
+                            summaries = summaries,
+                            onOpenBackupClick = onOpenBackupClick,
+                            onExportSettingsAndRulesClick = onExportSettingsAndRulesClick,
+                            onImportSettingsAndRulesClick = onImportSettingsAndRulesClick,
+                            isSettingsRulesTransferInProgress = uiState.isSettingsRulesTransferInProgress,
+                            onOpenAutoDelete = {
+                                navigateToSubScreen(
+                                    target = SettingsSubScreen.AUTO_DELETE_CLEANUP,
+                                    from = SettingsSubScreen.BACKUP_STORAGE,
+                                )
+                            },
+                        )
+                    }
+
+                    SettingsSubScreen.ADVANCED_MAINTENANCE -> {
+                        advancedMaintenanceSubScreenItems(
+                            uiState = uiState,
+                            onRefreshDatabaseEncryptionStatus = onRefreshDatabaseEncryptionStatus,
+                            onRotateWrappingKeyClick = onRotateWrappingKeyClick,
+                            onRekeySqlCipherDatabaseClick = onRekeySqlCipherDatabaseClick,
+                            onRefreshStorageUsage = onRefreshStorageUsage,
+                            onRunDatabaseIntegrityCheck = onRunDatabaseIntegrityCheck,
+                            onRunDatabaseVacuum = onRunDatabaseVacuum,
+                            onClearCaches = onClearCaches,
+                            onClearSelectiveData = onClearSelectiveData,
+                            onEraseAllAppData = onEraseAllAppData,
+                        )
+                    }
+
+                    SettingsSubScreen.ABOUT_SUPPORT -> {
+                        aboutSupportSubScreenItems(
+                            uiState = uiState,
+                            onCopyDiagnosticsClick = onCopyDiagnosticsClick,
+                            onExportDiagnosticsFileClick = onExportDiagnosticsFileClick,
+                            onShareDiagnosticsClick = onShareDiagnosticsClick,
+                            onRefreshSystemHealthClick = onRefreshSystemHealthClick,
+                            onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                            onOpenAppNotificationSettings = onOpenAppNotificationSettings,
+                            onOpenChannelSettings = onOpenChannelSettings,
+                            onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+                            onOpenExactAlarmSettingsClick = onOpenExactAlarmSettingsClick,
+                            onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+                            onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+                            onOpenBackupClick = onOpenBackupClick,
+                            onOpenSmsParserTesterClick = smsParserTesterActions?.onOpen,
+                        )
+                    }
+
+                    SettingsSubScreen.SMS_SIGNATURES -> {
+                        item(
+                            key = "subscreen_sms_signatures",
+                            contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                        ) {
+                            SettingsSmsSignatureCard(
+                                isSignatureEnabled = uiState.isSmsSignatureEnabled,
+                                globalSignature = uiState.globalSmsSignature,
+                                activeSims = uiState.activeSims,
+                                perSimSignatures = uiState.perSimSignatures,
+                                onToggleSignatureEnabled = onToggleSmsSignatureEnabled,
+                                onSaveGlobalSignature = onSaveGlobalSmsSignature,
+                                onSavePerSimSignature = onSavePerSimSmsSignature,
+                                onUnsavedChangesChanged = { hasUnsavedSmsSignatureChanges = it },
+                            )
+                        }
+                    }
+
+                    SettingsSubScreen.QUICK_REPLIES -> {
+                        item(
+                            key = "subscreen_quick_replies",
+                            contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                        ) {
+                            SettingsCustomQuickRepliesCard(
+                                templates = uiState.quickReplyTemplates,
+                                onAddQuickReply = onAddQuickReply,
+                                onEditQuickReply = onEditQuickReply,
+                                onDeleteQuickReply = onDeleteQuickReply,
+                                onResetQuickRepliesToDefaults = onResetQuickRepliesToDefaults,
+                                initialExpanded = true,
+                                showTitle = false,
+                                quickReplyErrorMessage = uiState.quickReplyErrorMessage,
+                                onRetryQuickReplyMutation = onRetryQuickReplyMutation,
+                                onDismissQuickReplyError = onDismissQuickReplyError,
+                            )
+                        }
+                    }
+
+                    SettingsSubScreen.AUTO_REPLY -> {
+                        item(
+                            key = "subscreen_auto_reply",
+                            contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                        ) {
+                            SettingsAwayModeCard(
+                                settings = uiState.awayModeSettings,
+                                activeSims = uiState.activeSims,
+                                onToggleEnabled = onToggleAwayModeEnabled,
+                                onConfirmCarrierCostAndEnable = onConfirmAwayModeCarrierCostAndEnable,
+                                onSelectPreset = onSelectAwayModePreset,
+                                onSavePresetMessage = onSaveAwayModePresetMessage,
+                                onSetExpiryDurationMinutes = onSetAwayModeExpiryDurationMinutes,
+                                onSelectAudienceScope = onSelectAwayModeAudienceScope,
+                                onAddDoNotReplyExclusion = onAddAwayModeDoNotReplyExclusion,
+                                onRemoveDoNotReplyExclusion = onRemoveAwayModeDoNotReplyExclusion,
+                                onSelectCooldownMinutes = onSelectAwayModeCooldownMinutes,
+                                onTogglePauseWhileRoaming = onToggleAwayModePauseWhileRoaming,
+                                onToggleSimEnabled = onToggleAwayModeSimEnabled,
+                                replyLog = uiState.awayModeReplyLog,
+                                onUpsertScheduleRule = onUpsertAwayModeScheduleRule,
+                                onConfirmCarrierCostAndUpsertScheduleRule =
+                                onConfirmAwayModeCarrierCostAndUpsertScheduleRule,
+                                onToggleScheduleRuleEnabled = onToggleAwayModeScheduleRuleEnabled,
+                                onConfirmCarrierCostAndEnableScheduleRule =
+                                onConfirmAwayModeCarrierCostAndEnableScheduleRule,
+                                onDeleteScheduleRule = onDeleteAwayModeScheduleRule,
+                                onClearReplyLog = onClearAwayModeReplyLog,
+                                onUnsavedChangesChanged = { hasUnsavedAwayModeChanges = it },
+                                pickedExclusionEvent = uiState.awayModePickedExclusionEvent,
+                                onPickExclusionContactClick = onPickAwayModeExclusionContactClick,
+                                onPickedExclusionEventConsumed = onAwayModePickedExclusionEventConsumed,
+                            )
+                        }
+                    }
+
+                    SettingsSubScreen.AUTO_DELETE_CLEANUP -> {
+                        item(
+                            key = "subscreen_auto_delete",
+                            contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                        ) {
+                            SettingsAutoDeleteCard(
+                                preferences = uiState.retentionPreferences,
+                                onSelectOtpRetention = onSelectOtpRetention,
+                                onSelectPromotionsRetention = onSelectPromotionsRetention,
+                                onSelectBlockedRetention = onSelectBlockedRetention,
+                                onSelectSpamRetention = onSelectSpamRetention,
+                                onRunCleanupNow = onRunRetentionCleanupNow,
+                                onToggleKeepUnreadRetention = onToggleKeepUnreadRetention,
+                                showTitle = false,
+                                onOpenRecycleBinRecovery = effectiveVaultAndBinClick,
+                            )
+                        }
+                    }
+
+                    SettingsSubScreen.SMART_SORTING_RULES -> {
+                        val isSmartSortingManagedExternally = smartSortingEditorActions != null
+                        val isFolderEditorManagedExternally =
+                            isSmartSortingManagedExternally ||
+                                uiState.customFolderEditor != null ||
+                                onOpenCreateCustomFolderDialog != null ||
+                                onOpenEditCustomFolderDialog != null ||
+                                onDismissCustomFolderDialog != null
+                        smartSortingRulesSubScreenItems(
+                            savedMoveRules = uiState.savedMoveRules,
+                            savedKeywordRules = uiState.savedKeywordRules,
+                            customFolders = uiState.customFolders,
+                            onToggleKeywordRuleEnabled = onToggleKeywordRuleEnabled,
+                            onMoveCustomFolder = onMoveCustomFolder,
+                            onEditMoveRule = { rule ->
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onOpenEditMoveRule(rule)
+                                } else {
+                                    smartSortingLocalModalState.editingMoveRuleId = rule.ruleId
+                                }
+                            },
+                            onRequestDeleteMoveRule = { ruleId ->
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onRequestDeleteMoveRule(ruleId)
+                                } else {
+                                    smartSortingLocalModalState.pendingDeleteMoveRuleId = ruleId
+                                }
+                            },
+                            onEditKeywordRule = { kwRule ->
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onOpenEditKeywordRule(kwRule)
+                                } else {
+                                    smartSortingLocalModalState.editingKeywordRuleId = kwRule.ruleId
+                                    smartSortingLocalModalState.showKeywordRuleEditor = true
+                                }
+                            },
+                            onRequestDeleteKeywordRule = { ruleId ->
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onRequestDeleteKeywordRule(ruleId)
+                                } else {
+                                    smartSortingLocalModalState.pendingDeleteKeywordRuleId = ruleId
+                                }
+                            },
+                            onOpenCreateKeywordRule = {
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onOpenCreateKeywordRule()
+                                } else {
+                                    smartSortingLocalModalState.editingKeywordRuleId = null
+                                    smartSortingLocalModalState.showKeywordRuleEditor = true
+                                }
+                            },
+                            onEditFolder = { folder ->
+                                when {
+                                    isSmartSortingManagedExternally ->
+                                        smartSortingEditorActions.onOpenEditFolder(folder)
+                                    isFolderEditorManagedExternally ->
+                                        onOpenEditCustomFolderDialog?.invoke(folder)
+                                    else -> smartSortingLocalModalState.renamingFolderId = folder.folderId
+                                }
+                            },
+                            onRequestDeleteFolder = { folderId ->
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onRequestDeleteFolder(folderId)
+                                } else {
+                                    smartSortingLocalModalState.pendingDeleteFolderId = folderId
+                                }
+                            },
+                            onOpenCreateFolder = {
+                                when {
+                                    isSmartSortingManagedExternally ->
+                                        smartSortingEditorActions.onOpenCreateFolder()
+                                    isFolderEditorManagedExternally ->
+                                        onOpenCreateCustomFolderDialog?.invoke()
+                                    else -> smartSortingLocalModalState.showCreateFolderDialog = true
+                                }
+                            },
+                            onResortAllMessages = onResortAllMessages,
+                        )
+                    }
+
+                    SettingsSubScreen.REPEAT_UNREAD_ALERTS -> {
+                        item(
+                            key = "subscreen_repeat_unread_alerts",
+                            contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                        ) {
+                            SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SettingsRepeatUnreadAlertsSection(
+                                        selectedIntervalMinutes = uiState.repeatUnreadIntervalMinutes,
+                                        selectedMaxCount = uiState.repeatUnreadMaxCount,
+                                        onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
+                                        onSelectMaxCount = onSelectRepeatUnreadMaxCount,
+                                        showTitle = false,
                                     )
                                 }
                             }
                         }
+                    }
 
-                        if (uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed) {
-                            item(
-                                key = "hub_urgent_root_warning",
-                                contentType = SettingsListContentType.ROOT_WARNING_BANNER,
-                            ) {
-                                SettingsRootTamperWarningBanner(
-                                    indicators = uiState.rootTamperStatus.indicators,
-                                    onDismiss = onDismissRootWarning,
-                                )
+                    SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS -> {
+                        item(
+                            key = "subscreen_notification_action_buttons",
+                            contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                        ) {
+                            SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SettingsNotificationActionSlotsSection(
+                                        config = uiState.notificationActionSlots,
+                                        previewPrivacyMode = uiState.notificationPreviewPrivacyMode,
+                                        onSelectSlotAction = onSelectNotificationActionSlot,
+                                        onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
+                                        onSelectShadeSnoozeDuration = onSelectNotificationShadeSnoozeDuration,
+                                        onResetToDefaults = onResetNotificationActionSlots,
+                                        showTitle = false,
+                                    )
+                                }
                             }
-                        }
-
-                        if (!uiState.isContactsGranted) {
-                            item(
-                                key = "hub_urgent_contacts",
-                                contentType = SettingsListContentType.CONTACTS_CARD,
-                            ) {
-                                SettingsContactsCard(
-                                    hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
-                                    onRequestContactsPermissionClick = onRequestContactsPermissionClick,
-                                    onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
-                                )
-                            }
-                        }
-
-                        item(
-                            key = "hub_card_appearance_inbox",
-                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
-                        ) {
-                            SettingsHubCategoryCard(
-                                title = stringResource(R.string.settings_section_appearance_inbox),
-                                summary = summaries.appearanceInbox,
-                                icon = Icons.Filled.Palette,
-                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX,
-                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_APPEARANCE_INBOX,
-                                onClick = {
-                                    navigateToSubScreen(
-                                        target = SettingsSubScreen.APPEARANCE_INBOX,
-                                        from = SettingsSubScreen.HUB,
-                                    )
-                                },
-                            )
-                        }
-
-                        item(
-                            key = "hub_card_messaging",
-                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
-                        ) {
-                            SettingsHubCategoryCard(
-                                title = stringResource(R.string.settings_section_messaging),
-                                summary = summaries.messagingSim,
-                                icon = Icons.Filled.ChatBubbleOutline,
-                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING,
-                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_MESSAGING,
-                                onClick = {
-                                    navigateToSubScreen(
-                                        target = SettingsSubScreen.MESSAGING_SIM,
-                                        from = SettingsSubScreen.HUB,
-                                    )
-                                },
-                            )
-                        }
-
-                        item(
-                            key = "hub_card_notifications",
-                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
-                        ) {
-                            SettingsHubCategoryCard(
-                                title = stringResource(R.string.settings_section_notifications),
-                                summary = summaries.notifications,
-                                icon = Icons.Filled.NotificationsNone,
-                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS,
-                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS,
-                                onClick = {
-                                    navigateToSubScreen(
-                                        target = SettingsSubScreen.NOTIFICATIONS,
-                                        from = SettingsSubScreen.HUB,
-                                    )
-                                },
-                            )
-                        }
-
-                        item(
-                            key = "hub_card_privacy_security",
-                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
-                        ) {
-                            SettingsHubCategoryCard(
-                                title = stringResource(R.string.settings_section_privacy_security),
-                                summary = summaries.privacySecurity,
-                                icon = Icons.Filled.Shield,
-                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY,
-                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_PRIVACY_SECURITY,
-                                onClick = {
-                                    navigateToSubScreen(
-                                        target = SettingsSubScreen.PRIVACY_SECURITY,
-                                        from = SettingsSubScreen.HUB,
-                                    )
-                                },
-                            )
-                        }
-
-                        item(
-                            key = "hub_card_backup_storage",
-                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
-                        ) {
-                            SettingsHubCategoryCard(
-                                title = stringResource(R.string.settings_section_backup_storage),
-                                summary = summaries.backupStorage,
-                                icon = Icons.Filled.Storage,
-                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE,
-                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE,
-                                onClick = {
-                                    navigateToSubScreen(
-                                        target = SettingsSubScreen.BACKUP_STORAGE,
-                                        from = SettingsSubScreen.HUB,
-                                    )
-                                },
-                            )
-                        }
-
-                        item(
-                            key = "hub_card_advanced",
-                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
-                        ) {
-                            SettingsHubCategoryCard(
-                                title = stringResource(R.string.settings_section_advanced),
-                                summary = summaries.advanced,
-                                icon = Icons.Filled.Build,
-                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED,
-                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_ADVANCED,
-                                onClick = {
-                                    navigateToSubScreen(
-                                        target = SettingsSubScreen.ADVANCED_MAINTENANCE,
-                                        from = SettingsSubScreen.HUB,
-                                    )
-                                },
-                            )
-                        }
-
-                        item(
-                            key = "hub_card_about_support",
-                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
-                        ) {
-                            val healthChecklist = uiState.systemHealthChecklist
-                            SettingsHubCategoryCard(
-                                title = stringResource(R.string.settings_section_about_support),
-                                summary = summaries.aboutSupport,
-                                icon = Icons.Filled.Info,
-                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT,
-                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT,
-                                trailingContent =
-                                    if (healthChecklist.warningCount > 0) {
-                                        {
-                                            SettingsHubHealthWarningBadge(
-                                                warningCount = healthChecklist.warningCount,
-                                                hasCritical = healthChecklist.criticalCount > 0,
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                onClick = {
-                                    navigateToSubScreen(
-                                        target = SettingsSubScreen.ABOUT_SUPPORT,
-                                        from = SettingsSubScreen.HUB,
-                                    )
-                                },
-                            )
                         }
                     }
-                }
 
-                SettingsSubScreen.APPEARANCE_INBOX -> {
-                    appearanceInboxSubScreenItems(
-                        uiState = uiState,
-                        summaries = summaries,
-                        showDynamicColorToggle = showDynamicColorToggle,
-                        onSelectThemePreference = onSelectThemePreference,
-                        onSelectChatFontSize = onSelectChatFontSize,
-                        onToggleDynamicColor = onToggleDynamicColor,
-                        onSelectLeftSwipeOption = onSelectLeftSwipeOption,
-                        onSelectRightSwipeOption = onSelectRightSwipeOption,
-                        onSelectDoubleTapMessageAction = onSelectDoubleTapMessageAction,
-                        onSelectDefaultInboxTab = onSelectDefaultInboxTab,
-                        onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
-                        onSelectInboxSortMode = onSelectInboxSortMode,
-                        onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
-                        onToggleUnansweredNudges = onToggleUnansweredNudges,
-                        onToggleKeepArchivedChatsArchived = onToggleKeepArchivedChatsArchived,
-                        onOpenSmartSorting = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.SMART_SORTING_RULES,
-                                from = SettingsSubScreen.APPEARANCE_INBOX,
-                            )
-                        },
-                    )
-                }
+                    SettingsSubScreen.QUIET_HOURS -> {
+                        item(
+                            key = "subscreen_quiet_hours",
+                            contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                        ) {
+                            SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SettingsQuietHoursSection(
+                                        config = uiState.quietHoursConfig,
+                                        onUpdateConfig = onUpdateQuietHours,
+                                        showTitle = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                SettingsSubScreen.MESSAGING_SIM -> {
-                    messagingSimSubScreenItems(
-                        uiState = uiState,
-                        summaries = summaries,
-                        onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
-                        onToggleOemGuide = onToggleOemGuide,
-                        onSelectOemSkin = onSelectOemSkin,
-                        onOpenAppInfoClick = onOpenAppInfoClick,
-                        onRetryRolePromptClick = onRetryRolePromptClick,
-                        onToggleSmsDeliveryReports = onToggleSmsDeliveryReports,
-                        onToggleSimpleCharacters = onToggleSimpleCharacters,
-                        onToggleEnterKeySendsMessage = onToggleEnterKeySendsMessage,
-                        onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
-                        onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
-                        onSelectSmsSendDelay = onSelectSmsSendDelay,
-                        onToggleAskSimEveryTime = onToggleAskSimEveryTime,
-                        onToggleAutoDownloadMms = onToggleAutoDownloadMms,
-                        onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
-                        onToggleGroupMmsDefault = onToggleGroupMmsDefault,
-                        onOpenSmsSignatures = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.SMS_SIGNATURES,
-                                from = SettingsSubScreen.MESSAGING_SIM,
-                            )
-                        },
-                        onOpenQuickReplies = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.QUICK_REPLIES,
-                                from = SettingsSubScreen.MESSAGING_SIM,
-                            )
-                        },
-                        onOpenAutoReply = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.AUTO_REPLY,
-                                from = SettingsSubScreen.MESSAGING_SIM,
-                            )
-                        },
-                    )
-                }
+                    SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS -> {
+                        item(
+                            key = "subscreen_per_sim_notification_channels",
+                            contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                        ) {
+                            SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SettingsPerSimNotificationChannelsSection(
+                                        enabled = uiState.perSimNotificationChannelsEnabled,
+                                        simChannels = uiState.simNotificationChannels,
+                                        onToggleEnabled = onTogglePerSimNotificationChannels,
+                                        onOpenChannelSettings = onOpenChannelSettings,
+                                        showTitle = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                SettingsSubScreen.NOTIFICATIONS -> {
-                    notificationsSubScreenItems(
-                        uiState = uiState,
-                        summaries = summaries,
-                        onOpenAppNotificationSettings = onOpenAppNotificationSettings,
-                        onOpenChannelSettings = onOpenChannelSettings,
-                        onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
-                        onSelectNotificationPreviewPrivacyMode = onSelectNotificationPreviewPrivacyMode,
-                        onOpenRepeatUnreadAlerts = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.REPEAT_UNREAD_ALERTS,
-                                from = SettingsSubScreen.NOTIFICATIONS,
-                            )
-                        },
-                        onOpenNotificationActionButtons = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
-                                from = SettingsSubScreen.NOTIFICATIONS,
-                            )
-                        },
-                        onOpenQuietHours = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.QUIET_HOURS,
-                                from = SettingsSubScreen.NOTIFICATIONS,
-                            )
-                        },
-                        onOpenPerSimNotificationChannels = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
-                                from = SettingsSubScreen.NOTIFICATIONS,
-                            )
-                        },
-                        onOpenPromoOptOuts = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.PROMO_OPT_OUTS,
-                                from = SettingsSubScreen.NOTIFICATIONS,
-                            )
-                        },
-                        onSelectOemSkin = onSelectOemSkin,
-                        onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
-                    )
-                }
-
-                SettingsSubScreen.PRIVACY_SECURITY -> {
-                    privacySecuritySubScreenItems(
-                        uiState = uiState,
-                        onRequestContactsPermissionClick = onRequestContactsPermissionClick,
-                        onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
-                        onDismissRootWarning = onDismissRootWarning,
-                        onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
-                        onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
-                        onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
-                        onOpenAppLockClick = onOpenAppLockClick,
-                        onOpenVaultAndRecycleBinClick = effectiveVaultAndBinClick,
-                        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
-                        onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
-                    )
-                }
-
-                SettingsSubScreen.BACKUP_STORAGE -> {
-                    backupStorageSubScreenItems(
-                        summaries = summaries,
-                        onOpenBackupClick = onOpenBackupClick,
-                        onExportSettingsAndRulesClick = onExportSettingsAndRulesClick,
-                        onImportSettingsAndRulesClick = onImportSettingsAndRulesClick,
-                        isSettingsRulesTransferInProgress = uiState.isSettingsRulesTransferInProgress,
-                        onOpenAutoDelete = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.AUTO_DELETE_CLEANUP,
-                                from = SettingsSubScreen.BACKUP_STORAGE,
-                            )
-                        },
-                    )
-                }
-
-                SettingsSubScreen.ADVANCED_MAINTENANCE -> {
-                    advancedMaintenanceSubScreenItems(
-                        uiState = uiState,
-                        onRefreshDatabaseEncryptionStatus = onRefreshDatabaseEncryptionStatus,
-                        onRotateWrappingKeyClick = onRotateWrappingKeyClick,
-                        onRekeySqlCipherDatabaseClick = onRekeySqlCipherDatabaseClick,
-                        onRefreshStorageUsage = onRefreshStorageUsage,
-                        onRunDatabaseIntegrityCheck = onRunDatabaseIntegrityCheck,
-                        onRunDatabaseVacuum = onRunDatabaseVacuum,
-                        onClearCaches = onClearCaches,
-                        onClearSelectiveData = onClearSelectiveData,
-                        onEraseAllAppData = onEraseAllAppData,
-                    )
-                }
-
-                SettingsSubScreen.ABOUT_SUPPORT -> {
-                    aboutSupportSubScreenItems(
-                        uiState = uiState,
-                        onCopyDiagnosticsClick = onCopyDiagnosticsClick,
-                        onExportDiagnosticsFileClick = onExportDiagnosticsFileClick,
-                        onShareDiagnosticsClick = onShareDiagnosticsClick,
-                        onRefreshSystemHealthClick = onRefreshSystemHealthClick,
-                        onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
-                        onOpenAppNotificationSettings = onOpenAppNotificationSettings,
-                        onOpenChannelSettings = onOpenChannelSettings,
-                        onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
-                        onOpenExactAlarmSettingsClick = onOpenExactAlarmSettingsClick,
-                        onRequestContactsPermissionClick = onRequestContactsPermissionClick,
-                        onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
-                        onOpenBackupClick = onOpenBackupClick,
-                        onOpenSmsParserTesterClick = smsParserTesterActions?.onOpen,
-                    )
-                }
-
-                SettingsSubScreen.SMS_SIGNATURES -> {
-                    item(
-                        key = "subscreen_sms_signatures",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsSmsSignatureCard(
-                            isSignatureEnabled = uiState.isSmsSignatureEnabled,
-                            globalSignature = uiState.globalSmsSignature,
-                            activeSims = uiState.activeSims,
-                            perSimSignatures = uiState.perSimSignatures,
-                            onToggleSignatureEnabled = onToggleSmsSignatureEnabled,
-                            onSaveGlobalSignature = onSaveGlobalSmsSignature,
-                            onSavePerSimSignature = onSavePerSimSmsSignature,
-                            onUnsavedChangesChanged = { hasUnsavedSmsSignatureChanges = it },
+                    SettingsSubScreen.PROMO_OPT_OUTS -> {
+                        promoOptOutsSubScreenItems(
+                            records = uiState.promoOptOutRecords,
+                            errorMessage = uiState.promoOptOutErrorMessage,
+                            onReenableSender = onClearPromoOptOut,
                         )
-                    }
-                }
-
-                SettingsSubScreen.QUICK_REPLIES -> {
-                    item(
-                        key = "subscreen_quick_replies",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsCustomQuickRepliesCard(
-                            templates = uiState.quickReplyTemplates,
-                            onAddQuickReply = onAddQuickReply,
-                            onEditQuickReply = onEditQuickReply,
-                            onDeleteQuickReply = onDeleteQuickReply,
-                            onResetQuickRepliesToDefaults = onResetQuickRepliesToDefaults,
-                            initialExpanded = true,
-                            showTitle = false,
-                            quickReplyErrorMessage = uiState.quickReplyErrorMessage,
-                            onRetryQuickReplyMutation = onRetryQuickReplyMutation,
-                            onDismissQuickReplyError = onDismissQuickReplyError,
-                        )
-                    }
-                }
-
-                SettingsSubScreen.AUTO_REPLY -> {
-                    item(
-                        key = "subscreen_auto_reply",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsAwayModeCard(
-                            settings = uiState.awayModeSettings,
-                            activeSims = uiState.activeSims,
-                            onToggleEnabled = onToggleAwayModeEnabled,
-                            onConfirmCarrierCostAndEnable = onConfirmAwayModeCarrierCostAndEnable,
-                            onSelectPreset = onSelectAwayModePreset,
-                            onSavePresetMessage = onSaveAwayModePresetMessage,
-                            onSetExpiryDurationMinutes = onSetAwayModeExpiryDurationMinutes,
-                            onSelectAudienceScope = onSelectAwayModeAudienceScope,
-                            onAddDoNotReplyExclusion = onAddAwayModeDoNotReplyExclusion,
-                            onRemoveDoNotReplyExclusion = onRemoveAwayModeDoNotReplyExclusion,
-                            onSelectCooldownMinutes = onSelectAwayModeCooldownMinutes,
-                            onTogglePauseWhileRoaming = onToggleAwayModePauseWhileRoaming,
-                            onToggleSimEnabled = onToggleAwayModeSimEnabled,
-                            replyLog = uiState.awayModeReplyLog,
-                            onUpsertScheduleRule = onUpsertAwayModeScheduleRule,
-                            onConfirmCarrierCostAndUpsertScheduleRule =
-                            onConfirmAwayModeCarrierCostAndUpsertScheduleRule,
-                            onToggleScheduleRuleEnabled = onToggleAwayModeScheduleRuleEnabled,
-                            onConfirmCarrierCostAndEnableScheduleRule =
-                            onConfirmAwayModeCarrierCostAndEnableScheduleRule,
-                            onDeleteScheduleRule = onDeleteAwayModeScheduleRule,
-                            onClearReplyLog = onClearAwayModeReplyLog,
-                            onUnsavedChangesChanged = { hasUnsavedAwayModeChanges = it },
-                            pickedExclusionEvent = uiState.awayModePickedExclusionEvent,
-                            onPickExclusionContactClick = onPickAwayModeExclusionContactClick,
-                            onPickedExclusionEventConsumed = onAwayModePickedExclusionEventConsumed,
-                        )
-                    }
-                }
-
-                SettingsSubScreen.AUTO_DELETE_CLEANUP -> {
-                    item(
-                        key = "subscreen_auto_delete",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsAutoDeleteCard(
-                            preferences = uiState.retentionPreferences,
-                            onSelectOtpRetention = onSelectOtpRetention,
-                            onSelectPromotionsRetention = onSelectPromotionsRetention,
-                            onSelectBlockedRetention = onSelectBlockedRetention,
-                            onSelectSpamRetention = onSelectSpamRetention,
-                            onRunCleanupNow = onRunRetentionCleanupNow,
-                            onToggleKeepUnreadRetention = onToggleKeepUnreadRetention,
-                            showTitle = false,
-                            onOpenRecycleBinRecovery = effectiveVaultAndBinClick,
-                        )
-                    }
-                }
-
-                SettingsSubScreen.SMART_SORTING_RULES -> {
-                    item(
-                        key = "subscreen_smart_sorting",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsSmartSortingCard(
-                            savedMoveRules = uiState.savedMoveRules,
-                            customFolders = uiState.customFolders,
-                            onDeleteMoveRule = onDeleteMoveRule,
-                            onDeleteCustomFolder = onDeleteCustomFolder,
-                            onRenameCustomFolder = onRenameCustomFolder,
-                            onResortAllMessages = onResortAllMessages,
-                            onCreateCustomFolder = onCreateCustomFolder,
-                            onCreateCustomFolderWithStyle = onCreateCustomFolderWithStyle,
-                            onUpdateCustomFolder = onUpdateCustomFolder,
-                            onMoveCustomFolder = onMoveCustomFolder,
-                            savedKeywordRules = uiState.savedKeywordRules,
-                            onUpdateMoveRule = onUpdateMoveRule,
-                            onSaveKeywordRule = onSaveKeywordRule,
-                            onToggleKeywordRuleEnabled = onToggleKeywordRuleEnabled,
-                            onDeleteKeywordRule = onDeleteKeywordRule,
-                            customFolderEditorState = uiState.customFolderEditor,
-                            onOpenCreateCustomFolderDialog = onOpenCreateCustomFolderDialog,
-                            onOpenEditCustomFolderDialog = onOpenEditCustomFolderDialog,
-                            onDismissCustomFolderDialog = onDismissCustomFolderDialog,
-                            onClearCustomFolderEditorError = onClearCustomFolderEditorError,
-                            smartSortingEditorState =
-                                uiState.smartSortingEditorState.takeIf { smartSortingEditorActions != null },
-                            smartSortingEditorActions = smartSortingEditorActions,
-                            initialExpanded = true,
-                            showTitle = false,
-                        )
-                    }
-                }
-
-                SettingsSubScreen.REPEAT_UNREAD_ALERTS -> {
-                    item(
-                        key = "subscreen_repeat_unread_alerts",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                SettingsRepeatUnreadAlertsSection(
-                                    selectedIntervalMinutes = uiState.repeatUnreadIntervalMinutes,
-                                    selectedMaxCount = uiState.repeatUnreadMaxCount,
-                                    onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
-                                    onSelectMaxCount = onSelectRepeatUnreadMaxCount,
-                                    showTitle = false,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS -> {
-                    item(
-                        key = "subscreen_notification_action_buttons",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                SettingsNotificationActionSlotsSection(
-                                    config = uiState.notificationActionSlots,
-                                    previewPrivacyMode = uiState.notificationPreviewPrivacyMode,
-                                    onSelectSlotAction = onSelectNotificationActionSlot,
-                                    onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
-                                    onSelectShadeSnoozeDuration = onSelectNotificationShadeSnoozeDuration,
-                                    onResetToDefaults = onResetNotificationActionSlots,
-                                    showTitle = false,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                SettingsSubScreen.QUIET_HOURS -> {
-                    item(
-                        key = "subscreen_quiet_hours",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                SettingsQuietHoursSection(
-                                    config = uiState.quietHoursConfig,
-                                    onUpdateConfig = onUpdateQuietHours,
-                                    showTitle = false,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS -> {
-                    item(
-                        key = "subscreen_per_sim_notification_channels",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                SettingsPerSimNotificationChannelsSection(
-                                    enabled = uiState.perSimNotificationChannelsEnabled,
-                                    simChannels = uiState.simNotificationChannels,
-                                    onToggleEnabled = onTogglePerSimNotificationChannels,
-                                    onOpenChannelSettings = onOpenChannelSettings,
-                                    showTitle = false,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                SettingsSubScreen.PROMO_OPT_OUTS -> {
-                    item(
-                        key = "subscreen_promo_opt_outs",
-                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
-                    ) {
-                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                SettingsPromoOptOutsSection(
-                                    records = uiState.promoOptOutRecords,
-                                    errorMessage = uiState.promoOptOutErrorMessage,
-                                    onReenableSender = onClearPromoOptOut,
-                                )
-                            }
-                        }
                     }
                 }
             }
         }
+    }
+
+    if (currentSubScreen == SettingsSubScreen.SMART_SORTING_RULES) {
+        SmartSortingEditorModals(
+            savedMoveRules = uiState.savedMoveRules,
+            savedKeywordRules = uiState.savedKeywordRules,
+            customFolders = uiState.customFolders,
+            localModalState = smartSortingLocalModalState,
+            onDeleteMoveRule = onDeleteMoveRule,
+            onDeleteCustomFolder = onDeleteCustomFolder,
+            onRenameCustomFolder = onRenameCustomFolder,
+            onCreateCustomFolder = onCreateCustomFolder,
+            onCreateCustomFolderWithStyle = onCreateCustomFolderWithStyle,
+            onUpdateCustomFolder = onUpdateCustomFolder,
+            onUpdateMoveRule = onUpdateMoveRule,
+            onSaveKeywordRule = onSaveKeywordRule,
+            onDeleteKeywordRule = onDeleteKeywordRule,
+            customFolderEditorState = uiState.customFolderEditor,
+            onOpenCreateCustomFolderDialog = onOpenCreateCustomFolderDialog,
+            onOpenEditCustomFolderDialog = onOpenEditCustomFolderDialog,
+            onDismissCustomFolderDialog = onDismissCustomFolderDialog,
+            onClearCustomFolderEditorError = onClearCustomFolderEditorError,
+            smartSortingEditorState =
+                uiState.smartSortingEditorState.takeIf { smartSortingEditorActions != null },
+            smartSortingEditorActions = smartSortingEditorActions,
+        )
     }
 
     uiState.pendingSettingsRulesImport?.let { prepared ->

@@ -27,6 +27,7 @@ internal object SettingsItemKeys {
 
     // Notifications & Privacy
     const val NP_NOTIFICATIONS = "np_notifications"
+    const val NP_NOTIFICATION_PREVIEW_PRIVACY = "np_notification_preview_privacy"
     const val NP_DRILLDOWN_REPEAT_UNREAD_ALERTS = "np_drilldown_repeat_unread_alerts"
     const val NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS = "np_drilldown_notification_action_buttons"
     const val NP_DRILLDOWN_QUIET_HOURS = "np_drilldown_quiet_hours"
@@ -53,6 +54,7 @@ internal object SettingsItemKeys {
     // Advanced & Maintenance
     const val ADVANCED_DB_ENCRYPTION = "advanced_db_encryption"
     const val ADVANCED_DATA_MANAGEMENT = "advanced_data_management"
+    const val ADVANCED_DANGER_ZONE = "advanced_danger_zone"
 
     // About & Support
     const val ABOUT_LEGAL = "about_legal"
@@ -89,6 +91,7 @@ internal enum class SettingsSectionGroup(
     SIM_MMS("header_sim_mms", R.string.settings_group_sim_mms),
     COMPOSE_REPLIES("header_compose_replies", R.string.settings_group_compose_replies),
     ALERTS_CHANNELS("header_alerts_channels", R.string.settings_group_alerts_channels),
+    ALERT_CONTROLS("header_alert_controls", R.string.settings_group_alert_controls),
     PROMOTIONAL_CONTROLS("header_promotional_controls", R.string.settings_group_promotional_controls),
     DELIVERY_RELIABILITY("header_delivery_reliability", R.string.settings_group_delivery_reliability),
     VAULT_SPAM_ACCESS("header_vault_spam_access", R.string.settings_group_vault_spam_access),
@@ -473,11 +476,22 @@ private val NotificationsEntries: List<SettingsRegistryEntry> =
             hostSubScreen = SettingsSubScreen.NOTIFICATIONS,
             sectionGroup = SettingsSectionGroup.ALERTS_CHANNELS,
             titleRes = R.string.settings_notifications_title,
-            keywords = "notifications preview sender only otp hide sensitive alerts channels",
+            keywords = "notifications alerts channels permissions",
             localizedSearchResIds =
                 listOf(
                     R.string.settings_notifications_title,
                     R.string.settings_notifications_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_NOTIFICATION_PREVIEW_PRIVACY,
+            searchKey = "notification_preview_privacy",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS,
+            sectionGroup = SettingsSectionGroup.ALERTS_CHANNELS,
+            titleRes = R.string.settings_notifications_preview_privacy_title,
+            keywords = "preview sender only otp hide sensitive lock screen notifications",
+            localizedSearchResIds =
+                listOf(
                     R.string.settings_notifications_preview_privacy_title,
                     R.string.settings_notifications_preview_privacy_subtitle,
                     R.string.settings_notifications_preview_mode_sender_only_title,
@@ -488,7 +502,7 @@ private val NotificationsEntries: List<SettingsRegistryEntry> =
             searchKey = "notification_action_buttons",
             hostSubScreen = SettingsSubScreen.NOTIFICATIONS,
             searchTargetSubScreen = SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
-            sectionGroup = SettingsSectionGroup.ALERTS_CHANNELS,
+            sectionGroup = SettingsSectionGroup.ALERT_CONTROLS,
             titleRes = R.string.settings_notification_actions_title,
             keywords =
                 "notification action buttons notification buttons quick actions shade actions " +
@@ -507,7 +521,7 @@ private val NotificationsEntries: List<SettingsRegistryEntry> =
             searchKey = "quiet_hours",
             hostSubScreen = SettingsSubScreen.NOTIFICATIONS,
             searchTargetSubScreen = SettingsSubScreen.QUIET_HOURS,
-            sectionGroup = SettingsSectionGroup.ALERTS_CHANNELS,
+            sectionGroup = SettingsSectionGroup.ALERT_CONTROLS,
             titleRes = R.string.settings_quiet_hours_title,
             keywords = "quiet hours dnd do not disturb mute schedule",
             localizedSearchResIds =
@@ -521,7 +535,7 @@ private val NotificationsEntries: List<SettingsRegistryEntry> =
             searchKey = "per_sim_notification_channels",
             hostSubScreen = SettingsSubScreen.NOTIFICATIONS,
             searchTargetSubScreen = SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
-            sectionGroup = SettingsSectionGroup.ALERTS_CHANNELS,
+            sectionGroup = SettingsSectionGroup.ALERT_CONTROLS,
             titleRes = R.string.settings_notifications_per_sim_title,
             keywords = "per-sim per sim sim tone sim channels",
             localizedSearchResIds =
@@ -790,11 +804,24 @@ private val AdvancedMaintenanceEntries: List<SettingsRegistryEntry> =
             searchKey = "data_management",
             hostSubScreen = SettingsSubScreen.ADVANCED_MAINTENANCE,
             titleRes = R.string.settings_data_management_title,
-            keywords = "data management maintenance storage vacuum integrity cache erase wipe advanced",
+            keywords = "data management maintenance storage vacuum integrity cache cleanup advanced",
             localizedSearchResIds =
                 listOf(
                     R.string.settings_data_management_title,
                     R.string.settings_data_management_storage_header,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.ADVANCED_DANGER_ZONE,
+            searchKey = "danger_zone",
+            hostSubScreen = SettingsSubScreen.ADVANCED_MAINTENANCE,
+            titleRes = R.string.settings_danger_zone_title,
+            keywords = "danger zone erase wipe reset delete all app data advanced",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_danger_zone_title,
+                    R.string.settings_danger_zone_body,
+                    R.string.settings_erase_all_data_cta,
                 ),
         ),
     )

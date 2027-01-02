@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +42,27 @@ private fun NotificationPreviewPrivacyMode.descriptionRes(): Int =
         NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT ->
             R.string.settings_notifications_preview_mode_hide_all_description
     }
+
+@Composable
+internal fun SettingsNotificationPreviewPrivacyCard(
+    selectedMode: NotificationPreviewPrivacyMode,
+    onSelectMode: (NotificationPreviewPrivacyMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SettingsCardSurface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_NOTIFICATION_PREVIEW_PRIVACY_CARD),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            SettingsNotificationPreviewPrivacySection(
+                selectedMode = selectedMode,
+                onSelectMode = onSelectMode,
+            )
+        }
+    }
+}
 
 @Composable
 internal fun SettingsNotificationPreviewPrivacySection(
