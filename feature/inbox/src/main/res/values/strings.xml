@@ -436,6 +436,9 @@
     <string name="inbox_top_bar_view_contact">View contact</string>
     <string name="inbox_top_bar_add_to_contacts">Add to contacts</string>
     <string name="inbox_phishing_warning_cd">Phishing warning</string>
+    <string name="inbox_unknown_sender_banner_message">Sender isn\'t in your contacts. Be careful with links or requests.</string>
+    <string name="inbox_unknown_sender_banner_icon_cd">Unknown sender notice</string>
+    <string name="inbox_unknown_sender_banner_dismiss_cd">Dismiss unknown sender notice</string>
     <string name="inbox_media_video_label">Video</string>
     <string name="inbox_media_pause_audio_cd">Pause audio</string>
     <string name="inbox_media_play_audio_cd">Play audio</string>

@@ -562,6 +562,7 @@ data class ConversationMoveUiState(
     val contactDisplayName: String? = null,
     val contactPhotoUri: String? = null,
     val contactLookupKey: String? = null,
+    val hasReadContactsPermission: Boolean = true,
     val dateLabel: String = "Today",
     val messages: List<EvaluatedSmsMessage>,
     val selectedMessageId: String?,
@@ -1002,6 +1003,7 @@ fun ConversationMoveRuleScreen(
     var remindMeBlockedFormattedTime by transientState.remindMeBlockedFormattedTimeState
     var remindMeValidationNowMillis by transientState.remindMeValidationNowMillisState
     var localDismissedPhishingBanner by transientState.localDismissedPhishingBannerState
+    var localDismissedUnknownSenderBanner by transientState.localDismissedUnknownSenderBannerState
     var showEmptySpamDialog by transientState.showEmptySpamDialogState
     var localReactionDetailMessageId by transientState.localReactionDetailMessageIdState
     var localDismissedNudgeMessageId by transientState.localDismissedNudgeMessageIdState
@@ -2517,6 +2519,23 @@ fun ConversationMoveRuleScreen(
     }
 
     val hasPhishingBanner = activePhishingBanner != null && !state.isMarkedNotSpam && !localDismissedPhishingBanner
+    val hasInboundMessage =
+        remember(state.messages, state.outboundMetaByMessageId, state.hasInboundMessagesInHistory) {
+            state.messages.any { it.sms.messageId !in state.outboundMetaByMessageId } ||
+                state.hasInboundMessagesInHistory == true
+        }
+    val showUnknownSenderSafetyBanner =
+        shouldShowUnknownSenderSafetyBanner(
+            hasReadContactsPermission = state.hasReadContactsPermission,
+            canDirectPhoneAction = canDirectPhoneAction,
+            isSavedContact = isSavedContact,
+            hasPhishingBanner = hasPhishingBanner,
+            isSpamThread = state.isSpamThread,
+            isVaultOwnedThread = state.isVaultOwnedThread,
+            isMarkedNotSpam = state.isMarkedNotSpam,
+            isDismissed = localDismissedUnknownSenderBanner,
+            hasInboundMessage = hasInboundMessage,
+        )
     val canEmptySpam = hasPhishingBanner || state.isSpamThread
     val promoOptOutController =
         rememberConversationPromoOptOutController(
@@ -2907,6 +2926,15 @@ fun ConversationMoveRuleScreen(
                     onUndoOptOut = promoOptOutController.undoOptOut,
                     isBusy = state.isSendingReply,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+
+            if (showUnknownSenderSafetyBanner) {
+                UnknownSenderSafetyBanner(
+                    onAddToContacts = handleOpenOrAddContact,
+                    onBlockSender = onBlockSender,
+                    onDismiss = { localDismissedUnknownSenderBanner = true },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
 
@@ -3655,6 +3683,7 @@ private class ConversationTransientUiState {
     val remindMeBlockedFormattedTimeState = mutableStateOf<String?>(null)
     val remindMeValidationNowMillisState = mutableLongStateOf(0L)
     val localDismissedPhishingBannerState = mutableStateOf(false)
+    val localDismissedUnknownSenderBannerState = mutableStateOf(false)
     val showEmptySpamDialogState = mutableStateOf(false)
     val localReactionDetailMessageIdState = mutableStateOf<String?>(null)
     val localDismissedNudgeMessageIdState = mutableStateOf<String?>(null)
@@ -3712,6 +3741,7 @@ private fun conversationTransientUiStateSaver(isVaultOwnedThread: Boolean): Save
                 put("remindMeBlockedFormattedTime", state.remindMeBlockedFormattedTimeState.value)
                 put("remindMeValidationNowMillis", state.remindMeValidationNowMillisState.longValue)
                 put("localDismissedPhishingBanner", state.localDismissedPhishingBannerState.value)
+                put("localDismissedUnknownSenderBanner", state.localDismissedUnknownSenderBannerState.value)
                 put("showEmptySpamDialog", state.showEmptySpamDialogState.value)
                 put("localReactionDetailMessageId", state.localReactionDetailMessageIdState.value)
                 put("localDismissedNudgeMessageId", state.localDismissedNudgeMessageIdState.value)
@@ -3764,6 +3794,8 @@ private fun conversationTransientUiStateSaver(isVaultOwnedThread: Boolean): Save
                 remindMeBlockedFormattedTimeState.value = saved["remindMeBlockedFormattedTime"] as? String
                 remindMeValidationNowMillisState.longValue = saved.longOrZero("remindMeValidationNowMillis")
                 localDismissedPhishingBannerState.value = saved.booleanOrFalse("localDismissedPhishingBanner")
+                localDismissedUnknownSenderBannerState.value =
+                    saved.booleanOrFalse("localDismissedUnknownSenderBanner")
                 showEmptySpamDialogState.value = saved.booleanOrFalse("showEmptySpamDialog")
                 localReactionDetailMessageIdState.value = saved["localReactionDetailMessageId"] as? String
                 localDismissedNudgeMessageIdState.value = saved["localDismissedNudgeMessageId"] as? String
