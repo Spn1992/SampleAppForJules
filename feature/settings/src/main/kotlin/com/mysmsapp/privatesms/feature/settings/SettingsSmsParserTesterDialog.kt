@@ -58,13 +58,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.SmsParserRuleValidati
 import com.mysmsapp.privatesms.core.designsystem.component.isNonOverridableSmsRejection
 import com.mysmsapp.privatesms.core.designsystem.component.mapSmsParserRuleValidationError
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
-import com.mysmsapp.privatesms.core.model.CustomSmsSenderMatchMode
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import java.util.UUID
 
 object SettingsSmsParserTesterTestTags {
     const val OPEN_BUTTON = "settings_health_sms_parser_tester_button"
@@ -421,7 +417,6 @@ internal fun SettingsSmsParserTesterSheet(
     }
 }
 
-@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun SettingsSmsParserTesterSheet(
     isFinanceLocked: Boolean,
@@ -432,46 +427,25 @@ internal fun SettingsSmsParserTesterSheet(
     onDismiss: () -> Unit,
 ) {
     var state by remember { mutableStateOf(SmsParserTesterUiState(isOpen = true)) }
-    var diagnosisJob by remember { mutableStateOf<Job?>(null) }
-    var diagnosisRequestId by remember { mutableStateOf(0L) }
     val coroutineScope = rememberCoroutineScope()
+    val currentIsFinanceLocked by rememberUpdatedState(isFinanceLocked)
     val currentOnDiagnoseSms by rememberUpdatedState(onDiagnoseSms)
-
-    fun runDiagnosis(
-        targetSender: String,
-        targetBody: String,
-    ) {
-        diagnosisJob?.cancel()
-        val requestId = diagnosisRequestId + 1L
-        diagnosisRequestId = requestId
-        state = state.copy(isDiagnosing = true)
-        diagnosisJob =
-            coroutineScope.launch {
-                try {
-                    val result = currentOnDiagnoseSms(targetSender, targetBody)
-                    if (diagnosisRequestId == requestId) {
-                        state =
-                            state.copy(
-                                diagnostic = result,
-                                isDiagnosing = false,
-                                selectedAmountIndex =
-                                    resolveValidAmountTokenIndex(state.selectedAmountIndex, result),
-                            )
-                    }
-                } finally {
-                    if (diagnosisRequestId == requestId && state.isDiagnosing) {
-                        state = state.copy(isDiagnosing = false)
-                    }
-                }
-            }
-    }
+    val currentOnSaveCustomRule by rememberUpdatedState(onSaveCustomRule)
+    val controller =
+        remember(coroutineScope) {
+            SmsParserTesterController(
+                scope = coroutineScope,
+                readState = { state },
+                updateState = { transform -> state = transform(state) },
+                isFinanceLocked = { currentIsFinanceLocked },
+                diagnoseSms = { sender, body -> currentOnDiagnoseSms(sender, body) },
+                saveCustomRule = { rule, onResult -> currentOnSaveCustomRule(rule, onResult) },
+            )
+        }
 
     LaunchedEffect(isFinanceLocked) {
         if (isFinanceLocked) {
-            diagnosisJob?.cancel()
-            diagnosisJob = null
-            diagnosisRequestId += 1L
-            state = SmsParserTesterUiState(isOpen = true)
+            controller.reset(preserveOpenState = true)
         }
     }
 
@@ -480,103 +454,17 @@ internal fun SettingsSmsParserTesterSheet(
         isFinanceLocked = isFinanceLocked,
         recentLocalSms = recentLocalSms,
         onLoadRecentLocalSms = onLoadRecentLocalSms,
-        onSelectRecentSms = { sms ->
-            state =
-                state.copy(
-                    sender = sms.senderAddress,
-                    body = sms.body,
-                    selectedAmountIndex = null,
-                    showInlineRuleForm = false,
-                    ruleSaved = false,
-                    ruleError = null,
-                )
-            runDiagnosis(sms.senderAddress, sms.body)
-        },
-        onSenderChange = {
-            state = state.copy(sender = it, ruleSaved = false, ruleError = null)
-        },
-        onBodyChange = {
-            state =
-                state.copy(
-                    body = it,
-                    selectedAmountIndex = null,
-                    showInlineRuleForm = false,
-                    ruleSaved = false,
-                    ruleError = null,
-                )
-        },
-        onRunDiagnosis = {
-            if (state.body.isNotBlank() && !state.isDiagnosing) {
-                state =
-                    state.copy(
-                        selectedAmountIndex = null,
-                        showInlineRuleForm = false,
-                        ruleSaved = false,
-                        ruleError = null,
-                    )
-                runDiagnosis(state.sender, state.body)
-            }
-        },
-        onToggleAmountIndex = { idx ->
-            state =
-                state.copy(
-                    selectedAmountIndex = if (state.selectedAmountIndex == idx) null else idx,
-                    ruleError = null,
-                )
-        },
-        onOpenInlineRuleForm = {
-            state = state.copy(showInlineRuleForm = true, ruleError = null)
-        },
-        onDebitKeywordsChange = {
-            state = state.copy(debitKeywords = it, ruleError = null)
-        },
-        onCreditKeywordsChange = {
-            state = state.copy(creditKeywords = it, ruleError = null)
-        },
-        onSaveCustomRule = {
-            val now = System.currentTimeMillis()
-            val rule =
-                CustomSmsParserRule(
-                    ruleId = "custom_sms_rule_${UUID.randomUUID()}",
-                    senderPattern = state.sender.trim(),
-                    senderMatchMode = CustomSmsSenderMatchMode.EXACT,
-                    debitKeywords =
-                        state.debitKeywords
-                            .split(",")
-                            .map { it.trim() }
-                            .filter { it.isNotBlank() },
-                    creditKeywords =
-                        state.creditKeywords
-                            .split(",")
-                            .map { it.trim() }
-                            .filter { it.isNotBlank() },
-                    amountTokenIndex = resolveValidAmountTokenIndex(state.selectedAmountIndex, state.diagnostic),
-                    enabled = true,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
-                )
-            onSaveCustomRule(rule) { saveResult ->
-                when (saveResult) {
-                    is CustomSmsParserRuleSaveResult.Saved -> {
-                        state =
-                            state.copy(
-                                ruleError = null,
-                                showInlineRuleForm = false,
-                                ruleSaved = true,
-                            )
-                        runDiagnosis(state.sender, state.body)
-                    }
-                    is CustomSmsParserRuleSaveResult.Invalid -> {
-                        state = state.copy(ruleError = saveResult.error)
-                    }
-                }
-            }
-        },
+        onSelectRecentSms = controller::selectRecentSms,
+        onSenderChange = controller::updateSender,
+        onBodyChange = controller::updateBody,
+        onRunDiagnosis = controller::runDiagnosis,
+        onToggleAmountIndex = controller::toggleAmountIndex,
+        onOpenInlineRuleForm = controller::openInlineRuleForm,
+        onDebitKeywordsChange = { controller.updateKeywords(debitKeywords = it) },
+        onCreditKeywordsChange = { controller.updateKeywords(creditKeywords = it) },
+        onSaveCustomRule = controller::saveCustomRule,
         onDismiss = {
-            diagnosisJob?.cancel()
-            diagnosisJob = null
-            diagnosisRequestId += 1L
-            state = SmsParserTesterUiState()
+            controller.reset(preserveOpenState = false)
             onDismiss()
         },
     )

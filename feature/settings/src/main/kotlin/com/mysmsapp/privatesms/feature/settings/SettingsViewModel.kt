@@ -40,7 +40,6 @@ import com.mysmsapp.privatesms.core.model.BackupHealthSnapshot
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRuleValidationError
-import com.mysmsapp.privatesms.core.model.CustomSmsSenderMatchMode
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -686,8 +685,6 @@ class SettingsViewModel private constructor(
     private var keywordRematerializationJob: Job? = null
     private var preferenceSimChannelHydrationJob: Job? = null
     private var parserTesterLoadJob: Job? = null
-    private var parserTesterDiagnosisJob: Job? = null
-    private val parserTesterDiagnosisRequestId = AtomicLong(0L)
 
     private val _uiState =
         MutableStateFlow(
@@ -716,6 +713,20 @@ class SettingsViewModel private constructor(
             ),
         )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+    private val smsParserTesterController =
+        SmsParserTesterController(
+            scope = viewModelScope,
+            readState = { _uiState.value.smsParserTester },
+            updateState = { transform ->
+                _uiState.update { current ->
+                    current.copy(smsParserTester = transform(current.smsParserTester))
+                }
+            },
+            isFinanceLocked = ::isFinanceLockedForParserTester,
+            diagnoseSms = ::diagnoseSmsOffline,
+            saveCustomRule = ::onSaveCustomSmsRuleFromTester,
+        )
 
     private val nextSnackbarEventId = AtomicLong(1L)
 
@@ -932,9 +943,10 @@ class SettingsViewModel private constructor(
                     if (locked) {
                         parserTesterLoadJob?.cancel()
                         parserTesterLoadJob = null
-                        parserTesterDiagnosisJob?.cancel()
-                        parserTesterDiagnosisJob = null
-                        parserTesterDiagnosisRequestId.incrementAndGet()
+                        smsParserTesterController.reset(
+                            preserveOpenState = true,
+                            updateUiState = false,
+                        )
                         _uiState.update {
                             it.copy(
                                 isFinanceLockedForParserTester = true,
@@ -4675,235 +4687,43 @@ class SettingsViewModel private constructor(
     }
 
     fun onDismissSmsParserTester() {
-        parserTesterDiagnosisJob?.cancel()
-        parserTesterDiagnosisJob = null
-        parserTesterDiagnosisRequestId.incrementAndGet()
-        _uiState.update { current ->
-            current.copy(smsParserTester = SmsParserTesterUiState())
-        }
+        smsParserTesterController.reset(preserveOpenState = false)
     }
 
     fun onSelectRecentSmsForParserTester(sms: PassbookSmsRecord) {
-        if (isFinanceLockedForParserTester()) return
-        _uiState.update { current ->
-            current.copy(
-                smsParserTester =
-                    current.smsParserTester.copy(
-                        sender = sms.senderAddress,
-                        body = sms.body,
-                        selectedAmountIndex = null,
-                        showInlineRuleForm = false,
-                        ruleSaved = false,
-                        ruleError = null,
-                    ),
-            )
-        }
-        runParserTesterDiagnosis(targetSender = sms.senderAddress, targetBody = sms.body)
+        smsParserTesterController.selectRecentSms(sms)
     }
 
     fun onSmsParserTesterSenderChanged(sender: String) {
-        if (isFinanceLockedForParserTester()) return
-        _uiState.update { current ->
-            current.copy(
-                smsParserTester =
-                    current.smsParserTester.copy(
-                        sender = sender,
-                        ruleSaved = false,
-                        ruleError = null,
-                    ),
-            )
-        }
+        smsParserTesterController.updateSender(sender)
     }
 
     fun onSmsParserTesterBodyChanged(body: String) {
-        if (isFinanceLockedForParserTester()) return
-        _uiState.update { current ->
-            current.copy(
-                smsParserTester =
-                    current.smsParserTester.copy(
-                        body = body,
-                        selectedAmountIndex = null,
-                        showInlineRuleForm = false,
-                        ruleSaved = false,
-                        ruleError = null,
-                    ),
-            )
-        }
+        smsParserTesterController.updateBody(body)
     }
 
     fun onRunSmsParserTesterDiagnosis() {
-        if (isFinanceLockedForParserTester()) return
-        val state = _uiState.value.smsParserTester
-        if (state.body.isBlank() || state.isDiagnosing) return
-        _uiState.update { current ->
-            current.copy(
-                smsParserTester =
-                    current.smsParserTester.copy(
-                        selectedAmountIndex = null,
-                        showInlineRuleForm = false,
-                        ruleSaved = false,
-                        ruleError = null,
-                    ),
-            )
-        }
-        runParserTesterDiagnosis(targetSender = state.sender, targetBody = state.body)
+        smsParserTesterController.runDiagnosis()
     }
 
     fun onToggleSmsParserTesterAmountIndex(index: Int) {
-        if (isFinanceLockedForParserTester()) return
-        _uiState.update { current ->
-            val currentIndex = current.smsParserTester.selectedAmountIndex
-            current.copy(
-                smsParserTester =
-                    current.smsParserTester.copy(
-                        selectedAmountIndex = if (currentIndex == index) null else index,
-                        ruleError = null,
-                    ),
-            )
-        }
+        smsParserTesterController.toggleAmountIndex(index)
     }
 
     fun onOpenSmsParserTesterInlineRuleForm() {
-        if (isFinanceLockedForParserTester()) return
-        _uiState.update { current ->
-            current.copy(
-                smsParserTester =
-                    current.smsParserTester.copy(
-                        showInlineRuleForm = true,
-                        ruleError = null,
-                    ),
-            )
-        }
+        smsParserTesterController.openInlineRuleForm()
     }
 
     fun onSmsParserTesterDebitKeywordsChanged(value: String) {
-        if (isFinanceLockedForParserTester()) return
-        _uiState.update { current ->
-            current.copy(
-                smsParserTester =
-                    current.smsParserTester.copy(
-                        debitKeywords = value,
-                        ruleError = null,
-                    ),
-            )
-        }
+        smsParserTesterController.updateKeywords(debitKeywords = value)
     }
 
     fun onSmsParserTesterCreditKeywordsChanged(value: String) {
-        if (isFinanceLockedForParserTester()) return
-        _uiState.update { current ->
-            current.copy(
-                smsParserTester =
-                    current.smsParserTester.copy(
-                        creditKeywords = value,
-                        ruleError = null,
-                    ),
-            )
-        }
+        smsParserTesterController.updateKeywords(creditKeywords = value)
     }
 
     fun onSaveSmsParserTesterCustomRule() {
-        if (isFinanceLockedForParserTester()) return
-        val state = _uiState.value.smsParserTester
-        val validAmountIndex =
-            resolveValidAmountTokenIndex(
-                selectedAmountIndex = state.selectedAmountIndex,
-                diagnostic = state.diagnostic,
-            )
-        val now = System.currentTimeMillis()
-        val rule =
-            CustomSmsParserRule(
-                ruleId = "custom_sms_rule_${UUID.randomUUID()}",
-                senderPattern = state.sender.trim(),
-                senderMatchMode = CustomSmsSenderMatchMode.EXACT,
-                debitKeywords =
-                    state.debitKeywords
-                        .split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() },
-                creditKeywords =
-                    state.creditKeywords
-                        .split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() },
-                amountTokenIndex = validAmountIndex,
-                enabled = true,
-                createdAtEpochMillis = now,
-                updatedAtEpochMillis = now,
-            )
-        onSaveCustomSmsRuleFromTester(rule) { saveResult ->
-            if (isFinanceLockedForParserTester()) return@onSaveCustomSmsRuleFromTester
-            when (saveResult) {
-                is CustomSmsParserRuleSaveResult.Saved -> {
-                    val latest = _uiState.value.smsParserTester
-                    _uiState.update { current ->
-                        current.copy(
-                            smsParserTester =
-                                current.smsParserTester.copy(
-                                    ruleError = null,
-                                    showInlineRuleForm = false,
-                                    ruleSaved = true,
-                                ),
-                        )
-                    }
-                    runParserTesterDiagnosis(targetSender = latest.sender, targetBody = latest.body)
-                }
-                is CustomSmsParserRuleSaveResult.Invalid -> {
-                    _uiState.update { current ->
-                        current.copy(
-                            smsParserTester = current.smsParserTester.copy(ruleError = saveResult.error),
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private fun runParserTesterDiagnosis(
-        targetSender: String,
-        targetBody: String,
-    ) {
-        parserTesterDiagnosisJob?.cancel()
-        val requestId = parserTesterDiagnosisRequestId.incrementAndGet()
-        _uiState.update { current ->
-            current.copy(
-                smsParserTester = current.smsParserTester.copy(isDiagnosing = true),
-            )
-        }
-        parserTesterDiagnosisJob =
-            viewModelScope.launch {
-                try {
-                    val result = diagnoseSmsOffline(sender = targetSender, body = targetBody)
-                    if (parserTesterDiagnosisRequestId.get() == requestId && !isFinanceLockedForParserTester()) {
-                        _uiState.update { current ->
-                            current.copy(
-                                smsParserTester =
-                                    current.smsParserTester.copy(
-                                        diagnostic = result,
-                                        isDiagnosing = false,
-                                        selectedAmountIndex =
-                                            resolveValidAmountTokenIndex(
-                                                selectedAmountIndex = current.smsParserTester.selectedAmountIndex,
-                                                diagnostic = result,
-                                            ),
-                                    ),
-                            )
-                        }
-                    }
-                } finally {
-                    if (parserTesterDiagnosisRequestId.get() == requestId) {
-                        _uiState.update { current ->
-                            if (current.smsParserTester.isDiagnosing) {
-                                current.copy(
-                                    smsParserTester = current.smsParserTester.copy(isDiagnosing = false),
-                                )
-                            } else {
-                                current
-                            }
-                        }
-                    }
-                }
-            }
+        smsParserTesterController.saveCustomRule()
     }
 
     fun clearPromoOptOut(senderAddress: String) {
