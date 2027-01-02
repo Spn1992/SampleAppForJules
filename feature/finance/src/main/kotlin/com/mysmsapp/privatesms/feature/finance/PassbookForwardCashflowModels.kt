@@ -16,6 +16,7 @@ import kotlin.math.roundToLong
 enum class PassbookCashflowDisplayMode {
     HISTORY,
     FORECAST,
+    SOURCES,
 }
 
 enum class PassbookForecastHorizon(

@@ -124,14 +124,28 @@ data class PassbookMonthlyCashflowPoint(
 )
 
 /**
+ * Aggregated qualifying income for a single normalized merchant/payer source within the active
+ * Passbook period, excluding refunds, reversals, and linked refund credits.
+ */
+data class PassbookIncomeSourceBreakdownItem(
+    val merchantKey: String,
+    val merchantDisplayName: String,
+    val amountPaise: Long,
+    val shareFraction: Float,
+    val sharePercent: Int,
+    val transactionCount: Int,
+)
+
+/**
  * Multi-month cashflow trend comparing settled monthly credits (income), effective debits (spend),
- * and signed net cashflow (`income - spend`).
+ * and signed net cashflow (`income - spend`), along with ranked income sources for the active period.
  */
 data class PassbookCashflowTrendSummary(
     val points: List<PassbookMonthlyCashflowPoint> = emptyList(),
     val totalIncomePaise: Long = 0L,
     val totalSpendPaise: Long = 0L,
     val netCashflowPaise: Long = 0L,
+    val incomeSources: List<PassbookIncomeSourceBreakdownItem> = emptyList(),
 ) {
     val maxMonthlyFlowPaise: Long
         get() = points.maxOfOrNull { maxOf(it.incomePaise, it.spendPaise) } ?: 0L
@@ -865,12 +879,117 @@ object PassbookAnalyticsCalculator {
                     isSelectedMonth = ym == anchorMonth,
                 )
             }
+        val incomeSourceBounds =
+            periodBounds ?: SmsDateFormatter.financialCycleEpochBounds(anchorMonth, normalizedStartDay)
+        val incomeSources =
+            computeIncomeSourceBreakdown(
+                settledActivity = settledActivity,
+                periodBounds = incomeSourceBounds,
+                selectedAccountId = selectedAccountId,
+                annotations = annotations,
+                excludedIncomeSmsIds = excludedIncomeSmsIds,
+                linkedRefundTransactionIds = linkedRefundTransactionIds,
+                offlineFxRates = offlineFxRates,
+            )
         return PassbookCashflowTrendSummary(
             points = points,
             totalIncomePaise = totalIncome,
             totalSpendPaise = totalSpend,
             netCashflowPaise = totalIncome - totalSpend,
+            incomeSources = incomeSources,
         )
+    }
+
+    @Suppress("LongParameterList")
+    internal fun computeIncomeSourceBreakdown(
+        settledActivity: List<FinancialTransaction>,
+        periodBounds: Pair<Long, Long>,
+        selectedAccountId: String?,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        excludedIncomeSmsIds: Set<String> = emptySet(),
+        linkedRefundTransactionIds: Set<String> = emptySet(),
+        offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    ): List<PassbookIncomeSourceBreakdownItem> {
+        val amountsByKey = LinkedHashMap<String, Long>()
+        val countsByKey = LinkedHashMap<String, Int>()
+        val displayByKey = LinkedHashMap<String, String>()
+        var totalIncomePaise = 0L
+
+        for (txn in settledActivity) {
+            val incomeInrPaise =
+                resolveQualifyingPeriodIncomeInrPaise(
+                    txn = txn,
+                    periodBounds = periodBounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    excludedIncomeSmsIds = excludedIncomeSmsIds,
+                    linkedRefundTransactionIds = linkedRefundTransactionIds,
+                    offlineFxRates = offlineFxRates,
+                )
+            if (incomeInrPaise <= 0L) continue
+            val key = resolveTransactionMerchantKey(txn)
+            amountsByKey[key] = (amountsByKey[key] ?: 0L) + incomeInrPaise
+            countsByKey[key] = (countsByKey[key] ?: 0) + 1
+            if (displayByKey[key].isNullOrBlank()) {
+                displayByKey[key] = resolveTransactionMerchantDisplay(txn)
+            }
+            totalIncomePaise += incomeInrPaise
+        }
+
+        return buildIncomeSourceBreakdownItems(
+            amountsByKey = amountsByKey,
+            countsByKey = countsByKey,
+            displayByKey = displayByKey,
+            totalIncomePaise = totalIncomePaise,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun resolveQualifyingPeriodIncomeInrPaise(
+        txn: FinancialTransaction,
+        periodBounds: Pair<Long, Long>,
+        selectedAccountId: String?,
+        annotations: Map<String, TransactionAnnotation>,
+        excludedIncomeSmsIds: Set<String>,
+        linkedRefundTransactionIds: Set<String>,
+        offlineFxRates: Map<String, OfflineFxRate>,
+    ): Long {
+        if (txn.occurredAtEpochMillis !in periodBounds.first until periodBounds.second) return 0L
+        if (selectedAccountId != null && txn.accountId != selectedAccountId) return 0L
+        if (!countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundTransactionIds)) return 0L
+        val resolved =
+            PassbookOfflineFxResolver.resolveInrPaise(
+                transaction = txn,
+                annotation = annotations[txn.id],
+                offlineFxRates = offlineFxRates,
+            )
+        return resolved?.takeIf { it > 0L } ?: 0L
+    }
+
+    private fun buildIncomeSourceBreakdownItems(
+        amountsByKey: Map<String, Long>,
+        countsByKey: Map<String, Int>,
+        displayByKey: Map<String, String>,
+        totalIncomePaise: Long,
+    ): List<PassbookIncomeSourceBreakdownItem> {
+        if (totalIncomePaise <= 0L) return emptyList()
+        return amountsByKey.entries
+            .asSequence()
+            .filter { it.value > 0L }
+            .map { (key, amount) ->
+                val fraction = (amount.toDouble() / totalIncomePaise.toDouble()).toFloat().coerceIn(0f, 1f)
+                PassbookIncomeSourceBreakdownItem(
+                    merchantKey = key,
+                    merchantDisplayName = displayByKey[key].orEmpty(),
+                    amountPaise = amount,
+                    shareFraction = fraction,
+                    sharePercent = (fraction * 100f).roundToInt(),
+                    transactionCount = countsByKey[key] ?: 0,
+                )
+            }.sortedWith(
+                compareByDescending<PassbookIncomeSourceBreakdownItem> { it.amountPaise }
+                    .thenBy { it.merchantDisplayName.lowercase(Locale.ROOT) },
+            ).toList()
     }
 
     @Suppress("LongParameterList")
