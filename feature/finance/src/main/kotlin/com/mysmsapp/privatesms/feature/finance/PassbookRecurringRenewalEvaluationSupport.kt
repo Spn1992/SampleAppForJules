@@ -28,6 +28,8 @@ data class PassbookRecurringRenewalEvaluationMetadata(
     val refundLinks: List<RefundLink>,
     val refundTotalsByDebitId: Map<String, Long>,
     val offlineFxRates: Map<String, OfflineFxRate>,
+    val customCategories: List<PassbookCustomCategory> = emptyList(),
+    val compiledRuleIndex: CompiledMerchantRuleIndex = CompiledMerchantRuleIndex.EMPTY,
 )
 
 data class PassbookRecurringCycleWindow(
@@ -52,6 +54,8 @@ data class PassbookRecurringRenewalCheckOutcome(
 object PassbookRecurringRenewalEvaluationSupport {
     private val RENEWAL_EVALUATION_METADATA_KEYS: List<String> =
         listOf(
+            PassbookCustomCategoryCodec.METADATA_KEY_CUSTOM_CATEGORIES,
+            PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES,
             RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS,
             RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS,
             RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES,
@@ -67,6 +71,13 @@ object PassbookRecurringRenewalEvaluationSupport {
             appMetadataDao
                 .getByKeys(RENEWAL_EVALUATION_METADATA_KEYS)
                 .associate { it.metadataKey to it.metadataValue }
+        val customMeta = PassbookCustomCategoryCodec.decodeFromValues(valuesByKey)
+        val compiledRuleIndex =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = customMeta.merchantRules,
+                patternRules = customMeta.merchantPatternRules,
+                exactRuleActions = customMeta.exactMerchantRuleActions,
+            )
         val localMeta = PassbookLocalMetadataCodec.decodeForRecurringRenewalEvaluation(valuesByKey)
         val globalEnabled =
             PassbookRecurringRenewalAlertKeys.isNotificationsEnabled(
@@ -89,6 +100,8 @@ object PassbookRecurringRenewalEvaluationSupport {
             refundLinks = localMeta.refundLinks,
             refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(localMeta.refundLinks),
             offlineFxRates = localMeta.offlineFxRates,
+            customCategories = customMeta.customCategories,
+            compiledRuleIndex = compiledRuleIndex,
         )
     }
 
@@ -141,6 +154,7 @@ object PassbookRecurringRenewalEvaluationSupport {
                 annotations = metadata.annotations,
                 refundTotalsByDebitId = metadata.refundTotalsByDebitId,
                 offlineFxRates = metadata.offlineFxRates,
+                compiledRuleIndex = metadata.compiledRuleIndex,
             )
         }
     }
@@ -245,18 +259,34 @@ object PassbookRecurringRenewalEvaluationSupport {
                 summary = summary,
                 periodBounds = window.periodBounds,
                 selectedAccountId = null,
-                categorizer = { txn ->
-                    PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategorizer.categorize(txn))
-                },
+                categorizer = buildRenewalCategorizer(metadata),
                 annotations = metadata.annotations,
                 refundTotalsByDebitId = metadata.refundTotalsByDebitId,
                 financialMonthStartDay = metadata.financialMonthStartDay,
                 commitmentOverrides = commitmentOverrides,
                 cadenceHistory = cadenceHistory,
                 referenceTimeMillis = nowEpochMillis,
+                customCategories = metadata.customCategories,
                 offlineFxRates = metadata.offlineFxRates,
+                compiledRuleIndex = metadata.compiledRuleIndex,
             )
         return recurringSummary.items.filter { it.manualTemplateId == null }
+    }
+
+    private fun buildRenewalCategorizer(
+        metadata: PassbookRecurringRenewalEvaluationMetadata,
+    ): (FinancialTransaction) -> PassbookResolvedCategory {
+        val customCategoriesById = indexPassbookCustomCategoriesById(metadata.customCategories)
+        val validCustomIds = customCategoriesById.keys
+        return { txn ->
+            val categoryKey =
+                PassbookExpenseCategorizer.categorizeKey(
+                    txn = txn,
+                    compiledRuleIndex = metadata.compiledRuleIndex,
+                    validCustomCategoryIds = validCustomIds,
+                )
+            resolvePassbookCategory(categoryKey, customCategoriesById)
+        }
     }
 
     private suspend fun loadVisibleRecurringTransactions(
@@ -290,9 +320,11 @@ internal fun isRecurringCadenceHistoryRowEligible(
     annotations: Map<String, TransactionAnnotation>,
     refundTotalsByDebitId: Map<String, Long>,
     offlineFxRates: Map<String, OfflineFxRate>,
+    compiledRuleIndex: CompiledMerchantRuleIndex = CompiledMerchantRuleIndex.EMPTY,
 ): Boolean {
     val annotation = if (row.transactionId.isNotBlank()) annotations[row.transactionId] else null
-    if (annotation?.excludedFromSpend == true) return false
+    val actions = compiledRuleIndex.resolveActionsForMerchantKey(row.merchantKey)
+    if (PassbookMerchantRuleEngine.isExcludedByAnnotationOrRule(annotation, actions)) return false
     if (!hasEligibleCadenceCurrency(row.currencyCode, annotation, offlineFxRates)) return false
     val linkedRefundPaise = if (row.transactionId.isNotBlank()) refundTotalsByDebitId[row.transactionId] ?: 0L else 0L
     return !isFullyRefundedCadenceRow(row.amountPaise, annotation, linkedRefundPaise)

@@ -11,7 +11,7 @@ internal data class CompiledContainsRule(
         get() = alnumPattern.length >= MIN_CONTAINS_RULE_ALPHANUMERIC_LENGTH
 }
 
-internal class CompiledMerchantRuleIndex private constructor(
+class CompiledMerchantRuleIndex private constructor(
     internal val rawExactRules: Map<String, PassbookCategoryKey>,
     internal val exactRuleActions: Map<String, PassbookMerchantRuleActions>,
     internal val canonicalExactKeys: Set<String>,
@@ -52,6 +52,26 @@ internal class CompiledMerchantRuleIndex private constructor(
         return findMatchingContainsRule(
             normalizedMerchant = normalizedMerchant,
             normalizedDisplay = normalizedDisplay,
+            canonicalKey = canonicalKey,
+            containsRules = containsRules,
+        )?.actions
+    }
+
+    /**
+     * Resolves the winning multi-action bundle for a normalized merchant key (such as
+     * `RecurringCadenceDebitProjection.merchantKey`) using exact rules first and then
+     * priority-sorted `CONTAINS` rules.
+     */
+    internal fun resolveActionsForMerchantKey(merchantKey: String): PassbookMerchantRuleActions? {
+        if (isEmpty()) return null
+        val normalizedMerchant = normalizeMerchantRuleKey(merchantKey)
+        val canonicalKey = normalizeExactMerchantRuleKey(merchantKey)
+        if (canonicalKey.isEmpty() && normalizedMerchant.isEmpty()) return null
+        lookupExactActions(canonicalKey, normalizedMerchant)?.let { return it }
+        if (containsRules.isEmpty()) return null
+        return findMatchingContainsRule(
+            normalizedMerchant = normalizedMerchant,
+            normalizedDisplay = "",
             canonicalKey = canonicalKey,
             containsRules = containsRules,
         )?.actions
@@ -237,6 +257,13 @@ internal data class PassbookMerchantRuleBatchPreviews(
 }
 
 internal object PassbookMerchantRuleEngine {
+    internal fun isExcludedByAnnotationOrRule(
+        annotation: TransactionAnnotation?,
+        actions: PassbookMerchantRuleActions?,
+    ): Boolean =
+        annotation?.excludedFromSpend == true ||
+            (actions?.excludeFromSpend == true && annotation?.excludeFromSpendOverride != false)
+
     /**
      * Single-pass batch preview aggregator that assigns each transaction to its highest-precedence
      * winning rule (`O(1)` exact lookup, then first matching priority-sorted `CONTAINS` rule) and

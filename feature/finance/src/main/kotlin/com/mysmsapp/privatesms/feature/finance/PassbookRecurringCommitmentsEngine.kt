@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -138,11 +139,21 @@ data class PassbookRecurringCommitmentGroup(
 private data class SettledDebitSample(
     val txn: FinancialTransaction,
     val effectiveSpendPaise: Long,
+    val displayNameOverride: String? = null,
 )
 
 private data class OpenMandateSample(
     val txn: FinancialTransaction,
     val amountInrPaise: Long,
+    val displayNameOverride: String? = null,
+)
+
+private data class CommitmentCollectionContext(
+    val selectedAccountId: String?,
+    val annotations: Map<String, TransactionAnnotation>,
+    val refundTotalsByDebitId: Map<String, Long>,
+    val offlineFxRates: Map<String, OfflineFxRate>,
+    val compiledRuleIndex: CompiledMerchantRuleIndex,
 )
 
 private data class MerchantCommitmentInputs(
@@ -182,17 +193,23 @@ object PassbookRecurringCommitmentsEngine {
         referenceTimeMillis: Long = System.currentTimeMillis(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
         offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+        compiledRuleIndex: CompiledMerchantRuleIndex = CompiledMerchantRuleIndex.EMPTY,
     ): PassbookRecurringBillsSummary {
-        val inputsByMerchant =
-            collectMerchantInputs(
-                summary = summary,
+        val collectionContext =
+            CommitmentCollectionContext(
                 selectedAccountId = selectedAccountId,
                 annotations = annotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
                 offlineFxRates = offlineFxRates,
+                compiledRuleIndex = compiledRuleIndex,
+            )
+        val inputsByMerchant =
+            collectMerchantInputs(
+                summary = summary,
+                context = collectionContext,
             )
         val cadenceEpochsByMerchant =
-            groupCadenceHistoryByMerchant(cadenceHistory, selectedAccountId, annotations, refundTotalsByDebitId, offlineFxRates)
+            groupCadenceHistoryByMerchant(cadenceHistory, collectionContext)
 
         val detectedItems =
             inputsByMerchant.values.mapNotNull { input ->
@@ -202,7 +219,7 @@ object PassbookRecurringCommitmentsEngine {
                     periodBounds = periodBounds,
                     categorizer = categorizer,
                     financialMonthStartDay = financialMonthStartDay,
-                    override = commitmentOverrides[input.merchantKey],
+                    override = resolveCommitmentOverride(input, commitmentOverrides),
                     extendedDebitEpochs = cadenceEpochsByMerchant[normalizedLookupKey].orEmpty(),
                 )
             }
@@ -215,32 +232,26 @@ object PassbookRecurringCommitmentsEngine {
                 referenceTimeMillis = referenceTimeMillis,
                 customCategories = customCategories,
             )
-        val allItems = detectedItems + manualItems
-        if (allItems.isEmpty()) return PassbookRecurringBillsSummary()
+        return summarizeRecurringBillItems(detectedItems + manualItems, maxItems)
+    }
 
+    private fun summarizeRecurringBillItems(
+        allItems: List<PassbookRecurringBillItem>,
+        maxItems: Int,
+    ): PassbookRecurringBillsSummary {
+        if (allItems.isEmpty()) return PassbookRecurringBillsSummary()
         val sortedAll = sortItems(allItems)
         val visibleItems = sortedAll.take(maxItems.coerceAtLeast(1))
         val activeItems = sortedAll.filter { it.isActiveCommitment }
-        val totalMonthly = activeItems.sumOf { it.monthlyEquivalentPaise }
-        val totalAnnualized = activeItems.sumOf { it.annualizedPaise }
-        val upcomingCount =
-            activeItems.count { it.status == PassbookRecurringBillStatus.UPCOMING }
-        val paidCount =
-            activeItems.count { it.status == PassbookRecurringBillStatus.PAID_THIS_MONTH }
-        val pausedCount =
-            sortedAll.count { it.lifecycleState == PassbookCommitmentLifecycleState.PAUSED }
-        val cancelledCount =
-            sortedAll.count { it.lifecycleState == PassbookCommitmentLifecycleState.CANCELLED }
-
         return PassbookRecurringBillsSummary(
             items = visibleItems,
-            totalMonthlyPaise = totalMonthly,
-            totalAnnualizedPaise = totalAnnualized,
-            upcomingCount = upcomingCount,
-            paidCount = paidCount,
+            totalMonthlyPaise = activeItems.sumOf { it.monthlyEquivalentPaise },
+            totalAnnualizedPaise = activeItems.sumOf { it.annualizedPaise },
+            upcomingCount = activeItems.count { it.status == PassbookRecurringBillStatus.UPCOMING },
+            paidCount = activeItems.count { it.status == PassbookRecurringBillStatus.PAID_THIS_MONTH },
             activeCount = activeItems.size,
-            pausedCount = pausedCount,
-            cancelledCount = cancelledCount,
+            pausedCount = sortedAll.count { it.lifecycleState == PassbookCommitmentLifecycleState.PAUSED },
+            cancelledCount = sortedAll.count { it.lifecycleState == PassbookCommitmentLifecycleState.CANCELLED },
             groupedSections = groupItems(visibleItems),
         )
     }
@@ -362,112 +373,6 @@ object PassbookRecurringCommitmentsEngine {
         } else {
             (sortedIntervals[mid - 1] + sortedIntervals[mid]) / 2L
         }
-    }
-
-    private fun collectMerchantInputs(
-        summary: MonthlyPassbookSummary,
-        selectedAccountId: String?,
-        annotations: Map<String, TransactionAnnotation>,
-        refundTotalsByDebitId: Map<String, Long>,
-        offlineFxRates: Map<String, OfflineFxRate>,
-    ): Map<String, MerchantCommitmentInputs> {
-        val debitsByKey =
-            collectSettledDebitsByKey(
-                settledActivity = summary.settledActivity,
-                selectedAccountId = selectedAccountId,
-                annotations = annotations,
-                refundTotalsByDebitId = refundTotalsByDebitId,
-                offlineFxRates = offlineFxRates,
-            )
-        val mandatesByKey =
-            collectOpenMandatesByKey(
-                openUpcomingMandates = summary.openUpcomingMandates,
-                selectedAccountId = selectedAccountId,
-                annotations = annotations,
-                offlineFxRates = offlineFxRates,
-            )
-
-        val allKeys = LinkedHashSet<String>()
-        allKeys.addAll(debitsByKey.keys)
-        allKeys.addAll(mandatesByKey.keys)
-
-        return allKeys.associateWith { key ->
-            MerchantCommitmentInputs(
-                merchantKey = key,
-                settledDebits = debitsByKey[key].orEmpty().sortedBy { it.txn.occurredAtEpochMillis },
-                openMandates =
-                    mandatesByKey[key].orEmpty().sortedBy {
-                        it.txn.scheduledDebitEpochMillis ?: it.txn.occurredAtEpochMillis
-                    },
-            )
-        }
-    }
-
-    private fun collectSettledDebitsByKey(
-        settledActivity: List<FinancialTransaction>,
-        selectedAccountId: String?,
-        annotations: Map<String, TransactionAnnotation>,
-        refundTotalsByDebitId: Map<String, Long>,
-        offlineFxRates: Map<String, OfflineFxRate>,
-    ): Map<String, List<SettledDebitSample>> {
-        val debitsByKey = LinkedHashMap<String, MutableList<SettledDebitSample>>()
-        settledActivity.forEach { txn ->
-            if (selectedAccountId != null && txn.accountId != selectedAccountId) return@forEach
-            if (isManualRecurringPostedTransaction(txn)) return@forEach
-            val spend =
-                effectiveSpendInrPaise(
-                    transaction = txn,
-                    annotation = annotations[txn.id],
-                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
-                    offlineFxRates = offlineFxRates,
-                )
-            if (spend <= 0L) return@forEach
-            val key = resolveMerchantKey(txn)
-            debitsByKey.getOrPut(key) { mutableListOf() }.add(SettledDebitSample(txn, spend))
-        }
-        return debitsByKey
-    }
-
-    private fun collectOpenMandatesByKey(
-        openUpcomingMandates: List<FinancialTransaction>,
-        selectedAccountId: String?,
-        annotations: Map<String, TransactionAnnotation>,
-        offlineFxRates: Map<String, OfflineFxRate>,
-    ): Map<String, List<OpenMandateSample>> {
-        val mandatesByKey = LinkedHashMap<String, MutableList<OpenMandateSample>>()
-        openUpcomingMandates.forEach { mandate ->
-            if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
-            if (selectedAccountId != null && mandate.accountId != selectedAccountId) return@forEach
-            val amountInrPaise =
-                PassbookOfflineFxResolver.resolveInrPaise(
-                    transaction = mandate,
-                    annotation = annotations[mandate.id],
-                    offlineFxRates = offlineFxRates,
-                ) ?: return@forEach
-            if (amountInrPaise <= 0L) return@forEach
-            val key = resolveMerchantKey(mandate)
-            mandatesByKey.getOrPut(key) { mutableListOf() }.add(OpenMandateSample(mandate, amountInrPaise))
-        }
-        return mandatesByKey
-    }
-
-    private fun groupCadenceHistoryByMerchant(
-        cadenceHistory: List<RecurringCadenceDebitProjection>,
-        selectedAccountId: String?,
-        annotations: Map<String, TransactionAnnotation>,
-        refundTotalsByDebitId: Map<String, Long>,
-        offlineFxRates: Map<String, OfflineFxRate>,
-    ): Map<String, List<Long>> {
-        if (cadenceHistory.isEmpty()) return emptyMap()
-        val grouped = LinkedHashMap<String, MutableList<Long>>()
-        cadenceHistory.forEach { row ->
-            if (selectedAccountId != null && row.accountId != selectedAccountId) return@forEach
-            if (!isRecurringCadenceHistoryRowEligible(row, annotations, refundTotalsByDebitId, offlineFxRates)) return@forEach
-            val key = row.merchantKey.trim().lowercase(Locale.ROOT)
-            if (key.isEmpty()) return@forEach
-            grouped.getOrPut(key) { mutableListOf() }.add(row.occurredAtEpochMillis)
-        }
-        return grouped
     }
 
     private fun mergeDebitEpochs(
@@ -618,7 +523,13 @@ object PassbookRecurringCommitmentsEngine {
                 else -> anchorTxn.occurredAtEpochMillis
             }
 
-        val displayName = resolveMerchantDisplay(anchorTxn)
+        val anchorDisplayOverride =
+            if (latestSettled != null) {
+                latestSettled.displayNameOverride
+            } else {
+                matchingMandate?.displayNameOverride
+            }
+        val displayName = anchorDisplayOverride ?: resolveMerchantDisplay(anchorTxn)
         return PassbookRecurringBillItem(
             merchantKey = input.merchantKey,
             merchantDisplayName = displayName,
@@ -670,14 +581,6 @@ object PassbookRecurringCommitmentsEngine {
             }.thenByDescending { it.monthlyEquivalentPaise }
                 .thenBy { it.merchantDisplayName },
         )
-
-    private fun resolveMerchantDisplay(txn: FinancialTransaction): String =
-        txn.merchantDisplayName
-            .trim()
-            .ifEmpty { txn.merchantRaw.trim() }
-
-    private fun resolveMerchantKey(txn: FinancialTransaction): String =
-        txn.merchantNormalized.trim().ifEmpty { resolveMerchantDisplay(txn).lowercase(Locale.ROOT) }
 
     @Suppress("LongParameterList")
     private fun buildManualRecurringBillItems(
@@ -777,4 +680,143 @@ object PassbookRecurringCommitmentsEngine {
         }
         return PassbookResolvedCategory.ofBuiltIn(categoryKey?.builtInOrNull ?: fallbackBuiltIn)
     }
+}
+
+private fun resolveCommitmentOverride(
+    input: MerchantCommitmentInputs,
+    commitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
+): PassbookRecurringCommitmentOverride? {
+    // Primary lookup uses the effective canonical (possibly renamed) merchantKey;
+    // falls back to the anchor's raw key when an override predates a rename rule.
+    commitmentOverrides[input.merchantKey]?.let { return it }
+    val anchorRawKey =
+        (input.settledDebits.lastOrNull()?.txn ?: input.openMandates.firstOrNull()?.txn)
+            ?.let(::resolveMerchantKey)
+    return anchorRawKey?.let { commitmentOverrides[it] }
+}
+
+private fun collectMerchantInputs(
+    summary: MonthlyPassbookSummary,
+    context: CommitmentCollectionContext,
+): Map<String, MerchantCommitmentInputs> {
+    val debitsByKey = collectSettledDebitsByKey(summary.settledActivity, context)
+    val mandatesByKey = collectOpenMandatesByKey(summary.openUpcomingMandates, context)
+    val allKeys = LinkedHashSet<String>()
+    allKeys.addAll(debitsByKey.keys)
+    allKeys.addAll(mandatesByKey.keys)
+    return allKeys.associateWith { key ->
+        MerchantCommitmentInputs(
+            merchantKey = key,
+            settledDebits = debitsByKey[key].orEmpty().sortedBy { it.txn.occurredAtEpochMillis },
+            openMandates =
+                mandatesByKey[key].orEmpty().sortedBy {
+                    it.txn.scheduledDebitEpochMillis ?: it.txn.occurredAtEpochMillis
+                },
+        )
+    }
+}
+
+private fun collectSettledDebitsByKey(
+    settledActivity: List<FinancialTransaction>,
+    context: CommitmentCollectionContext,
+): Map<String, List<SettledDebitSample>> {
+    val debitsByKey = LinkedHashMap<String, MutableList<SettledDebitSample>>()
+    settledActivity.forEach { txn ->
+        if (context.selectedAccountId != null && txn.accountId != context.selectedAccountId) return@forEach
+        if (isManualRecurringPostedTransaction(txn)) return@forEach
+        val actions = context.compiledRuleIndex.resolveActions(txn)
+        val spend =
+            effectiveSpendInrPaise(
+                transaction = txn,
+                annotation = context.annotations[txn.id],
+                linkedRefundPaise = context.refundTotalsByDebitId[txn.id] ?: 0L,
+                offlineFxRates = context.offlineFxRates,
+                ruleExcludedFromSpend = actions?.excludeFromSpend == true,
+            )
+        if (spend <= 0L) return@forEach
+        val renameTarget = actions?.normalizedRenameMerchantTo
+        val key = resolveEffectiveMerchantKey(txn, renameTarget)
+        debitsByKey.getOrPut(key) { mutableListOf() }.add(
+            SettledDebitSample(txn = txn, effectiveSpendPaise = spend, displayNameOverride = renameTarget),
+        )
+    }
+    return debitsByKey
+}
+
+private fun collectOpenMandatesByKey(
+    openUpcomingMandates: List<FinancialTransaction>,
+    context: CommitmentCollectionContext,
+): Map<String, List<OpenMandateSample>> {
+    val mandatesByKey = LinkedHashMap<String, MutableList<OpenMandateSample>>()
+    openUpcomingMandates.forEach { mandate ->
+        if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
+        if (context.selectedAccountId != null && mandate.accountId != context.selectedAccountId) return@forEach
+        val annotation = context.annotations[mandate.id]
+        val actions = context.compiledRuleIndex.resolveActions(mandate)
+        if (PassbookMerchantRuleEngine.isExcludedByAnnotationOrRule(annotation, actions)) return@forEach
+        val amountInrPaise =
+            PassbookOfflineFxResolver.resolveInrPaise(
+                transaction = mandate,
+                annotation = annotation,
+                offlineFxRates = context.offlineFxRates,
+            ) ?: return@forEach
+        if (amountInrPaise <= 0L) return@forEach
+        val renameTarget = actions?.normalizedRenameMerchantTo
+        val key = resolveEffectiveMerchantKey(mandate, renameTarget)
+        mandatesByKey.getOrPut(key) { mutableListOf() }.add(
+            OpenMandateSample(txn = mandate, amountInrPaise = amountInrPaise, displayNameOverride = renameTarget),
+        )
+    }
+    return mandatesByKey
+}
+
+private fun groupCadenceHistoryByMerchant(
+    cadenceHistory: List<RecurringCadenceDebitProjection>,
+    context: CommitmentCollectionContext,
+): Map<String, List<Long>> {
+    if (cadenceHistory.isEmpty()) return emptyMap()
+    val grouped = LinkedHashMap<String, MutableList<Long>>()
+    cadenceHistory.forEach { row ->
+        if (context.selectedAccountId != null && row.accountId != context.selectedAccountId) return@forEach
+        if (
+            !isRecurringCadenceHistoryRowEligible(
+                row = row,
+                annotations = context.annotations,
+                refundTotalsByDebitId = context.refundTotalsByDebitId,
+                offlineFxRates = context.offlineFxRates,
+                compiledRuleIndex = context.compiledRuleIndex,
+            )
+        ) {
+            return@forEach
+        }
+        val actions = context.compiledRuleIndex.resolveActionsForMerchantKey(row.merchantKey)
+        val renamedKey =
+            actions
+                ?.normalizedRenameMerchantTo
+                ?.let(PassbookMonthlyBudgetEntity::normalizeMerchantKey)
+                ?.takeIf { it.isNotEmpty() }
+        val key = (renamedKey ?: row.merchantKey).trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return@forEach
+        grouped.getOrPut(key) { mutableListOf() }.add(row.occurredAtEpochMillis)
+    }
+    return grouped
+}
+
+private fun resolveMerchantDisplay(txn: FinancialTransaction): String =
+    txn.merchantDisplayName
+        .trim()
+        .ifEmpty { txn.merchantRaw.trim() }
+
+private fun resolveMerchantKey(txn: FinancialTransaction): String =
+    txn.merchantNormalized.trim().ifEmpty { resolveMerchantDisplay(txn).lowercase(Locale.ROOT) }
+
+private fun resolveEffectiveMerchantKey(
+    txn: FinancialTransaction,
+    renameMerchantTo: String?,
+): String {
+    val renamedKey =
+        renameMerchantTo
+            ?.let(PassbookMonthlyBudgetEntity::normalizeMerchantKey)
+            ?.takeIf { it.isNotEmpty() }
+    return renamedKey ?: resolveMerchantKey(txn)
 }

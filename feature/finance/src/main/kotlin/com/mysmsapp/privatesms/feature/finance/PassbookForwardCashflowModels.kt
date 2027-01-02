@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -177,6 +178,7 @@ data class PassbookForwardCashflowInput(
     val processedOccurrenceKeys: Set<String> = emptySet(),
     val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+    val compiledRuleIndex: CompiledMerchantRuleIndex = CompiledMerchantRuleIndex.EMPTY,
 ) {
     companion object {
         val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
@@ -339,24 +341,33 @@ object PassbookForwardCashflowCalculator {
             .filter { it.accountId !in input.hiddenAccountIds }
             .filter { input.selectedAccountId == null || it.accountId == input.selectedAccountId }
             .forEach { mandate ->
+                val annotation = input.transactionAnnotations[mandate.id]
+                val actions = input.compiledRuleIndex.resolveActions(mandate)
+                if (PassbookMerchantRuleEngine.isExcludedByAnnotationOrRule(annotation, actions)) return@forEach
                 val amountInrPaise =
                     PassbookOfflineFxResolver.resolveInrPaise(
                         transaction = mandate,
-                        annotation = input.transactionAnnotations[mandate.id],
+                        annotation = annotation,
                         offlineFxRates = input.offlineFxRates,
                     ) ?: return@forEach
                 if (amountInrPaise <= 0L) return@forEach
                 val dueEpoch = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis
                 val dueDate = forecastLocalDateOf(dueEpoch, input.zoneId)
                 if (dueDate.isAfter(windowEnd)) return@forEach
-                val normalizedKey = normalizeMerchantRuleKey(mandate.merchantNormalized)
+                val renameTarget = actions?.normalizedRenameMerchantTo
+                val effectiveTitle = renameTarget ?: mandate.merchantDisplayName
+                val normalizedKey =
+                    renameTarget
+                        ?.let(PassbookMonthlyBudgetEntity::normalizeMerchantKey)
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: normalizeMerchantRuleKey(mandate.merchantNormalized)
                 mandateKeysByDate.getOrPut(dueDate) { mutableListOf() }.add(normalizedKey)
                 target.add(
                     PassbookForecastBillItem(
                         id = "mandate:${mandate.id}",
                         source = PassbookCalendarBillSource.UPCOMING_MANDATE,
                         dueDate = dueDate,
-                        title = mandate.merchantDisplayName,
+                        title = effectiveTitle,
                         amountPaise = amountInrPaise,
                         accountId = mandate.accountId,
                         accountLast4 = mandate.last4,
