@@ -4179,6 +4179,25 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v80 -> v81 (Wave N1440): Non-destructive idempotent schema migration adding composite
+     * ordering index `index_extracted_offers_status_expiry_epoch_millis_received_at_epoch_millis`
+     * on `extracted_offers(status ASC, expiry_epoch_millis ASC, received_at_epoch_millis DESC)`
+     * so all 5 `UNION ALL` branches of `RoomExtractedOfferDao.getVisibleOffersSnapshot` execute
+     * index-ordered seeks with zero SQLite temporary B-tree sorts while keeping the legacy
+     * `(status, expiry_epoch_millis)` index intact.
+     */
+    val MIGRATION_80_81: Migration =
+        object : Migration(80, 81) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_extracted_offers_status_expiry_epoch_millis_received_at_epoch_millis` " +
+                        "ON `extracted_offers` (`status` ASC, `expiry_epoch_millis` ASC, `received_at_epoch_millis` DESC)",
+                )
+            }
+        }
+
     private fun readTableColumns(
         db: SupportSQLiteDatabase,
         tableName: String,
@@ -4299,6 +4318,7 @@ object DatabaseMigrations {
             MIGRATION_77_78,
             MIGRATION_78_79,
             MIGRATION_79_80,
+            MIGRATION_80_81,
         )
 }
 
@@ -4359,7 +4379,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 80,
+    version = 81,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

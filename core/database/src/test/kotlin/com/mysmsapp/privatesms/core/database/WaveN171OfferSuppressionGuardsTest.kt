@@ -6,7 +6,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -343,8 +347,8 @@ class WaveN171OfferSuppressionGuardsTest {
             )
         assertSuppressionIndexesUsed("observeVisibleOffers", observeVisiblePlan)
         assertTrue(
-            "Expected expiry/received index on observeVisibleOffers, got: $observeVisiblePlan",
-            observeVisiblePlan.contains("index_extracted_offers_expiry_epoch_millis_received_at_epoch_millis"),
+            "Expected status/expiry/received composite index on observeVisibleOffers, got: $observeVisiblePlan",
+            observeVisiblePlan.contains("index_extracted_offers_status_expiry_epoch_millis_received_at_epoch_millis"),
         )
         assertFalse(
             "Must not SCAN extracted_offers in observeVisibleOffers, got: $observeVisiblePlan",
@@ -352,8 +356,9 @@ class WaveN171OfferSuppressionGuardsTest {
         )
         assertFalse(
             "Unexpected temp B-tree sort in observeVisibleOffers: $observeVisiblePlan",
-            observeVisiblePlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+            observeVisiblePlan.contains("USE TEMP B-TREE"),
         )
+        assertVisibleOfferFingerprintQueryPlans(sqliteDb)
 
         val savedPlan =
             explainQueryPlan(
@@ -391,41 +396,122 @@ class WaveN171OfferSuppressionGuardsTest {
         )
     }
 
-    private fun assertSuppressionIndexesUsed(
-        queryName: String,
-        plan: String,
-    ) {
-        assertTrue(
-            "Expected covering index on suppression_tombstone in $queryName, got: $plan",
-            plan.contains("USING COVERING INDEX index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id"),
-        )
-        assertTrue(
-            "Expected covering index on message_meta in $queryName, got: $plan",
-            plan.contains("USING COVERING INDEX index_message_meta_protocol_provider_message_id_storage_state"),
-        )
-        assertFalse(
-            "Must not SCAN suppression_tombstone in $queryName, got: $plan",
-            plan.contains("SCAN suppression_tombstone"),
-        )
-        assertFalse(
-            "Must not SCAN message_meta in $queryName, got: $plan",
-            plan.contains("SCAN message_meta"),
-        )
-    }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    @Suppress("LongMethod")
+    fun `observeVisibleOffers skips reruns on noisy writes and reloads on suppression or in-place offer updates`() =
+        runTest {
+            val smsIds = listOf("sms:901", "sms:902", "sms:903", "sms:904")
+            seedPromoSmsRows(smsIds)
+            val offer1 = sampleOffer("off-gate-1", "sms:901", expiry = nowMillis + 10_000L, isSaved = false)
+            val offer2 = sampleOffer("off-gate-2", "sms:902", expiry = nowMillis + 20_000L, isSaved = false)
+            val offer3 = sampleOffer("off-gate-3", "sms:903", expiry = null, isSaved = false)
+            val dao = db.extractedOfferDao()
+            dao.upsertAll(listOf(offer1, offer2, offer3))
 
-    private fun explainQueryPlan(
-        sqliteDb: SupportSQLiteDatabase,
-        sql: String,
-    ): String {
-        val lines = mutableListOf<String>()
-        sqliteDb.query("EXPLAIN QUERY PLAN $sql").use { cursor ->
-            while (cursor.moveToNext()) {
-                val detailIdx = cursor.getColumnIndex("detail")
-                lines += if (detailIdx >= 0) cursor.getString(detailIdx) else cursor.getString(cursor.columnCount - 1)
-            }
+            val providerMetaId =
+                db.vaultTrashDao().insertMessageMeta(
+                    sampleMeta(providerId = 901L, state = MessageStorageState.PROVIDER_BACKED),
+                )
+
+            val emissions = mutableListOf<List<ExtractedOfferEntity>>()
+            val job =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    dao.observeVisibleOffers(nowMillis = nowMillis, limit = 50).collect { rows ->
+                        emissions += rows
+                    }
+                }
+            advanceUntilIdle()
+            assertEquals(1, emissions.size)
+            assertEquals(listOf("off-gate-1", "off-gate-2", "off-gate-3"), emissions.last().map { it.offerId })
+
+            // 1. Noisy PROVIDER_BACKED message_meta read-state update must NOT rerun observeVisibleOffers
+            db.vaultTrashDao().updateProviderBackedReadStateByProviderIds(
+                protocol = MessageProtocol.SMS,
+                providerMessageIds = listOf(901L),
+                isRead = false,
+                updatedAtMillis = nowMillis + 50L,
+            )
+            db.invalidationTracker.refreshVersionsSync()
+            advanceUntilIdle()
+            assertEquals(
+                "PROVIDER_BACKED read-state update should not rerun observeVisibleOffers",
+                1,
+                emissions.size,
+            )
+
+            // 2. Noisy non-SPAM classification_audit_records insert must NOT rerun observeVisibleOffers
+            db.classificationAuditDao().upsertAll(
+                listOf(sampleAuditRecord(messageId = "sms:904", category = "Promotions")),
+            )
+            db.invalidationTracker.refreshVersionsSync()
+            advanceUntilIdle()
+            assertEquals(
+                "Non-SPAM classification audit insert should not rerun observeVisibleOffers",
+                1,
+                emissions.size,
+            )
+
+            // 3. In-place extracted_offers status update MUST reload observeVisibleOffers
+            dao.updateStatus(
+                offerId = "off-gate-1",
+                status = ExtractedOfferStatus.USED,
+                updatedAtEpochMillis = nowMillis + 100L,
+            )
+            db.invalidationTracker.refreshVersionsSync()
+            advanceUntilIdle()
+            assertEquals(2, emissions.size)
+            assertEquals(
+                ExtractedOfferStatus.USED,
+                emissions.last().first { it.offerId == "off-gate-1" }.status,
+            )
+
+            // 4. In-place extracted_offers bookmark update MUST reload observeVisibleOffers
+            dao.upsertAll(
+                listOf(
+                    offer1.copy(
+                        status = ExtractedOfferStatus.USED,
+                        isSaved = true,
+                        savedAtEpochMillis = nowMillis + 200L,
+                        updatedAtEpochMillis = nowMillis + 200L,
+                    ),
+                ),
+            )
+            db.invalidationTracker.refreshVersionsSync()
+            advanceUntilIdle()
+            assertEquals(3, emissions.size)
+            assertTrue(emissions.last().first { it.offerId == "off-gate-1" }.isSaved)
+
+            // 5. Transitioning source SMS to VAULT_OWNED in message_meta MUST immediately hide offer1
+            db.vaultTrashDao().updateMessageMeta(
+                sampleMeta(providerId = 901L, state = MessageStorageState.VAULT_OWNED)
+                    .copy(messageMetaId = providerMetaId),
+            )
+            db.invalidationTracker.refreshVersionsSync()
+            advanceUntilIdle()
+            assertEquals(4, emissions.size)
+            assertEquals(listOf("off-gate-2", "off-gate-3"), emissions.last().map { it.offerId })
+
+            // 6. Marking source SMS TRASH_OWNED in message_meta MUST immediately hide offer2
+            db.vaultTrashDao().insertMessageMeta(
+                sampleMeta(providerId = 902L, state = MessageStorageState.TRASH_OWNED),
+            )
+            db.invalidationTracker.refreshVersionsSync()
+            advanceUntilIdle()
+            assertEquals(5, emissions.size)
+            assertEquals(listOf("off-gate-3"), emissions.last().map { it.offerId })
+
+            // 7. Marking source SMS SPAM in classification_audit_records MUST immediately hide offer3
+            db.classificationAuditDao().upsertAll(
+                listOf(sampleAuditRecord(messageId = "sms:903", category = "SPAM")),
+            )
+            db.invalidationTracker.refreshVersionsSync()
+            advanceUntilIdle()
+            assertEquals(6, emissions.size)
+            assertTrue(emissions.last().isEmpty())
+
+            job.cancel()
         }
-        return lines.joinToString("\n")
-    }
 
     private suspend fun seedPromoSmsRows(smsIds: List<String>) {
         db.passbookDao().upsertSmsMessages(
@@ -447,20 +533,12 @@ class WaveN171OfferSuppressionGuardsTest {
     private fun sampleMeta(
         providerId: Long?,
         state: MessageStorageState,
-    ): MessageMetaEntity =
-        MessageMetaEntity(
-            threadId = 10L,
-            address = "VM-SWIGGY-P",
-            protocol = MessageProtocol.SMS,
-            providerMessageId = providerId,
-            storageState = state,
-            timestampMillis = nowMillis,
-            isRead = true,
-            displayTitle = "Swiggy",
-            previewSummary = "Secret promo body",
-            createdAtMillis = nowMillis,
-            updatedAtMillis = nowMillis,
-        )
+    ): MessageMetaEntity = sampleOfferTestMeta(nowMillis = nowMillis, providerId = providerId, state = state)
+
+    private fun sampleAuditRecord(
+        messageId: String,
+        category: String,
+    ): ClassificationAuditEntity = sampleOfferTestAuditRecord(nowMillis = nowMillis, messageId = messageId, category = category)
 
     private fun sampleOffer(
         offerId: String,
@@ -468,24 +546,174 @@ class WaveN171OfferSuppressionGuardsTest {
         expiry: Long?,
         isSaved: Boolean = false,
     ): ExtractedOfferEntity =
-        ExtractedOfferEntity(
+        sampleOfferTestEntity(
+            nowMillis = nowMillis,
             offerId = offerId,
             sourceSmsId = sourceSmsId,
-            senderAddress = "VM-SWIGGY-P",
-            merchantNormalized = "swiggy",
-            merchantDisplayName = "Swiggy",
-            couponCode = "SAVE50",
-            discountSummary = "Flat Rs.50 off",
-            expiryEpochMillis = expiry,
-            confidence = 0.95f,
-            status = ExtractedOfferStatus.ACTIVE,
-            sourceBodyPreview = "Secret promo body for $sourceSmsId",
-            receivedAtEpochMillis = nowMillis,
-            createdAtEpochMillis = nowMillis,
-            updatedAtEpochMillis = nowMillis,
-            category = ExtractedOfferCategory.FOOD,
+            expiry = expiry,
             isSaved = isSaved,
-            savedAtEpochMillis = if (isSaved) nowMillis else null,
-            dealUrl = "https://swiggy.com/deal/$offerId",
         )
 }
+
+private fun assertVisibleOfferFingerprintQueryPlans(sqliteDb: SupportSQLiteDatabase) {
+    val messageMetaFingerprintPlan =
+        explainQueryPlan(
+            sqliteDb,
+            """
+            SELECT
+                COUNT(*) AS row_count,
+                COALESCE(MAX(message_meta_id), 0) AS max_id,
+                COALESCE(SUM(message_meta_id), 0) AS sum_id
+            FROM message_meta
+            WHERE storage_state < 'PROVIDER_BACKED' OR storage_state > 'PROVIDER_BACKED'
+            """.trimIndent(),
+        )
+    assertTrue(
+        "Expected covering index on message_meta fingerprint query, got: $messageMetaFingerprintPlan",
+        messageMetaFingerprintPlan.contains(
+            "USING COVERING INDEX index_message_meta_storage_state_",
+        ),
+    )
+    assertFalse(
+        "Must not SCAN message_meta in fingerprint query, got: $messageMetaFingerprintPlan",
+        messageMetaFingerprintPlan.contains("SCAN message_meta"),
+    )
+    assertFalse(
+        "Unexpected temp B-tree in message_meta fingerprint query: $messageMetaFingerprintPlan",
+        messageMetaFingerprintPlan.contains("USE TEMP B-TREE"),
+    )
+
+    val spamAuditFingerprintPlan =
+        explainQueryPlan(
+            sqliteDb,
+            """
+            SELECT
+                COUNT(*) AS row_count,
+                COALESCE(MAX(rowid), 0) AS max_id,
+                COALESCE(SUM(rowid), 0) AS sum_id
+            FROM classification_audit_records
+            WHERE category = 'SPAM'
+            """.trimIndent(),
+        )
+    assertTrue(
+        "Expected covering index on classification_audit_records fingerprint query, got: $spamAuditFingerprintPlan",
+        spamAuditFingerprintPlan.contains(
+            "USING COVERING INDEX index_classification_audit_records_category",
+        ),
+    )
+    assertFalse(
+        "Must not SCAN classification_audit_records in fingerprint query, got: $spamAuditFingerprintPlan",
+        spamAuditFingerprintPlan.contains("SCAN classification_audit_records"),
+    )
+    assertFalse(
+        "Unexpected temp B-tree in classification_audit_records fingerprint query: $spamAuditFingerprintPlan",
+        spamAuditFingerprintPlan.contains("USE TEMP B-TREE"),
+    )
+}
+
+private fun assertSuppressionIndexesUsed(
+    queryName: String,
+    plan: String,
+) {
+    assertTrue(
+        "Expected covering index on suppression_tombstone in $queryName, got: $plan",
+        plan.contains("USING COVERING INDEX index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id"),
+    )
+    assertTrue(
+        "Expected covering index on message_meta in $queryName, got: $plan",
+        plan.contains("USING COVERING INDEX index_message_meta_protocol_provider_message_id_storage_state"),
+    )
+    assertFalse(
+        "Must not SCAN suppression_tombstone in $queryName, got: $plan",
+        plan.contains("SCAN suppression_tombstone"),
+    )
+    assertFalse(
+        "Must not SCAN message_meta in $queryName, got: $plan",
+        plan.contains("SCAN message_meta"),
+    )
+}
+
+private fun explainQueryPlan(
+    sqliteDb: SupportSQLiteDatabase,
+    sql: String,
+): String {
+    val lines = mutableListOf<String>()
+    sqliteDb.query("EXPLAIN QUERY PLAN $sql").use { cursor ->
+        while (cursor.moveToNext()) {
+            val detailIdx = cursor.getColumnIndex("detail")
+            lines += if (detailIdx >= 0) cursor.getString(detailIdx) else cursor.getString(cursor.columnCount - 1)
+        }
+    }
+    return lines.joinToString("\n")
+}
+
+private fun sampleOfferTestMeta(
+    nowMillis: Long,
+    providerId: Long?,
+    state: MessageStorageState,
+): MessageMetaEntity =
+    MessageMetaEntity(
+        threadId = 10L,
+        address = "VM-SWIGGY-P",
+        protocol = MessageProtocol.SMS,
+        providerMessageId = providerId,
+        storageState = state,
+        timestampMillis = nowMillis,
+        isRead = true,
+        displayTitle = "Swiggy",
+        previewSummary = "Secret promo body",
+        createdAtMillis = nowMillis,
+        updatedAtMillis = nowMillis,
+    )
+
+private fun sampleOfferTestAuditRecord(
+    nowMillis: Long,
+    messageId: String,
+    category: String,
+): ClassificationAuditEntity =
+    ClassificationAuditEntity(
+        messageId = messageId,
+        category = category,
+        customFolderName = null,
+        labelsCsv = "",
+        transactionScore = 0.0,
+        promotionScore = 0.9,
+        confidence = 0.95,
+        traiSuffix = "P",
+        traiPriorWeight = 0.5,
+        winningRuleId = "rule-promo",
+        rulePackVersion = "v1",
+        normalizedTemplateHash = "hash-$messageId",
+        phishingFlagged = false,
+        passbookEligible = false,
+        visibleInAllMessages = true,
+        evaluatedAtEpochMs = nowMillis,
+    )
+
+private fun sampleOfferTestEntity(
+    nowMillis: Long,
+    offerId: String,
+    sourceSmsId: String,
+    expiry: Long?,
+    isSaved: Boolean,
+): ExtractedOfferEntity =
+    ExtractedOfferEntity(
+        offerId = offerId,
+        sourceSmsId = sourceSmsId,
+        senderAddress = "VM-SWIGGY-P",
+        merchantNormalized = "swiggy",
+        merchantDisplayName = "Swiggy",
+        couponCode = "SAVE50",
+        discountSummary = "Flat Rs.50 off",
+        expiryEpochMillis = expiry,
+        confidence = 0.95f,
+        status = ExtractedOfferStatus.ACTIVE,
+        sourceBodyPreview = "Secret promo body for $sourceSmsId",
+        receivedAtEpochMillis = nowMillis,
+        createdAtEpochMillis = nowMillis,
+        updatedAtEpochMillis = nowMillis,
+        category = ExtractedOfferCategory.FOOD,
+        isSaved = isSaved,
+        savedAtEpochMillis = if (isSaved) nowMillis else null,
+        dealUrl = "https://swiggy.com/deal/$offerId",
+    )
