@@ -2,8 +2,10 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,18 +20,23 @@ import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.MergeType
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -44,6 +51,42 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelecti
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
+import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
+
+internal data class PassbookBulkReconciliationMenuVisibility(
+    val showMarkCleared: Boolean,
+    val showMarkUncleared: Boolean,
+)
+
+internal fun resolveBulkReconciliationMenuVisibility(
+    selectedTransactionIds: Set<String>,
+    annotations: Map<String, TransactionAnnotation>,
+): PassbookBulkReconciliationMenuVisibility {
+    val unlockedIds =
+        selectedTransactionIds.filter { txnId ->
+            annotations[txnId]?.reconciliationStatus != TransactionReconciliationStatus.RECONCILED
+        }
+    if (unlockedIds.isEmpty()) {
+        return PassbookBulkReconciliationMenuVisibility(
+            showMarkCleared = true,
+            showMarkUncleared = false,
+        )
+    }
+    val hasUncleared =
+        unlockedIds.any { txnId ->
+            (annotations[txnId]?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED) ==
+                TransactionReconciliationStatus.UNCLEARED
+        }
+    val hasCleared =
+        unlockedIds.any { txnId ->
+            annotations[txnId]?.reconciliationStatus == TransactionReconciliationStatus.CLEARED
+        }
+    return PassbookBulkReconciliationMenuVisibility(
+        showMarkCleared = hasUncleared,
+        showMarkUncleared = hasCleared,
+    )
+}
 
 @Suppress("LongParameterList")
 @Composable
@@ -64,6 +107,12 @@ internal fun PassbookActivityBulkSelectionBar(
     onMergeClick: (() -> Unit)? = null,
 ) {
     val actionsEnabled = selectedCount > 0
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(actionsEnabled) {
+        if (!actionsEnabled) {
+            moreMenuExpanded = false
+        }
+    }
     PrivateSmsBulkSelectionBar(
         selectedCountText =
             pluralStringResource(
@@ -85,6 +134,7 @@ internal fun PassbookActivityBulkSelectionBar(
             onClick = onRecategorizeClick,
             enabled = actionsEnabled,
             shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
@@ -104,6 +154,7 @@ internal fun PassbookActivityBulkSelectionBar(
             onClick = onAddTagClick,
             enabled = actionsEnabled,
             shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
@@ -119,96 +170,129 @@ internal fun PassbookActivityBulkSelectionBar(
                 modifier = Modifier.padding(start = 6.dp),
             )
         }
-        OutlinedButton(
-            onClick = onToggleExcludeSpendClick,
-            enabled = actionsEnabled && excludeSpendEnabled,
-            shape = CircleShape,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON),
-        ) {
-            Icon(
-                imageVector =
-                    if (allSelectedExcludedFromSpend) {
-                        Icons.Outlined.Visibility
-                    } else {
-                        Icons.Outlined.VisibilityOff
-                    },
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text =
-                    if (allSelectedExcludedFromSpend) {
-                        stringResource(R.string.passbook_bulk_action_include_spend)
-                    } else {
-                        stringResource(R.string.passbook_bulk_action_exclude_spend)
-                    },
-                modifier = Modifier.padding(start = 6.dp),
-            )
-        }
-        if (onMarkClearedClick != null) {
+        Box {
             OutlinedButton(
-                onClick = onMarkClearedClick,
-                enabled = actionsEnabled && reconciliationActionsEnabled,
+                onClick = { moreMenuExpanded = true },
+                enabled = actionsEnabled,
                 shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(PassbookBulkSelectionTestTags.MARK_CLEARED_BUTTON),
+                        .disclosureState(moreMenuExpanded)
+                        .testTag(PassbookBulkSelectionTestTags.MORE_ACTIONS_BUTTON),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
+                    imageVector = Icons.Outlined.MoreVert,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = stringResource(R.string.passbook_bulk_action_mark_cleared),
+                    text = stringResource(R.string.passbook_bulk_action_more),
                     modifier = Modifier.padding(start = 6.dp),
                 )
             }
-        }
-        if (onMarkUnclearedClick != null) {
-            OutlinedButton(
-                onClick = onMarkUnclearedClick,
-                enabled = actionsEnabled && reconciliationActionsEnabled,
-                shape = CircleShape,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookBulkSelectionTestTags.MARK_UNCLEARED_BUTTON),
+            DropdownMenu(
+                expanded = moreMenuExpanded,
+                onDismissRequest = { moreMenuExpanded = false },
+                modifier = Modifier.testTag(PassbookBulkSelectionTestTags.MORE_ACTIONS_MENU),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text =
+                                if (allSelectedExcludedFromSpend) {
+                                    stringResource(R.string.passbook_bulk_action_include_spend)
+                                } else {
+                                    stringResource(R.string.passbook_bulk_action_exclude_spend)
+                                },
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector =
+                                if (allSelectedExcludedFromSpend) {
+                                    Icons.Outlined.Visibility
+                                } else {
+                                    Icons.Outlined.VisibilityOff
+                                },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    enabled = actionsEnabled && excludeSpendEnabled,
+                    onClick = {
+                        moreMenuExpanded = false
+                        onToggleExcludeSpendClick()
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON),
                 )
-                Text(
-                    text = stringResource(R.string.passbook_bulk_action_mark_uncleared),
-                    modifier = Modifier.padding(start = 6.dp),
-                )
-            }
-        }
-        if (onMergeClick != null) {
-            OutlinedButton(
-                onClick = onMergeClick,
-                enabled = actionsEnabled && mergeEnabled,
-                shape = CircleShape,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookBulkSelectionTestTags.MERGE_BUTTON),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.MergeType,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = stringResource(R.string.passbook_bulk_action_merge),
-                    modifier = Modifier.padding(start = 6.dp),
-                )
+                if (onMarkClearedClick != null) {
+                    DropdownMenuItem(
+                        text = { Text(text = stringResource(R.string.passbook_bulk_action_mark_cleared)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        enabled = actionsEnabled && reconciliationActionsEnabled,
+                        onClick = {
+                            moreMenuExpanded = false
+                            onMarkClearedClick()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookBulkSelectionTestTags.MARK_CLEARED_BUTTON),
+                    )
+                }
+                if (onMarkUnclearedClick != null) {
+                    DropdownMenuItem(
+                        text = { Text(text = stringResource(R.string.passbook_bulk_action_mark_uncleared)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.RadioButtonUnchecked,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        enabled = actionsEnabled && reconciliationActionsEnabled,
+                        onClick = {
+                            moreMenuExpanded = false
+                            onMarkUnclearedClick()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookBulkSelectionTestTags.MARK_UNCLEARED_BUTTON),
+                    )
+                }
+                if (onMergeClick != null) {
+                    DropdownMenuItem(
+                        text = { Text(text = stringResource(R.string.passbook_bulk_action_merge)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.MergeType,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        enabled = actionsEnabled && mergeEnabled,
+                        onClick = {
+                            moreMenuExpanded = false
+                            onMergeClick()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookBulkSelectionTestTags.MERGE_BUTTON),
+                    )
+                }
             }
         }
     }

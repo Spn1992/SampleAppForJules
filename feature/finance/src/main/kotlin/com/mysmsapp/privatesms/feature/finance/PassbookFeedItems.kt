@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 
 internal data class PassbookTopBannerFlags(
+    val isRefreshing: Boolean = false,
     val hasLoadError: Boolean,
     val isFinanceLockEnabled: Boolean,
     val hasIntrusionAlert: Boolean,
@@ -19,6 +20,7 @@ internal data class PassbookTopBannerFlags(
 @Suppress("LongParameterList")
 internal class PassbookTopBannerSlots(
     val header: @Composable LazyItemScope.() -> Unit,
+    val refreshIndicator: @Composable LazyItemScope.() -> Unit = {},
     val loadErrorBanner: @Composable LazyItemScope.() -> Unit,
     val financeLockBanner: @Composable LazyItemScope.() -> Unit,
     val intrusionAlertBanner: @Composable LazyItemScope.() -> Unit,
@@ -81,6 +83,12 @@ internal fun LazyListScope.passbookTopHeaderAndBannerItems(
     slots: PassbookTopBannerSlots,
 ) {
     item(key = "passbook_header", contentType = PassbookListContentType.HEADER, content = slots.header)
+    optionalItem(
+        flags.isRefreshing,
+        "passbook_refresh_indicator",
+        PassbookListContentType.REFRESH_INDICATOR,
+        slots.refreshIndicator,
+    )
     optionalItem(flags.hasLoadError, "passbook_load_error_banner", PassbookListContentType.LOAD_ERROR_BANNER, slots.loadErrorBanner)
     optionalItem(flags.isFinanceLockEnabled, "finance_lock_banner", PassbookListContentType.FINANCE_LOCK_BANNER, slots.financeLockBanner)
     optionalItem(

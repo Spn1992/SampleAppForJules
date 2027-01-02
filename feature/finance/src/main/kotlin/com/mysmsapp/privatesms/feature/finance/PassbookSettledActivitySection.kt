@@ -102,6 +102,7 @@ import java.util.Locale
 
 internal enum class PassbookListContentType {
     HEADER,
+    REFRESH_INDICATOR,
     LOAD_ERROR_BANNER,
     FINANCE_LOCK_BANNER,
     INTRUSION_ALERT_BANNER,

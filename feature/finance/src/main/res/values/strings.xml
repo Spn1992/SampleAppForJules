@@ -834,8 +834,13 @@
     <string name="passbook_bulk_clear">Clear</string>
     <string name="passbook_bulk_action_category">Category</string>
     <string name="passbook_bulk_action_tag">Tag</string>
+    <string name="passbook_bulk_action_more">More</string>
     <string name="passbook_bulk_action_exclude_spend">Exclude</string>
     <string name="passbook_bulk_action_include_spend">Include</string>
+    <string name="passbook_refreshing">Refreshing passbook</string>
+    <string name="passbook_savings_goal_archived_snackbar">Savings goal archived</string>
+    <string name="passbook_filters_cleared_snackbar">All filters cleared</string>
+    <string name="passbook_account_hidden_snackbar">Account hidden</string>
     <string name="passbook_bulk_category_sheet_title">Set category</string>
     <plurals name="passbook_bulk_category_sheet_subtitle">
         <item quantity="one">Applies to %1$d selected transaction offline.</item>

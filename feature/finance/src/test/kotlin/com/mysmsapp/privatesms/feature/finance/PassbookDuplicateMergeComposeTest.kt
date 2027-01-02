@@ -154,14 +154,23 @@ class PassbookDuplicateMergeComposeTest {
 
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertIsDisplayed()
         composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.MORE_ACTIONS_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.MERGE_BUTTON)
             .assertHeightIsAtLeast(48.dp)
             .assertIsNotEnabled()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).performClick()
+        composeRule.waitForIdle()
 
-        // Tap second compatible row -> 2 selected -> Merge button becomes enabled
+        // Tap second compatible row -> 2 selected -> Merge button in More overflow becomes enabled
         composeRule.onNodeWithTag("txn_row_manual_${manualExpense.id}").performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.MORE_ACTIONS_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.MERGE_BUTTON)
             .assertIsEnabled()

@@ -1449,6 +1449,12 @@ fun PassbookScreen(
             onSkipOccurrence = effectiveOnSkipDueManualRecurringOccurrence,
             onUndoSkipOccurrence = effectiveOnUndoSkipDueManualRecurringOccurrence,
         )
+    val showQuickActionUndoSnackbar =
+        rememberPassbookQuickActionUndoLauncher(
+            isFinanceLocked = state.isFinanceLocked,
+            snackbarHostState = snackbarHostState,
+        )
+    val quickActionCallbacks = LocalPassbookQuickActionCallbacks.current
     LaunchedEffect(state.isFinanceLocked) {
         if (state.isFinanceLocked) {
             showBulkCategorySheet = false
@@ -1788,44 +1794,61 @@ fun PassbookScreen(
                         }
                     val bulkReconciliationCallback =
                         LocalPassbookReconciliationCallbacks.current.onBulkSetReconciliationStatus
+                    val reconciliationVisibility =
+                        remember(effectiveSelectedTransactionIds, effectiveState.transactionAnnotations) {
+                            resolveBulkReconciliationMenuVisibility(
+                                selectedTransactionIds = effectiveSelectedTransactionIds,
+                                annotations = effectiveState.transactionAnnotations,
+                            )
+                        }
                     PassbookActivityBulkSelectionBar(
                         selectedCount = effectiveSelectedTransactionIds.size,
                         allSelectedExcludedFromSpend = allSelectedExcludedFromSpend,
-                        excludeSpendEnabled = eligibleExcludeIds.isNotEmpty(),
-                        reconciliationActionsEnabled = effectiveSelectedTransactionIds.isNotEmpty(),
-                        mergeEnabled = selectedPairForMerge != null,
+                        excludeSpendEnabled = eligibleExcludeIds.isNotEmpty() && !state.isFinanceLocked,
+                        reconciliationActionsEnabled = effectiveSelectedTransactionIds.isNotEmpty() && !state.isFinanceLocked,
+                        mergeEnabled = selectedPairForMerge != null && !state.isFinanceLocked,
                         onSelectAllVisible = effectiveOnSelectAllVisible,
                         onClearSelection = effectiveOnClearTransactionSelection,
                         onRecategorizeClick = { showBulkCategorySheet = true },
                         onAddTagClick = { showBulkTagSheet = true },
-                        onMarkClearedClick = {
-                            executeBulkReconciliationAction(
-                                context = context,
-                                selectedIds = selectedTransactionIdsState.value,
-                                targetStatus = TransactionReconciliationStatus.CLEARED,
-                                onBulkSetReconciliationStatus = bulkReconciliationCallback,
-                                onLocalFeedback = { kind, undoAction ->
-                                    localBulkFeedbackSeq += 1L
-                                    localSelectedTransactionIds = emptySet()
-                                    localSelectionModeActive = false
-                                    localBulkFeedback = PassbookBulkActionFeedback(localBulkFeedbackSeq, kind, undoAction)
-                                },
-                            )
-                        },
-                        onMarkUnclearedClick = {
-                            executeBulkReconciliationAction(
-                                context = context,
-                                selectedIds = selectedTransactionIdsState.value,
-                                targetStatus = TransactionReconciliationStatus.UNCLEARED,
-                                onBulkSetReconciliationStatus = bulkReconciliationCallback,
-                                onLocalFeedback = { kind, undoAction ->
-                                    localBulkFeedbackSeq += 1L
-                                    localSelectedTransactionIds = emptySet()
-                                    localSelectionModeActive = false
-                                    localBulkFeedback = PassbookBulkActionFeedback(localBulkFeedbackSeq, kind, undoAction)
-                                },
-                            )
-                        },
+                        onMarkClearedClick =
+                            if (reconciliationVisibility.showMarkCleared) {
+                                {
+                                    executeBulkReconciliationAction(
+                                        context = context,
+                                        selectedIds = selectedTransactionIdsState.value,
+                                        targetStatus = TransactionReconciliationStatus.CLEARED,
+                                        onBulkSetReconciliationStatus = bulkReconciliationCallback,
+                                        onLocalFeedback = { kind, undoAction ->
+                                            localBulkFeedbackSeq += 1L
+                                            localSelectedTransactionIds = emptySet()
+                                            localSelectionModeActive = false
+                                            localBulkFeedback = PassbookBulkActionFeedback(localBulkFeedbackSeq, kind, undoAction)
+                                        },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        onMarkUnclearedClick =
+                            if (reconciliationVisibility.showMarkUncleared) {
+                                {
+                                    executeBulkReconciliationAction(
+                                        context = context,
+                                        selectedIds = selectedTransactionIdsState.value,
+                                        targetStatus = TransactionReconciliationStatus.UNCLEARED,
+                                        onBulkSetReconciliationStatus = bulkReconciliationCallback,
+                                        onLocalFeedback = { kind, undoAction ->
+                                            localBulkFeedbackSeq += 1L
+                                            localSelectedTransactionIds = emptySet()
+                                            localSelectionModeActive = false
+                                            localBulkFeedback = PassbookBulkActionFeedback(localBulkFeedbackSeq, kind, undoAction)
+                                        },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         onMergeClick = {
                             selectedPairForMerge?.let { pair ->
                                 duplicateMergeController.openMergePreviewPair(
@@ -1899,6 +1922,7 @@ fun PassbookScreen(
                     passbookTopHeaderAndBannerItems(
                         flags =
                             PassbookTopBannerFlags(
+                                isRefreshing = state.isLoading,
                                 hasLoadError = resolvedLoadErrorMessage != null,
                                 isFinanceLockEnabled = state.isFinanceLockEnabled,
                                 hasIntrusionAlert = canShowFinanceIntrusionAudit && unacknowledgedIntrusionCount > 0,
@@ -1923,6 +1947,7 @@ fun PassbookScreen(
                                         onOpenOffersClick = onOpenOffersClick,
                                     )
                                 },
+                                refreshIndicator = { PassbookInPlaceRefreshIndicator() },
                                 loadErrorBanner = {
                                     AccessibleStatusBanner(
                                         message = checkNotNull(resolvedLoadErrorMessage),
@@ -2458,8 +2483,42 @@ fun PassbookScreen(
                                     effectiveState.selectedAccountId?.let(onToggleAccountFilter)
                                 },
                                 onClearAllFilters = {
+                                    val filterSnapshot = capturePassbookActivityFilterSnapshot(effectiveState)
                                     effectiveOnClearCalendarDate()
                                     onClearAllFilters()
+                                    if (filterSnapshot.hasAnyActiveFilterOrSort()) {
+                                        showQuickActionUndoSnackbar(
+                                            resources.getString(R.string.passbook_filters_cleared_snackbar),
+                                        ) {
+                                            val restoreCallback = quickActionCallbacks.onRestoreActivityFilters
+                                            if (restoreCallback != null) {
+                                                if (onToggleCalendarDate == null) {
+                                                    localSelectedCalendarDate = filterSnapshot.selectedCalendarDate
+                                                }
+                                                restoreCallback(filterSnapshot)
+                                            } else {
+                                                restoreActivityFiltersFallback(
+                                                    snapshot = filterSnapshot,
+                                                    onSearchQueryChange = onSearchQueryChange,
+                                                    onSelectDirectionFilter = onSelectDirectionFilter,
+                                                    onSelectReconciliationFilter =
+                                                        activityReconciliationCallbacks.onSelectReconciliationFilter,
+                                                    onSelectActivitySortOrder = onSelectActivitySortOrder,
+                                                    onToggleAccountFilter = onToggleAccountFilter,
+                                                    onToggleCategoryKeyFilter = effectiveOnToggleCategoryKeyFilter,
+                                                    onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,
+                                                    onToggleTagFilter = effectiveOnToggleTagFilter,
+                                                    onTogglePaymentRailFilter = effectiveOnTogglePaymentRailFilter,
+                                                    onToggleMerchantFilter = effectiveOnToggleMerchantFilter,
+                                                    onToggleTrendMonthFilter = effectiveOnToggleTrendMonthFilter,
+                                                    onToggleRecurringBillFilter = effectiveOnToggleRecurringBillFilter,
+                                                    onSetAmountRangeFilter = effectiveOnSetAmountRangeFilter,
+                                                    onSelectPeriodScope = effectiveOnSelectPeriodScope,
+                                                    onToggleCalendarDate = effectiveOnToggleCalendarDate,
+                                                )
+                                            }
+                                        }
+                                    }
                                 },
                                 savedFilterPresets =
                                     if (!state.isFinanceLocked) {
@@ -2860,7 +2919,17 @@ fun PassbookScreen(
                                                 },
                                                 onToggleArchiveGoal = { goal ->
                                                     if (!state.isFinanceLocked) {
-                                                        effectiveOnSetSavingsGoalArchived(goal.goalId, !goal.isArchived)
+                                                        val nextArchived = !goal.isArchived
+                                                        effectiveOnSetSavingsGoalArchived(goal.goalId, nextArchived)
+                                                        if (nextArchived) {
+                                                            showQuickActionUndoSnackbar(
+                                                                resources.getString(
+                                                                    R.string.passbook_savings_goal_archived_snackbar,
+                                                                ),
+                                                            ) {
+                                                                effectiveOnSetSavingsGoalArchived(goal.goalId, false)
+                                                            }
+                                                        }
                                                     }
                                                 },
                                                 modifier =
@@ -3250,7 +3319,13 @@ fun PassbookScreen(
                     openManageAccountsEditManualAccountId = null
                     returnToDebtPlannerOnManageAccountsDismiss = false
                 },
-                onSetAccountHidden = effectiveOnSetAccountHidden,
+                onSetAccountHidden =
+                    wrapAccountHiddenWithUndo(
+                        isFinanceLocked = state.isFinanceLocked,
+                        hiddenMessage = resources.getString(R.string.passbook_account_hidden_snackbar),
+                        setHidden = effectiveOnSetAccountHidden,
+                        showUndoSnackbar = showQuickActionUndoSnackbar,
+                    ),
                 onRestoreAllHiddenAccounts = effectiveOnRestoreAllHiddenAccounts,
                 onSetAccountNickname = effectiveOnSetAccountNickname,
                 onSetCreditCardConfig = effectiveOnSetCreditCardConfig,
@@ -3258,7 +3333,13 @@ fun PassbookScreen(
                 onClearCashWalletOpeningBalance = effectiveOnClearCashWalletOpeningBalance,
                 onCreateManualAccount = onCreateManualAccount,
                 onUpdateManualAccount = onUpdateManualAccount,
-                onSetManualAccountHidden = effectiveOnSetManualAccountHidden,
+                onSetManualAccountHidden =
+                    wrapAccountHiddenWithUndo(
+                        isFinanceLocked = state.isFinanceLocked,
+                        hiddenMessage = resources.getString(R.string.passbook_account_hidden_snackbar),
+                        setHidden = effectiveOnSetManualAccountHidden,
+                        showUndoSnackbar = showQuickActionUndoSnackbar,
+                    ),
                 onDeleteManualAccount = effectiveOnDeleteManualAccount,
                 onDeleteManualCashExpense = effectiveOnDeleteManualCashExpense,
                 onSaveOfflineFxRate = effectiveOnSaveOfflineFxRate,

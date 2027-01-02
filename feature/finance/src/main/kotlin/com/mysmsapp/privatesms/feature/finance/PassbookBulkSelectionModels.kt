@@ -11,6 +11,8 @@ object PassbookBulkSelectionTestTags {
     const val CLEAR_SELECTION_BUTTON = "passbook_activity_bulk_clear_btn"
     const val RECATEGORIZE_BUTTON = "passbook_activity_bulk_recategorize_btn"
     const val ADD_TAG_BUTTON = "passbook_activity_bulk_add_tag_btn"
+    const val MORE_ACTIONS_BUTTON = "passbook_activity_bulk_more_btn"
+    const val MORE_ACTIONS_MENU = "passbook_activity_bulk_more_menu"
     const val TOGGLE_EXCLUDE_BUTTON = "passbook_activity_bulk_toggle_exclude_btn"
     const val MARK_CLEARED_BUTTON = "passbook_activity_bulk_mark_cleared_btn"
     const val MARK_UNCLEARED_BUTTON = "passbook_activity_bulk_mark_uncleared_btn"

@@ -8556,6 +8556,35 @@ class PassbookViewModel(
         }
     }
 
+    fun restoreActivityFilters(snapshot: PassbookActivityFilterSnapshot) {
+        if (isFinanceMutationBlocked()) return
+        periodScopeFlow.value = snapshot.periodScope
+        _uiState.update { current ->
+            current.copy(
+                selectedAccountId = snapshot.selectedAccountId,
+                searchQuery = snapshot.searchQuery,
+                directionFilter = snapshot.directionFilter,
+                reconciliationFilter = snapshot.reconciliationFilter,
+                activitySortOrder = snapshot.activitySortOrder,
+                selectedCurrencyCode = snapshot.selectedCurrencyCode,
+                selectedTag = snapshot.selectedTag,
+                selectedPaymentRail = snapshot.selectedPaymentRail,
+                selectedCategory = snapshot.selectedCategory,
+                selectedCategoryKey = snapshot.selectedCategoryKey,
+                selectedMerchantKey = snapshot.selectedMerchantKey,
+                selectedMerchantLabel = snapshot.selectedMerchantLabel,
+                selectedTrendYearMonth = snapshot.selectedTrendYearMonth,
+                selectedRecurringMerchantKey = snapshot.selectedRecurringMerchantKey,
+                selectedRecurringMerchantLabel = snapshot.selectedRecurringMerchantLabel,
+                minAmountPaise = snapshot.minAmountPaise,
+                maxAmountPaise = snapshot.maxAmountPaise,
+                selectedCalendarDate = snapshot.selectedCalendarDate,
+                savedFilterPresetFeedback = null,
+                periodScope = snapshot.periodScope,
+            )
+        }
+    }
+
     fun saveCurrentFiltersAsPreset(rawName: String): PassbookSavedFilterPresetSaveResult {
         if (isFinanceMutationBlocked()) {
             return PassbookSavedFilterPresetSaveResult.Error(PassbookSavedFilterPresetSaveError.LOCKED)
