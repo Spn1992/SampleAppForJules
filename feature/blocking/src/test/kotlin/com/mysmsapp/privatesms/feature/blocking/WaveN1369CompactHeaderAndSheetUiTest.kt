@@ -149,9 +149,16 @@ class WaveN1369CompactHeaderAndSheetUiTest {
         }
         composeRule.waitForIdle()
 
+        val buttonMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val noSelectedMatcher = SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected)
+        val noToggleableMatcher = SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState)
+
         composeRule
             .onNodeWithTag("blocking_rule_kind_filter_chip")
             .assertIsDisplayed()
+            .assert(buttonMatcher)
+            .assert(noSelectedMatcher)
+            .assert(noToggleableMatcher)
             .assertTextContains("All", substring = true)
             .performClick()
         composeRule.waitForIdle()
@@ -179,6 +186,9 @@ class WaveN1369CompactHeaderAndSheetUiTest {
         composeRule.onNodeWithTag("blocking_rule_kind_picker_sheet").assertDoesNotExist()
         composeRule
             .onNodeWithTag("blocking_rule_kind_filter_chip")
+            .assert(buttonMatcher)
+            .assert(noSelectedMatcher)
+            .assert(noToggleableMatcher)
             .assertTextContains("Advanced pattern", substring = true)
     }
 

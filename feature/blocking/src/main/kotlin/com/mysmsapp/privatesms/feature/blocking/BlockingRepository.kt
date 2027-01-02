@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
@@ -550,6 +551,10 @@ class BlockingRepository internal constructor(
     ): Trai1909ReportItem {
         val cleanSender = senderAddress.trim()
         val normalizedSender = senderAddressNormalizer.normalize(cleanSender)
+        val visibility = resolveVaultVisibility()
+        if (!BlockingVaultPolicy.isTrai1909ReportVisible(cleanSender, normalizedSender, visibility)) {
+            throw IllegalStateException("Cannot record 1909 report while Private Vault is locked.")
+        }
         val cleanExcerpt = complaintExcerpt.trim()
         val status =
             when (result) {
@@ -940,37 +945,18 @@ class BlockingRepository internal constructor(
                         observeUnknownSenderContext(),
                         observeTrustedSenders().conflate().distinctUntilChanged(),
                         restoredOverrideVersion,
-                    ) { messages, rules, (quarantineMode, normalizedOutboundSenders), trustedSenders, _ ->
+                    ) { messages, rules, unknownSenderContext, trustedSenders, _ ->
                         if (trustedSenders != cachedTrustedSendersSource) {
                             cachedTrustedSendersSource = trustedSenders.toList()
                             compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
                         }
-                        latestPreviewSnapshot =
-                            DraftRulePreviewSnapshot(
-                                candidates = messages,
-                                compiledTrustedSenders = compiledTrustedSenders,
-                            )
-                        val isUnknownSenderMessage =
-                            buildUnknownSenderPredicate(
-                                quarantineMode = quarantineMode,
-                                messages = messages,
-                                normalizedOutboundSenders = normalizedOutboundSenders,
-                            )
-                        val matched =
-                            matchCache.evaluateCandidates(
-                                messages = messages,
-                                rules = rules,
-                                matcher = blockRuleMatcher,
-                                isUnknownSenderMessage = isUnknownSenderMessage,
-                                savedContactStatusBySender = resolveSavedContactStatusForQuarantine(rules, messages),
-                            )
-                        scanConfig.onCandidatesEvaluated()
-                        if (matched.isEmpty()) return@combine emptyList()
-                        val restoredIds = loadRestoredOverrideMessageIds(matched.map { it.smsId })
-                        matched.filterNot { item ->
-                            item.smsId in restoredIds ||
-                                compiledTrustedSenders.isTrusted(item.senderAddress)
-                        }
+                        evaluateQuarantineEmission(
+                            matchCache = matchCache,
+                            messages = messages,
+                            rules = rules,
+                            unknownSenderContext = unknownSenderContext,
+                            compiledTrustedSenders = compiledTrustedSenders,
+                        )
                     }.distinctUntilChanged(),
                 )
             } finally {
@@ -979,24 +965,72 @@ class BlockingRepository internal constructor(
         }.flowOn(scanConfig.computeDispatcher)
     }
 
-    private fun resolveSavedContactStatusForQuarantine(
-        rules: List<BlockRuleEntity>,
+    private suspend fun evaluateQuarantineEmission(
+        matchCache: QuarantinedRuleMatchCache,
         messages: List<QuarantineCandidateMessageProjection>,
-    ): Map<String, Boolean> {
-        val hasBodyRules =
-            rules.any { rule ->
-                rule.isEnabled &&
-                    (
-                        rule.ruleType == BlockRuleType.KEYWORD.name ||
-                            rule.ruleType == BlockingRuleKind.REGEX.storageType
-                    )
+        rules: List<BlockRuleEntity>,
+        unknownSenderContext: Pair<UnknownSenderQuarantineMode, Set<String>>,
+        compiledTrustedSenders: CompiledTrustedSenders,
+    ): List<QuarantinedMessageItem> {
+        val (quarantineMode, normalizedOutboundSenders) = unknownSenderContext
+        val hasBodyRules = hasEnabledBodyRules(rules)
+        val resolvedBodyContactStatus =
+            if (hasBodyRules) {
+                resolveSavedContactStatusForCandidatesOrNull(messages)
+            } else {
+                null
             }
-        return if (hasBodyRules) {
-            resolveSavedContactStatusForCandidates(messages)
-        } else {
-            emptyMap()
+        latestPreviewSnapshot =
+            DraftRulePreviewSnapshot(
+                candidates = messages,
+                compiledTrustedSenders = compiledTrustedSenders,
+                savedContactStatusBySender = resolvedBodyContactStatus,
+            )
+        val isUnknownSenderMessage =
+            buildUnknownSenderPredicate(
+                quarantineMode = quarantineMode,
+                messages = messages,
+                normalizedOutboundSenders = normalizedOutboundSenders,
+                preResolvedSavedContactStatus =
+                    if (hasBodyRules) {
+                        PreResolvedContactStatus.Resolved(resolvedBodyContactStatus)
+                    } else {
+                        PreResolvedContactStatus.NotAttempted
+                    },
+            )
+        val matched =
+            matchCache.evaluateCandidates(
+                messages = messages,
+                rules = rules,
+                matcher = blockRuleMatcher,
+                isUnknownSenderMessage = isUnknownSenderMessage,
+                savedContactStatusBySender = resolvedBodyContactStatus.orEmpty(),
+            )
+        scanConfig.onCandidatesEvaluated()
+        if (matched.isEmpty()) return emptyList()
+        val restoredIds = loadRestoredOverrideMessageIds(matched.map { it.smsId })
+        return matched.filterNot { item ->
+            item.smsId in restoredIds ||
+                compiledTrustedSenders.isTrusted(item.senderAddress)
         }
     }
+
+    private sealed interface PreResolvedContactStatus {
+        data object NotAttempted : PreResolvedContactStatus
+
+        data class Resolved(
+            val statusBySender: Map<String, Boolean>?,
+        ) : PreResolvedContactStatus
+    }
+
+    private fun hasEnabledBodyRules(rules: List<BlockRuleEntity>): Boolean =
+        rules.any { rule ->
+            rule.isEnabled &&
+                (
+                    rule.ruleType == BlockRuleType.KEYWORD.name ||
+                        rule.ruleType == BlockingRuleKind.REGEX.storageType
+                )
+        }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeUnknownSenderContext(): Flow<Pair<UnknownSenderQuarantineMode, Set<String>>> =
@@ -1028,36 +1062,33 @@ class BlockingRepository internal constructor(
         quarantineMode: UnknownSenderQuarantineMode,
         messages: List<QuarantineCandidateMessageProjection>,
         normalizedOutboundSenders: Set<String> = emptySet(),
+        preResolvedSavedContactStatus: PreResolvedContactStatus = PreResolvedContactStatus.NotAttempted,
     ): (String, String) -> Boolean {
         val hasContactsPermission = contactsResolver.hasReadContactsPermission()
         if (!quarantineMode.isEnabled || !hasContactsPermission) {
             return { _, _ -> false }
         }
-        val phoneSenders =
-            messages
-                .asSequence()
-                .take(scanConfig.maxMessagesToScan)
-                .filter { message ->
-                    val normalized = SenderAddressNormalizer.DEFAULT.normalize(message.senderAddress)
-                    UnknownSenderQuarantinePolicy.shouldQuarantine(
-                        UnknownSenderQuarantineInput(
-                            senderAddress = message.senderAddress,
-                            quarantineMode = quarantineMode,
-                            messageBody = message.previewBody,
-                            hasReadContactsPermission = hasContactsPermission,
-                            hasOutboundParticipation = normalized.isNotBlank() && normalized in normalizedOutboundSenders,
-                        ),
-                    )
-                }.map { it.senderAddress }
-                .distinct()
-                .toList()
-        if (phoneSenders.isEmpty()) {
-            return { _, _ -> false }
-        }
         val savedStatusBySender =
-            runCatching { contactsResolver.resolveSavedContactStatus(phoneSenders) }
-                .getOrNull()
-                ?: return { _, _ -> false }
+            when (preResolvedSavedContactStatus) {
+                is PreResolvedContactStatus.Resolved ->
+                    preResolvedSavedContactStatus.statusBySender ?: return { _, _ -> false }
+
+                PreResolvedContactStatus.NotAttempted -> {
+                    val phoneSenders =
+                        collectUnknownSenderPhoneCandidates(
+                            quarantineMode = quarantineMode,
+                            messages = messages,
+                            normalizedOutboundSenders = normalizedOutboundSenders,
+                            hasContactsPermission = hasContactsPermission,
+                        )
+                    if (phoneSenders.isEmpty()) {
+                        return { _, _ -> false }
+                    }
+                    runCatching { contactsResolver.resolveSavedContactStatus(phoneSenders) }
+                        .getOrNull()
+                        ?: return { _, _ -> false }
+                }
+            }
         return { sender, body ->
             val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
             val hasOutboundParticipation =
@@ -1075,14 +1106,81 @@ class BlockingRepository internal constructor(
         }
     }
 
+    private fun collectUnknownSenderPhoneCandidates(
+        quarantineMode: UnknownSenderQuarantineMode,
+        messages: List<QuarantineCandidateMessageProjection>,
+        normalizedOutboundSenders: Set<String>,
+        hasContactsPermission: Boolean,
+    ): List<String> =
+        messages
+            .asSequence()
+            .take(scanConfig.maxMessagesToScan)
+            .filter { message ->
+                val normalized = SenderAddressNormalizer.DEFAULT.normalize(message.senderAddress)
+                UnknownSenderQuarantinePolicy.shouldQuarantine(
+                    UnknownSenderQuarantineInput(
+                        senderAddress = message.senderAddress,
+                        quarantineMode = quarantineMode,
+                        messageBody = message.previewBody,
+                        hasReadContactsPermission = hasContactsPermission,
+                        hasOutboundParticipation = normalized.isNotBlank() && normalized in normalizedOutboundSenders,
+                    ),
+                )
+            }.map { it.senderAddress }
+            .distinct()
+            .toList()
+
+    private fun isQuarantinedItemVisible(
+        item: QuarantinedMessageItem,
+        visibility: BlockingVaultVisibility,
+        resolvedMetasBySmsId: Map<String, MessageMetaEntity>,
+    ): Boolean {
+        if (visibility == BlockingVaultVisibility.Unrestricted) return true
+        if (resolvedMetasBySmsId[item.smsId]?.storageState == MessageStorageState.VAULT_OWNED) {
+            return false
+        }
+        return visibility.isAddressVisible(item.senderAddress)
+    }
+
+    private suspend fun filterVisibleQuarantinedItems(
+        uniqueItems: List<QuarantinedMessageItem>,
+        visibility: BlockingVaultVisibility,
+    ): List<QuarantinedMessageItem> =
+        when (visibility) {
+            BlockingVaultVisibility.Unrestricted -> uniqueItems
+            BlockingVaultVisibility.FailClosed -> emptyList()
+            is BlockingVaultVisibility.Filtered -> {
+                val resolvedMetas =
+                    resolveVaultTrashMetasWithReconciliation(
+                        smsIds = uniqueItems.map { it.smsId },
+                        vaultTrashDao = vaultTrashDao,
+                        reconcileProviderUri = null,
+                    )
+                uniqueItems.filter { isQuarantinedItemVisible(it, visibility, resolvedMetas) }
+            }
+        }
+
     suspend fun restoreQuarantinedMessage(
         item: QuarantinedMessageItem,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
+        val visibility = resolveVaultVisibility()
+        if (visibility != BlockingVaultVisibility.Unrestricted) {
+            if (visibility == BlockingVaultVisibility.FailClosed) return
+            val resolvedMetas =
+                resolveVaultTrashMetasWithReconciliation(
+                    smsIds = listOf(item.smsId),
+                    vaultTrashDao = vaultTrashDao,
+                    reconcileProviderUri = null,
+                )
+            if (!isQuarantinedItemVisible(item, visibility, resolvedMetas)) return
+        }
         val reason = item.reason
         val deletedSenderRule =
             if (reason is QuarantineReason.BlockedRule && reason.ruleKind == BlockingRuleKind.SENDER) {
-                blockRuleDao.getRuleById(reason.ruleId)
+                blockRuleDao
+                    .getRuleById(reason.ruleId)
+                    ?.takeIf { BlockingVaultPolicy.isBlockRuleEntityVisible(it, visibility) }
             } else {
                 null
             }
@@ -1094,6 +1192,7 @@ class BlockingRepository internal constructor(
                 passbookDao = passbookDao,
                 blockRuleDao = blockRuleDao,
                 item = item,
+                senderRuleIdToDelete = deletedSenderRule?.ruleId,
                 nowEpochMillis = nowEpochMillis,
             )
         }
@@ -1109,14 +1208,12 @@ class BlockingRepository internal constructor(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): BatchRestoreResult {
         val uniqueItems = items.distinctBy { it.smsId }
-        if (uniqueItems.isEmpty()) {
-            return BatchRestoreResult(
-                restoredCount = 0,
-                preservedBroadRuleKinds = emptySet(),
-            )
-        }
+        if (uniqueItems.isEmpty()) return BatchRestoreResult(restoredCount = 0, preservedBroadRuleKinds = emptySet())
+        val visibility = resolveVaultVisibility()
+        val visibleItems = filterVisibleQuarantinedItems(uniqueItems, visibility)
+        if (visibleItems.isEmpty()) return BatchRestoreResult(restoredCount = 0, preservedBroadRuleKinds = emptySet())
         val overrides =
-            uniqueItems.map { item ->
+            visibleItems.map { item ->
                 SingleMessageOverrideEntity(
                     messageId = item.smsId,
                     targetCategory = SmsCategory.PERSONAL.name,
@@ -1124,9 +1221,36 @@ class BlockingRepository internal constructor(
                     updatedAtEpochMs = nowEpochMillis,
                 )
             }
+        val (senderRuleIdsToDelete, preservedBroadKinds) = collectRestoreRuleTargets(visibleItems)
+        val visibleSenderRulesToDelete =
+            if (senderRuleIdsToDelete.isEmpty()) {
+                emptyList()
+            } else {
+                blockRuleDao
+                    .getRulesByIds(senderRuleIdsToDelete)
+                    .filter { BlockingVaultPolicy.isBlockRuleEntityVisible(it, visibility) }
+            }
+        val ruleIdsToDelete = visibleSenderRulesToDelete.map { it.ruleId }
+        val deletedNumericSenderRules =
+            visibleSenderRulesToDelete.filter { it.isEnabled && it.isNumericSenderRule() }
+        val smsIds = visibleItems.map { it.smsId }
+        runInTransactionIfAvailable {
+            executeRestoreWrites(overrides, smsIds, ruleIdsToDelete, nowEpochMillis)
+        }
+        restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
+        mirrorSystemChangesIfEnabled(
+            numbersToUnblock = deletedNumericSenderRules.map { it.pattern },
+        )
+        return BatchRestoreResult(
+            restoredCount = visibleItems.size,
+            preservedBroadRuleKinds = preservedBroadKinds,
+        )
+    }
+
+    private fun collectRestoreRuleTargets(items: List<QuarantinedMessageItem>): Pair<List<String>, Set<BlockingRuleKind>> {
         val senderRuleIdsToDelete = LinkedHashSet<String>()
         val preservedBroadKinds = LinkedHashSet<BlockingRuleKind>()
-        for (item in uniqueItems) {
+        for (item in items) {
             val reason = item.reason
             if (reason is QuarantineReason.BlockedRule) {
                 if (reason.ruleKind == BlockingRuleKind.SENDER) {
@@ -1136,32 +1260,7 @@ class BlockingRepository internal constructor(
                 }
             }
         }
-        val smsIds = uniqueItems.map { it.smsId }
-        val ruleIdsToDelete = senderRuleIdsToDelete.toList()
-        val deletedNumericSenderRules =
-            if (ruleIdsToDelete.isEmpty()) {
-                emptyList()
-            } else {
-                blockRuleDao
-                    .getRulesByIds(ruleIdsToDelete)
-                    .filter { it.isEnabled && it.isNumericSenderRule() }
-            }
-        val db = database
-        if (db != null) {
-            db.withTransaction {
-                executeRestoreWrites(overrides, smsIds, ruleIdsToDelete, nowEpochMillis)
-            }
-        } else {
-            executeRestoreWrites(overrides, smsIds, ruleIdsToDelete, nowEpochMillis)
-        }
-        restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
-        mirrorSystemChangesIfEnabled(
-            numbersToUnblock = deletedNumericSenderRules.map { it.pattern },
-        )
-        return BatchRestoreResult(
-            restoredCount = uniqueItems.size,
-            preservedBroadRuleKinds = preservedBroadKinds,
-        )
+        return senderRuleIdsToDelete.toList() to preservedBroadKinds
     }
 
     private suspend fun executeRestoreWrites(
@@ -1216,17 +1315,19 @@ class BlockingRepository internal constructor(
                 orphanedCount = 0,
             )
         }
-        val partition = partitionQuarantinedMetaIds(uniqueIds)
+        val visibility = resolveVaultVisibility()
+        val partition = partitionQuarantinedMetaIds(uniqueIds, visibility)
         return when (mode) {
             QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN ->
-                moveQuarantinedMessagesToRecycleBin(uniqueIds, partition)
+                moveQuarantinedMessagesToRecycleBin(partition)
 
             QuarantineBatchDeleteMode.DELETE_PERMANENTLY ->
-                permanentlyDeleteQuarantinedMessages(uniqueIds, partition)
+                permanentlyDeleteQuarantinedMessages(partition)
         }
     }
 
     private data class QuarantinedMetaPartition(
+        val allowedSmsIds: List<String>,
         val providerBackedMetaIds: List<Long>,
         val trashOwnedMetaIds: List<Long>,
         val vaultOwnedMetaIds: List<Long>,
@@ -1239,13 +1340,18 @@ class BlockingRepository internal constructor(
             get() = trackedMetaCount > 0
     }
 
-    private suspend fun partitionQuarantinedMetaIds(uniqueIds: List<String>): QuarantinedMetaPartition {
+    private suspend fun partitionQuarantinedMetaIds(
+        uniqueIds: List<String>,
+        visibility: BlockingVaultVisibility,
+    ): QuarantinedMetaPartition {
         val resolvedMetasBySmsId =
             resolveVaultTrashMetasWithReconciliation(
                 smsIds = uniqueIds,
                 vaultTrashDao = vaultTrashDao,
                 reconcileProviderUri = reconcileProviderUri,
             )
+        val allowVaultOwned = visibility == BlockingVaultVisibility.Unrestricted
+        val allowedSmsIds = ArrayList<String>(uniqueIds.size)
         val providerBackedMetaIds = LinkedHashSet<Long>()
         val trashOwnedMetaIds = LinkedHashSet<Long>()
         val vaultOwnedMetaIds = LinkedHashSet<Long>()
@@ -1253,16 +1359,31 @@ class BlockingRepository internal constructor(
         for (smsId in uniqueIds) {
             val meta = resolvedMetasBySmsId[smsId]
             if (meta == null) {
+                allowedSmsIds += smsId
                 orphanedCount++
                 continue
             }
             when (meta.storageState) {
-                MessageStorageState.PROVIDER_BACKED -> providerBackedMetaIds += meta.messageMetaId
-                MessageStorageState.TRASH_OWNED -> trashOwnedMetaIds += meta.messageMetaId
-                MessageStorageState.VAULT_OWNED -> vaultOwnedMetaIds += meta.messageMetaId
+                MessageStorageState.PROVIDER_BACKED -> {
+                    allowedSmsIds += smsId
+                    providerBackedMetaIds += meta.messageMetaId
+                }
+
+                MessageStorageState.TRASH_OWNED -> {
+                    allowedSmsIds += smsId
+                    trashOwnedMetaIds += meta.messageMetaId
+                }
+
+                MessageStorageState.VAULT_OWNED -> {
+                    if (allowVaultOwned) {
+                        allowedSmsIds += smsId
+                        vaultOwnedMetaIds += meta.messageMetaId
+                    }
+                }
             }
         }
         return QuarantinedMetaPartition(
+            allowedSmsIds = allowedSmsIds,
             providerBackedMetaIds = providerBackedMetaIds.toList(),
             trashOwnedMetaIds = trashOwnedMetaIds.toList(),
             vaultOwnedMetaIds = vaultOwnedMetaIds.toList(),
@@ -1270,10 +1391,7 @@ class BlockingRepository internal constructor(
         )
     }
 
-    private suspend fun moveQuarantinedMessagesToRecycleBin(
-        uniqueIds: List<String>,
-        partition: QuarantinedMetaPartition,
-    ): BatchDeleteResult {
+    private suspend fun moveQuarantinedMessagesToRecycleBin(partition: QuarantinedMetaPartition): BatchDeleteResult {
         val idsToMoveToTrash = partition.providerBackedMetaIds + partition.vaultOwnedMetaIds
         if (idsToMoveToTrash.isNotEmpty()) {
             val stateMachine =
@@ -1282,19 +1400,18 @@ class BlockingRepository internal constructor(
                 }
             stateMachine.moveToTrash(idsToMoveToTrash)
         }
-        passbookDao?.deleteMessagesAndDerivedByIds(uniqueIds)
+        if (partition.allowedSmsIds.isNotEmpty()) {
+            passbookDao?.deleteMessagesAndDerivedByIds(partition.allowedSmsIds)
+        }
         val movedCount = idsToMoveToTrash.size + partition.trashOwnedMetaIds.size
         return BatchDeleteResult(
-            affectedCount = uniqueIds.size,
+            affectedCount = partition.allowedSmsIds.size,
             movedToRecycleBinCount = movedCount,
             orphanedCount = partition.orphanedCount,
         )
     }
 
-    private suspend fun permanentlyDeleteQuarantinedMessages(
-        uniqueIds: List<String>,
-        partition: QuarantinedMetaPartition,
-    ): BatchDeleteResult {
+    private suspend fun permanentlyDeleteQuarantinedMessages(partition: QuarantinedMetaPartition): BatchDeleteResult {
         if (partition.hasTrackedMetas) {
             val stateMachine =
                 checkNotNull(vaultTrashStateMachine) {
@@ -1311,9 +1428,11 @@ class BlockingRepository internal constructor(
                 stateMachine.purgeVaultMessagesPermanently(partition.vaultOwnedMetaIds)
             }
         }
-        passbookDao?.deleteMessagesAndDerivedByIds(uniqueIds)
+        if (partition.allowedSmsIds.isNotEmpty()) {
+            passbookDao?.deleteMessagesAndDerivedByIds(partition.allowedSmsIds)
+        }
         return BatchDeleteResult(
-            affectedCount = uniqueIds.size,
+            affectedCount = partition.allowedSmsIds.size,
             movedToRecycleBinCount = 0,
             orphanedCount = partition.orphanedCount,
         )
@@ -1336,12 +1455,19 @@ class BlockingRepository internal constructor(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): BlockRuleItem {
         val (displayPattern, normalized) = normalizeRuleForStorage(kind, rawPattern)
+        val visibility = resolveVaultVisibility()
+        if (!visibility.isBlockRuleVisible(kind, displayPattern, normalized)) {
+            throw IllegalStateException("Cannot modify block rule while Private Vault is locked.")
+        }
         val entity =
             runInTransactionIfAvailable {
                 val existing =
                     blockRuleDao
                         .getRulesByTypeUnordered(kind.storageType)
                         .firstOrNull { it.normalizedPattern == normalized }
+                if (existing != null && !BlockingVaultPolicy.isBlockRuleEntityVisible(existing, visibility)) {
+                    throw IllegalStateException("Cannot modify block rule while Private Vault is locked.")
+                }
                 val upserted =
                     BlockRuleEntity(
                         ruleId = existing?.ruleId ?: UUID.randomUUID().toString(),
@@ -1389,6 +1515,44 @@ class BlockingRepository internal constructor(
         senderAddresses: List<String>,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): BatchBlockSendersResult {
+        val (uniqueSenders, skippedInvalidCount) = normalizeUniqueSenderAddresses(senderAddresses)
+        val visibility = resolveVaultVisibility()
+        val visibleSenders =
+            uniqueSenders.filter { (normalized, displayPattern) ->
+                visibility.isBlockRuleVisible(
+                    kind = BlockingRuleKind.SENDER,
+                    displayPattern = displayPattern,
+                    normalizedPattern = normalized,
+                )
+            }
+        if (visibleSenders.isEmpty()) {
+            return BatchBlockSendersResult(
+                blockedCount = 0,
+                reEnabledCount = 0,
+                alreadyBlockedCount = 0,
+                skippedInvalidCount = skippedInvalidCount,
+            )
+        }
+        val outcome =
+            runInTransactionIfAvailable {
+                upsertEnabledSenderRules(
+                    uniqueSenders = visibleSenders,
+                    skippedInvalidCount = skippedInvalidCount,
+                    visibility = visibility,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
+        if (outcome.result.newlyActiveCount > 0 || outcome.result.removedTrustedSenders.isNotEmpty()) {
+            latestPreviewSnapshot = null
+            purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
+            if (outcome.numericSenderPatternsToMirror.isNotEmpty()) {
+                mirrorSystemChangesIfEnabled(numbersToBlock = outcome.numericSenderPatternsToMirror)
+            }
+        }
+        return outcome.result
+    }
+
+    private fun normalizeUniqueSenderAddresses(senderAddresses: List<String>): Pair<Map<String, String>, Int> {
         val uniqueSenders = LinkedHashMap<String, String>()
         var skippedInvalidCount = 0
         for (rawAddress in senderAddresses) {
@@ -1405,39 +1569,7 @@ class BlockingRepository internal constructor(
                 uniqueSenders.putIfAbsent(normalized, cleaned)
             }
         }
-        if (uniqueSenders.isEmpty()) {
-            return BatchBlockSendersResult(
-                blockedCount = 0,
-                reEnabledCount = 0,
-                alreadyBlockedCount = 0,
-                skippedInvalidCount = skippedInvalidCount,
-            )
-        }
-        val db = database
-        val outcome =
-            if (db != null) {
-                db.withTransaction {
-                    upsertEnabledSenderRules(
-                        uniqueSenders = uniqueSenders,
-                        skippedInvalidCount = skippedInvalidCount,
-                        nowEpochMillis = nowEpochMillis,
-                    )
-                }
-            } else {
-                upsertEnabledSenderRules(
-                    uniqueSenders = uniqueSenders,
-                    skippedInvalidCount = skippedInvalidCount,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            }
-        if (outcome.result.newlyActiveCount > 0 || outcome.result.removedTrustedSenders.isNotEmpty()) {
-            latestPreviewSnapshot = null
-            purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
-            if (outcome.numericSenderPatternsToMirror.isNotEmpty()) {
-                mirrorSystemChangesIfEnabled(numbersToBlock = outcome.numericSenderPatternsToMirror)
-            }
-        }
-        return outcome.result
+        return uniqueSenders to skippedInvalidCount
     }
 
     private data class UpsertEnabledSenderRulesOutcome(
@@ -1448,6 +1580,7 @@ class BlockingRepository internal constructor(
     private suspend fun upsertEnabledSenderRules(
         uniqueSenders: Map<String, String>,
         skippedInvalidCount: Int,
+        visibility: BlockingVaultVisibility,
         nowEpochMillis: Long,
     ): UpsertEnabledSenderRulesOutcome {
         val existingByNormalized =
@@ -1461,6 +1594,9 @@ class BlockingRepository internal constructor(
         var alreadyBlockedCount = 0
         for ((normalized, displayPattern) in uniqueSenders) {
             val existing = existingByNormalized[normalized]
+            if (existing != null && !BlockingVaultPolicy.isBlockRuleEntityVisible(existing, visibility)) {
+                continue
+            }
             when {
                 existing != null && existing.isEnabled -> alreadyBlockedCount += 1
                 existing != null -> {
@@ -1566,55 +1702,51 @@ class BlockingRepository internal constructor(
         val uniqueCreatedIds = createdRuleIds.distinct()
         val uniqueReEnabledIds = reEnabledRuleIds.distinct().filterNot { it in uniqueCreatedIds }
         val uniqueRemovedTrustedSenders =
-            removedTrustedSenders
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
+            removedTrustedSenders.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (uniqueCreatedIds.isEmpty() && uniqueReEnabledIds.isEmpty() && uniqueRemovedTrustedSenders.isEmpty()) {
-            return RollbackBlockedSendersResult(
-                deletedRuleCount = 0,
-                disabledRuleCount = 0,
-                restoredTrustedSenderCount = 0,
-            )
+            return RollbackBlockedSendersResult(0, 0, 0)
         }
-        val ruleIdsToCheck = uniqueCreatedIds + uniqueReEnabledIds
+        val visibility = resolveVaultVisibility()
+        val visibleExistingRulesById = loadVisibleRulesById(uniqueCreatedIds + uniqueReEnabledIds, visibility)
+        val visibleCreatedIds = uniqueCreatedIds.filter { it in visibleExistingRulesById }
+        val visibleReEnabledIds = uniqueReEnabledIds.filter { it in visibleExistingRulesById }
+        val visibleRemovedTrustedSenders =
+            BlockingVaultPolicy.filterVisibleTrustedSenders(uniqueRemovedTrustedSenders, visibility)
+        if (visibleCreatedIds.isEmpty() && visibleReEnabledIds.isEmpty() && visibleRemovedTrustedSenders.isEmpty()) {
+            return RollbackBlockedSendersResult(0, 0, 0)
+        }
         val rulesToUnblock =
-            if (ruleIdsToCheck.isNotEmpty()) {
-                blockRuleDao
-                    .getRulesByIds(ruleIdsToCheck)
-                    .filter { it.isEnabled && it.isNumericSenderRule() }
-            } else {
-                emptyList()
-            }
-        val db = database
+            visibleExistingRulesById.values.filter { it.isEnabled && it.isNumericSenderRule() }
         val result =
-            if (db != null) {
-                db.withTransaction {
-                    rollbackSenderRulesInternal(
-                        createdRuleIds = uniqueCreatedIds,
-                        reEnabledRuleIds = uniqueReEnabledIds,
-                        removedTrustedSenders = uniqueRemovedTrustedSenders,
-                        nowEpochMillis = nowEpochMillis,
-                    )
-                }
-            } else {
+            runInTransactionIfAvailable {
                 rollbackSenderRulesInternal(
-                    createdRuleIds = uniqueCreatedIds,
-                    reEnabledRuleIds = uniqueReEnabledIds,
-                    removedTrustedSenders = uniqueRemovedTrustedSenders,
+                    createdRuleIds = visibleCreatedIds,
+                    reEnabledRuleIds = visibleReEnabledIds,
+                    removedTrustedSenders = visibleRemovedTrustedSenders,
                     nowEpochMillis = nowEpochMillis,
                 )
             }
         if (result.hasAnyReverted) {
             latestPreviewSnapshot = null
             if (rulesToUnblock.isNotEmpty()) {
-                mirrorSystemChangesIfEnabled(
-                    numbersToUnblock = rulesToUnblock.map { it.pattern },
-                )
+                mirrorSystemChangesIfEnabled(numbersToUnblock = rulesToUnblock.map { it.pattern })
             }
         }
         return result
     }
+
+    private suspend fun loadVisibleRulesById(
+        ruleIds: List<String>,
+        visibility: BlockingVaultVisibility,
+    ): Map<String, BlockRuleEntity> =
+        if (ruleIds.isEmpty()) {
+            emptyMap()
+        } else {
+            blockRuleDao
+                .getRulesByIds(ruleIds)
+                .filter { BlockingVaultPolicy.isBlockRuleEntityVisible(it, visibility) }
+                .associateBy { it.ruleId }
+        }
 
     private suspend fun rollbackSenderRulesInternal(
         createdRuleIds: List<String>,
@@ -1670,9 +1802,13 @@ class BlockingRepository internal constructor(
         enabled: Boolean,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): Boolean {
+        val visibility = resolveVaultVisibility()
         val (existing, updatedRows) =
             runInTransactionIfAvailable {
                 val current = blockRuleDao.getRuleById(ruleId)
+                if (current == null || !BlockingVaultPolicy.isBlockRuleEntityVisible(current, visibility)) {
+                    return@runInTransactionIfAvailable null to 0
+                }
                 val rows =
                     blockRuleDao.updateRuleEnabled(
                         ruleId = ruleId,
@@ -1680,8 +1816,8 @@ class BlockingRepository internal constructor(
                         updatedAtEpochMillis = nowEpochMillis,
                     )
                 val isEnabledSenderRule =
-                    enabled && current?.ruleType == BlockingRuleKind.SENDER.storageType
-                if (rows > 0 && isEnabledSenderRule && current != null) {
+                    enabled && current.ruleType == BlockingRuleKind.SENDER.storageType
+                if (rows > 0 && isEnabledSenderRule) {
                     removeMatchingTrustedSendersInTransaction(
                         senderAddresses = listOf(current.pattern, current.normalizedPattern),
                         nowEpochMillis = nowEpochMillis,
@@ -1712,16 +1848,24 @@ class BlockingRepository internal constructor(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): BlockRuleItem {
         val (displayPattern, normalized) = normalizeRuleForStorage(kind, rawPattern)
+        val visibility = resolveVaultVisibility()
+        if (!visibility.isBlockRuleVisible(kind, displayPattern, normalized)) {
+            throw IllegalStateException("Cannot modify block rule while Private Vault is locked.")
+        }
         val existing =
             runInTransactionIfAvailable {
-                val current =
-                    blockRuleDao.getRuleById(ruleId)
-                        ?: throw IllegalArgumentException("Block rule not found: $ruleId")
+                val current = blockRuleDao.getRuleById(ruleId)
+                require(current != null && BlockingVaultPolicy.isBlockRuleEntityVisible(current, visibility)) {
+                    "Block rule not found: $ruleId"
+                }
                 val duplicate =
                     blockRuleDao
                         .getRulesByTypeUnordered(kind.storageType)
                         .firstOrNull { it.normalizedPattern == normalized && it.ruleId != ruleId }
                 if (duplicate != null) {
+                    if (!BlockingVaultPolicy.isBlockRuleEntityVisible(duplicate, visibility)) {
+                        throw IllegalStateException("Cannot modify block rule while Private Vault is locked.")
+                    }
                     throw DuplicateBlockRuleException()
                 }
                 try {
@@ -1778,7 +1922,7 @@ class BlockingRepository internal constructor(
         deferDerivedArtifactPurge: Boolean = false,
     ): BlocklistImportApplyResult {
         val visibility = resolveVaultVisibility()
-        val previousEnabledNumericSenders = loadEnabledNumericSenderRules()
+        val previousEnabledNumericSenders = loadEnabledNumericSenderRules(visibility)
         val applier =
             BlocklistImportApplier(
                 blockRuleDao = blockRuleDao,
@@ -1797,7 +1941,7 @@ class BlockingRepository internal constructor(
         if (!deferDerivedArtifactPurge) {
             purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis)
         }
-        mirrorBlocklistImportToSystemIfEnabled(previousEnabledNumericSenders)
+        mirrorBlocklistImportToSystemIfEnabled(previousEnabledNumericSenders, visibility)
         return result
     }
 
@@ -1845,10 +1989,12 @@ class BlockingRepository internal constructor(
     }
 
     suspend fun removeRule(ruleId: String) {
-        val existing = blockRuleDao.getRuleById(ruleId)
+        val visibility = resolveVaultVisibility()
+        val existing = blockRuleDao.getRuleById(ruleId) ?: return
+        if (!BlockingVaultPolicy.isBlockRuleEntityVisible(existing, visibility)) return
         blockRuleDao.deleteRuleById(ruleId)
         latestPreviewSnapshot = null
-        if (existing != null && existing.isEnabled && existing.isNumericSenderRule()) {
+        if (existing.isEnabled && existing.isNumericSenderRule()) {
             mirrorSystemUnblockIfEnabled(existing.pattern)
         }
     }
@@ -1860,9 +2006,13 @@ class BlockingRepository internal constructor(
     ): BatchToggleRulesResult {
         val uniqueIds = ruleIds.distinct()
         if (uniqueIds.isEmpty()) return BatchToggleRulesResult(updatedCount = 0)
+        val visibility = resolveVaultVisibility()
         val (existingRules, updatedRows) =
             runInTransactionIfAvailable {
-                val existing = blockRuleDao.getRulesByIds(uniqueIds)
+                val existing =
+                    blockRuleDao
+                        .getRulesByIds(uniqueIds)
+                        .filter { BlockingVaultPolicy.isBlockRuleEntityVisible(it, visibility) }
                 if (existing.isEmpty()) {
                     emptyList<BlockRuleEntity>() to 0
                 } else {
@@ -1914,9 +2064,13 @@ class BlockingRepository internal constructor(
     suspend fun removeRules(ruleIds: List<String>): BatchDeleteRulesResult {
         val uniqueIds = ruleIds.distinct()
         if (uniqueIds.isEmpty()) return BatchDeleteRulesResult(deletedRules = emptyList())
+        val visibility = resolveVaultVisibility()
         val deletedRules =
             runInTransactionIfAvailable {
-                val existing = blockRuleDao.getRulesByIds(uniqueIds)
+                val existing =
+                    blockRuleDao
+                        .getRulesByIds(uniqueIds)
+                        .filter { BlockingVaultPolicy.isBlockRuleEntityVisible(it, visibility) }
                 if (existing.isEmpty()) {
                     emptyList()
                 } else {
@@ -1943,7 +2097,11 @@ class BlockingRepository internal constructor(
         rules: List<BlockRuleEntity>,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): RestoreDeletedRulesResult {
-        val uniqueRules = rules.distinctBy { it.ruleId }
+        val visibility = resolveVaultVisibility()
+        val uniqueRules =
+            rules
+                .distinctBy { it.ruleId }
+                .filter { BlockingVaultPolicy.isBlockRuleEntityVisible(it, visibility) }
         if (uniqueRules.isEmpty()) return RestoreDeletedRulesResult(restoredCount = 0)
         runInTransactionIfAvailable {
             blockRuleDao.upsertRulesInTransaction(uniqueRules)
@@ -1984,10 +2142,14 @@ class BlockingRepository internal constructor(
     private suspend fun loadExistingSenderDedupKeys(visibility: BlockingVaultVisibility): Set<String> =
         buildSenderDedupKeys(loadVisibleSenderRules(visibility))
 
-    private suspend fun loadEnabledNumericSenderRules(): List<BlockRuleEntity> =
+    private suspend fun loadEnabledNumericSenderRules(visibility: BlockingVaultVisibility): List<BlockRuleEntity> =
         blockRuleDao
             .getRulesByTypeUnordered(BlockingRuleKind.SENDER.storageType)
-            .filter { it.isEnabled && it.isNumericSenderRule() }
+            .filter { entity ->
+                entity.isEnabled &&
+                    entity.isNumericSenderRule() &&
+                    BlockingVaultPolicy.isBlockRuleEntityVisible(entity, visibility)
+            }
 
     private fun buildSenderDedupKeys(rules: List<BlockRuleEntity>): Set<String> = SystemBlocklistSyncCoordinator.buildSenderDedupKeys(rules)
 
@@ -2025,10 +2187,17 @@ class BlockingRepository internal constructor(
         return keys.any { it in trustedDedupKeys }
     }
 
-    private suspend fun mirrorBlocklistImportToSystemIfEnabled(previousEnabledNumericSenders: List<BlockRuleEntity>) {
-        if (!isSystemBlocklistSyncEnabled()) return
-        val currentEnabledNumericSenders = loadEnabledNumericSenderRules()
-        val trustedSenders = getTrustedSenders()
+    private suspend fun mirrorBlocklistImportToSystemIfEnabled(
+        previousEnabledNumericSenders: List<BlockRuleEntity>,
+        visibility: BlockingVaultVisibility,
+    ) {
+        if (!isSystemBlocklistSyncEnabled() || visibility == BlockingVaultVisibility.FailClosed) return
+        val currentEnabledNumericSenders = loadEnabledNumericSenderRules(visibility)
+        val trustedSenders =
+            BlockingVaultPolicy.filterVisibleTrustedSenders(
+                senders = trustedSenderStore.getTrustedSenders(),
+                visibility = visibility,
+            )
         val compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
         val trustedDedupKeys = buildTrustedSenderDedupKeys(trustedSenders)
         val previousKeys = buildSenderDedupKeys(previousEnabledNumericSenders)
@@ -2142,36 +2311,62 @@ class BlockingRepository internal constructor(
         kind: BlockingRuleKind,
         rawPattern: String,
         snapshot: DraftRulePreviewSnapshot?,
-    ): DraftRulePreviewState {
+    ): DraftRulePreviewState =
+        previewDraftRuleMatchesWithSnapshot(
+            kind = kind,
+            rawPattern = rawPattern,
+            snapshot = snapshot,
+        ).second
+
+    internal suspend fun previewDraftRuleMatchesWithSnapshot(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+        snapshot: DraftRulePreviewSnapshot?,
+    ): Pair<DraftRulePreviewSnapshot?, DraftRulePreviewState> {
         when (val validation = DraftRulePreviewEvaluator.validateDraft(kind, rawPattern)) {
-            DraftPreviewValidation.Idle -> return DraftRulePreviewState.Idle
+            DraftPreviewValidation.Idle -> return snapshot to DraftRulePreviewState.Idle
             is DraftPreviewValidation.Invalid ->
-                return DraftRulePreviewState.InvalidPattern(
-                    message = validation.message,
-                    messageRes = validation.messageRes,
-                )
+                return snapshot to
+                    DraftRulePreviewState.InvalidPattern(
+                        message = validation.message,
+                        messageRes = validation.messageRes,
+                    )
 
             is DraftPreviewValidation.Ready -> Unit
         }
-        val resolvedSnapshot = snapshot ?: loadDraftRulePreviewSnapshot()
-        val savedContactStatusBySender =
-            if (kind == BlockingRuleKind.KEYWORD || kind == BlockingRuleKind.REGEX) {
-                resolveSavedContactStatusForCandidates(resolvedSnapshot.candidates)
+        val baseSnapshot = snapshot ?: loadDraftRulePreviewSnapshot()
+        val needsSavedContacts = kind == BlockingRuleKind.KEYWORD || kind == BlockingRuleKind.REGEX
+        val enrichedSnapshot =
+            if (needsSavedContacts) {
+                resolveSnapshotSavedContactStatus(baseSnapshot)
             } else {
-                emptyMap()
+                baseSnapshot
             }
-        return DraftRulePreviewEvaluator.evaluate(
-            kind = kind,
-            rawPattern = rawPattern,
-            messages = resolvedSnapshot.candidates,
-            matcher = blockRuleMatcher,
-            compiledTrustedSenders = resolvedSnapshot.compiledTrustedSenders,
-            savedContactStatusBySender = savedContactStatusBySender,
-        )
+        val state =
+            DraftRulePreviewEvaluator.evaluate(
+                kind = kind,
+                rawPattern = rawPattern,
+                messages = enrichedSnapshot.candidates,
+                matcher = blockRuleMatcher,
+                compiledTrustedSenders = enrichedSnapshot.compiledTrustedSenders,
+                savedContactStatusBySender =
+                    if (needsSavedContacts) {
+                        enrichedSnapshot.savedContactStatusBySender.orEmpty()
+                    } else {
+                        emptyMap()
+                    },
+            )
+        return enrichedSnapshot to state
+    }
+
+    internal fun resolveSnapshotSavedContactStatus(snapshot: DraftRulePreviewSnapshot): DraftRulePreviewSnapshot {
+        if (snapshot.savedContactStatusBySender != null) return snapshot
+        val resolved = resolveSavedContactStatusForCandidatesOrNull(snapshot.candidates) ?: return snapshot
+        return snapshot.copy(savedContactStatusBySender = resolved)
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun resolveSavedContactStatusForCandidates(messages: List<QuarantineCandidateMessageProjection>): Map<String, Boolean> {
+    private fun resolveSavedContactStatusForCandidatesOrNull(messages: List<QuarantineCandidateMessageProjection>): Map<String, Boolean>? {
         if (messages.isEmpty()) return emptyMap()
         val candidateSenders =
             messages
@@ -2187,7 +2382,7 @@ class BlockingRepository internal constructor(
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
-            emptyMap()
+            null
         }
     }
 
@@ -2209,6 +2404,7 @@ private suspend fun executeSingleRestoreWrites(
     passbookDao: PassbookDao?,
     blockRuleDao: BlockRuleDao,
     item: QuarantinedMessageItem,
+    senderRuleIdToDelete: String?,
     nowEpochMillis: Long,
 ) {
     singleMessageOverrideDao?.upsertOverride(
@@ -2231,9 +2427,8 @@ private suspend fun executeSingleRestoreWrites(
             ),
         )
     }
-    val reason = item.reason
-    if (reason is QuarantineReason.BlockedRule && reason.ruleKind == BlockingRuleKind.SENDER) {
-        blockRuleDao.deleteRuleById(reason.ruleId)
+    if (senderRuleIdToDelete != null) {
+        blockRuleDao.deleteRuleById(senderRuleIdToDelete)
     }
 }
 

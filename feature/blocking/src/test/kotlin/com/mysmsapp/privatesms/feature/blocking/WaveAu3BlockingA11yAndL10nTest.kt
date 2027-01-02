@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -63,8 +64,13 @@ class WaveAu3BlockingA11yAndL10nTest {
                 hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
                     hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
                 useUnmergedTree = true,
-            ).assertCountEquals(1)
-        composeRule.onNodeWithTag("blocking_rule_kind_filter_chip").assertIsDisplayed()
+            ).assertCountEquals(0)
+        composeRule
+            .onNodeWithTag("blocking_rule_kind_filter_chip")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
     }
 
     @Test
