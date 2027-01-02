@@ -236,7 +236,7 @@ class WaveAu7BackupAuthA11yCleanupTest {
             .assertHeightIsAtLeast(48.dp)
 
         composeRule
-            .onNodeWithTag("drive_archive_delete_btn_au7-drive-1")
+            .onNodeWithTag("drive_archive_overflow_btn_au7-drive-1")
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)

@@ -909,6 +909,10 @@ fun BackupSettingsRoute(
             onSavePassphrase = viewModel::onSaveBackupPassphrase,
             onClickRecoveryKey = { launchBackupAuth(PendingBackupAuthAction.VIEW_RECOVERY_KEY) },
             onDismissRecoveryKeyDialog = viewModel::onDismissRecoveryKeyDialog,
+            onOpenCredentialVerifyDialog = viewModel::onOpenCredentialVerifyDialog,
+            onDismissCredentialVerifyDialog = viewModel::onDismissCredentialVerifyDialog,
+            onClearCredentialVerifyFeedback = viewModel::onClearCredentialVerifyFeedback,
+            onVerifyBackupCredential = viewModel::onVerifyBackupCredential,
             recoveryAuthError = if (showRecoveryPinSheet) null else recoveryAuthError,
             onSetupVaultPinForRecovery =
                 if (offerPinSetupInBanner && canBootstrapInitialPin) {
@@ -1296,6 +1300,10 @@ fun BackupSettingsScreen(
     onSavePassphrase: (CharArray) -> Unit = {},
     onClickRecoveryKey: () -> Unit = {},
     onDismissRecoveryKeyDialog: () -> Unit = {},
+    onOpenCredentialVerifyDialog: (RestoreUnlockMode) -> Unit = {},
+    onDismissCredentialVerifyDialog: () -> Unit = {},
+    onClearCredentialVerifyFeedback: () -> Unit = {},
+    onVerifyBackupCredential: (BackupUnlockCredential) -> Unit = {},
     recoveryAuthError: String? = null,
     onSetupVaultPinForRecovery: (() -> Unit)? = null,
     onDismissRecoveryAuthError: () -> Unit = {},
@@ -1675,6 +1683,9 @@ fun BackupSettingsScreen(
                             BackupSecurityAndRecoverySection(
                                 onClickSetPassphrase = onClickSetPassphrase,
                                 onClickRecoveryKey = onClickRecoveryKey,
+                                onClickVerifyCredentials = {
+                                    onOpenCredentialVerifyDialog(RestoreUnlockMode.PASSPHRASE)
+                                },
                                 showTitle = false,
                             )
                         }
@@ -1891,13 +1902,43 @@ fun BackupSettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = onDismissRecoveryKeyDialog,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.backup_done))
+                    TextButton(
+                        onClick = {
+                            onDismissRecoveryKeyDialog()
+                            onOpenCredentialVerifyDialog(RestoreUnlockMode.RECOVERY_KEY)
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("confirm_recovery_key_btn"),
+                    ) {
+                        Text(stringResource(R.string.backup_recovery_key_confirm_action))
+                    }
+                    TextButton(
+                        onClick = onDismissRecoveryKeyDialog,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.backup_done))
+                    }
                 }
             },
+        )
+    }
+
+    if (state.showCredentialVerifyDialog) {
+        VerifyBackupCredentialSheet(
+            initialMode = state.credentialVerifyInitialMode,
+            isVerifying = state.isVerifyingCredential,
+            verificationStatus = state.credentialVerifyStatus,
+            errorMessage = state.credentialVerifyError,
+            onClearFeedback = onClearCredentialVerifyFeedback,
+            onDismiss = onDismissCredentialVerifyDialog,
+            onVerify = onVerifyBackupCredential,
         )
     }
 
@@ -2809,24 +2850,54 @@ private fun PrimarySafBackupCard(
             }
 
             if (state.isBackingUp || state.isVerifyingBackup) {
-                val progressContentDescription =
-                    if (state.isVerifyingBackup) {
-                        stringResource(R.string.backup_verify_latest_progress_cd)
-                    } else {
-                        stringResource(R.string.backup_now_progress_cd)
-                    }
-                AccessibleProgressIndicator(
-                    contentDescription = progressContentDescription,
-                    variant = AccessibleProgressIndicatorVariant.Linear,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("backup_progress_indicator"),
-                    color = extendedColors.accentForeground,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                PrimarySafBackupProgressSection(
+                    isVerifyingBackup = state.isVerifyingBackup,
+                    backupProgressLabel = state.backupProgressLabel,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PrimarySafBackupProgressSection(
+    isVerifyingBackup: Boolean,
+    backupProgressLabel: String?,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val progressContentDescription =
+        if (isVerifyingBackup) {
+            stringResource(R.string.backup_verify_latest_progress_cd)
+        } else {
+            stringResource(R.string.backup_now_progress_cd)
+        }
+    val progressStageLabel =
+        backupProgressLabel
+            ?: if (isVerifyingBackup) {
+                stringResource(R.string.backup_progress_verifying_latest)
+            } else {
+                stringResource(R.string.backup_progress_creating_encrypted)
+            }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        AccessibleProgressIndicator(
+            contentDescription = progressContentDescription,
+            variant = AccessibleProgressIndicatorVariant.Linear,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("backup_progress_indicator"),
+            color = extendedColors.accentForeground,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        )
+        Text(
+            text = progressStageLabel,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag(BackupHubTestTags.BACKUP_PROGRESS_STAGE_LABEL),
+        )
     }
 }
 
@@ -3180,6 +3251,8 @@ private fun RestoreUnlockModeToggle(
     mode: RestoreUnlockMode,
     enabled: Boolean,
     onSelectMode: (RestoreUnlockMode) -> Unit,
+    passphraseTag: String = "unlock_mode_passphrase",
+    recoveryKeyTag: String = "unlock_mode_recovery_key",
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val fontScale = LocalDensity.current.fontScale
@@ -3209,7 +3282,7 @@ private fun RestoreUnlockModeToggle(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .testTag("unlock_mode_passphrase"),
+                                .testTag(passphraseTag),
                     )
                     UnlockModeSegmentButton(
                         label = stringResource(R.string.backup_unlock_mode_recovery_key),
@@ -3219,7 +3292,7 @@ private fun RestoreUnlockModeToggle(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .testTag("unlock_mode_recovery_key"),
+                                .testTag(recoveryKeyTag),
                     )
                 }
             } else {
@@ -3239,7 +3312,7 @@ private fun RestoreUnlockModeToggle(
                         modifier =
                             Modifier
                                 .weight(1f)
-                                .testTag("unlock_mode_passphrase"),
+                                .testTag(passphraseTag),
                     )
                     UnlockModeSegmentButton(
                         label = stringResource(R.string.backup_unlock_mode_recovery_key),
@@ -3249,7 +3322,7 @@ private fun RestoreUnlockModeToggle(
                         modifier =
                             Modifier
                                 .weight(1f)
-                                .testTag("unlock_mode_recovery_key"),
+                                .testTag(recoveryKeyTag),
                     )
                 }
             }
@@ -3716,6 +3789,297 @@ private fun SetBackupPassphraseDialog(
             onKeepEditing = { showDiscardConfirmDialog = false },
         )
     }
+}
+
+@Composable
+private fun VerifyBackupCredentialSheet(
+    initialMode: RestoreUnlockMode,
+    isVerifying: Boolean,
+    verificationStatus: CredentialVerificationStatus,
+    errorMessage: String?,
+    onClearFeedback: () -> Unit,
+    onDismiss: () -> Unit,
+    onVerify: (BackupUnlockCredential) -> Unit,
+) {
+    FlagSecureScreenEffect(enabled = true)
+    var mode by remember(initialMode) { mutableStateOf(initialMode) }
+    var secretInput by remember { mutableStateOf("") }
+    var showSecret by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            secretInput = ""
+        }
+    }
+
+    val dismissAndClear = {
+        secretInput = ""
+        showSecret = false
+        onDismiss()
+    }
+
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val isPassphrase = mode == RestoreUnlockMode.PASSPHRASE
+
+    MySmsModalBottomSheet(
+        onDismissRequest = {
+            if (!isVerifying) {
+                dismissAndClear()
+            }
+        },
+        allowScrimDismiss = !isVerifying,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        testTag = "verify_credential_sheet",
+        shape = MaterialTheme.shapes.extraLarge.topOnly(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.backup_verify_credential_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Text(
+                text = stringResource(R.string.backup_verify_credential_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = extendedColors.subtleText,
+            )
+
+            RestoreUnlockModeToggle(
+                mode = mode,
+                enabled = !isVerifying,
+                onSelectMode = { nextMode ->
+                    if (nextMode != mode) {
+                        mode = nextMode
+                        secretInput = ""
+                        showSecret = false
+                        onClearFeedback()
+                    }
+                },
+                passphraseTag = "verify_mode_passphrase",
+                recoveryKeyTag = "verify_mode_recovery_key",
+            )
+
+            VerifyCredentialInputField(
+                isPassphrase = isPassphrase,
+                secretInput = secretInput,
+                showSecret = showSecret,
+                isVerifying = isVerifying,
+                errorMessage = errorMessage,
+                onValueChange = { updated ->
+                    secretInput = updated
+                    onClearFeedback()
+                },
+                onToggleShowSecret = { showSecret = !showSecret },
+            )
+
+            if (isVerifying) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.backup_verify_credential_progress_cd),
+                    variant = AccessibleProgressIndicatorVariant.Linear,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("verify_credential_progress"),
+                    color = extendedColors.accentForeground,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+            }
+
+            VerifyCredentialFeedbackBanner(
+                verificationStatus = verificationStatus,
+                isPassphrase = isPassphrase,
+            )
+
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrivateSmsAccentTextButton(
+                    onClick = dismissAndClear,
+                    enabled = !isVerifying,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("verify_credential_close_btn"),
+                ) {
+                    Text(stringResource(R.string.backup_done))
+                }
+                PrivateSmsPrimaryButton(
+                    onClick = {
+                        val credential =
+                            when (mode) {
+                                RestoreUnlockMode.PASSPHRASE ->
+                                    BackupUnlockCredential.Passphrase(secretInput.toCharArray())
+                                RestoreUnlockMode.RECOVERY_KEY ->
+                                    BackupUnlockCredential.RecoveryKey(secretInput.trim())
+                            }
+                        secretInput = ""
+                        onVerify(credential)
+                    },
+                    enabled = secretInput.isNotBlank() && !isVerifying,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("verify_credential_submit_btn"),
+                ) {
+                    Text(
+                        text =
+                            if (isVerifying) {
+                                stringResource(R.string.backup_verify_credential_verifying)
+                            } else {
+                                stringResource(R.string.backup_verify_credential_btn)
+                            },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun VerifyCredentialInputField(
+    isPassphrase: Boolean,
+    secretInput: String,
+    showSecret: Boolean,
+    isVerifying: Boolean,
+    errorMessage: String?,
+    onValueChange: (String) -> Unit,
+    onToggleShowSecret: () -> Unit,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val textFieldColors =
+        OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = extendedColors.controlBorder,
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+        )
+    PrivateSmsLabeledTextField(
+        value = secretInput,
+        onValueChange = onValueChange,
+        label =
+            if (isPassphrase) {
+                stringResource(R.string.backup_unlock_label_passphrase)
+            } else {
+                stringResource(R.string.backup_unlock_label_recovery_key)
+            },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("verify_credential_input")
+                .let { base ->
+                    if (isPassphrase) {
+                        base.semantics { contentType = ContentType.Password }
+                    } else {
+                        base
+                    }
+                },
+        placeholder =
+            if (isPassphrase) {
+                stringResource(R.string.backup_unlock_placeholder_passphrase)
+            } else {
+                stringResource(R.string.backup_unlock_placeholder_recovery_key)
+            },
+        supportingText =
+            if (isPassphrase) {
+                stringResource(R.string.backup_verify_credential_helper_passphrase)
+            } else {
+                stringResource(R.string.backup_verify_credential_helper_recovery_key)
+            },
+        errorMessage = errorMessage,
+        errorTestTag = "verify_credential_error_text",
+        singleLine = true,
+        enabled = !isVerifying,
+        shape = MaterialTheme.shapes.medium,
+        textStyle =
+            if (isPassphrase) {
+                MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
+            } else {
+                MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+        trailingIcon =
+            if (isPassphrase) {
+                {
+                    PassphraseVisibilityToggleButton(
+                        showSecret = showSecret,
+                        enabled = !isVerifying,
+                        onToggle = onToggleShowSecret,
+                        testTag = "verify_visibility_toggle",
+                    )
+                }
+            } else {
+                null
+            },
+        visualTransformation =
+            if (isPassphrase && !showSecret) {
+                PasswordVisualTransformation()
+            } else {
+                VisualTransformation.None
+            },
+        keyboardOptions =
+            if (isPassphrase) {
+                KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password,
+                )
+            } else {
+                KeyboardOptions(
+                    autoCorrectEnabled = false,
+                )
+            },
+        colors = textFieldColors,
+    )
+}
+
+@Composable
+private fun VerifyCredentialFeedbackBanner(
+    verificationStatus: CredentialVerificationStatus,
+    isPassphrase: Boolean,
+) {
+    if (verificationStatus == CredentialVerificationStatus.IDLE) return
+    val matched = verificationStatus == CredentialVerificationStatus.MATCHED
+    val feedbackText =
+        when {
+            matched && isPassphrase -> stringResource(R.string.backup_verify_credential_passphrase_matched)
+            matched -> stringResource(R.string.backup_verify_credential_recovery_key_matched)
+            isPassphrase -> stringResource(R.string.backup_verify_credential_passphrase_mismatched)
+            else -> stringResource(R.string.backup_verify_credential_recovery_key_mismatched)
+        }
+    AccessibleStatusBanner(
+        message = feedbackText,
+        severity =
+            if (matched) {
+                AccessibleStatusBannerSeverity.Info
+            } else {
+                AccessibleStatusBannerSeverity.Error
+            },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("verify_credential_feedback"),
+    )
 }
 
 @Composable

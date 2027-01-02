@@ -84,7 +84,7 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.onNodeWithText("Active · No Google sign-in needed").assertIsDisplayed()
         composeRule.onNodeWithText("Documents/SMSBackups (Syncthing)").assertIsDisplayed()
         composeRule.onNodeWithText("Restore messages").assertIsDisplayed()
-        composeRule.onNodeWithText("Restore from .psmsbak file").assertIsDisplayed()
+        composeRule.onNodeWithText("Restore backup").assertIsDisplayed()
         composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_SECURITY_RECOVERY).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CONTENT_SELECTION).performScrollTo().assertIsDisplayed()
@@ -352,8 +352,10 @@ class BackupSettingsComposeAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Tap "Restore from .psmsbak file" -> opens Unlock bottom sheet (Passphrase selected by default)
-        composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
+        // 1. Tap "Restore backup" -> choose "Restore from .psmsbak file" -> opens Unlock bottom sheet (Passphrase selected by default)
+        composeRule.onNodeWithTag("restore_backup_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_psmsbak_btn").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Unlock .psmsbak archive").assertIsDisplayed()
@@ -373,7 +375,9 @@ class BackupSettingsComposeAndScreenshotTest {
         assertEquals("Restored from old phone", runBlocking { restoreStore.currentMessages() }.single().body)
 
         // 3. Re-open, switch to Recovery key tab, and unlock using the printable recovery key
-        composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
+        composeRule.onNodeWithTag("restore_backup_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_psmsbak_btn").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unlock_mode_recovery_key").performClick()
         composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDeviceRecoveryKey.printableCode)

@@ -25,6 +25,18 @@ enum class RestoreUnlockMode {
     RECOVERY_KEY,
 }
 
+enum class CredentialVerificationStatus {
+    IDLE,
+    MATCHED,
+    MISMATCHED,
+}
+
+enum class ActiveRestoreSource {
+    FILE,
+    SAF_FOLDER,
+    GOOGLE_DRIVE,
+}
+
 enum class BackupStatusKind {
     INFO,
     SUCCESS,
@@ -149,7 +161,10 @@ data class BackupSettingsUiState(
     val lastVerifiedLabel: String = "No verified backup yet · Choose a backup folder",
     val isBackingUp: Boolean = false,
     val isVerifyingBackup: Boolean = false,
+    val backupProgressLabel: String? = null,
     val isRestoring: Boolean = false,
+    val restoreProgressLabel: String? = null,
+    val activeRestoreSource: ActiveRestoreSource? = null,
     val recentBackupRuns: List<BackupRunHistoryEntry> = emptyList(),
     val staleBackupAlert: StaleBackupAlert? = null,
     val isAuthorizingDrive: Boolean = false,
@@ -174,6 +189,11 @@ data class BackupSettingsUiState(
     val showPassphraseDialog: Boolean = false,
     val passphraseError: String? = null,
     val printableRecoveryKey: String = "",
+    val showCredentialVerifyDialog: Boolean = false,
+    val credentialVerifyInitialMode: RestoreUnlockMode = RestoreUnlockMode.PASSPHRASE,
+    val isVerifyingCredential: Boolean = false,
+    val credentialVerifyError: String? = null,
+    val credentialVerifyStatus: CredentialVerificationStatus = CredentialVerificationStatus.IDLE,
     val scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
     val contentSelection: BackupContentSelection = BackupContentSelection(),
     val preBackupEstimate: BackupPreEstimate? = null,

@@ -318,12 +318,14 @@ class WaveN1015SafArchiveDeletionTest {
         }
         composeRule.waitForIdle()
 
-        val deleteBtn = composeRule.onNodeWithTag("saf_archive_delete_btn_sms-backup-older.psmsbak")
-        deleteBtn.assertIsDisplayed()
-        deleteBtn.assertWidthIsAtLeast(48.dp)
-        deleteBtn.assertHeightIsAtLeast(48.dp)
+        val overflowBtn = composeRule.onNodeWithTag("saf_archive_overflow_btn_sms-backup-older.psmsbak")
+        overflowBtn.assertIsDisplayed()
+        overflowBtn.assertWidthIsAtLeast(48.dp)
+        overflowBtn.assertHeightIsAtLeast(48.dp)
 
-        deleteBtn.performClick()
+        overflowBtn.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saf_archive_delete_btn_sms-backup-older.psmsbak").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("saf_delete_single_confirm_dialog").assertIsDisplayed()
         assertNull(deletedArchive)
@@ -335,7 +337,9 @@ class WaveN1015SafArchiveDeletionTest {
         assertNull(deletedArchive)
 
         // Confirm invokes callback
-        deleteBtn.performClick()
+        overflowBtn.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saf_archive_delete_btn_sms-backup-older.psmsbak").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("saf_delete_single_confirm_btn").performClick()
         composeRule.waitForIdle()
@@ -380,7 +384,9 @@ class WaveN1015SafArchiveDeletionTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("saf_archive_delete_btn_${target.name}").performClick()
+        composeRule.onNodeWithTag("saf_archive_overflow_btn_${target.name}").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saf_archive_delete_btn_${target.name}").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("saf_delete_single_confirm_btn").performClick()
         composeRule.waitForIdle()

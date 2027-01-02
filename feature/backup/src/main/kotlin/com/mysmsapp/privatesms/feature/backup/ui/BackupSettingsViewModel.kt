@@ -75,6 +75,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.text.ChoiceFormat
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
@@ -186,6 +187,9 @@ class BackupSettingsViewModel
         private var restoreArchiveMetadataJob: Job? = null
         private var recoveryKeyLoadJob: Job? = null
         private val recoveryKeyLoadGeneration = AtomicLong(0L)
+        private var credentialVerifyJob: Job? = null
+        private val credentialVerifyGeneration = AtomicLong(0L)
+        private val consecutiveCredentialVerifyFailures = AtomicInteger(0)
 
         @Volatile
         private var activeArchiveViewerSession: ActiveArchiveViewerSession? = null
@@ -341,6 +345,11 @@ class BackupSettingsViewModel
             _uiState.update {
                 it.copy(
                     isBackingUp = true,
+                    backupProgressLabel =
+                        resources.resolveString(
+                            R.string.backup_progress_creating_encrypted,
+                            "Creating encrypted backup…",
+                        ),
                     statusMessage = null,
                     statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
@@ -352,6 +361,7 @@ class BackupSettingsViewModel
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
+                        backupProgressLabel = null,
                         statusMessage = outcome.message,
                         statusKind = outcome.statusKind,
                         failedOperation = outcome.failedOperation,
@@ -366,52 +376,23 @@ class BackupSettingsViewModel
             _uiState.update {
                 it.copy(
                     isVerifyingBackup = true,
+                    backupProgressLabel =
+                        resources.resolveString(
+                            R.string.backup_progress_verifying_latest,
+                            "Verifying latest backup…",
+                        ),
                     statusMessage = null,
                     statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
                 )
             }
             viewModelScope.launch {
-                val outcome =
-                    try {
-                        val verified = orchestrator.verifyLatestBackup(clockEpochMs())
-                        BackupExecutionOutcomeStatus(
-                            message = formatVerifyLatestBackupSuccess(verified, resources = resources),
-                            statusKind = BackupStatusKind.SUCCESS,
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: SecurityException) {
-                        BackupExecutionOutcomeStatus(
-                            message =
-                                sanitizeBackupErrorMessage(
-                                    e.message,
-                                    resources.resolveString(
-                                        R.string.backup_verify_latest_permission_error,
-                                        "Backup folder access expired. Choose the backup folder again to verify.",
-                                    ),
-                                ),
-                            statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.VerifyLatestBackup,
-                        )
-                    } catch (e: Exception) {
-                        BackupExecutionOutcomeStatus(
-                            message =
-                                sanitizeBackupErrorMessage(
-                                    e.message,
-                                    resources.resolveString(
-                                        R.string.backup_verify_latest_failed,
-                                        "Latest backup could not be verified. Run a new backup to ensure your messages are protected.",
-                                    ),
-                                ),
-                            statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.VerifyLatestBackup,
-                        )
-                    }
+                val outcome = runVerifyLatestBackupOutcome()
                 refreshStateSuspend()
                 _uiState.update {
                     it.copy(
                         isVerifyingBackup = false,
+                        backupProgressLabel = null,
                         statusMessage = outcome.message,
                         statusKind = outcome.statusKind,
                         failedOperation = outcome.failedOperation,
@@ -419,6 +400,44 @@ class BackupSettingsViewModel
                 }
             }
         }
+
+        @Suppress("TooGenericExceptionCaught")
+        private suspend fun runVerifyLatestBackupOutcome(): BackupExecutionOutcomeStatus =
+            try {
+                val verified = orchestrator.verifyLatestBackup(clockEpochMs())
+                BackupExecutionOutcomeStatus(
+                    message = formatVerifyLatestBackupSuccess(verified, resources = resources),
+                    statusKind = BackupStatusKind.SUCCESS,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                BackupExecutionOutcomeStatus(
+                    message =
+                        sanitizeBackupErrorMessage(
+                            e.message,
+                            resources.resolveString(
+                                R.string.backup_verify_latest_permission_error,
+                                "Backup folder access expired. Choose the backup folder again to verify.",
+                            ),
+                        ),
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.VerifyLatestBackup,
+                )
+            } catch (e: Exception) {
+                BackupExecutionOutcomeStatus(
+                    message =
+                        sanitizeBackupErrorMessage(
+                            e.message,
+                            resources.resolveString(
+                                R.string.backup_verify_latest_failed,
+                                "Latest backup could not be verified. Run a new backup to ensure your messages are protected.",
+                            ),
+                        ),
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.VerifyLatestBackup,
+                )
+            }
 
         fun onToggleDriveSync(enabled: Boolean) {
             if (!_uiState.value.isDriveSupportedInFlavor) return
@@ -2689,6 +2708,7 @@ class BackupSettingsViewModel
             preserveArchiveViewerForExport: Boolean = false,
         ) {
             cancelRecoveryKeyLoad()
+            cancelCredentialVerification()
             if (!preservePendingPlaintextExport) {
                 activePlaintextPreviewCountJob?.cancel()
                 activePlaintextPrecheckJob?.cancel()
@@ -2760,6 +2780,166 @@ class BackupSettingsViewModel
             recoveryKeyLoadGeneration.incrementAndGet()
             recoveryKeyLoadJob?.cancel()
             recoveryKeyLoadJob = null
+        }
+
+        fun onOpenCredentialVerifyDialog(initialMode: RestoreUnlockMode = RestoreUnlockMode.PASSPHRASE) {
+            cancelCredentialVerification()
+            if (initialMode == RestoreUnlockMode.RECOVERY_KEY) {
+                cancelRecoveryKeyLoad()
+            }
+            _uiState.update { state ->
+                state.copy(
+                    showRecoveryKeyDialog =
+                        if (initialMode == RestoreUnlockMode.RECOVERY_KEY) {
+                            false
+                        } else {
+                            state.showRecoveryKeyDialog
+                        },
+                    printableRecoveryKey =
+                        if (initialMode == RestoreUnlockMode.RECOVERY_KEY) {
+                            ""
+                        } else {
+                            state.printableRecoveryKey
+                        },
+                    showCredentialVerifyDialog = true,
+                    credentialVerifyInitialMode = initialMode,
+                    isVerifyingCredential = false,
+                    credentialVerifyError = null,
+                    credentialVerifyStatus = CredentialVerificationStatus.IDLE,
+                )
+            }
+        }
+
+        fun onDismissCredentialVerifyDialog() {
+            cancelCredentialVerification()
+            _uiState.update {
+                it.copy(
+                    showCredentialVerifyDialog = false,
+                    isVerifyingCredential = false,
+                    credentialVerifyError = null,
+                    credentialVerifyStatus = CredentialVerificationStatus.IDLE,
+                )
+            }
+        }
+
+        fun onClearCredentialVerifyFeedback() {
+            _uiState.update {
+                if (it.credentialVerifyError == null && it.credentialVerifyStatus == CredentialVerificationStatus.IDLE) {
+                    it
+                } else {
+                    it.copy(
+                        credentialVerifyError = null,
+                        credentialVerifyStatus = CredentialVerificationStatus.IDLE,
+                    )
+                }
+            }
+        }
+
+        fun onVerifyBackupCredential(credential: BackupUnlockCredential) {
+            val current = _uiState.value
+            if (!current.showCredentialVerifyDialog || current.isVerifyingCredential) {
+                zeroizeBackupCredential(credential)
+                return
+            }
+            if (isBackupCredentialEmpty(credential)) {
+                zeroizeBackupCredential(credential)
+                _uiState.update {
+                    it.copy(
+                        credentialVerifyError =
+                            resources.resolveString(
+                                R.string.backup_verify_credential_required,
+                                "Enter a passphrase or recovery key to verify.",
+                            ),
+                        credentialVerifyStatus = CredentialVerificationStatus.IDLE,
+                    )
+                }
+                return
+            }
+
+            val requestGeneration = credentialVerifyGeneration.incrementAndGet()
+            credentialVerifyJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isVerifyingCredential = true,
+                    credentialVerifyError = null,
+                    credentialVerifyStatus = CredentialVerificationStatus.IDLE,
+                )
+            }
+            credentialVerifyJob =
+                viewModelScope.launch {
+                    try {
+                        val outcome =
+                            verifyBackupCredentialAgainstConfig(
+                                credential = credential,
+                                configRepository = configRepository,
+                                ioDispatcher = effectiveIoDispatcher,
+                                resources = resources,
+                            )
+                        throttleCredentialVerificationOutcome(outcome)
+                        currentCoroutineContext().ensureActive()
+                        if (requestGeneration != credentialVerifyGeneration.get()) return@launch
+                        _uiState.update { state -> applyCredentialVerificationOutcome(state, outcome) }
+                    } finally {
+                        if (requestGeneration == credentialVerifyGeneration.get()) {
+                            credentialVerifyJob = null
+                        }
+                    }
+                }
+        }
+
+        private suspend fun throttleCredentialVerificationOutcome(outcome: CredentialVerificationOutcome) {
+            when (outcome) {
+                is CredentialVerificationOutcome.Mismatched -> {
+                    val failures = consecutiveCredentialVerifyFailures.incrementAndGet()
+                    if (failures >= CREDENTIAL_VERIFY_THROTTLE_THRESHOLD) {
+                        val delayMs =
+                            minOf(
+                                CREDENTIAL_VERIFY_MAX_THROTTLE_MS,
+                                CREDENTIAL_VERIFY_BASE_THROTTLE_MS *
+                                    (failures - CREDENTIAL_VERIFY_THROTTLE_THRESHOLD + 1),
+                            )
+                        delay(delayMs)
+                    }
+                }
+
+                is CredentialVerificationOutcome.Matched -> consecutiveCredentialVerifyFailures.set(0)
+                is CredentialVerificationOutcome.Error -> Unit
+            }
+        }
+
+        private fun applyCredentialVerificationOutcome(
+            state: BackupSettingsUiState,
+            outcome: CredentialVerificationOutcome,
+        ): BackupSettingsUiState {
+            if (!state.showCredentialVerifyDialog) return state
+            return when (outcome) {
+                is CredentialVerificationOutcome.Matched ->
+                    state.copy(
+                        isVerifyingCredential = false,
+                        credentialVerifyError = null,
+                        credentialVerifyStatus = CredentialVerificationStatus.MATCHED,
+                    )
+
+                is CredentialVerificationOutcome.Mismatched ->
+                    state.copy(
+                        isVerifyingCredential = false,
+                        credentialVerifyError = null,
+                        credentialVerifyStatus = CredentialVerificationStatus.MISMATCHED,
+                    )
+
+                is CredentialVerificationOutcome.Error ->
+                    state.copy(
+                        isVerifyingCredential = false,
+                        credentialVerifyError = outcome.message,
+                        credentialVerifyStatus = CredentialVerificationStatus.IDLE,
+                    )
+            }
+        }
+
+        private fun cancelCredentialVerification() {
+            credentialVerifyGeneration.incrementAndGet()
+            credentialVerifyJob?.cancel()
+            credentialVerifyJob = null
         }
 
         internal fun onRestoreArchiveDocumentSelected(
@@ -3013,9 +3193,12 @@ class BackupSettingsViewModel
                 }
                 return
             }
+            val activeSource = resolveActiveRestoreSource(pendingUnlock)
             _uiState.update {
                 it.copy(
                     isRestoring = true,
+                    activeRestoreSource = activeSource,
+                    restoreProgressLabel = formatRestoreProgressLabel(activeSource, isApplyingRestore = false, resources = resources),
                     pendingRestoreUnlock = pendingUnlock.copy(errorMessage = null),
                     statusMessage = null,
                     statusKind = BackupStatusKind.INFO,
@@ -3039,6 +3222,8 @@ class BackupSettingsViewModel
                         _uiState.update {
                             it.copy(
                                 isRestoring = false,
+                                restoreProgressLabel = null,
+                                activeRestoreSource = null,
                                 pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
                                 statusMessage = message,
                                 statusKind = BackupStatusKind.ERROR,
@@ -3079,9 +3264,12 @@ class BackupSettingsViewModel
                 return
             }
 
+            val activeSource = resolveActiveRestoreSource(pendingUnlock)
             _uiState.update {
                 it.copy(
                     isRestoring = true,
+                    activeRestoreSource = activeSource,
+                    restoreProgressLabel = formatRestoreProgressLabel(activeSource, isApplyingRestore = false, resources = resources),
                     pendingRestoreUnlock = pendingUnlock.copy(errorMessage = null),
                     statusMessage = null,
                     statusKind = BackupStatusKind.INFO,
@@ -3126,6 +3314,8 @@ class BackupSettingsViewModel
                     _uiState.update {
                         it.copy(
                             isRestoring = false,
+                            restoreProgressLabel = null,
+                            activeRestoreSource = null,
                             pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
                             statusMessage = message,
                             statusKind = BackupStatusKind.ERROR,
@@ -3141,10 +3331,13 @@ class BackupSettingsViewModel
             if (_uiState.value.isRestoring) return
             val policy =
                 if (overwriteExisting) ConflictResolutionPolicy.OVERWRITE_CONFIRMED else ConflictResolutionPolicy.KEEP_EXISTING
+            val activeSource = resolveActiveRestoreSource(pending.archiveSource, pending.blobTreeUri)
             _uiState.update {
                 it.copy(
                     pendingRestoreConfirmation = null,
                     isRestoring = true,
+                    activeRestoreSource = activeSource,
+                    restoreProgressLabel = formatRestoreProgressLabel(activeSource, isApplyingRestore = true, resources = resources),
                     statusMessage = null,
                     statusKind = BackupStatusKind.INFO,
                 )
@@ -3174,23 +3367,32 @@ class BackupSettingsViewModel
                                 blobTreeUri = pending.blobTreeUri,
                             ),
                         onFailure = { error ->
-                            val message =
-                                sanitizeBackupErrorMessage(
-                                    error.message,
-                                    resources.resolveString(R.string.backup_restore_failed, "Restore failed"),
-                                )
-                            val retryOp = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri)
-                            _uiState.update {
-                                it.copy(
-                                    isRestoring = false,
-                                    statusMessage = message,
-                                    statusKind = BackupStatusKind.ERROR,
-                                    failedOperation = retryOp,
-                                )
-                            }
+                            applyRestoreConflictFailure(pending, error)
                         },
                     )
                 }
+            }
+        }
+
+        private fun applyRestoreConflictFailure(
+            pending: PendingRestoreConfirmation,
+            error: Exception,
+        ) {
+            val message =
+                sanitizeBackupErrorMessage(
+                    error.message,
+                    resources.resolveString(R.string.backup_restore_failed, "Restore failed"),
+                )
+            val retryOp = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri)
+            _uiState.update {
+                it.copy(
+                    isRestoring = false,
+                    restoreProgressLabel = null,
+                    activeRestoreSource = null,
+                    statusMessage = message,
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = retryOp,
+                )
             }
         }
 
@@ -3317,10 +3519,13 @@ class BackupSettingsViewModel
                 } else {
                     ConflictResolutionPolicy.KEEP_EXISTING
                 }
+            val activeSource = resolveActiveRestoreSource(effectivePending.archiveSource, effectivePending.blobTreeUri)
             _uiState.update {
                 it.copy(
                     pendingRestorePreview = null,
                     isRestoring = true,
+                    activeRestoreSource = activeSource,
+                    restoreProgressLabel = formatRestoreProgressLabel(activeSource, isApplyingRestore = true, resources = resources),
                     statusMessage = null,
                     statusKind = BackupStatusKind.INFO,
                 )
@@ -3384,6 +3589,8 @@ class BackupSettingsViewModel
             _uiState.update {
                 it.copy(
                     isRestoring = false,
+                    restoreProgressLabel = null,
+                    activeRestoreSource = null,
                     statusMessage = message,
                     statusKind = BackupStatusKind.ERROR,
                     failedOperation = failedOperation,
@@ -3568,6 +3775,8 @@ class BackupSettingsViewModel
             _uiState.update {
                 it.copy(
                     isRestoring = false,
+                    restoreProgressLabel = null,
+                    activeRestoreSource = null,
                     archiveViewer = null,
                     pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
                     statusMessage = message,
@@ -3721,6 +3930,8 @@ class BackupSettingsViewModel
             _uiState.update {
                 it.copy(
                     isRestoring = false,
+                    restoreProgressLabel = null,
+                    activeRestoreSource = null,
                     pendingRestoreUnlock = null,
                     pendingRestorePreview = if (clearPendingPreview) null else it.pendingRestorePreview,
                     archiveViewer =
@@ -5087,6 +5298,9 @@ class BackupSettingsViewModel
 
         companion object {
             const val MIN_PASSPHRASE_LENGTH = 8
+            private const val CREDENTIAL_VERIFY_THROTTLE_THRESHOLD = 3
+            private const val CREDENTIAL_VERIFY_BASE_THROTTLE_MS = 350L
+            private const val CREDENTIAL_VERIFY_MAX_THROTTLE_MS = 2_000L
             private const val TOKEN_EXPIRY_SKEW_MS = 60_000L
             const val AUTH_REQUIRED_PASSPHRASE_ERROR = "Verify your identity before changing the backup passphrase."
             const val AUTH_REQUIRED_SAVED_KEY_ERROR = "Verify your identity before unlocking with this device's saved backup key."
@@ -5608,6 +5822,11 @@ private fun BackupSettingsUiState.clearSensitiveDialogs(
         printableRecoveryKey = "",
         showPassphraseDialog = false,
         passphraseError = null,
+        showCredentialVerifyDialog = false,
+        credentialVerifyInitialMode = RestoreUnlockMode.PASSPHRASE,
+        isVerifyingCredential = false,
+        credentialVerifyError = null,
+        credentialVerifyStatus = CredentialVerificationStatus.IDLE,
         showPlaintextExportDialog = if (preservePendingPlaintextExport) showPlaintextExportDialog else false,
         plaintextExportPreviewCount = if (preservePendingPlaintextExport) plaintextExportPreviewCount else null,
         isCountingPlaintextExportMatches = if (preservePendingPlaintextExport) isCountingPlaintextExportMatches else false,

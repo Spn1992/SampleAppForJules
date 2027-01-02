@@ -67,17 +67,14 @@ class BackupHubNavigationTest {
         composeRule.onNodeWithTag("primary_saf_card").assertIsDisplayed()
         composeRule.onNodeWithTag("backup_now_btn").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithTag(BackupHubTestTags.RESTORE_CARD).assertIsDisplayed()
-        composeRule.onNodeWithTag("restore_psmsbak_btn").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule
-            .onNodeWithTag("restore_saf_folder_btn")
+            .onNodeWithTag("restore_backup_btn")
             .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
-        composeRule
-            .onNodeWithTag("restore_drive_btn")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag("restore_psmsbak_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("restore_saf_folder_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("restore_drive_btn").assertDoesNotExist()
 
         composeRule
             .onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE)
@@ -148,6 +145,7 @@ class BackupHubNavigationTest {
         composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_TITLE).assertTextEquals("Security & recovery")
         composeRule.onNodeWithTag("set_passphrase_row").assertIsDisplayed()
         composeRule.onNodeWithTag("recovery_key_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("verify_credentials_row").assertIsDisplayed()
 
         composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_BACK_BUTTON).performClick()
         composeRule.waitForIdle()
@@ -240,9 +238,20 @@ class BackupHubNavigationTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
-        composeRule.onNodeWithTag("restore_saf_folder_btn").performScrollTo().performClick()
-        composeRule.onNodeWithTag("restore_drive_btn").performScrollTo().performClick()
+        composeRule.onNodeWithTag("restore_backup_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_source_chooser_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("restore_psmsbak_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("restore_backup_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_saf_folder_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("restore_backup_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_drive_btn").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         assertEquals(1, fileClicks)

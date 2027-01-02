@@ -201,6 +201,8 @@ internal sealed interface PendingRestoreStepResult {
         ): BackupSettingsUiState =
             current.copy(
                 isRestoring = false,
+                restoreProgressLabel = null,
+                activeRestoreSource = null,
                 statusMessage = message,
                 statusKind = BackupStatusKind.ERROR,
                 failedOperation = failedOperation,
@@ -330,6 +332,14 @@ internal suspend fun executeStreamingRestore(
     }
 }
 
+private fun BackupSettingsUiState.withoutActiveRestore(clearUnlockPrompt: Boolean): BackupSettingsUiState =
+    copy(
+        isRestoring = false,
+        restoreProgressLabel = null,
+        activeRestoreSource = null,
+        pendingRestoreUnlock = if (clearUnlockPrompt) null else pendingRestoreUnlock,
+    )
+
 @Suppress("LongParameterList")
 internal fun applyRestoreOutcomeState(
     current: BackupSettingsUiState,
@@ -344,9 +354,7 @@ internal fun applyRestoreOutcomeState(
 ): Pair<BackupSettingsUiState, Boolean> =
     when (outcome) {
         is RestoreOutcome.Completed ->
-            current.copy(
-                isRestoring = false,
-                pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
+            current.withoutActiveRestore(clearUnlockPrompt).copy(
                 pendingRestoreConfirmation = null,
                 pendingRestorePreview = null,
                 lastRestoreSummary = outcome.summary,
@@ -358,9 +366,7 @@ internal fun applyRestoreOutcomeState(
             ) to false
 
         is RestoreOutcome.ConfirmationRequired ->
-            current.copy(
-                isRestoring = false,
-                pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
+            current.withoutActiveRestore(clearUnlockPrompt).copy(
                 pendingRestorePreview = null,
                 pendingRestoreConfirmation =
                     PendingRestoreConfirmation(
@@ -386,9 +392,7 @@ internal fun applyRestoreOutcomeState(
             )
 
         is RestoreOutcome.RoleRequired ->
-            current.copy(
-                isRestoring = false,
-                pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
+            current.withoutActiveRestore(clearUnlockPrompt).copy(
                 pendingRestoreConfirmation = null,
                 pendingRestorePreview = null,
                 statusMessage =

@@ -73,15 +73,21 @@ class WaveN72BackupArchiveRowSemanticsTest {
 
         composeRule
             .onNode(
-                hasTestTag("drive_archive_delete_btn_arc-2") and
+                hasTestTag("drive_archive_overflow_btn_arc-2") and
                     hasAnyAncestor(hasTestTag("drive_archive_row_arc-2")),
             ).assertDoesNotExist()
 
         composeRule
-            .onNodeWithTag("drive_archive_delete_btn_arc-2")
+            .onNodeWithTag("drive_archive_overflow_btn_arc-2")
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("drive_archive_delete_btn_arc-2")
+            .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
 
