@@ -495,8 +495,15 @@ class WaveN1287BillLinkingHardeningTest {
             }
         }
 
-        // Initially shows 5 candidates and a "Show more" button
-        composeRule.onNodeWithTag(RemindersTestTags.paymentLinkCandidateRow("txn-cand-1")).assertIsDisplayed()
+        // Expand collapsible Passbook picker -> shows 5 candidates and a "Show more" button
+        composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.paymentLinkCandidateRow("txn-cand-1")).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(RemindersTestTags.paymentLinkCandidateRow("txn-cand-7")).assertDoesNotExist()
 
         // Inline search reveals candidate #7
@@ -603,6 +610,7 @@ class WaveN1287BillLinkingHardeningTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun billPaymentLedgerDialog_reflowsAt200PercentFontScaleWith48dpTouchTargets() {
         val reminder =
             ReminderCardUiModel(
@@ -648,6 +656,13 @@ class WaveN1287BillLinkingHardeningTest {
                 }
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         composeRule.waitForIdle()
 
         composeRule

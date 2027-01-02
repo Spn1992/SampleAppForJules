@@ -40,6 +40,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
+import com.mysmsapp.privatesms.core.database.SmartReminderWithAccountProjection
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
@@ -286,12 +287,19 @@ class WaveK4RemindersAndSmartAssistTest {
             )
         val flakyPassbookDao =
             object : PassbookDao by database.passbookDao() {
-                override fun observeReminders(): Flow<List<SmartReminderEntity>> =
+                override fun observeRemindersWithAccount(): Flow<List<SmartReminderWithAccountProjection>> =
                     flow {
                         if (attempts.incrementAndGet() == 1) {
                             error("Simulated Passbook failure")
                         }
-                        emit(listOf(recoveredNotice))
+                        emit(
+                            listOf(
+                                SmartReminderWithAccountProjection(
+                                    reminder = recoveredNotice,
+                                    accountId = "acct-4821",
+                                ),
+                            ),
+                        )
                     }
             }
 

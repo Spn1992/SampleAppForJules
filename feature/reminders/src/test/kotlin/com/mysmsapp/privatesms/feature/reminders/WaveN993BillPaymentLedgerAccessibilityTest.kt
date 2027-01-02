@@ -333,6 +333,12 @@ class WaveN993BillPaymentLedgerAccessibilityTest {
         composeRule.waitForIdle()
 
         composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
             .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_SEARCH_INPUT)
             .performScrollTo()
             .performTextInput("zzzz-no-match")

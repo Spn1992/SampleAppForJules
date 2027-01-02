@@ -264,6 +264,13 @@ class BillPassbookTransactionLinkTest {
         assertEquals(listOf("txn-linked-150"), openedTransactionIds)
 
         composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
             .onNodeWithTag(RemindersTestTags.paymentLinkCandidateRow("txn-cand-300"))
             .performScrollTo()
             .assertIsDisplayed()
@@ -336,8 +343,14 @@ class BillPassbookTransactionLinkTest {
         composeRule.waitForIdle()
         assertEquals(1, unlockClicks)
 
-        // Unlock while hideBalances == true: amount is redacted as ₹•••• and selecting does NOT leak into input
+        // Unlock while hideBalances == true: expand picker, amount is redacted as ₹•••• and selecting does NOT leak into input
         locked = false
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
 
         composeRule
