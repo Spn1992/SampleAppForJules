@@ -1,11 +1,13 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
@@ -75,6 +77,31 @@ data class PassbookTagSpendBreakdownItem(
     val sharePercent: Int,
     val transactionCount: Int,
 )
+
+/**
+ * Aggregated net spend for a single [PaymentRail] within the active Passbook period.
+ */
+data class PassbookPaymentRailSpendBreakdownItem(
+    val paymentRail: PaymentRail,
+    val amountPaise: Long,
+    val shareFraction: Float,
+    val sharePercent: Int,
+    val transactionCount: Int,
+)
+
+@get:StringRes
+val PaymentRail.labelResId: Int
+    get() =
+        when (this) {
+            PaymentRail.UPI -> R.string.passbook_payment_rail_upi
+            PaymentRail.UPI_AUTOPAY -> R.string.passbook_payment_rail_upi_autopay
+            PaymentRail.RUPAY_CREDIT_UPI -> R.string.passbook_payment_rail_rupay_credit_upi
+            PaymentRail.E_MANDATE -> R.string.passbook_payment_rail_e_mandate
+            PaymentRail.WALLET -> R.string.passbook_payment_rail_wallet
+            PaymentRail.IMPS -> R.string.passbook_payment_rail_imps
+            PaymentRail.NEFT -> R.string.passbook_payment_rail_neft
+            PaymentRail.CARD -> R.string.passbook_payment_rail_card
+        }
 
 /**
  * Monthly spend total for a single calendar month in the multi-period spend trend chart.
@@ -708,6 +735,55 @@ object PassbookAnalyticsCalculator {
             }.sortedWith(
                 compareByDescending<PassbookTagSpendBreakdownItem> { it.amountPaise }
                     .thenBy { it.tagLabel.lowercase(Locale.ROOT) },
+            ).toList()
+    }
+
+    @Suppress("LongParameterList")
+    fun computePaymentRailBreakdown(
+        settledActivity: List<FinancialTransaction>,
+        periodBounds: Pair<Long, Long>?,
+        selectedAccountId: String?,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    ): List<PassbookPaymentRailSpendBreakdownItem> {
+        val amountsByRail = LinkedHashMap<PaymentRail, Long>()
+        val countsByRail = LinkedHashMap<PaymentRail, Int>()
+        var totalSpendPaise = 0L
+
+        settledActivity.forEach { txn ->
+            val effectiveSpend =
+                resolveEffectivePeriodSpend(
+                    txn = txn,
+                    periodBounds = periodBounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                    offlineFxRates = offlineFxRates,
+                )
+            if (effectiveSpend <= 0L) return@forEach
+            val rail = txn.paymentRail
+            amountsByRail[rail] = (amountsByRail[rail] ?: 0L) + effectiveSpend
+            countsByRail[rail] = (countsByRail[rail] ?: 0) + 1
+            totalSpendPaise += effectiveSpend
+        }
+
+        if (totalSpendPaise <= 0L) return emptyList()
+        return amountsByRail.entries
+            .asSequence()
+            .filter { it.value > 0L }
+            .map { (rail, amount) ->
+                val fraction = (amount.toDouble() / totalSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+                PassbookPaymentRailSpendBreakdownItem(
+                    paymentRail = rail,
+                    amountPaise = amount,
+                    shareFraction = fraction,
+                    sharePercent = (fraction * 100f).roundToInt(),
+                    transactionCount = countsByRail[rail] ?: 0,
+                )
+            }.sortedWith(
+                compareByDescending<PassbookPaymentRailSpendBreakdownItem> { it.amountPaise }
+                    .thenBy { it.paymentRail.ordinal },
             ).toList()
     }
 

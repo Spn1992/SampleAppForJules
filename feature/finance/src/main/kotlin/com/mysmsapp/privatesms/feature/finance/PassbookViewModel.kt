@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
@@ -158,6 +159,7 @@ data class PassbookAnalyticsSnapshot(
     val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem>? = null,
     val topMerchantSpends: List<PassbookTopMerchantSpendItem>? = null,
     val tagSpendBreakdown: List<PassbookTagSpendBreakdownItem>? = null,
+    val paymentRailSpendBreakdown: List<PassbookPaymentRailSpendBreakdownItem>? = null,
     val spendTrendComparison: PassbookSpendTrendComparison? = null,
     val recurringBillsSummary: PassbookRecurringBillsSummary? = null,
     val cashflowTrendSummary: PassbookCashflowTrendSummary? = null,
@@ -174,6 +176,7 @@ internal data class PassbookCalendarAnalyticsInputKey(
     val reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
     val selectedCurrencyCode: String?,
     val selectedTag: String?,
+    val selectedPaymentRail: PaymentRail? = null,
     val selectedCategoryKey: PassbookCategoryKey?,
     val selectedMerchantKey: String?,
     val selectedTrendYearMonth: YearMonth?,
@@ -310,6 +313,7 @@ class PassbookDerivedCache {
         val reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
         val selectedCurrencyCode: String?,
         val selectedTag: String?,
+        val selectedPaymentRail: PaymentRail? = null,
         val selectedCategoryKey: PassbookCategoryKey?,
         val selectedMerchantKey: String?,
         val selectedTrendYearMonth: YearMonth?,
@@ -516,6 +520,11 @@ class PassbookDerivedCache {
         val items: List<PassbookTagSpendBreakdownItem>,
     )
 
+    private data class PaymentRailSpendBreakdownResult(
+        val key: SpendAnalyticsKey,
+        val items: List<PassbookPaymentRailSpendBreakdownItem>,
+    )
+
     private data class SpendTrendResult(
         val key: SpendAnalyticsKey,
         val comparison: PassbookSpendTrendComparison,
@@ -595,6 +604,11 @@ class PassbookDerivedCache {
     private class AvailableCurrencyCodesEntry(
         val summary: MonthlyPassbookSummary,
         val currencyCodes: List<String>,
+    )
+
+    private class AvailablePaymentRailsEntry(
+        val summary: MonthlyPassbookSummary,
+        val paymentRails: List<PaymentRail>,
     )
 
     private class AvailableTagsEntry(
@@ -677,6 +691,7 @@ class PassbookDerivedCache {
     internal val categoryTotalsComputeCount = AtomicInteger(0)
     internal val topMerchantSpendsComputeCount = AtomicInteger(0)
     internal val tagSpendBreakdownComputeCount = AtomicInteger(0)
+    internal val paymentRailSpendBreakdownComputeCount = AtomicInteger(0)
     internal val spendTrendComparisonComputeCount = AtomicInteger(0)
     internal val cashflowTrendSummaryComputeCount = AtomicInteger(0)
     internal val forwardCashflowSummaryComputeCount = AtomicInteger(0)
@@ -688,6 +703,7 @@ class PassbookDerivedCache {
     internal val excludedIncomeSmsIdsComputeCount = AtomicInteger(0)
     internal val refundDisplayInfoComputeCount = AtomicInteger(0)
     internal val availableCurrencyCodesComputeCount = AtomicInteger(0)
+    internal val availablePaymentRailsComputeCount = AtomicInteger(0)
     internal val availableTagsComputeCount = AtomicInteger(0)
     internal val manualCashCategoriesComputeCount = AtomicInteger(0)
     internal val effectiveCategoryKeyOverridesComputeCount = AtomicInteger(0)
@@ -769,6 +785,9 @@ class PassbookDerivedCache {
     private var cachedTagSpendBreakdown: TagSpendBreakdownResult? = null
 
     @Volatile
+    private var cachedPaymentRailSpendBreakdown: PaymentRailSpendBreakdownResult? = null
+
+    @Volatile
     private var cachedSpendTrendComparison: SpendTrendResult? = null
 
     @Volatile
@@ -800,6 +819,9 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedAvailableCurrencyCodes: AvailableCurrencyCodesEntry? = null
+
+    @Volatile
+    private var cachedAvailablePaymentRails: AvailablePaymentRailsEntry? = null
 
     @Volatile
     private var cachedAvailableTags: AvailableTagsEntry? = null
@@ -882,6 +904,18 @@ class PassbookDerivedCache {
                 if (hasInr) listOf(FinancialTransaction.DEFAULT_CURRENCY_CODE) + others else others
             }
         cachedAvailableCurrencyCodes = AvailableCurrencyCodesEntry(summary = summary, currencyCodes = computed)
+        return computed
+    }
+
+    internal fun availablePaymentRails(summary: MonthlyPassbookSummary): List<PaymentRail> {
+        cachedAvailablePaymentRails?.takeIf { it.summary === summary }?.let { return it.paymentRails }
+        availablePaymentRailsComputeCount.incrementAndGet()
+        val present = HashSet<PaymentRail>()
+        for (txn in summary.settledActivity) {
+            present.add(txn.paymentRail)
+        }
+        val computed = PaymentRail.entries.filter { it in present }
+        cachedAvailablePaymentRails = AvailablePaymentRailsEntry(summary = summary, paymentRails = computed)
         return computed
     }
 
@@ -1393,6 +1427,7 @@ class PassbookDerivedCache {
             reconciliationFilter = state.reconciliationFilter,
             selectedCurrencyCode = state.selectedCurrencyCode,
             selectedTag = state.selectedTag,
+            selectedPaymentRail = state.selectedPaymentRail,
             selectedCategoryKey = state.effectiveSelectedCategoryKey,
             selectedMerchantKey = state.selectedMerchantKey,
             selectedTrendYearMonth = state.selectedTrendYearMonth,
@@ -1456,6 +1491,7 @@ class PassbookDerivedCache {
                 reconciliationFilter = state.reconciliationFilter,
                 selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedTag = state.selectedTag,
+                selectedPaymentRail = state.selectedPaymentRail,
                 selectedCategoryKey = key.selectedCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
@@ -2389,6 +2425,25 @@ class PassbookDerivedCache {
         return computed
     }
 
+    internal fun paymentRailSpendBreakdown(state: PassbookUiState): List<PassbookPaymentRailSpendBreakdownItem> {
+        if (state.isFinanceLocked) return emptyList()
+        val key = buildSpendAnalyticsKey(state)
+        cachedPaymentRailSpendBreakdown?.takeIf { it.key == key }?.let { return it.items }
+        paymentRailSpendBreakdownComputeCount.incrementAndGet()
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val computed =
+            PassbookAnalyticsCalculator.computePaymentRailBreakdown(
+                settledActivity = state.summary.settledActivity,
+                periodBounds = key.periodBounds,
+                selectedAccountId = state.selectedAccountId,
+                annotations = effectiveAnnotationsForAnalytics(state),
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                offlineFxRates = state.offlineFxRates,
+            )
+        cachedPaymentRailSpendBreakdown = PaymentRailSpendBreakdownResult(key = key, items = computed)
+        return computed
+    }
+
     internal fun spendTrendComparison(state: PassbookUiState): PassbookSpendTrendComparison {
         val key = buildSpendAnalyticsKey(state)
         cachedSpendTrendComparison?.takeIf { it.key == key }?.let { return it.comparison }
@@ -2814,6 +2869,7 @@ class PassbookDerivedCache {
         val needsSpendKey =
             cachedTopMerchantSpends != null ||
                 cachedTagSpendBreakdown != null ||
+                cachedPaymentRailSpendBreakdown != null ||
                 cachedSpendTrendComparison != null ||
                 cachedCashflowTrendSummary != null
         val spendKey = if (needsSpendKey) buildSpendAnalyticsKey(state) else null
@@ -2821,6 +2877,8 @@ class PassbookDerivedCache {
             categorySpendBreakdown = cachedCategoryBreakdownIfValid(state),
             topMerchantSpends = spendKey?.let { key -> cachedTopMerchantSpends?.takeIf { it.key == key }?.items },
             tagSpendBreakdown = spendKey?.let { key -> cachedTagSpendBreakdown?.takeIf { it.key == key }?.items },
+            paymentRailSpendBreakdown =
+                spendKey?.let { key -> cachedPaymentRailSpendBreakdown?.takeIf { it.key == key }?.items },
             spendTrendComparison = spendKey?.let { key -> cachedSpendTrendComparison?.takeIf { it.key == key }?.comparison },
             recurringBillsSummary = recurringBills,
             cashflowTrendSummary = spendKey?.let { key -> cachedCashflowTrendSummaryIfValid(state, key) },
@@ -2842,6 +2900,8 @@ class PassbookDerivedCache {
         onBeforeSlice()
         val tagBreakdown = tagSpendBreakdown(state)
         onBeforeSlice()
+        val paymentRailBreakdown = paymentRailSpendBreakdown(state)
+        onBeforeSlice()
         val spendTrend = spendTrendComparison(state)
         onBeforeSlice()
         val cashflowTrend = cashflowTrendSummary(state)
@@ -2855,6 +2915,7 @@ class PassbookDerivedCache {
             categorySpendBreakdown = categoryBreakdown,
             topMerchantSpends = topMerchants,
             tagSpendBreakdown = tagBreakdown,
+            paymentRailSpendBreakdown = paymentRailBreakdown,
             spendTrendComparison = spendTrend,
             recurringBillsSummary = cachedRecurringBillsSummaryIfValid(state),
             cashflowTrendSummary = cashflowTrend,
@@ -2923,6 +2984,7 @@ class PassbookDerivedCache {
         reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
         selectedCurrencyCode: String?,
         selectedTag: String?,
+        selectedPaymentRail: PaymentRail? = null,
         selectedCategoryKey: PassbookCategoryKey?,
         selectedMerchantKey: String?,
         selectedRecurringMerchantKey: String?,
@@ -2971,6 +3033,7 @@ class PassbookDerivedCache {
                     directionFilter = directionFilter,
                     reconciliationFilter = reconciliationFilter,
                     selectedCurrencyCode = selectedCurrencyCode,
+                    selectedPaymentRail = selectedPaymentRail,
                     selectedMerchantKey = selectedMerchantKey,
                     selectedRecurringMerchantKey = selectedRecurringMerchantKey,
                     minAmountPaise = minAmountPaise,
@@ -3186,6 +3249,7 @@ private fun matchesCheapTransactionFilters(
     directionFilter: PassbookDirectionFilter,
     reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
     selectedCurrencyCode: String?,
+    selectedPaymentRail: PaymentRail? = null,
     selectedMerchantKey: String?,
     selectedRecurringMerchantKey: String?,
     minAmountPaise: Long?,
@@ -3200,6 +3264,9 @@ private fun matchesCheapTransactionFilters(
         return false
     }
     if (selectedCurrencyCode != null && !txn.currencyCode.equals(selectedCurrencyCode, ignoreCase = true)) {
+        return false
+    }
+    if (selectedPaymentRail != null && txn.paymentRail != selectedPaymentRail) {
         return false
     }
     if (selectedMerchantKey != null && resolvePassbookMerchantKey(txn) != selectedMerchantKey) {
@@ -3339,6 +3406,7 @@ data class PassbookUiState(
     val activitySortOrder: PassbookActivitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
     val selectedCurrencyCode: String? = null,
     val selectedTag: String? = null,
+    val selectedPaymentRail: PaymentRail? = null,
     val selectedCategory: PassbookExpenseCategory? = null,
     val selectedCategoryKey: PassbookCategoryKey? = null,
     val selectedMerchantKey: String? = null,
@@ -3502,6 +3570,9 @@ data class PassbookUiState(
     val availableCurrencyCodes: List<String>
         get() = derivedCache.availableCurrencyCodes(summary)
 
+    val availablePaymentRails: List<PaymentRail>
+        get() = derivedCache.availablePaymentRails(summary)
+
     val availableTags: List<String>
         get() = derivedCache.availableTags(this)
 
@@ -3549,6 +3620,7 @@ data class PassbookUiState(
                 (if (reconciliationFilter != PassbookReconciliationFilter.ALL) 1 else 0) +
                 (if (selectedCurrencyCode != null) 1 else 0) +
                 (if (selectedTag != null) 1 else 0) +
+                (if (selectedPaymentRail != null) 1 else 0) +
                 (if (effectiveSelectedCategoryKey != null) 1 else 0) +
                 (if (selectedMerchantKey != null) 1 else 0) +
                 (if (selectedTrendYearMonth != null) 1 else 0) +
@@ -3608,6 +3680,14 @@ data class PassbookUiState(
 
     val tagSpendBreakdown: List<PassbookTagSpendBreakdownItem>
         get() = derivedCache.tagSpendBreakdown(this)
+
+    val paymentRailSpendBreakdown: List<PassbookPaymentRailSpendBreakdownItem>
+        get() =
+            if (isFinanceLocked) {
+                emptyList()
+            } else {
+                derivedCache.paymentRailSpendBreakdown(this)
+            }
 
     val spendTrendComparison: PassbookSpendTrendComparison
         get() = derivedCache.spendTrendComparison(this)
@@ -3696,6 +3776,7 @@ data class PassbookUiState(
             reconciliationFilter = reconciliationFilter,
             selectedCurrencyCode = selectedCurrencyCode,
             selectedTag = selectedTag,
+            selectedPaymentRail = selectedPaymentRail,
             selectedCategoryKey = effectiveSelectedCategoryKey,
             selectedMerchantKey = selectedMerchantKey,
             selectedTrendYearMonth = selectedTrendYearMonth,
@@ -6584,6 +6665,13 @@ class PassbookViewModel(
         }
     }
 
+    fun togglePaymentRailFilter(paymentRail: PaymentRail) {
+        _uiState.update { current ->
+            val next = if (current.selectedPaymentRail == paymentRail) null else paymentRail
+            current.copy(selectedPaymentRail = next)
+        }
+    }
+
     fun toggleMerchantFilter(
         merchantKey: String,
         merchantLabel: String? = null,
@@ -8447,6 +8535,7 @@ class PassbookViewModel(
                 reconciliationFilter = PassbookReconciliationFilter.ALL,
                 selectedCurrencyCode = null,
                 selectedTag = null,
+                selectedPaymentRail = null,
                 selectedCategory = null,
                 selectedCategoryKey = null,
                 selectedMerchantKey = null,
@@ -8499,6 +8588,7 @@ class PassbookViewModel(
                 selectedCategoryKey = state.selectedCategoryKey,
                 selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedTag = state.selectedTag,
+                selectedPaymentRail = state.selectedPaymentRail,
                 minAmountPaise = state.minAmountPaise,
                 maxAmountPaise = state.maxAmountPaise,
                 createdAtEpochMillis = now,
@@ -8563,6 +8653,7 @@ class PassbookViewModel(
                 selectedCategoryKey = state.selectedCategoryKey,
                 selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedTag = state.selectedTag,
+                selectedPaymentRail = state.selectedPaymentRail,
                 minAmountPaise = state.minAmountPaise,
                 maxAmountPaise = state.maxAmountPaise,
                 updatedAtEpochMillis = timeConfigFlow.value.pinnedReferenceTimeMillis ?: System.currentTimeMillis(),
@@ -8620,6 +8711,7 @@ class PassbookViewModel(
                 reconciliationFilter = preset.reconciliationFilter,
                 selectedCurrencyCode = preset.selectedCurrencyCode,
                 selectedTag = preset.selectedTag,
+                selectedPaymentRail = preset.selectedPaymentRail,
                 selectedCategory = resolvedCategoryKey?.builtInOrNull,
                 selectedCategoryKey = resolvedCategoryKey,
                 selectedMerchantKey = null,
@@ -8644,6 +8736,7 @@ class PassbookViewModel(
                 reconciliationFilter = PassbookReconciliationFilter.ALL,
                 selectedCurrencyCode = null,
                 selectedTag = null,
+                selectedPaymentRail = null,
                 selectedCategory = null,
                 selectedCategoryKey = null,
                 minAmountPaise = null,

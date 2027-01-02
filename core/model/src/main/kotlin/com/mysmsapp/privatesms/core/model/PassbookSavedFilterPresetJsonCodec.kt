@@ -29,6 +29,7 @@ data class PassbookSavedFilterPresetWireRecord(
     val selectedCategoryKey: String? = null,
     val selectedCurrencyCode: String? = null,
     val selectedTag: String? = null,
+    val selectedPaymentRail: String? = null,
     val minAmountPaise: Long? = null,
     val maxAmountPaise: Long? = null,
     val createdAtEpochMillis: Long = 0L,
@@ -43,6 +44,7 @@ private val savedPresetJson =
 
 private val VALID_DIRECTION_FILTERS: Set<String> = setOf("ALL", "DEBIT", "CREDIT", "TRANSFER")
 private val VALID_RECONCILIATION_FILTERS: Set<String> = setOf("ALL", "UNCLEARED", "RECONCILED")
+private val VALID_PAYMENT_RAILS: Set<String> = PaymentRail.entries.mapTo(HashSet()) { it.name }
 private val ISO_CURRENCY_REGEX = Regex("^[A-Z]{3}$")
 private val MULTI_WHITESPACE_REGEX = Regex("\\s+")
 
@@ -115,6 +117,7 @@ private fun sanitizeSavedPresetRecord(raw: PassbookSavedFilterPresetWireRecord):
             ?.removePrefix("#")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+    val paymentRail = SavedFilterPresetSanitizer.normalizePaymentRail(raw.selectedPaymentRail)
     val (minAmount, maxAmount) = SavedFilterPresetSanitizer.normalizeAmountBounds(raw.minAmountPaise, raw.maxAmountPaise)
     val createdAt = raw.createdAtEpochMillis.coerceAtLeast(0L)
     val updatedAt = raw.updatedAtEpochMillis.coerceAtLeast(createdAt)
@@ -129,6 +132,7 @@ private fun sanitizeSavedPresetRecord(raw: PassbookSavedFilterPresetWireRecord):
             selectedCategoryKey = categoryKey,
             selectedCurrencyCode = currencyCode,
             selectedTag = tag,
+            selectedPaymentRail = paymentRail,
             minAmountPaise = minAmount,
             maxAmountPaise = maxAmount,
             createdAtEpochMillis = createdAt,
@@ -144,6 +148,8 @@ private object SavedFilterPresetSanitizer {
     ): String = raw.trim().uppercase(Locale.ROOT).takeIf { it in allowed } ?: "ALL"
 
     fun normalizeCurrencyCode(raw: String?): String? = raw?.trim()?.uppercase(Locale.ROOT)?.takeIf { ISO_CURRENCY_REGEX.matches(it) }
+
+    fun normalizePaymentRail(raw: String?): String? = raw?.trim()?.uppercase(Locale.ROOT)?.takeIf { it in VALID_PAYMENT_RAILS }
 
     fun normalizeAmountBounds(
         rawMinPaise: Long?,
@@ -166,6 +172,7 @@ private object SavedFilterPresetSanitizer {
             record.selectedCategoryKey != null ||
             record.selectedCurrencyCode != null ||
             record.selectedTag != null ||
+            record.selectedPaymentRail != null ||
             record.minAmountPaise != null ||
             record.maxAmountPaise != null
 }
@@ -181,6 +188,7 @@ private fun encodeSavedPresetObject(item: PassbookSavedFilterPresetWireRecord): 
         item.selectedCategoryKey?.let { put("selectedCategoryKey", it) }
         item.selectedCurrencyCode?.let { put("selectedCurrencyCode", it) }
         item.selectedTag?.let { put("selectedTag", it) }
+        item.selectedPaymentRail?.let { put("selectedPaymentRail", it) }
         item.minAmountPaise?.let { put("minAmountPaise", it) }
         item.maxAmountPaise?.let { put("maxAmountPaise", it) }
         if (item.createdAtEpochMillis > 0L) put("createdAtEpochMillis", item.createdAtEpochMillis)
@@ -203,6 +211,7 @@ private fun parseSavedPresetObject(obj: JsonObject): PassbookSavedFilterPresetWi
         selectedCategoryKey = obj.optPresetString("selectedCategoryKey").takeIf { it.isNotEmpty() },
         selectedCurrencyCode = obj.optPresetString("selectedCurrencyCode").takeIf { it.isNotEmpty() },
         selectedTag = obj.optPresetString("selectedTag").takeIf { it.isNotEmpty() },
+        selectedPaymentRail = obj.optPresetString("selectedPaymentRail").takeIf { it.isNotEmpty() },
         minAmountPaise = obj.optPresetLong("minAmountPaise"),
         maxAmountPaise = obj.optPresetLong("maxAmountPaise"),
         createdAtEpochMillis = createdAt,

@@ -40,6 +40,7 @@ internal class PassbookOverviewTabSlots(
     val categorySpendBreakdown: @Composable LazyItemScope.() -> Unit,
     val topMerchantsCard: @Composable LazyItemScope.() -> Unit,
     val tagSpendBreakdown: @Composable LazyItemScope.() -> Unit,
+    val paymentRailSpendBreakdown: (@Composable LazyItemScope.() -> Unit)? = null,
     val spendTrendsCard: @Composable LazyItemScope.() -> Unit,
     val cashflowTrendCard: @Composable LazyItemScope.() -> Unit,
     val emptyAnalyticsCard: (@Composable LazyItemScope.() -> Unit)? = null,
@@ -145,6 +146,13 @@ internal fun LazyListScope.passbookOverviewTabItems(
             contentType = PassbookListContentType.TAG_SPEND_BREAKDOWN,
             content = slots.tagSpendBreakdown,
         )
+        slots.paymentRailSpendBreakdown?.let { paymentRailContent ->
+            item(
+                key = "payment_rail_spend_breakdown",
+                contentType = PassbookListContentType.PAYMENT_RAIL_SPEND_BREAKDOWN,
+                content = paymentRailContent,
+            )
+        }
         item(key = "spend_trends_card", contentType = PassbookListContentType.SPEND_TRENDS_CARD, content = slots.spendTrendsCard)
         item(key = "cashflow_trend_card", contentType = PassbookListContentType.CASHFLOW_TREND_CARD, content = slots.cashflowTrendCard)
     }
