@@ -239,8 +239,16 @@ class PassbookBulkSelectionComposeTest {
         assertTrue("Expected masked amount in TalkBack CD, got: $rowCd", rowCd.contains("hidden", ignoreCase = true))
         assertFalse("Expected no rupee symbol in masked row CD, got: $rowCd", rowCd.contains("₹"))
 
-        // Exclude from spend -> confirmation snackbar must not disclose rupee amounts
-        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON).performClick()
+        // Exclude from spend via More overflow -> confirmation snackbar must not disclose rupee amounts
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.MORE_ACTIONS_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         composeRule.waitForIdle()
 
         val snackbarNode =
@@ -447,7 +455,15 @@ class PassbookBulkSelectionComposeTest {
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT).assertTextContains("1 selected")
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.RECATEGORIZE_BUTTON).assertIsEnabled()
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.ADD_TAG_BUTTON).assertIsEnabled()
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.MORE_ACTIONS_BUTTON)
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON).assertIsNotEnabled()
+        // Dismiss overflow menu before selecting the second row
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).performClick()
+        composeRule.waitForIdle()
 
         // Add a spend-eligible debit -> Exclude becomes enabled and excludes only the debit
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(debitTxn.id)
@@ -456,6 +472,8 @@ class PassbookBulkSelectionComposeTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT).assertTextContains("2 selected")
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.MORE_ACTIONS_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON)
             .assertIsEnabled()

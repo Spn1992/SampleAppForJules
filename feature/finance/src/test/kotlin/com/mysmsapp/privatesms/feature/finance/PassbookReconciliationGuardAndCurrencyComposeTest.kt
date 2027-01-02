@@ -272,6 +272,11 @@ class PassbookReconciliationGuardAndCurrencyComposeTest {
         composeRule.onNodeWithTag("txn_row_${firstTxn.sourceSmsId}").performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.MORE_ACTIONS_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.MARK_CLEARED_BUTTON)
             .assertIsDisplayed()
             .performClick()

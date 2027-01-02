@@ -411,6 +411,10 @@ internal fun FinancePassbookSection(
                     onSetRecurringRenewalDefaultLeadDays = passbookViewModel::setRecurringRenewalDefaultLeadDays,
                 ),
             com.mysmsapp.privatesms.feature.finance.LocalPassbookCustomSmsRulesCallbacks provides customSmsRulesCallbacks,
+            com.mysmsapp.privatesms.feature.finance.LocalPassbookQuickActionCallbacks provides
+                com.mysmsapp.privatesms.feature.finance.PassbookQuickActionCallbacks(
+                    onRestoreActivityFilters = passbookViewModel::restoreActivityFilters,
+                ),
             com.mysmsapp.privatesms.feature.finance.LocalPassbookReconciliationCallbacks provides
                 com.mysmsapp.privatesms.feature.finance.PassbookReconciliationCallbacks(
                     onSelectReconciliationFilter = passbookViewModel::setReconciliationFilter,
