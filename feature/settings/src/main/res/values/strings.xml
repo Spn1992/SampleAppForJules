@@ -285,7 +285,7 @@
     <string name="settings_swipe_right_title">Swipe right</string>
 
     <string name="settings_app_lock_title">App Lock</string>
-    <string name="settings_app_lock_subtitle">Require biometric or Vault PIN verification on launch and automatically lock when leaving the app.</string>
+    <string name="settings_app_lock_subtitle">Require biometric or Vault PIN verification on launch with configurable inactivity and background auto-lock timing.</string>
 
     <string name="settings_vault_bin_card_title">Private Vault &amp; Recycle Bin</string>
     <string name="settings_vault_bin_card_subtitle">Manage encrypted Private Conversations, review %1$d-day Recycle Bin items, or restore hidden messages before switching default SMS apps.</string>

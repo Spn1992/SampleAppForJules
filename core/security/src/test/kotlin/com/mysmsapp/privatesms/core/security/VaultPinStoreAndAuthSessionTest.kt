@@ -1077,6 +1077,111 @@ class VaultPinBiometricUnlockPersistenceTest {
         freshSession.configureVaultPin("2468".toCharArray(), hasExistingProtectedVaultItems = false)
         assertTrue(freshSession.isPinConfigured.value)
     }
+
+    @Test
+    fun `lowering inactivity timeout clamps persisted background grace and persists across restart`() {
+        val wrappingKey = testWrappingKey()
+        val session1 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                pbkdf2Iterations = 10_000,
+            )
+        session1.unlockVaultWithBiometricSuccess()
+        session1.configureVaultPin("7391".toCharArray())
+        session1.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
+        session1.setInactivityTimeoutMillis(VaultAuthSessionManager.INACTIVITY_TIMEOUT_5_MIN_MILLIS)
+        session1.setBackgroundGraceTimeoutMillis(VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS)
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS,
+            session1.backgroundGraceTimeoutMillis.value,
+        )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS,
+            session1.effectiveBackgroundGraceTimeoutMillis(),
+        )
+
+        // Lowering inactivity timeout to 1 min must clamp stored background grace to 1 min
+        session1.setInactivityTimeoutMillis(VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS)
+        assertEquals(
+            VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+            session1.inactivityTimeoutMillis.value,
+        )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_1_MIN_MILLIS,
+            session1.backgroundGraceTimeoutMillis.value,
+        )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_1_MIN_MILLIS,
+            session1.effectiveBackgroundGraceTimeoutMillis(),
+        )
+
+        // Persisted record reflects clamped 1 min grace across cold restart
+        val session2 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                pbkdf2Iterations = 10_000,
+            )
+        assertEquals(
+            VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+            session2.inactivityTimeoutMillis.value,
+        )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_1_MIN_MILLIS,
+            session2.backgroundGraceTimeoutMillis.value,
+        )
+    }
+
+    @Test
+    fun `effectiveBackgroundGraceTimeoutMillis and legacy record hydration clamp grace to inactivity cap`() {
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS,
+            VaultAuthSessionManager.effectiveBackgroundGraceTimeoutMillis(
+                backgroundGraceTimeoutMillis = VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS,
+                inactivityTimeoutMillis = VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+            ),
+        )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS,
+            VaultAuthSessionManager.effectiveBackgroundGraceTimeoutMillis(
+                backgroundGraceTimeoutMillis = VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS,
+                inactivityTimeoutMillis = VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+            ),
+        )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_1_MIN_MILLIS,
+            VaultAuthSessionManager.effectiveBackgroundGraceTimeoutMillis(
+                backgroundGraceTimeoutMillis = VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS,
+                inactivityTimeoutMillis = VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+            ),
+        )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS,
+            VaultAuthSessionManager.effectiveBackgroundGraceTimeoutMillis(
+                backgroundGraceTimeoutMillis = VaultAuthSessionManager.BACKGROUND_GRACE_30_SEC_MILLIS,
+                inactivityTimeoutMillis = 15_000L,
+            ),
+        )
+
+        val legacyStore =
+            InMemoryVaultPinStore().apply {
+                write(
+                    VaultPinRecord(
+                        appLockEnabled = true,
+                        inactivityTimeoutMillis = VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+                        backgroundGraceTimeoutMillis = VaultAuthSessionManager.BACKGROUND_GRACE_5_MIN_MILLIS,
+                    ),
+                )
+            }
+        val hydrated = VaultAuthSessionManager(pinStore = legacyStore, pbkdf2Iterations = 10_000)
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_1_MIN_MILLIS,
+            hydrated.backgroundGraceTimeoutMillis.value,
+        )
+        assertEquals(
+            VaultAuthSessionManager.BACKGROUND_GRACE_1_MIN_MILLIS,
+            hydrated.effectiveBackgroundGraceTimeoutMillis(),
+        )
+    }
 }
 
 internal class ThreadRecordingDelayedVaultPinStore(

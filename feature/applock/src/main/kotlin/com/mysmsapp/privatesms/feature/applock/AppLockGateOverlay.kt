@@ -93,6 +93,13 @@ fun AppLockGateOverlay(
     val gateUiState by viewModel.gateUiState.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val isBiometricUnlockEnabled by authSessionManager.isBiometricUnlockEnabled.collectAsStateWithLifecycle()
+    val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
+    val backgroundGraceTimeoutMillis by authSessionManager.backgroundGraceTimeoutMillis.collectAsStateWithLifecycle()
+    val effectiveBackgroundGraceTimeoutMillis =
+        VaultAuthSessionManager.effectiveBackgroundGraceTimeoutMillis(
+            backgroundGraceTimeoutMillis = backgroundGraceTimeoutMillis,
+            inactivityTimeoutMillis = inactivityTimeoutMillis,
+        )
     val biometricAvailability = orchestrator.biometricAvailability
     val mode =
         resolveGateAuthMode(
@@ -147,6 +154,7 @@ fun AppLockGateOverlay(
             mode = mode,
             isPinConfigured = isPinConfigured,
             isBiometricUnlockEnabled = isBiometricUnlockEnabled,
+            effectiveBackgroundGraceTimeoutMillis = effectiveBackgroundGraceTimeoutMillis,
             displayedFeedbackMessage = displayedFeedbackMessage,
             onLaunchBiometric = ::launchBiometricPrompt,
             onOpenPinSheet = {
@@ -333,6 +341,7 @@ private fun AppLockGateCardContent(
     mode: GateAuthMode,
     isPinConfigured: Boolean,
     isBiometricUnlockEnabled: Boolean,
+    effectiveBackgroundGraceTimeoutMillis: Long,
     displayedFeedbackMessage: String?,
     onLaunchBiometric: () -> Unit,
     onOpenPinSheet: () -> Unit,
@@ -518,11 +527,21 @@ private fun AppLockGateCardContent(
                     }
                 }
 
+                val footerText =
+                    if (effectiveBackgroundGraceTimeoutMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                        stringResource(R.string.applock_gate_footer)
+                    } else {
+                        stringResource(
+                            R.string.applock_gate_footer_with_grace_format,
+                            formatBackgroundGraceLabel(effectiveBackgroundGraceTimeoutMillis),
+                        )
+                    }
                 Text(
-                    text = stringResource(R.string.applock_gate_footer),
+                    text = footerText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag(AppLockTestTags.GATE_FOOTER),
                 )
             }
         }
