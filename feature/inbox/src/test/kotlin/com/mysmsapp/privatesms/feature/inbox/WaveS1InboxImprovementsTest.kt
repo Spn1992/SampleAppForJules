@@ -83,6 +83,8 @@ class WaveS1InboxImprovementsTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("message_action_overflow").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("message_action_select_text").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -159,6 +161,9 @@ class WaveS1InboxImprovementsTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_action_overflow").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_action_star").assertIsDisplayed()
         composeRule.onNodeWithTag("message_action_select_text").assertDoesNotExist()
 
         sheetMode = ActiveSheetMode.MESSAGE_ACTIONS

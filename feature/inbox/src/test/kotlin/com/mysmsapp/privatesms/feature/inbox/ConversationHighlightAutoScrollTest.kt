@@ -144,6 +144,8 @@ class ConversationHighlightAutoScrollTest {
         }
 
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_action_overflow").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("message_action_pin").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
