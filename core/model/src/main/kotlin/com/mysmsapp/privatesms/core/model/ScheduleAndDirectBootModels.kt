@@ -132,6 +132,7 @@ object DeliveryTitleNormalizer {
 enum class ScheduledMessageState {
     SCHEDULED,
     PAUSED,
+    AWAITING_CONFIRMATION,
     SENDING,
     SENT,
     FAILED,

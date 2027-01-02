@@ -1905,6 +1905,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 mmsSubject = if (record.isMms) record.mmsSubject else null,
                 groupRecipientsJson = if (record.isMms) ScheduledMessageRecipientsCodec.encode(groupRecipients) else null,
                 attachmentCount = if (record.isMms) expectedAttachmentCount else 0,
+                askBeforeSending = record.askBeforeSending,
             )
         val partEntities = buildRestoredScheduledParts(record, failedMissingAttachments, holdReason, nowMs)
         return messageEntity to partEntities

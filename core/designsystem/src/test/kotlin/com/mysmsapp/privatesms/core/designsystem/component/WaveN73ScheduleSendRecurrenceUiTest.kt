@@ -125,6 +125,7 @@ class WaveN73ScheduleSendRecurrenceUiTest {
             ScheduleSendRecurrenceOption.WEEKLY -> tags.repeatWeekly
             ScheduleSendRecurrenceOption.MONTHLY -> tags.repeatMonthly
             ScheduleSendRecurrenceOption.YEARLY -> tags.repeatYearly
+            ScheduleSendRecurrenceOption.CUSTOM -> tags.repeatCustom
         }
 
     @Test

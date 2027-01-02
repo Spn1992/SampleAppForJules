@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,9 +61,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleRecurrenceLabelFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceOption
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceSelector
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -73,6 +77,7 @@ import java.time.ZoneId
 object ScheduledMessageActionSheetTestTags {
     const val SHEET = "scheduled_message_action_sheet"
     const val SEND_NOW_ROW = "scheduled_action_sheet_send_now_row"
+    const val SNOOZE_ROW = "scheduled_action_sheet_snooze_row"
     const val SKIP_NEXT_ROW = "scheduled_action_sheet_skip_next_row"
     const val PAUSE_RESUME_ROW = "scheduled_action_sheet_pause_resume_row"
     const val EDIT_ROW = "scheduled_action_sheet_edit_row"
@@ -169,6 +174,8 @@ data class ScheduledMessageActionSheetTarget(
     val isPaused: Boolean = false,
     val isPending: Boolean = true,
     val isSentHistory: Boolean = false,
+    val isAwaitingConfirmation: Boolean = false,
+    val askBeforeSending: Boolean = false,
 )
 
 private const val FIFTEEN_MINUTES_MILLIS = 15L * 60L * 1_000L
@@ -248,9 +255,45 @@ fun ScheduledMessageActionSheet(
     )? = null,
     draftState: SchedulerActionSheetDraftState? = null,
     onDraftStateChange: ((SchedulerActionSheetDraftState) -> Unit)? = null,
+    onSnooze: ((String) -> Unit)? = null,
+    onSaveEditWithConfirmation: (
+        (
+            scheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+            askBeforeSending: Boolean,
+            updateAskBeforeSending: Boolean,
+        ) -> Unit
+    )? = null,
+    onDuplicateWithConfirmation: (
+        (
+            sourceScheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+            askBeforeSending: Boolean,
+            updateAskBeforeSending: Boolean,
+        ) -> Unit
+    )? = null,
 ) {
     val canEditInline =
-        onSaveEditWithRecurrenceEndRules != null ||
+        onSaveEditWithConfirmation != null ||
+            onSaveEditWithRecurrenceEndRules != null ||
             onSaveEditWithRecurrence != null ||
             onSaveEditWithDetails != null ||
             onSaveEdit != null
@@ -302,6 +345,8 @@ fun ScheduledMessageActionSheet(
     val selectedRecurrenceEndEpochMillis = effectiveDraft.selectedRecurrenceEndEpochMillis
     val selectedRecurrenceMaxOccurrences = effectiveDraft.selectedRecurrenceMaxOccurrences
     val recurrenceEndRulesChanged = effectiveDraft.recurrenceEndRulesChanged
+    val askBeforeSending = effectiveDraft.askBeforeSending
+    val askBeforeSendingChanged = effectiveDraft.askBeforeSendingChanged
     val showPastTimeError = effectiveDraft.showPastTimeError
     val pendingDiscardTarget = effectiveDraft.pendingDiscardTarget
 
@@ -327,9 +372,10 @@ fun ScheduledMessageActionSheet(
     val endRulesChanged =
         selectedRecurrenceEndEpochMillis != target.recurrenceEndEpochMillis ||
             selectedRecurrenceMaxOccurrences != target.recurrenceMaxOccurrences
+    val askChanged = askBeforeSending != target.askBeforeSending
     val hasUnsavedEditChanges =
         isFormMode &&
-            (bodyChanged || scheduleTimeChanged || simChanged || recurrenceChanged || endRulesChanged)
+            (bodyChanged || scheduleTimeChanged || simChanged || recurrenceChanged || endRulesChanged || askChanged)
 
     val latestHasUnsavedEditChanges by rememberUpdatedState(hasUnsavedEditChanges)
     val latestHasInnerModal by rememberUpdatedState(
@@ -426,6 +472,15 @@ fun ScheduledMessageActionSheet(
                         } else {
                             null
                         },
+                    onSnoozeClick =
+                        if (target.isAwaitingConfirmation && onSnooze != null) {
+                            {
+                                onSnooze(target.scheduleUuid)
+                                onDismiss()
+                            }
+                        } else {
+                            null
+                        },
                     onSkipNextClick =
                         if (canManageRecurring && onSkipNext != null) {
                             {
@@ -473,7 +528,7 @@ fun ScheduledMessageActionSheet(
                             null
                         },
                     onDuplicateClick =
-                        if (onDuplicate != null) {
+                        if (onDuplicateWithConfirmation != null || onDuplicate != null) {
                             {
                                 val liveNow = clockMillis()
                                 val defaultClonePreset =
@@ -529,7 +584,8 @@ fun ScheduledMessageActionSheet(
                 (availableSims.isNotEmpty() && selectedSubId != null) ||
                     ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule) != ScheduleSendRecurrenceOption.NEVER ||
                     selectedRecurrenceEndEpochMillis != null ||
-                    selectedRecurrenceMaxOccurrences != null
+                    selectedRecurrenceMaxOccurrences != null ||
+                    askBeforeSending
             val isOptionsExpanded = effectiveDraft.isOptionsExpanded ?: hasNonDefaultOptions
             ActionSheetEditContent(
                 target = target,
@@ -582,6 +638,12 @@ fun ScheduledMessageActionSheet(
                 onSelectRecurrenceMaxOccurrences = { nextMax ->
                     updateDraft {
                         copy(selectedRecurrenceMaxOccurrences = nextMax, recurrenceEndRulesChanged = true)
+                    }
+                },
+                askBeforeSending = askBeforeSending,
+                onAskBeforeSendingChange = { enabled ->
+                    updateDraft {
+                        copy(askBeforeSending = enabled, askBeforeSendingChanged = true)
                     }
                 },
                 isOptionsExpanded = isOptionsExpanded,
@@ -672,9 +734,41 @@ fun ScheduledMessageActionSheet(
                             availableSims.firstOrNull { it.subscriptionId == id }?.chipLabel ?: target.simLabel
                         }
                     if (isCloneMode) {
-                        onDuplicate?.invoke(
+                        if (onDuplicateWithConfirmation != null) {
+                            onDuplicateWithConfirmation(
+                                target.scheduleUuid,
+                                trimmed,
+                                updatedEpochMillis,
+                                selectedSubId,
+                                simSelectionChanged,
+                                selectedSimLabel,
+                                selectedRecurrenceRule,
+                                recurrenceSelectionChanged,
+                                selectedRecurrenceEndEpochMillis,
+                                selectedRecurrenceMaxOccurrences,
+                                recurrenceEndRulesChanged || recurrenceSelectionChanged,
+                                askBeforeSending,
+                                askBeforeSendingChanged,
+                            )
+                        } else {
+                            onDuplicate?.invoke(
+                                target.scheduleUuid,
+                                trimmed,
+                                updatedEpochMillis,
+                                selectedSubId,
+                                simSelectionChanged,
+                                selectedSimLabel,
+                                selectedRecurrenceRule,
+                                recurrenceSelectionChanged,
+                                selectedRecurrenceEndEpochMillis,
+                                selectedRecurrenceMaxOccurrences,
+                                recurrenceEndRulesChanged || recurrenceSelectionChanged,
+                            )
+                        }
+                    } else if (onSaveEditWithConfirmation != null) {
+                        onSaveEditWithConfirmation(
                             target.scheduleUuid,
-                            trimmed,
+                            if (isBodyLocked) null else trimmed,
                             updatedEpochMillis,
                             selectedSubId,
                             simSelectionChanged,
@@ -684,6 +778,8 @@ fun ScheduledMessageActionSheet(
                             selectedRecurrenceEndEpochMillis,
                             selectedRecurrenceMaxOccurrences,
                             recurrenceEndRulesChanged || recurrenceSelectionChanged,
+                            askBeforeSending,
+                            askBeforeSendingChanged,
                         )
                     } else if (onSaveEditWithRecurrenceEndRules != null) {
                         onSaveEditWithRecurrenceEndRules(
@@ -877,6 +973,7 @@ internal enum class ActionSheetRowTone {
 private fun ActionSheetMainContent(
     target: ScheduledMessageActionSheetTarget,
     onSendNowClick: (() -> Unit)?,
+    onSnoozeClick: (() -> Unit)?,
     onSkipNextClick: (() -> Unit)?,
     onTogglePauseClick: (() -> Unit)?,
     onEditClick: (() -> Unit)?,
@@ -887,7 +984,7 @@ private fun ActionSheetMainContent(
         if (target.isSentHistory) {
             onDuplicateClick != null
         } else {
-            onSendNowClick != null
+            onSendNowClick != null || onSnoozeClick != null
         }
     val hasManagementActions =
         !target.isSentHistory &&
@@ -956,15 +1053,27 @@ private fun ActionSheetMainContent(
                         tone = ActionSheetRowTone.Primary,
                         onClick = onDuplicateClick,
                     )
-                } else if (onSendNowClick != null) {
-                    ActionSheetRowCard(
-                        title = stringResource(R.string.scheduler_sheet_send_now_title),
-                        subtitle = stringResource(R.string.scheduler_sheet_send_now_subtitle),
-                        icon = Icons.AutoMirrored.Outlined.Send,
-                        testTag = ScheduledMessageActionSheetTestTags.SEND_NOW_ROW,
-                        tone = ActionSheetRowTone.Primary,
-                        onClick = onSendNowClick,
-                    )
+                } else {
+                    if (onSendNowClick != null) {
+                        ActionSheetRowCard(
+                            title = stringResource(R.string.scheduler_sheet_send_now_title),
+                            subtitle = stringResource(R.string.scheduler_sheet_send_now_subtitle),
+                            icon = Icons.AutoMirrored.Outlined.Send,
+                            testTag = ScheduledMessageActionSheetTestTags.SEND_NOW_ROW,
+                            tone = ActionSheetRowTone.Primary,
+                            onClick = onSendNowClick,
+                        )
+                    }
+                    if (onSnoozeClick != null) {
+                        ActionSheetRowCard(
+                            title = stringResource(R.string.scheduler_sheet_snooze_title),
+                            subtitle = stringResource(R.string.scheduler_sheet_snooze_subtitle),
+                            icon = Icons.Outlined.Snooze,
+                            testTag = ScheduledMessageActionSheetTestTags.SNOOZE_ROW,
+                            tone = ActionSheetRowTone.Secondary,
+                            onClick = onSnoozeClick,
+                        )
+                    }
                 }
             }
         }
@@ -1098,6 +1207,8 @@ private fun ActionSheetEditContent(
     selectedRecurrenceMaxOccurrences: Int?,
     onSelectRecurrenceEndEpochMillis: (Long?) -> Unit,
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit,
+    askBeforeSending: Boolean,
+    onAskBeforeSendingChange: (Boolean) -> Unit,
     isOptionsExpanded: Boolean,
     onToggleOptionsExpanded: () -> Unit,
     onSelectPreset: (ReschedulePreset) -> Unit,
@@ -1254,9 +1365,14 @@ private fun ActionSheetEditContent(
                     RecurrenceSelectorSection(
                         selectedRecurrenceRule = selectedRecurrenceRule,
                         onSelectRecurrenceRule = onSelectRecurrenceRule,
+                        referenceEpochMillis = effectiveEpochMillis,
                     )
                 },
-                baseRepeatLabel = recurrenceOptionLabel(ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule)),
+                baseRepeatLabel =
+                    ScheduleRecurrenceLabelFormatter.format(selectedRecurrenceRule)
+                        ?: stringResource(R.string.scheduler_sheet_edit_repeat_never),
+                askBeforeSending = askBeforeSending,
+                onAskBeforeSendingChange = onAskBeforeSendingChange,
             )
         }
 
@@ -1346,16 +1462,6 @@ private fun ActionSheetEditContent(
 }
 
 @Composable
-private fun recurrenceOptionLabel(option: ScheduleSendRecurrenceOption): String =
-    when (option) {
-        ScheduleSendRecurrenceOption.NEVER -> stringResource(R.string.scheduler_sheet_edit_repeat_never)
-        ScheduleSendRecurrenceOption.DAILY -> stringResource(R.string.scheduler_sheet_edit_repeat_daily)
-        ScheduleSendRecurrenceOption.WEEKLY -> stringResource(R.string.scheduler_sheet_edit_repeat_weekly)
-        ScheduleSendRecurrenceOption.MONTHLY -> stringResource(R.string.scheduler_sheet_edit_repeat_monthly)
-        ScheduleSendRecurrenceOption.YEARLY -> stringResource(R.string.scheduler_sheet_edit_repeat_yearly)
-    }
-
-@Composable
 private fun ActionSheetMmsSummary(target: ScheduledMessageActionSheetTarget) {
     if (!target.isMms) return
     val mmsSummaryParts =
@@ -1395,46 +1501,26 @@ private fun ActionSheetMmsSummary(target: ScheduledMessageActionSheetTarget) {
 private fun RecurrenceSelectorSection(
     selectedRecurrenceRule: String?,
     onSelectRecurrenceRule: (String?) -> Unit,
+    referenceEpochMillis: Long,
 ) {
-    val selectedOption = ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = stringResource(R.string.scheduler_sheet_edit_repeat_label),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup()
-                    .testTag(ScheduledMessageActionSheetTestTags.REPEAT_SELECTOR_ROW),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            ScheduleSendRecurrenceOption.entries.forEach { option ->
-                val label =
-                    when (option) {
-                        ScheduleSendRecurrenceOption.NEVER ->
-                            stringResource(R.string.scheduler_sheet_edit_repeat_never)
-                        ScheduleSendRecurrenceOption.DAILY ->
-                            stringResource(R.string.scheduler_sheet_edit_repeat_daily)
-                        ScheduleSendRecurrenceOption.WEEKLY ->
-                            stringResource(R.string.scheduler_sheet_edit_repeat_weekly)
-                        ScheduleSendRecurrenceOption.MONTHLY ->
-                            stringResource(R.string.scheduler_sheet_edit_repeat_monthly)
-                        ScheduleSendRecurrenceOption.YEARLY ->
-                            stringResource(R.string.scheduler_sheet_edit_repeat_yearly)
-                    }
-                SchedulerOptionFilterChip(
-                    selected = option == selectedOption,
-                    onClick = { onSelectRecurrenceRule(option.rfc5545Rule) },
-                    label = label,
-                    testTag = ScheduledMessageActionSheetTestTags.repeatChip(option),
-                )
-            }
+    val testTags =
+        remember {
+            ScheduleSendSheetTestTags(
+                repeatGroup = ScheduledMessageActionSheetTestTags.REPEAT_SELECTOR_ROW,
+                repeatNever = ScheduledMessageActionSheetTestTags.repeatChip(ScheduleSendRecurrenceOption.NEVER),
+                repeatDaily = ScheduledMessageActionSheetTestTags.repeatChip(ScheduleSendRecurrenceOption.DAILY),
+                repeatWeekly = ScheduledMessageActionSheetTestTags.repeatChip(ScheduleSendRecurrenceOption.WEEKLY),
+                repeatMonthly = ScheduledMessageActionSheetTestTags.repeatChip(ScheduleSendRecurrenceOption.MONTHLY),
+                repeatYearly = ScheduledMessageActionSheetTestTags.repeatChip(ScheduleSendRecurrenceOption.YEARLY),
+                repeatCustom = ScheduledMessageActionSheetTestTags.repeatChip(ScheduleSendRecurrenceOption.CUSTOM),
+            )
         }
-    }
+    ScheduleSendRecurrenceSelector(
+        selectedRecurrenceRule = selectedRecurrenceRule,
+        onSelectRecurrenceRule = onSelectRecurrenceRule,
+        referenceEpochMillis = referenceEpochMillis,
+        testTags = testTags,
+    )
 }
 
 @Composable

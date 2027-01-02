@@ -112,6 +112,10 @@ sealed interface ScheduledTimingDisplay {
         val formattedTime: String,
     ) : ScheduledTimingDisplay
 
+    data class AwaitingConfirmation(
+        val formattedTime: String,
+    ) : ScheduledTimingDisplay
+
     data class Paused(
         val formattedTime: String,
     ) : ScheduledTimingDisplay
@@ -174,6 +178,10 @@ sealed interface SchedulerStatusMessage {
     ) : SchedulerStatusMessage
 
     data object SkipUndoTimeElapsed : SchedulerStatusMessage
+
+    data class SnoozedFor(
+        val formattedTime: String,
+    ) : SchedulerStatusMessage
 }
 
 data class ScheduledQueueItemUiModel(
@@ -191,6 +199,8 @@ data class ScheduledQueueItemUiModel(
     val groupRecipientCount: Int = 1,
     val recurrenceProgressLabel: String? = null,
     val isPaused: Boolean = false,
+    val isAwaitingConfirmation: Boolean = false,
+    val askBeforeSending: Boolean = false,
     val subId: Int? = null,
     val scheduledForEpochMillis: Long = 0L,
     val recurrenceRule: String? = null,
@@ -396,9 +406,43 @@ fun SchedulerRoute(
             onSaveScheduledSmsEditWithRecurrence = screenEditCallbacks.onSaveScheduledSmsEditWithRecurrence,
             onSaveScheduledSmsEditWithRecurrenceEndRules =
                 screenEditCallbacks.onSaveScheduledSmsEditWithRecurrenceEndRules,
+            onSaveScheduledSmsEditWithConfirmation =
+                screenEditCallbacks.onSaveScheduledSmsEditWithConfirmation,
             onSendNowScheduledSmsClick = viewModel::requestSendNowConfirmation,
+            onSnoozeScheduledSmsClick = viewModel::onSnoozeScheduledMessage,
             onSkipNextScheduledSmsClick = viewModel::requestSkipNextConfirmation,
             onTogglePauseScheduledSmsClick = viewModel::onTogglePauseScheduledMessage,
+            onDuplicateScheduledSmsWithConfirmationClick = {
+                sourceUuid,
+                bodyText,
+                scheduledFor,
+                subId,
+                updateSubId,
+                simLabel,
+                recurrenceRule,
+                updateRecurrenceRule,
+                recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences,
+                updateRecurrenceEndRules,
+                askBeforeSending,
+                updateAskBeforeSending,
+                ->
+                viewModel.onDuplicateScheduledMessage(
+                    sourceScheduleUuid = sourceUuid,
+                    scheduledForEpochMillis = scheduledFor,
+                    bodyText = bodyText,
+                    subId = subId,
+                    updateSubId = updateSubId,
+                    simLabel = simLabel,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
+                    askBeforeSending = askBeforeSending,
+                    updateAskBeforeSending = updateAskBeforeSending,
+                )
+            },
             onDuplicateScheduledSmsClick = {
                 sourceUuid,
                 bodyText,
@@ -505,6 +549,7 @@ fun SchedulerRoute(
                 onSaveEditWithDetails = inlineEditCallbacks.onSaveScheduledSmsEditWithDetails,
                 onSaveEditWithRecurrence = inlineEditCallbacks.onSaveScheduledSmsEditWithRecurrence,
                 onSaveEditWithRecurrenceEndRules = inlineEditCallbacks.onSaveScheduledSmsEditWithRecurrenceEndRules,
+                onSaveEditWithConfirmation = inlineEditCallbacks.onSaveScheduledSmsEditWithConfirmation,
             )
         }
 
@@ -560,6 +605,21 @@ private class ScheduledSmsEditCallbacks(
         recurrenceEndEpochMillis: Long?,
         recurrenceMaxOccurrences: Int?,
         updateRecurrenceEndRules: Boolean,
+    ) -> Unit,
+    val onSaveScheduledSmsEditWithConfirmation: (
+        scheduleUuid: String,
+        bodyText: String?,
+        scheduledForEpochMillis: Long,
+        subId: Int?,
+        updateSubId: Boolean,
+        simLabel: String?,
+        recurrenceRule: String?,
+        updateRecurrenceRule: Boolean,
+        recurrenceEndEpochMillis: Long?,
+        recurrenceMaxOccurrences: Int?,
+        updateRecurrenceEndRules: Boolean,
+        askBeforeSending: Boolean,
+        updateAskBeforeSending: Boolean,
     ) -> Unit,
 )
 
@@ -627,6 +687,38 @@ private fun createScheduledSmsEditCallbacks(
                 recurrenceEndEpochMillis = recurrenceEndEpochMillis,
                 recurrenceMaxOccurrences = recurrenceMaxOccurrences,
                 updateRecurrenceEndRules = updateRecurrenceEndRules,
+            )
+            onAfterSave()
+        },
+        onSaveScheduledSmsEditWithConfirmation = {
+            uuid,
+            bodyText,
+            scheduledFor,
+            subId,
+            updateSubId,
+            simLabel,
+            recurrenceRule,
+            updateRecurrenceRule,
+            recurrenceEndEpochMillis,
+            recurrenceMaxOccurrences,
+            updateRecurrenceEndRules,
+            askBeforeSending,
+            updateAskBeforeSending,
+            ->
+            viewModel.onEditScheduledMessage(
+                scheduleUuid = uuid,
+                scheduledForEpochMillis = scheduledFor,
+                bodyText = bodyText,
+                subId = subId,
+                updateSubId = updateSubId,
+                simLabel = simLabel,
+                recurrenceRule = recurrenceRule,
+                updateRecurrenceRule = updateRecurrenceRule,
+                recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                updateRecurrenceEndRules = updateRecurrenceEndRules,
+                askBeforeSending = askBeforeSending,
+                updateAskBeforeSending = updateAskBeforeSending,
             )
             onAfterSave()
         },
@@ -830,6 +922,41 @@ fun SchedulerScreen(
     onActionSheetDraftStateChange: ((SchedulerActionSheetDraftState?) -> Unit)? = null,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     showStatusSnackbarFromState: Boolean = true,
+    onSnoozeScheduledSmsClick: ((String) -> Unit)? = null,
+    onSaveScheduledSmsEditWithConfirmation: (
+        (
+            scheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+            askBeforeSending: Boolean,
+            updateAskBeforeSending: Boolean,
+        ) -> Unit
+    )? = null,
+    onDuplicateScheduledSmsWithConfirmationClick: (
+        (
+            sourceScheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+            askBeforeSending: Boolean,
+            updateAskBeforeSending: Boolean,
+        ) -> Unit
+    )? = null,
 ) {
     val accessibilityManager = LocalAccessibilityManager.current
     val latestOnDismissStatusMessage by rememberUpdatedState(onDismissStatusMessage)
@@ -1094,14 +1221,26 @@ fun SchedulerScreen(
                                 } else {
                                     null
                                 },
+                            onSendNowClick =
+                                if (scheduled.isAwaitingConfirmation && onSendNowScheduledSmsClick != null) {
+                                    { onSendNowScheduledSmsClick(scheduled.scheduleUuid) }
+                                } else {
+                                    null
+                                },
+                            onSnoozeClick =
+                                if (scheduled.isAwaitingConfirmation && onSnoozeScheduledSmsClick != null) {
+                                    { onSnoozeScheduledSmsClick(scheduled.scheduleUuid) }
+                                } else {
+                                    null
+                                },
                             onEditClick =
-                                if (scheduled.isEditable && !cardOpensActionSheet) {
+                                if (scheduled.isEditable && (!cardOpensActionSheet || scheduled.isAwaitingConfirmation)) {
                                     { onEditScheduledSmsClick(scheduled.scheduleUuid) }
                                 } else {
                                     null
                                 },
                             onCancelClick =
-                                if (scheduled.isEditable && !cardOpensActionSheet) {
+                                if (scheduled.isEditable && (!cardOpensActionSheet || scheduled.isAwaitingConfirmation)) {
                                     {
                                         (onCancelScheduledSmsClick ?: onEditOrCancelClick)?.invoke(
                                             scheduled.scheduleUuid,
@@ -1213,10 +1352,13 @@ fun SchedulerScreen(
                 onSaveEditWithDetails = onSaveScheduledSmsEditWithDetails,
                 onSaveEditWithRecurrence = onSaveScheduledSmsEditWithRecurrence,
                 onSendNow = onSendNowScheduledSmsClick,
+                onSnooze = onSnoozeScheduledSmsClick,
                 onSkipNext = onSkipNextScheduledSmsClick,
                 onTogglePause = onTogglePauseScheduledSmsClick,
                 onSaveEditWithRecurrenceEndRules = onSaveScheduledSmsEditWithRecurrenceEndRules,
+                onSaveEditWithConfirmation = onSaveScheduledSmsEditWithConfirmation,
                 onDuplicate = onDuplicateScheduledSmsClick,
+                onDuplicateWithConfirmation = onDuplicateScheduledSmsWithConfirmationClick,
             )
         }
     }
@@ -1270,6 +1412,8 @@ internal fun resolveScheduledTimingSubtitle(item: ScheduledQueueItemUiModel): St
         null -> item.timingSubtitle
         is ScheduledTimingDisplay.Sending ->
             stringResource(R.string.scheduler_timing_sending_format, display.formattedTime)
+        is ScheduledTimingDisplay.AwaitingConfirmation ->
+            stringResource(R.string.scheduler_timing_awaiting_confirmation_format, display.formattedTime)
         is ScheduledTimingDisplay.Paused ->
             stringResource(R.string.scheduler_timing_paused_format, display.formattedTime)
         is ScheduledTimingDisplay.ApproximateWindow ->
@@ -1291,6 +1435,8 @@ internal fun resolveScheduledTimingSubtitle(item: ScheduledQueueItemUiModel): St
 private fun ScheduledQueueCard(
     item: ScheduledQueueItemUiModel,
     onClick: (() -> Unit)? = null,
+    onSendNowClick: (() -> Unit)? = null,
+    onSnoozeClick: (() -> Unit)? = null,
     onEditClick: (() -> Unit)? = null,
     onCancelClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -1336,7 +1482,8 @@ private fun ScheduledQueueCard(
             color = LocalPrivateSmsExtendedColors.current.controlBorder,
         )
 
-    val hasFooterActions = onEditClick != null || onCancelClick != null
+    val hasFooterActions =
+        onSendNowClick != null || onSnoozeClick != null || onEditClick != null || onCancelClick != null
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -1359,6 +1506,37 @@ private fun ScheduledQueueCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            if (onSendNowClick != null) {
+                                val sendNowCd =
+                                    stringResource(R.string.scheduler_queue_card_send_now_cd_format, item.recipientTitle)
+                                Button(
+                                    onClick = onSendNowClick,
+                                    shape = CircleShape,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("scheduled_send_now_${item.scheduleUuid}")
+                                            .semantics { contentDescription = sendNowCd },
+                                ) {
+                                    Text(stringResource(R.string.scheduler_queue_card_send_now_cta))
+                                }
+                            }
+                            if (onSnoozeClick != null) {
+                                val snoozeCd =
+                                    stringResource(R.string.scheduler_queue_card_snooze_cd_format, item.recipientTitle)
+                                OutlinedButton(
+                                    onClick = onSnoozeClick,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("scheduled_snooze_${item.scheduleUuid}")
+                                            .semantics { contentDescription = snoozeCd },
+                                ) {
+                                    Text(stringResource(R.string.scheduler_queue_card_snooze_cta))
+                                }
+                            }
                             if (onEditClick != null) {
                                 val editCd =
                                     stringResource(R.string.scheduler_queue_card_edit_cd_format, item.recipientTitle)
@@ -1403,6 +1581,66 @@ private fun ScheduledQueueCard(
                 onClick = onClick,
                 cardContentDescription = cardContentDescription,
                 primaryModifier = primaryModifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScheduledQueueCardStatusBadges(
+    item: ScheduledQueueItemUiModel,
+    trimmedRecurrenceBadge: String?,
+) {
+    if (trimmedRecurrenceBadge != null) {
+        Surface(
+            modifier = Modifier.testTag("scheduled_recurrence_badge_${item.scheduleUuid}"),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Repeat,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = trimmedRecurrenceBadge,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+        }
+    }
+    if (item.isAwaitingConfirmation) {
+        Surface(
+            modifier = Modifier.testTag("scheduled_awaiting_confirmation_badge_${item.scheduleUuid}"),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+        ) {
+            Text(
+                text = stringResource(R.string.scheduler_awaiting_confirmation_badge),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+    }
+    if (item.isPaused) {
+        Surface(
+            modifier = Modifier.testTag("scheduled_paused_badge_${item.scheduleUuid}"),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Text(
+                text = stringResource(R.string.scheduler_paused_badge),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
     }
@@ -1471,45 +1709,10 @@ private fun ScheduledQueueCardContent(
                         modifier = Modifier.testTag("scheduled_sim_badge_${item.scheduleUuid}"),
                     )
                 }
-                if (trimmedRecurrenceBadge != null) {
-                    Surface(
-                        modifier = Modifier.testTag("scheduled_recurrence_badge_${item.scheduleUuid}"),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Repeat,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = trimmedRecurrenceBadge,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                        }
-                    }
-                }
-                if (item.isPaused) {
-                    Surface(
-                        modifier = Modifier.testTag("scheduled_paused_badge_${item.scheduleUuid}"),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.scheduler_paused_badge),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
+                ScheduledQueueCardStatusBadges(
+                    item = item,
+                    trimmedRecurrenceBadge = trimmedRecurrenceBadge,
+                )
             }
             Text(
                 text = resolveScheduledTimingSubtitle(item),

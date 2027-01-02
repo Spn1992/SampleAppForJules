@@ -441,6 +441,7 @@ data class ScheduledEditBaseline(
     val selectedRecurrenceRule: String?,
     val selectedRecurrenceEndEpochMillis: Long?,
     val selectedRecurrenceMaxOccurrences: Int?,
+    val scheduleAskBeforeSending: Boolean = false,
 )
 
 internal var composeUiStateTransliterator: (String) -> String =
@@ -495,6 +496,7 @@ data class ComposeUiState(
     val selectedRecurrenceRule: String? = null,
     val selectedRecurrenceEndEpochMillis: Long? = null,
     val selectedRecurrenceMaxOccurrences: Int? = null,
+    val scheduleAskBeforeSending: Boolean = false,
     val scheduleValidationError: String? = null,
     val scheduleValidationErrorText: ComposeUiText? = null,
     val isDraftSaved: Boolean = false,
@@ -732,7 +734,8 @@ data class ComposeUiState(
                 customScheduledEpochMillis != baseline.customScheduledEpochMillis ||
                 selectedRecurrenceRule != baseline.selectedRecurrenceRule ||
                 currentEffectiveEndEpochMillis != baselineEffectiveEndEpochMillis ||
-                currentEffectiveMaxOccurrences != baselineEffectiveMaxOccurrences
+                currentEffectiveMaxOccurrences != baselineEffectiveMaxOccurrences ||
+                scheduleAskBeforeSending != baseline.scheduleAskBeforeSending
         }
 
     val canEditSubject: Boolean
@@ -846,6 +849,7 @@ class ComposeViewModel(
         val simLabel: String?,
         val scheduledForEpochMillis: Long,
         val nowEpochMillis: Long,
+        val askBeforeSending: Boolean = false,
     )
 
     internal var scheduledMessageUpdaterOverride:
@@ -3695,6 +3699,12 @@ class ComposeViewModel(
         }
     }
 
+    fun onToggleScheduleAskBeforeSending(enabled: Boolean) {
+        _uiState.update { current ->
+            current.copy(scheduleAskBeforeSending = enabled)
+        }
+    }
+
     fun onConfirmScheduleClicked(nowEpochMillis: Long = System.currentTimeMillis()) {
         val snapshot = commitPendingRecipientQueryIfPresent()
         validateAndDispatchSchedule(
@@ -4306,6 +4316,7 @@ internal data class ScheduledMessageUpdateArgs(
     val recurrenceRule: String?,
     val recurrenceEndEpochMillis: Long? = null,
     val recurrenceMaxOccurrences: Int? = null,
+    val askBeforeSending: Boolean = false,
     val mmsSubject: String?,
     val updateMmsSubject: Boolean,
 )
@@ -4355,6 +4366,7 @@ internal object ComposeScheduledEditHelpers {
                     if (recurrenceRule == null) null else loaded.message.recurrenceEndEpochMillis,
                 selectedRecurrenceMaxOccurrences =
                     if (recurrenceRule == null) null else loaded.message.recurrenceMaxOccurrences,
+                scheduleAskBeforeSending = loaded.message.askBeforeSending,
                 isSignatureEnabled = false,
                 statusMessage = null,
                 statusText = null,
@@ -4384,6 +4396,7 @@ internal object ComposeScheduledEditHelpers {
                     selectedRecurrenceRule = selectedRecurrenceRule,
                     selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
                     selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                    scheduleAskBeforeSending = scheduleAskBeforeSending,
                 ),
         )
 
@@ -4437,6 +4450,7 @@ internal object ComposeScheduledEditHelpers {
                 if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceEndEpochMillis,
             recurrenceMaxOccurrences =
                 if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceMaxOccurrences,
+            askBeforeSending = snapshot.scheduleAskBeforeSending,
             mmsSubject = snapshot.normalizedSubject,
             updateMmsSubject = snapshot.isMmsMode,
         )
@@ -4479,6 +4493,8 @@ internal object ComposeScheduledEditHelpers {
                     recurrenceEndEpochMillis = args.recurrenceEndEpochMillis,
                     recurrenceMaxOccurrences = args.recurrenceMaxOccurrences,
                     updateRecurrenceEndRules = true,
+                    askBeforeSending = args.askBeforeSending,
+                    updateAskBeforeSending = true,
                     mmsSubject = args.mmsSubject,
                     updateMmsSubject = args.updateMmsSubject,
                 )
@@ -4511,6 +4527,7 @@ private fun buildScheduledMessageCreateArgs(
         simLabel = simLabel,
         scheduledForEpochMillis = scheduledEpochMillis,
         nowEpochMillis = nowEpochMillis,
+        askBeforeSending = snapshot.scheduleAskBeforeSending,
     )
 
 internal object ComposeViewModelHelpers {
@@ -4773,6 +4790,7 @@ internal object ComposeViewModelHelpers {
                 recurrenceRule = snapshot.selectedRecurrenceRule,
                 recurrenceEndEpochMillis = recurrenceEndEpochMillis,
                 recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                askBeforeSending = snapshot.scheduleAskBeforeSending,
             )
         }
     }
@@ -4811,6 +4829,7 @@ internal object ComposeViewModelHelpers {
                 if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceEndEpochMillis,
             recurrenceMaxOccurrences =
                 if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceMaxOccurrences,
+            askBeforeSending = snapshot.scheduleAskBeforeSending,
         )
     }
 
@@ -5232,6 +5251,7 @@ fun ComposeRoute(
         onSelectScheduleRecurrenceRule = viewModel::onSelectScheduleRecurrenceRule,
         onSelectScheduleRecurrenceEndEpochMillis = viewModel::onSelectScheduleRecurrenceEndEpochMillis,
         onSelectScheduleRecurrenceMaxOccurrences = viewModel::onSelectScheduleRecurrenceMaxOccurrences,
+        onToggleScheduleAskBeforeSending = viewModel::onToggleScheduleAskBeforeSending,
         onConfirmScheduleClick = viewModel::onConfirmScheduleClicked,
         onRequestDefaultSmsRoleClick = {
             val result =
@@ -5465,6 +5485,7 @@ fun ComposeScreen(
     onSelectScheduleRecurrenceRule: (String?) -> Unit = {},
     onSelectScheduleRecurrenceEndEpochMillis: (Long?) -> Unit = {},
     onSelectScheduleRecurrenceMaxOccurrences: (Int?) -> Unit = {},
+    onToggleScheduleAskBeforeSending: (Boolean) -> Unit = {},
     onConfirmScheduleClick: () -> Unit = {},
     onRequestDefaultSmsRoleClick: () -> Unit = {},
     onRetryStatusActionClick: () -> Unit = {},
@@ -6247,6 +6268,8 @@ fun ComposeScreen(
                 onSelectRecurrenceEndEpochMillis = onSelectScheduleRecurrenceEndEpochMillis,
                 selectedRecurrenceMaxOccurrences = uiState.selectedRecurrenceMaxOccurrences,
                 onSelectRecurrenceMaxOccurrences = onSelectScheduleRecurrenceMaxOccurrences,
+                askBeforeSending = uiState.scheduleAskBeforeSending,
+                onAskBeforeSendingChange = onToggleScheduleAskBeforeSending,
             )
         }
 

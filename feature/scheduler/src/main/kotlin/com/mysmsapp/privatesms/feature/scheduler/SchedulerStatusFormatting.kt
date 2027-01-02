@@ -21,6 +21,8 @@ internal fun formatSchedulerStatusMessage(
             resources.getString(R.string.scheduler_status_duplicated_without_attachments_format, display.formattedTime)
         is SchedulerStatusMessage.SkipRestored ->
             resources.getString(R.string.scheduler_status_skip_restored_format, display.formattedTime)
+        is SchedulerStatusMessage.SnoozedFor ->
+            resources.getString(R.string.scheduler_status_snoozed_format, display.formattedTime)
         else -> resources.getString(staticStatusMessageRes(display))
     }
 

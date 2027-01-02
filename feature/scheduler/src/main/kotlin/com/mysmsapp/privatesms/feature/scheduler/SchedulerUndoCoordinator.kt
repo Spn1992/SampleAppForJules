@@ -340,11 +340,28 @@ internal fun SchedulerViewModel.executeSendScheduledMessageNow(scheduleUuid: Str
         retry = { onSendScheduledMessageNow(scheduleUuid) },
     ) {
         if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
-        radioDispatcher.dispatchDueMessage(scheduleUuid)
+        radioDispatcher.confirmScheduledMessage(scheduleUuid)
         emitStatusFeedback(
             SchedulerStatusBannerState(
                 fallbackMessage = appContext.getString(R.string.scheduler_status_sending_now),
                 statusDisplay = SchedulerStatusMessage.SendingNow,
+            ),
+        )
+    }
+}
+
+internal fun SchedulerViewModel.executeSnoozeScheduledMessage(scheduleUuid: String) {
+    runAction(
+        errorMessageRes = R.string.scheduler_error_snooze,
+        retry = { onSnoozeScheduledMessage(scheduleUuid) },
+    ) {
+        if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
+        val snoozed = radioDispatcher.snoozeScheduledMessage(scheduleUuid) ?: return@runAction
+        val formattedTime = TelephonyTimeFormatters.formatDateTime(snoozed.message.scheduledForEpochMillis)
+        emitStatusFeedback(
+            SchedulerStatusBannerState(
+                fallbackMessage = appContext.getString(R.string.scheduler_status_snoozed_format, formattedTime),
+                statusDisplay = SchedulerStatusMessage.SnoozedFor(formattedTime),
             ),
         )
     }

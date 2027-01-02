@@ -365,6 +365,9 @@ class NotificationActionReceiver(
             -> handleMarkReminderDone(context, intent)
             NotificationActionContract.ACTION_PAY_BILL -> handlePayBill(context, intent)
             NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS -> handleRetryScheduledSms(context, intent)
+            NotificationActionContract.ACTION_CONFIRM_SCHEDULED_SMS -> handleConfirmScheduledSms(context, intent)
+            NotificationActionContract.ACTION_SNOOZE_SCHEDULED_SMS -> handleSnoozeScheduledSms(context, intent)
+            NotificationActionContract.ACTION_CANCEL_SCHEDULED_SMS -> handleCancelScheduledSms(context, intent)
             AwayModeStatusNotifier.ACTION_TURN_OFF_AWAY_MODE -> handleTurnOffAwayMode(context, intent)
         }
     }
@@ -1401,6 +1404,63 @@ class NotificationActionReceiver(
                     ?: NotificationActionDependencyResolver.resolve(context).scheduledSmsRadioDispatcher
             if (scheduleUuid.isNotEmpty() && radioDispatcher != null) {
                 runCatching { radioDispatcher.retryFailedParts(scheduleUuid = scheduleUuid) }
+            }
+        }
+    }
+
+    private fun handleConfirmScheduledSms(
+        context: Context,
+        intent: Intent,
+    ) {
+        val scheduleUuid = intent.getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID)?.trim().orEmpty()
+        launchUnlockedNotificationAction(context, intent) {
+            val radioDispatcher =
+                scheduledSmsRadioDispatcherOverride
+                    ?: NotificationActionDependencyResolver.resolve(context).scheduledSmsRadioDispatcher
+            if (scheduleUuid.isNotEmpty() && radioDispatcher != null) {
+                runCatching { radioDispatcher.confirmScheduledMessage(scheduleUuid = scheduleUuid) }
+            }
+        }
+    }
+
+    private fun handleSnoozeScheduledSms(
+        context: Context,
+        intent: Intent,
+    ) {
+        val scheduleUuid = intent.getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID)?.trim().orEmpty()
+        val requestedDurationMillis =
+            intent.getLongExtra(
+                NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS,
+                NotificationActionContract.DEFAULT_SCHEDULED_SMS_SNOOZE_MILLIS,
+            )
+        val effectiveDurationMillis =
+            NotificationActionContract.resolveSnoozeDurationMillis(requestedDurationMillis)
+        launchUnlockedNotificationAction(context, intent) {
+            val radioDispatcher =
+                scheduledSmsRadioDispatcherOverride
+                    ?: NotificationActionDependencyResolver.resolve(context).scheduledSmsRadioDispatcher
+            if (scheduleUuid.isNotEmpty() && radioDispatcher != null) {
+                runCatching {
+                    radioDispatcher.snoozeScheduledMessage(
+                        scheduleUuid = scheduleUuid,
+                        snoozeDurationMillis = effectiveDurationMillis,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleCancelScheduledSms(
+        context: Context,
+        intent: Intent,
+    ) {
+        val scheduleUuid = intent.getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID)?.trim().orEmpty()
+        launchUnlockedNotificationAction(context, intent) {
+            val radioDispatcher =
+                scheduledSmsRadioDispatcherOverride
+                    ?: NotificationActionDependencyResolver.resolve(context).scheduledSmsRadioDispatcher
+            if (scheduleUuid.isNotEmpty() && radioDispatcher != null) {
+                runCatching { radioDispatcher.cancelScheduledMessage(scheduleUuid = scheduleUuid) }
             }
         }
     }

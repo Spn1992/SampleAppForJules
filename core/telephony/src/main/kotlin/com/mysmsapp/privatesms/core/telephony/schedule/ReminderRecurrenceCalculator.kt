@@ -1,47 +1,43 @@
 package com.mysmsapp.privatesms.core.telephony.schedule
 
+import com.mysmsapp.privatesms.core.model.ParsedRecurrenceRule
+import com.mysmsapp.privatesms.core.model.RecurrenceFrequency
+import com.mysmsapp.privatesms.core.model.RecurrenceRuleParser
+import com.mysmsapp.privatesms.core.model.RecurrenceWeekday
+import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
-import java.util.Locale
+import java.time.temporal.TemporalAdjusters
 
 /**
- * Pure RFC 5545 recurrence calculator for canonical preset reminder rules.
+ * Pure RFC 5545 recurrence calculator for preset and custom reminder / scheduled-SMS rules.
  *
  * Uses [ZoneId] and [ZonedDateTime] so wall-clock local times are preserved across Daylight
  * Saving Time transitions, month-end dates clamp cleanly (e.g., Jan 31 -> Feb 28/29), leap-day
- * yearly reminders clamp to Feb 28 in non-leap years, and overdue completions advance
- * step-by-step until the next occurrence is strictly in the future relative to `nowEpochMillis`.
+ * yearly reminders clamp to Feb 28 in non-leap years, weekly `BYDAY` sets advance across
+ * multi-week intervals accurately, and overdue completions advance step-by-step until the next
+ * occurrence is strictly in the future relative to `nowEpochMillis`.
  */
 object ReminderRecurrenceCalculator {
-    const val RULE_DAILY = "FREQ=DAILY;INTERVAL=1"
-    const val RULE_WEEKLY = "FREQ=WEEKLY;INTERVAL=1"
-    const val RULE_MONTHLY = "FREQ=MONTHLY;INTERVAL=1"
-    const val RULE_YEARLY = "FREQ=YEARLY;INTERVAL=1"
-    const val MAX_MONTHLY_INTERVAL = 120
-
-    private enum class Frequency {
-        DAILY,
-        WEEKLY,
-        MONTHLY,
-        YEARLY,
-    }
-
-    private data class ParsedRule(
-        val frequency: Frequency,
-        val interval: Int,
-    ) {
-        val canonicalRule: String
-            get() = "FREQ=${frequency.name};INTERVAL=$interval"
-    }
+    const val RULE_DAILY = RecurrenceRuleParser.RULE_DAILY
+    const val RULE_WEEKLY = RecurrenceRuleParser.RULE_WEEKLY
+    const val RULE_MONTHLY = RecurrenceRuleParser.RULE_MONTHLY
+    const val RULE_YEARLY = RecurrenceRuleParser.RULE_YEARLY
+    const val MAX_DAILY_INTERVAL = RecurrenceRuleParser.MAX_DAILY_INTERVAL
+    const val MAX_WEEKLY_INTERVAL = RecurrenceRuleParser.MAX_WEEKLY_INTERVAL
+    const val MAX_MONTHLY_INTERVAL = RecurrenceRuleParser.MAX_MONTHLY_INTERVAL
+    const val MAX_YEARLY_INTERVAL = RecurrenceRuleParser.MAX_YEARLY_INTERVAL
 
     /**
      * Returns the canonical uppercase rule string if [rawRule] is a supported RFC 5545 rule
-     * (daily, weekly, yearly with `INTERVAL=1`, or monthly with a positive integer `INTERVAL`
-     * up to [MAX_MONTHLY_INTERVAL]), or `null` for null, blank, or unsupported rules.
+     * (bounded `INTERVAL` for `DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY`, plus optional canonical
+     * `BYDAY` weekday sets on `FREQ=WEEKLY`), or `null` for null, blank, or unsupported rules.
      */
-    fun normalizeSupportedRule(rawRule: String?): String? = parseSupportedRule(rawRule)?.canonicalRule
+    fun normalizeSupportedRule(rawRule: String?): String? = RecurrenceRuleParser.normalize(rawRule)
 
     /**
      * Computes the next occurrence strictly after [nowEpochMillis] (and at least one recurrence
@@ -54,9 +50,19 @@ object ReminderRecurrenceCalculator {
         nowEpochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): Long? {
-        val parsedRule = parseSupportedRule(recurrenceRule) ?: return null
+        val parsedRule = RecurrenceRuleParser.parse(recurrenceRule) ?: return null
         val baseDateTime = ZonedDateTime.ofInstant(Instant.ofEpochMilli(baseEpochMillis), zoneId)
         val nowDateTime = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowEpochMillis), zoneId)
+
+        if (parsedRule.frequency == RecurrenceFrequency.WEEKLY && parsedRule.byDays.isNotEmpty()) {
+            return computeNextWeeklyByDayEpochMillis(
+                baseDateTime = baseDateTime,
+                nowDateTime = nowDateTime,
+                nowEpochMillis = nowEpochMillis,
+                intervalWeeks = parsedRule.interval,
+                byDays = parsedRule.byDays,
+            )
+        }
 
         var step = estimateStartingStep(baseDateTime, nowDateTime, parsedRule)
         var candidate = advanceBySteps(baseDateTime, parsedRule, step)
@@ -67,71 +73,59 @@ object ReminderRecurrenceCalculator {
         return candidate.toInstant().toEpochMilli()
     }
 
-    @Suppress("ReturnCount")
-    private fun parseSupportedRule(rawRule: String?): ParsedRule? {
-        val trimmed = rawRule?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
-        val parts = parseRuleParts(trimmed) ?: return null
-        if (parts.keys.any { it != "FREQ" && it != "INTERVAL" }) return null
-        val frequency = parseFrequency(parts["FREQ"]) ?: return null
-        val interval = parseIntervalForFrequency(parts["INTERVAL"], frequency) ?: return null
-        return ParsedRule(frequency = frequency, interval = interval)
-    }
+    private fun computeNextWeeklyByDayEpochMillis(
+        baseDateTime: ZonedDateTime,
+        nowDateTime: ZonedDateTime,
+        nowEpochMillis: Long,
+        intervalWeeks: Int,
+        byDays: List<RecurrenceWeekday>,
+    ): Long {
+        val zoneId = baseDateTime.zone
+        val baseEpochMillis = baseDateTime.toInstant().toEpochMilli()
+        val localTime: LocalTime = baseDateTime.toLocalTime()
+        val baseWeekStart: LocalDate =
+            baseDateTime.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val effectiveFloorMillis = maxOf(baseEpochMillis, nowEpochMillis)
 
-    @Suppress("ReturnCount")
-    private fun parseRuleParts(trimmedRule: String): Map<String, String>? {
-        val parts = LinkedHashMap<String, String>()
-        for (rawToken in trimmedRule.split(';')) {
-            val token = rawToken.trim()
-            if (token.isEmpty()) continue
-            val sep = token.indexOf('=')
-            if (sep <= 0 || sep == token.lastIndex) return null
-            val key = token.substring(0, sep).trim()
-            val value = token.substring(sep + 1).trim()
-            if (key.isEmpty() || value.isEmpty() || key in parts) return null
-            parts[key] = value
-        }
-        return parts.takeIf { it.isNotEmpty() }
-    }
-
-    private fun parseFrequency(rawFreq: String?): Frequency? =
-        when (rawFreq) {
-            "DAILY" -> Frequency.DAILY
-            "WEEKLY" -> Frequency.WEEKLY
-            "MONTHLY" -> Frequency.MONTHLY
-            "YEARLY" -> Frequency.YEARLY
-            else -> null
-        }
-
-    private fun parseIntervalForFrequency(
-        rawInterval: String?,
-        frequency: Frequency,
-    ): Int? {
-        val interval =
-            if (rawInterval == null) {
-                1
+        var weekCycle =
+            if (!nowDateTime.isAfter(baseDateTime)) {
+                0L
             } else {
-                rawInterval.takeIf { it.all(Char::isDigit) }?.toIntOrNull() ?: return null
+                val nowWeekStart = nowDateTime.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                val elapsedWeeks = ChronoUnit.WEEKS.between(baseWeekStart, nowWeekStart).coerceAtLeast(0L)
+                (elapsedWeeks / intervalWeeks.toLong() - 1L).coerceAtLeast(0L)
             }
-        val valid =
-            when (frequency) {
-                Frequency.MONTHLY -> interval in 1..MAX_MONTHLY_INTERVAL
-                Frequency.DAILY, Frequency.WEEKLY, Frequency.YEARLY -> interval == 1
+
+        while (true) {
+            val cycleWeekStart = baseWeekStart.plusWeeks(weekCycle * intervalWeeks.toLong())
+            for (weekday in byDays) {
+                val candidateDate = cycleWeekStart.plusDays(weekday.ordinal.toLong())
+                val candidateMillis =
+                    candidateDate
+                        .atTime(localTime)
+                        .atZone(zoneId)
+                        .toInstant()
+                        .toEpochMilli()
+                if (candidateMillis > effectiveFloorMillis) {
+                    return candidateMillis
+                }
             }
-        return interval.takeIf { valid }
+            weekCycle += 1L
+        }
     }
 
     private fun estimateStartingStep(
         baseDateTime: ZonedDateTime,
         nowDateTime: ZonedDateTime,
-        parsedRule: ParsedRule,
+        parsedRule: ParsedRecurrenceRule,
     ): Long {
         if (!nowDateTime.isAfter(baseDateTime)) return 1L
         val unit =
             when (parsedRule.frequency) {
-                Frequency.DAILY -> ChronoUnit.DAYS
-                Frequency.WEEKLY -> ChronoUnit.WEEKS
-                Frequency.MONTHLY -> ChronoUnit.MONTHS
-                Frequency.YEARLY -> ChronoUnit.YEARS
+                RecurrenceFrequency.DAILY -> ChronoUnit.DAYS
+                RecurrenceFrequency.WEEKLY -> ChronoUnit.WEEKS
+                RecurrenceFrequency.MONTHLY -> ChronoUnit.MONTHS
+                RecurrenceFrequency.YEARLY -> ChronoUnit.YEARS
             }
         val elapsedUnits = unit.between(baseDateTime, nowDateTime)
         val elapsedCycles = elapsedUnits / parsedRule.interval.toLong()
@@ -140,13 +134,15 @@ object ReminderRecurrenceCalculator {
 
     private fun advanceBySteps(
         baseDateTime: ZonedDateTime,
-        parsedRule: ParsedRule,
+        parsedRule: ParsedRecurrenceRule,
         steps: Long,
-    ): ZonedDateTime =
-        when (parsedRule.frequency) {
-            Frequency.DAILY -> baseDateTime.plusDays(steps)
-            Frequency.WEEKLY -> baseDateTime.plusWeeks(steps)
-            Frequency.MONTHLY -> baseDateTime.plusMonths(steps * parsedRule.interval.toLong())
-            Frequency.YEARLY -> baseDateTime.plusYears(steps)
+    ): ZonedDateTime {
+        val totalUnits = steps * parsedRule.interval.toLong()
+        return when (parsedRule.frequency) {
+            RecurrenceFrequency.DAILY -> baseDateTime.plusDays(totalUnits)
+            RecurrenceFrequency.WEEKLY -> baseDateTime.plusWeeks(totalUnits)
+            RecurrenceFrequency.MONTHLY -> baseDateTime.plusMonths(totalUnits)
+            RecurrenceFrequency.YEARLY -> baseDateTime.plusYears(totalUnits)
         }
+    }
 }

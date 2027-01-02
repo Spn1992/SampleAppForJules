@@ -50,6 +50,7 @@ import com.mysmsapp.privatesms.core.database.ProviderBackedMmsReconciliationUpda
 import com.mysmsapp.privatesms.core.database.ReminderDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -591,6 +592,34 @@ class LiveConversationViewModel(
             },
             onSelectScheduleRecurrenceMaxOccurrences = { maxOccurrences ->
                 onSelectScheduleRecurrenceMaxOccurrences(maxOccurrences)
+            },
+            onToggleScheduleAskBeforeSending = { enabled ->
+                onToggleScheduleAskBeforeSending(enabled)
+            },
+            onEditScheduledMessageWithConfirmation = {
+                uuid,
+                body,
+                epochMillis,
+                recurrenceRule,
+                updateRecurrenceRule,
+                recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences,
+                updateRecurrenceEndRules,
+                askBeforeSending,
+                updateAskBeforeSending,
+                ->
+                onEditScheduledMessage(
+                    scheduleUuid = uuid,
+                    updatedBody = body,
+                    updatedEpochMillis = epochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
+                    askBeforeSending = askBeforeSending,
+                    updateAskBeforeSending = updateAskBeforeSending,
+                )
             },
             onEditScheduledMessageWithRecurrence = { uuid, body, epochMillis, recurrenceRule, updateRecurrenceRule ->
                 onEditScheduledMessage(
@@ -2076,24 +2105,8 @@ class LiveConversationViewModel(
                                         normalizedTarget.isNotEmpty() &&
                                         SenderAddressNormalizer.DEFAULT.normalize(msg.recipientAddress) == normalizedTarget
                                 matchesThread || matchesSender
-                            }.map { msg ->
-                                InlineScheduledMessageUiModel(
-                                    scheduleUuid = msg.scheduleUuid,
-                                    bodyText = msg.bodyText,
-                                    scheduledForEpochMillis = msg.scheduledForEpochMillis,
-                                    simLabel = msg.simLabel,
-                                    exactAlarmGranted = msg.exactAlarmGranted,
-                                    recurrenceRule = msg.recurrenceRule,
-                                    recurrenceEndEpochMillis = msg.recurrenceEndEpochMillis,
-                                    recurrenceMaxOccurrences = msg.recurrenceMaxOccurrences,
-                                    recurrenceCompletedCount = msg.recurrenceCompletedCount ?: 0,
-                                    isPaused = msg.state == ScheduledMessageState.PAUSED.name,
-                                    isMms = msg.isMms,
-                                    mmsSubject = msg.mmsSubject,
-                                    attachmentCount = msg.attachmentCount,
-                                    groupRecipientCount = msg.resolvedRecipients().size,
-                                )
-                            }.toList()
+                            }.map { msg -> msg.toInlineScheduledMessageUiModel() }
+                            .toList()
                     }.flowOn(ioDispatcher)
                     .distinctUntilChanged()
                     .collect { matching ->
@@ -2102,6 +2115,25 @@ class LiveConversationViewModel(
                     }
             }
     }
+
+    private fun ScheduledMessageEntity.toInlineScheduledMessageUiModel(): InlineScheduledMessageUiModel =
+        InlineScheduledMessageUiModel(
+            scheduleUuid = scheduleUuid,
+            bodyText = bodyText,
+            scheduledForEpochMillis = scheduledForEpochMillis,
+            simLabel = simLabel,
+            exactAlarmGranted = exactAlarmGranted,
+            recurrenceRule = recurrenceRule,
+            recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+            recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+            recurrenceCompletedCount = recurrenceCompletedCount ?: 0,
+            isPaused = state == ScheduledMessageState.PAUSED.name,
+            isMms = isMms,
+            mmsSubject = mmsSubject,
+            attachmentCount = attachmentCount,
+            groupRecipientCount = resolvedRecipients().size,
+            askBeforeSending = askBeforeSending,
+        )
 
     private fun resolveText(
         @StringRes resId: Int,
@@ -4232,6 +4264,7 @@ class LiveConversationViewModel(
 
     private val selectedScheduleRecurrenceEndEpochMillisState = MutableStateFlow<Long?>(null)
     private val selectedScheduleRecurrenceMaxOccurrencesState = MutableStateFlow<Int?>(null)
+    private val scheduleAskBeforeSendingState = MutableStateFlow(false)
 
     fun onSelectScheduleRecurrenceRule(recurrenceRule: String?) {
         val normalized = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
@@ -4280,16 +4313,25 @@ class LiveConversationViewModel(
         }
     }
 
+    fun onToggleScheduleAskBeforeSending(enabled: Boolean) {
+        scheduleAskBeforeSendingState.value = enabled
+        _uiState.update { current ->
+            current.copy(scheduleAskBeforeSending = enabled)
+        }
+    }
+
     fun onDismissScheduleSheet() {
         _selectedScheduleRecurrenceRule.value = null
         selectedScheduleRecurrenceEndEpochMillisState.value = null
         selectedScheduleRecurrenceMaxOccurrencesState.value = null
+        scheduleAskBeforeSendingState.value = false
         _uiState.update {
             it.copy(
                 showScheduleSheet = false,
                 selectedScheduleRecurrenceRule = null,
                 selectedScheduleRecurrenceEndEpochMillis = null,
                 selectedScheduleRecurrenceMaxOccurrences = null,
+                scheduleAskBeforeSending = false,
                 scheduleValidationError = null,
             )
         }
@@ -4379,6 +4421,8 @@ class LiveConversationViewModel(
         recurrenceEndEpochMillis: Long? = null,
         recurrenceMaxOccurrences: Int? = null,
         updateRecurrenceEndRules: Boolean = false,
+        askBeforeSending: Boolean = false,
+        updateAskBeforeSending: Boolean = false,
     ) {
         val trimmedBody = updatedBody.trim()
         if (trimmedBody.isEmpty() && !canSaveEmptyScheduledBody(scheduleUuid)) {
@@ -4416,25 +4460,37 @@ class LiveConversationViewModel(
                             recurrenceEndEpochMillis = recurrenceEndEpochMillis,
                             recurrenceMaxOccurrences = recurrenceMaxOccurrences,
                             updateRecurrenceEndRules = updateRecurrenceEndRules,
+                            askBeforeSending = askBeforeSending,
+                            updateAskBeforeSending = updateAskBeforeSending,
                         )
                     }
                 }
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            if (outcome.isSuccess && outcome.getOrNull() != null) {
-                val formatted = ScheduleSendTimeCalculator.formatDateTime(updatedEpochMillis)
-                val feedback =
-                    resolveText(
-                        R.string.inbox_inline_scheduled_updated_format,
-                        "Scheduled message updated for $formatted.",
-                        formatted,
-                    )
-                _uiState.update { it.copy(actionFeedbackMessage = feedback) }
-            } else {
-                postScheduleStatusError(
-                    R.string.inbox_inline_scheduled_action_failed,
-                    "Couldn't update scheduled message. Please try again.",
+            handleScheduledMessageEditOutcome(
+                succeeded = outcome.isSuccess && outcome.getOrNull() != null,
+                updatedEpochMillis = updatedEpochMillis,
+            )
+        }
+    }
+
+    private fun handleScheduledMessageEditOutcome(
+        succeeded: Boolean,
+        updatedEpochMillis: Long,
+    ) {
+        if (succeeded) {
+            val formatted = ScheduleSendTimeCalculator.formatDateTime(updatedEpochMillis)
+            val feedback =
+                resolveText(
+                    R.string.inbox_inline_scheduled_updated_format,
+                    "Scheduled message updated for $formatted.",
+                    formatted,
                 )
-            }
+            _uiState.update { it.copy(actionFeedbackMessage = feedback) }
+        } else {
+            postScheduleStatusError(
+                R.string.inbox_inline_scheduled_action_failed,
+                "Couldn't update scheduled message. Please try again.",
+            )
         }
     }
 
@@ -4449,6 +4505,8 @@ class LiveConversationViewModel(
         recurrenceEndEpochMillis: Long? = null,
         recurrenceMaxOccurrences: Int? = null,
         updateRecurrenceEndRules: Boolean = false,
+        askBeforeSending: Boolean = false,
+        updateAskBeforeSending: Boolean = false,
     ): ScheduledMessageWithParts? =
         when {
             updateScheduledMessageWithRecurrenceAction != null ->
@@ -4478,6 +4536,8 @@ class LiveConversationViewModel(
                     recurrenceEndEpochMillis = recurrenceEndEpochMillis,
                     recurrenceMaxOccurrences = recurrenceMaxOccurrences,
                     updateRecurrenceEndRules = updateRecurrenceEndRules,
+                    askBeforeSending = askBeforeSending,
+                    updateAskBeforeSending = updateAskBeforeSending,
                 )
         }
 
@@ -4489,7 +4549,7 @@ class LiveConversationViewModel(
             successMessageRes = R.string.inbox_inline_scheduled_sent_now,
             successFallbackMessage = "Sending scheduled message now.",
         ) { dispatcher ->
-            dispatcher.dispatchDueMessage(
+            dispatcher.confirmScheduledMessage(
                 scheduleUuid = scheduleUuid,
                 nowEpochMillis = nowEpochMillis,
             )
@@ -4581,12 +4641,14 @@ class LiveConversationViewModel(
             _selectedScheduleRecurrenceRule.value = null
             selectedScheduleRecurrenceEndEpochMillisState.value = null
             selectedScheduleRecurrenceMaxOccurrencesState.value = null
+            scheduleAskBeforeSendingState.value = false
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
                     selectedScheduleRecurrenceRule = null,
                     selectedScheduleRecurrenceEndEpochMillis = null,
                     selectedScheduleRecurrenceMaxOccurrences = null,
+                    scheduleAskBeforeSending = false,
                     mmsStatusMessage =
                         resolveText(
                             R.string.inbox_schedule_unavailable,
@@ -4651,6 +4713,7 @@ class LiveConversationViewModel(
             if (selectedRecurrenceRule == null) null else selectedScheduleRecurrenceEndEpochMillisState.value
         val selectedRecurrenceMaxOccurrences =
             if (selectedRecurrenceRule == null) null else selectedScheduleRecurrenceMaxOccurrencesState.value
+        val askBeforeSending = scheduleAskBeforeSendingState.value
         val attachmentsToStage = snapshot.pendingAttachments
         viewModelScope.launch {
             val outcome =
@@ -4672,6 +4735,7 @@ class LiveConversationViewModel(
                                 recurrenceRule = selectedRecurrenceRule,
                                 recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
                                 recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                                askBeforeSending = askBeforeSending,
                             )
                         } else {
                             dispatcher.scheduleMessage(
@@ -4686,6 +4750,7 @@ class LiveConversationViewModel(
                                 recurrenceRule = selectedRecurrenceRule,
                                 recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
                                 recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                                askBeforeSending = askBeforeSending,
                             )
                         }
                     }
@@ -4705,6 +4770,7 @@ class LiveConversationViewModel(
                 _selectedScheduleRecurrenceRule.value = null
                 selectedScheduleRecurrenceEndEpochMillisState.value = null
                 selectedScheduleRecurrenceMaxOccurrencesState.value = null
+                scheduleAskBeforeSendingState.value = false
                 val formatted = ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
                 _replyDraftState.value = ConversationReplyDraftState()
                 _uiState.update {
@@ -4721,6 +4787,7 @@ class LiveConversationViewModel(
                         selectedScheduleRecurrenceRule = null,
                         selectedScheduleRecurrenceEndEpochMillis = null,
                         selectedScheduleRecurrenceMaxOccurrences = null,
+                        scheduleAskBeforeSending = false,
                         scheduleConfirmationMessage =
                             if (isMmsSchedule) {
                                 resolveText(

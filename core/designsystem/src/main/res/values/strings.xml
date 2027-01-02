@@ -52,7 +52,83 @@
     <string name="schedule_send_repeat_weekly">Weekly</string>
     <string name="schedule_send_repeat_monthly">Monthly</string>
     <string name="schedule_send_repeat_yearly">Yearly</string>
+    <string name="schedule_send_repeat_custom">Custom</string>
     <string name="schedule_send_repeat_option_cd_format">%1$s, repeat schedule</string>
+    <string name="schedule_send_repeat_every_label">Every</string>
+    <string name="schedule_send_repeat_interval_decrease_label">-1</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated schedule_send_repeat_interval_decrease_label text. -->
+    <string name="schedule_send_repeat_interval_decrease_cd">-1, decrease repeat interval</string>
+    <string name="schedule_send_repeat_interval_increase_label">+1</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated schedule_send_repeat_interval_increase_label text. -->
+    <string name="schedule_send_repeat_interval_increase_cd">+1, increase repeat interval</string>
+    <string name="schedule_send_repeat_unit_days">Days</string>
+    <string name="schedule_send_repeat_unit_weeks">Weeks</string>
+    <string name="schedule_send_repeat_unit_months">Months</string>
+    <string name="schedule_send_repeat_unit_years">Years</string>
+    <string name="schedule_send_repeat_unit_cd_format">%1$s, repeat frequency unit</string>
+    <string name="schedule_send_repeat_on_days_label">On days</string>
+    <string name="schedule_send_weekday_initial_mon">M</string>
+    <string name="schedule_send_weekday_initial_tue">T</string>
+    <string name="schedule_send_weekday_initial_wed">W</string>
+    <string name="schedule_send_weekday_initial_thu">T</string>
+    <string name="schedule_send_weekday_initial_fri">F</string>
+    <string name="schedule_send_weekday_initial_sat">S</string>
+    <string name="schedule_send_weekday_initial_sun">S</string>
+    <string name="schedule_send_weekday_short_mon">Mon</string>
+    <string name="schedule_send_weekday_short_tue">Tue</string>
+    <string name="schedule_send_weekday_short_wed">Wed</string>
+    <string name="schedule_send_weekday_short_thu">Thu</string>
+    <string name="schedule_send_weekday_short_fri">Fri</string>
+    <string name="schedule_send_weekday_short_sat">Sat</string>
+    <string name="schedule_send_weekday_short_sun">Sun</string>
+    <string name="schedule_send_weekday_full_mon">Monday</string>
+    <string name="schedule_send_weekday_full_tue">Tuesday</string>
+    <string name="schedule_send_weekday_full_wed">Wednesday</string>
+    <string name="schedule_send_weekday_full_thu">Thursday</string>
+    <string name="schedule_send_weekday_full_fri">Friday</string>
+    <string name="schedule_send_weekday_full_sat">Saturday</string>
+    <string name="schedule_send_weekday_full_sun">Sunday</string>
+    <plurals name="schedule_send_repeat_every_n_days">
+        <item quantity="one">Every %d day</item>
+        <item quantity="other">Every %d days</item>
+    </plurals>
+    <plurals name="schedule_send_repeat_every_n_weeks">
+        <item quantity="one">Every %d week</item>
+        <item quantity="other">Every %d weeks</item>
+    </plurals>
+    <plurals name="schedule_send_repeat_every_n_months">
+        <item quantity="one">Every %d month</item>
+        <item quantity="other">Every %d months</item>
+    </plurals>
+    <plurals name="schedule_send_repeat_every_n_years">
+        <item quantity="one">Every %d year</item>
+        <item quantity="other">Every %d years</item>
+    </plurals>
+    <string name="schedule_send_repeat_every_n_weeks_on_days">Every %1$d weeks on %2$s</string>
+    <string name="schedule_send_repeat_badge_daily">Repeats daily</string>
+    <string name="schedule_send_repeat_badge_weekly">Repeats weekly</string>
+    <string name="schedule_send_repeat_badge_monthly">Repeats monthly</string>
+    <string name="schedule_send_repeat_badge_yearly">Repeats yearly</string>
+    <string name="schedule_send_repeat_badge_on_days">Repeats %1$s</string>
+    <string name="schedule_send_repeat_badge_every_n_weeks_on_days">Repeats every %1$d weeks on %2$s</string>
+    <plurals name="schedule_send_repeat_badge_every_n_days">
+        <item quantity="one">Repeats daily</item>
+        <item quantity="other">Repeats every %1$d days</item>
+    </plurals>
+    <plurals name="schedule_send_repeat_badge_every_n_weeks">
+        <item quantity="one">Repeats weekly</item>
+        <item quantity="other">Repeats every %1$d weeks</item>
+    </plurals>
+    <plurals name="schedule_send_repeat_badge_every_n_months">
+        <item quantity="one">Repeats monthly</item>
+        <item quantity="other">Repeats every %1$d months</item>
+    </plurals>
+    <plurals name="schedule_send_repeat_badge_every_n_years">
+        <item quantity="one">Repeats yearly</item>
+        <item quantity="other">Repeats every %1$d years</item>
+    </plurals>
+    <string name="schedule_send_ask_before_sending_title">Ask before sending</string>
+    <string name="schedule_send_ask_before_sending_subtitle">Notify to confirm, snooze, or cancel before delivery</string>
     <string name="schedule_send_ends_label">Ends</string>
     <string name="schedule_send_ends_never">Never</string>
     <string name="schedule_send_ends_on_date">On date</string>

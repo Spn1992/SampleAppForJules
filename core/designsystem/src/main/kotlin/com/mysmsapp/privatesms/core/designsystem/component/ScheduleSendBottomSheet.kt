@@ -62,6 +62,10 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
+import com.mysmsapp.privatesms.core.model.ParsedRecurrenceRule
+import com.mysmsapp.privatesms.core.model.RecurrenceFrequency
+import com.mysmsapp.privatesms.core.model.RecurrenceRuleParser
+import com.mysmsapp.privatesms.core.model.RecurrenceWeekday
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -85,13 +89,14 @@ enum class ScheduleSendRecurrenceOption(
     WEEKLY("FREQ=WEEKLY;INTERVAL=1", R.string.schedule_send_repeat_weekly),
     MONTHLY("FREQ=MONTHLY;INTERVAL=1", R.string.schedule_send_repeat_monthly),
     YEARLY("FREQ=YEARLY;INTERVAL=1", R.string.schedule_send_repeat_yearly),
+    CUSTOM(null, R.string.schedule_send_repeat_custom),
     ;
 
     companion object {
         fun fromRule(rawRule: String?): ScheduleSendRecurrenceOption {
-            val normalized = rawRule?.trim()?.uppercase(Locale.ROOT)
+            val normalized = RecurrenceRuleParser.normalize(rawRule) ?: return NEVER
             return entries.firstOrNull { it.rfc5545Rule != null && it.rfc5545Rule == normalized }
-                ?: NEVER
+                ?: CUSTOM
         }
     }
 }
@@ -123,6 +128,17 @@ data class ScheduleSendSheetTestTags(
     val repeatWeekly: String = "schedule_repeat_weekly",
     val repeatMonthly: String = "schedule_repeat_monthly",
     val repeatYearly: String = "schedule_repeat_yearly",
+    val repeatCustom: String = "schedule_repeat_custom",
+    val repeatCustomIntervalMinus: String = "schedule_repeat_custom_interval_minus",
+    val repeatCustomIntervalPlus: String = "schedule_repeat_custom_interval_plus",
+    val repeatCustomIntervalValue: String = "schedule_repeat_custom_interval_value",
+    val repeatCustomUnitDaily: String = "schedule_repeat_custom_unit_daily",
+    val repeatCustomUnitWeekly: String = "schedule_repeat_custom_unit_weekly",
+    val repeatCustomUnitMonthly: String = "schedule_repeat_custom_unit_monthly",
+    val repeatCustomUnitYearly: String = "schedule_repeat_custom_unit_yearly",
+    val repeatCustomWeekdayPrefix: String = "schedule_repeat_custom_weekday_",
+    val askBeforeSendingRow: String = "schedule_ask_before_sending_row",
+    val askBeforeSendingSwitch: String = "schedule_ask_before_sending_switch",
     val repeatEndGroup: String = "schedule_repeat_end_group",
     val repeatEndNever: String = "schedule_repeat_end_never",
     val repeatEndOnDate: String = "schedule_repeat_end_on_date",
@@ -141,7 +157,19 @@ data class ScheduleSendSheetTestTags(
             ScheduleSendRecurrenceOption.WEEKLY -> repeatWeekly
             ScheduleSendRecurrenceOption.MONTHLY -> repeatMonthly
             ScheduleSendRecurrenceOption.YEARLY -> repeatYearly
+            ScheduleSendRecurrenceOption.CUSTOM -> repeatCustom
         }
+
+    fun repeatCustomUnitTag(frequency: RecurrenceFrequency): String =
+        when (frequency) {
+            RecurrenceFrequency.DAILY -> repeatCustomUnitDaily
+            RecurrenceFrequency.WEEKLY -> repeatCustomUnitWeekly
+            RecurrenceFrequency.MONTHLY -> repeatCustomUnitMonthly
+            RecurrenceFrequency.YEARLY -> repeatCustomUnitYearly
+        }
+
+    fun repeatCustomWeekdayTag(weekday: RecurrenceWeekday): String =
+        "$repeatCustomWeekdayPrefix${weekday.rfc5545Code.lowercase(Locale.ROOT)}"
 
     fun repeatEndTagFor(mode: ScheduleSendRecurrenceEndMode): String =
         when (mode) {
@@ -358,6 +386,8 @@ fun ScheduleSendBottomSheet(
     onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
     nowEpochMillis: Long = System.currentTimeMillis(),
+    askBeforeSending: Boolean = false,
+    onAskBeforeSendingChange: (Boolean) -> Unit = {},
 ) {
     BackHandler(enabled = handleBackPress, onBack = onCancelClick)
     var showDatePicker by remember { mutableStateOf(false) }
@@ -531,14 +561,15 @@ fun ScheduleSendBottomSheet(
                     )
                 }
 
-                val activeRecurrenceOption = ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule)
+                val normalizedRecurrenceRule = RecurrenceRuleParser.normalize(selectedRecurrenceRule)
                 ScheduleSendRecurrenceSelector(
-                    selectedOption = activeRecurrenceOption,
-                    onSelectOption = { option -> onSelectRecurrenceRule(option.rfc5545Rule) },
+                    selectedRecurrenceRule = normalizedRecurrenceRule,
+                    onSelectRecurrenceRule = onSelectRecurrenceRule,
+                    referenceEpochMillis = baseCustomMillis,
                     testTags = testTags,
                 )
 
-                if (activeRecurrenceOption != ScheduleSendRecurrenceOption.NEVER) {
+                if (normalizedRecurrenceRule != null) {
                     ScheduleSendRecurrenceEndSelector(
                         recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
                         recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
@@ -550,6 +581,13 @@ fun ScheduleSendBottomSheet(
                         testTags = testTags,
                     )
                 }
+
+                ScheduleSendAskBeforeSendingRow(
+                    checked = askBeforeSending,
+                    onCheckedChange = onAskBeforeSendingChange,
+                    rowTestTag = testTags.askBeforeSendingRow,
+                    switchTestTag = testTags.askBeforeSendingSwitch,
+                )
 
                 if (!validationError.isNullOrBlank()) {
                     Surface(
@@ -702,6 +740,8 @@ fun ScheduleSendModalBottomSheet(
     onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
     nowEpochMillis: Long = System.currentTimeMillis(),
+    askBeforeSending: Boolean = false,
+    onAskBeforeSendingChange: (Boolean) -> Unit = {},
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onCancelClick,
@@ -744,6 +784,8 @@ fun ScheduleSendModalBottomSheet(
             onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
             onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
             nowEpochMillis = nowEpochMillis,
+            askBeforeSending = askBeforeSending,
+            onAskBeforeSendingChange = onAskBeforeSendingChange,
         )
     }
 }
@@ -1116,11 +1158,18 @@ private fun ScheduleSendPresetRowLabel(
 
 @Composable
 fun ScheduleSendRecurrenceSelector(
-    selectedOption: ScheduleSendRecurrenceOption,
-    onSelectOption: (ScheduleSendRecurrenceOption) -> Unit,
+    selectedRecurrenceRule: String?,
+    onSelectRecurrenceRule: (String?) -> Unit,
+    referenceEpochMillis: Long = System.currentTimeMillis(),
     modifier: Modifier = Modifier,
     testTags: ScheduleSendSheetTestTags = ScheduleSendSheetTestTags.Default,
 ) {
+    val selectedOption = ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule)
+    var customExpanded by remember(selectedOption) {
+        mutableStateOf(selectedOption == ScheduleSendRecurrenceOption.CUSTOM)
+    }
+    val effectiveSelectedOption =
+        if (customExpanded) ScheduleSendRecurrenceOption.CUSTOM else selectedOption
     val selectedSuffix = stringResource(R.string.schedule_send_preset_selected_suffix)
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -1141,7 +1190,7 @@ fun ScheduleSendRecurrenceSelector(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ScheduleSendRecurrenceOption.entries.forEach { option ->
-                val isSelected = option == selectedOption
+                val isSelected = option == effectiveSelectedOption
                 val label = stringResource(option.labelRes)
                 val baseCd = stringResource(R.string.schedule_send_repeat_option_cd_format, label)
                 ScheduleSendRadioOptionChip(
@@ -1149,9 +1198,43 @@ fun ScheduleSendRecurrenceSelector(
                     isSelected = isSelected,
                     contentDescription = if (isSelected) "$baseCd$selectedSuffix" else baseCd,
                     testTag = testTags.repeatTagFor(option),
-                    onClick = { onSelectOption(option) },
+                    onClick = {
+                        if (option == ScheduleSendRecurrenceOption.CUSTOM) {
+                            customExpanded = true
+                            val currentParsed = RecurrenceRuleParser.parse(selectedRecurrenceRule)
+                            val initialCustomRule =
+                                when {
+                                    currentParsed != null &&
+                                        ScheduleSendRecurrenceOption.fromRule(currentParsed.canonicalRule) ==
+                                        ScheduleSendRecurrenceOption.CUSTOM -> currentParsed.canonicalRule
+                                    currentParsed != null ->
+                                        ParsedRecurrenceRule(
+                                            frequency = currentParsed.frequency,
+                                            interval = 2.coerceAtMost(currentParsed.frequency.maxInterval),
+                                            byDays = currentParsed.byDays,
+                                        ).canonicalRule
+                                    else ->
+                                        ParsedRecurrenceRule(
+                                            frequency = RecurrenceFrequency.WEEKLY,
+                                            interval = 2,
+                                        ).canonicalRule
+                                }
+                            onSelectRecurrenceRule(initialCustomRule)
+                        } else {
+                            customExpanded = false
+                            onSelectRecurrenceRule(option.rfc5545Rule)
+                        }
+                    },
                 )
             }
+        }
+        if (customExpanded || selectedOption == ScheduleSendRecurrenceOption.CUSTOM) {
+            ScheduleSendCustomRecurrenceBuilder(
+                selectedRecurrenceRule = selectedRecurrenceRule,
+                onSelectRecurrenceRule = onSelectRecurrenceRule,
+                referenceEpochMillis = referenceEpochMillis,
+                testTags = testTags,
+            )
         }
     }
 }

@@ -29,6 +29,8 @@ internal data class DuplicateScheduledMessageRequest(
     val recurrenceEndEpochMillis: Long?,
     val recurrenceMaxOccurrences: Int?,
     val updateRecurrenceEndRules: Boolean,
+    val askBeforeSending: Boolean = false,
+    val updateAskBeforeSending: Boolean = false,
 )
 
 internal data class DuplicateScheduledMessageOutcome(
@@ -67,6 +69,7 @@ private data class ResolvedDuplicateFields(
     val recurrenceRule: String?,
     val recurrenceEndEpochMillis: Long?,
     val recurrenceMaxOccurrences: Int?,
+    val askBeforeSending: Boolean,
 )
 
 internal fun buildDuplicateStatusBanner(
@@ -131,6 +134,8 @@ private fun resolveDuplicateFields(
         recurrenceEndEpochMillis = resolvedEndEpochMillis,
         recurrenceMaxOccurrences =
             if (replaceEndRules) request.recurrenceMaxOccurrences else sourceMessage.recurrenceMaxOccurrences,
+        askBeforeSending =
+            if (request.updateAskBeforeSending) request.askBeforeSending else sourceMessage.askBeforeSending,
     )
 }
 
@@ -167,6 +172,7 @@ private suspend fun duplicateMmsMessage(
             recurrenceEndEpochMillis = fields.recurrenceEndEpochMillis,
             recurrenceMaxOccurrences = fields.recurrenceMaxOccurrences,
             sourceStagedAttachments = source.orderedAttachments,
+            askBeforeSending = fields.askBeforeSending,
         )
     } catch (_: ScheduledMmsAttachmentStagingException) {
         null
@@ -195,5 +201,6 @@ private suspend fun duplicateSmsMessage(
         recurrenceRule = fields.recurrenceRule,
         recurrenceEndEpochMillis = fields.recurrenceEndEpochMillis,
         recurrenceMaxOccurrences = fields.recurrenceMaxOccurrences,
+        askBeforeSending = fields.askBeforeSending,
     )
 }

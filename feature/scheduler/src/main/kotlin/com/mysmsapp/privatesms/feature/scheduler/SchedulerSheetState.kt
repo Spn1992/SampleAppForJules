@@ -71,6 +71,8 @@ data class SchedulerActionSheetDraftState(
     val selectedRecurrenceEndEpochMillis: Long? = null,
     val selectedRecurrenceMaxOccurrences: Int? = null,
     val recurrenceEndRulesChanged: Boolean = false,
+    val askBeforeSending: Boolean = false,
+    val askBeforeSendingChanged: Boolean = false,
     val showPastTimeError: Boolean = false,
     val pendingDiscardTarget: PendingEditDiscardTarget? = null,
     val isOptionsExpanded: Boolean? = null,
@@ -95,6 +97,8 @@ data class SchedulerActionSheetDraftState(
             selectedRecurrenceEndEpochMillis = target.recurrenceEndEpochMillis,
             selectedRecurrenceMaxOccurrences = target.recurrenceMaxOccurrences,
             recurrenceEndRulesChanged = false,
+            askBeforeSending = target.askBeforeSending,
+            askBeforeSendingChanged = false,
             showPastTimeError = false,
             pendingDiscardTarget = null,
             isOptionsExpanded = null,
@@ -114,6 +118,7 @@ data class SchedulerActionSheetDraftState(
                 selectedRecurrenceRule = target.recurrenceRule,
                 selectedRecurrenceEndEpochMillis = target.recurrenceEndEpochMillis,
                 selectedRecurrenceMaxOccurrences = target.recurrenceMaxOccurrences,
+                askBeforeSending = target.askBeforeSending,
             )
     }
 }

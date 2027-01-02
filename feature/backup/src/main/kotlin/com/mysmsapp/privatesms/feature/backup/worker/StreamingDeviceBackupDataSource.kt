@@ -810,8 +810,12 @@ internal class StreamingDeviceBackupDataSource(
             val scheduled =
                 database
                     .scheduledMessageLedgerDao()
-                    .observeWithPartsByStates(listOf(ScheduledMessageState.SCHEDULED.name))
-                    .first()
+                    .observeWithPartsByStates(
+                        listOf(
+                            ScheduledMessageState.SCHEDULED.name,
+                            ScheduledMessageState.AWAITING_CONFIRMATION.name,
+                        ),
+                    ).first()
             for (withParts in scheduled) {
                 currentCoroutineContext().ensureActive()
                 emit(toPendingScheduledSmsBackupRecord(withParts))
@@ -872,6 +876,7 @@ internal class StreamingDeviceBackupDataSource(
             recurrenceMaxOccurrences = entity.recurrenceMaxOccurrences,
             recurrenceCompletedCount = entity.recurrenceCompletedCount,
             recurrenceBoundsRecorded = !entity.recurrenceRule.isNullOrBlank(),
+            askBeforeSending = entity.askBeforeSending,
             isMms = entity.isMms,
             mmsSubject = entity.mmsSubject,
             groupRecipients = groupRecipients,

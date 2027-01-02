@@ -481,7 +481,8 @@ class RecurringReminderSchedulingTest {
         assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=-3"))
         assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=abc"))
         assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=999"))
-        assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=WEEKLY;INTERVAL=2"))
+        assertEquals("FREQ=WEEKLY;INTERVAL=2", ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=WEEKLY;INTERVAL=2"))
+        assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=WEEKLY;INTERVAL=53"))
 
         // Jan 31 + 2 months -> Mar 31
         val jan31 = ZonedDateTime.of(2026, 1, 31, 9, 0, 0, 0, utc).toInstant().toEpochMilli()

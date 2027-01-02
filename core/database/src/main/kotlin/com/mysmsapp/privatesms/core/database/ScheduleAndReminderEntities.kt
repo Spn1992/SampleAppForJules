@@ -327,6 +327,8 @@ data class ScheduledMessageEntity(
     val mmsTransferId: String? = null,
     @ColumnInfo(name = "provider_mms_id")
     val providerMmsId: Long? = null,
+    @ColumnInfo(name = "ask_before_sending", defaultValue = "0")
+    val askBeforeSending: Boolean = false,
 ) {
     fun resolvedRecipients(): List<String> {
         val parsed = ScheduledMessageRecipientsCodec.decode(groupRecipientsJson)

@@ -54,6 +54,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleRecurrenceLabelFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendAskBeforeSendingRow
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPickerModals
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
@@ -64,6 +66,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTest
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.RecurrenceRuleParser
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 /**
@@ -80,6 +83,7 @@ data class InlineScheduledMessageUiModel(
     val recurrenceMaxOccurrences: Int? = null,
     val recurrenceCompletedCount: Int = 0,
     val isPaused: Boolean = false,
+    val askBeforeSending: Boolean = false,
     val isMms: Boolean = false,
     val mmsSubject: String? = null,
     val attachmentCount: Int = 0,
@@ -118,6 +122,8 @@ internal fun InboxScheduleSendModalSheet(
     selectedRecurrenceMaxOccurrences: Int? = null,
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
     nowEpochMillis: Long = System.currentTimeMillis(),
+    askBeforeSending: Boolean = false,
+    onAskBeforeSendingChange: (Boolean) -> Unit = {},
 ) {
     ScheduleSendModalBottomSheet(
         selectedPreset = selectedPreset,
@@ -139,6 +145,8 @@ internal fun InboxScheduleSendModalSheet(
         selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
         onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
         nowEpochMillis = nowEpochMillis,
+        askBeforeSending = askBeforeSending,
+        onAskBeforeSendingChange = onAskBeforeSendingChange,
     )
 }
 
@@ -157,9 +165,9 @@ internal fun InlineScheduledMessageCard(
         remember(scheduled.scheduledForEpochMillis, locale) {
             ScheduleSendTimeCalculator.formatDateTime(scheduled.scheduledForEpochMillis, locale = locale)
         }
-    val recurrenceOption =
+    val normalizedRecurrenceRule =
         remember(scheduled.recurrenceRule) {
-            ScheduleSendRecurrenceOption.fromRule(scheduled.recurrenceRule)
+            RecurrenceRuleParser.normalize(scheduled.recurrenceRule)
         }
     val subtitleText =
         when {
@@ -229,7 +237,7 @@ internal fun InlineScheduledMessageCard(
             }
             InlineScheduledRecurrenceAndStatusMeta(
                 scheduled = scheduled,
-                recurrenceOption = recurrenceOption,
+                normalizedRecurrenceRule = normalizedRecurrenceRule,
             )
             if (!scheduled.mmsSubject.isNullOrBlank()) {
                 Text(
@@ -329,16 +337,17 @@ internal fun InlineScheduledMessageCard(
 @Composable
 private fun InlineScheduledRecurrenceAndStatusMeta(
     scheduled: InlineScheduledMessageUiModel,
-    recurrenceOption: ScheduleSendRecurrenceOption,
+    normalizedRecurrenceRule: String?,
 ) {
     val colors = MaterialTheme.colorScheme
-    val progressLabel = resolveInlineRecurrenceProgressLabel(scheduled, recurrenceOption)
-    if (recurrenceOption != ScheduleSendRecurrenceOption.NEVER || scheduled.isPaused) {
+    val recurrenceLabel = ScheduleRecurrenceLabelFormatter.format(normalizedRecurrenceRule)
+    val progressLabel = resolveInlineRecurrenceProgressLabel(scheduled, normalizedRecurrenceRule)
+    if (recurrenceLabel != null || scheduled.isPaused) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (recurrenceOption != ScheduleSendRecurrenceOption.NEVER) {
+            if (recurrenceLabel != null) {
                 Surface(
                     modifier =
                         Modifier
@@ -359,7 +368,7 @@ private fun InlineScheduledRecurrenceAndStatusMeta(
                             modifier = Modifier.size(12.dp),
                         )
                         Text(
-                            text = stringResource(recurrenceOption.labelRes),
+                            text = recurrenceLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             color = colors.onTertiaryContainer,
                         )
@@ -397,9 +406,9 @@ private fun InlineScheduledRecurrenceAndStatusMeta(
 @Composable
 private fun resolveInlineRecurrenceProgressLabel(
     scheduled: InlineScheduledMessageUiModel,
-    recurrenceOption: ScheduleSendRecurrenceOption,
+    normalizedRecurrenceRule: String?,
 ): String? {
-    if (recurrenceOption == ScheduleSendRecurrenceOption.NEVER) return null
+    if (normalizedRecurrenceRule == null) return null
     val maxOccurrences = scheduled.recurrenceMaxOccurrences?.takeIf { it > 0 }
     val endEpochMillis = scheduled.recurrenceEndEpochMillis
     val locale = LocalLocale.current.platformLocale
@@ -457,6 +466,19 @@ internal fun EditScheduledMessageDialog(
         ) -> Unit
     )? = null,
     isVaultOwnedThread: Boolean = false,
+    onConfirmEditWithConfirmation: (
+        (
+            updatedBody: String,
+            updatedEpochMillis: Long,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+            askBeforeSending: Boolean,
+            updateAskBeforeSending: Boolean,
+        ) -> Unit
+    )? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var bodyText by rememberSaveable(
@@ -473,16 +495,15 @@ internal fun EditScheduledMessageDialog(
     var targetEpochMillis by rememberSaveable(scheduled.scheduleUuid) {
         mutableLongStateOf(scheduled.scheduledForEpochMillis)
     }
-    val initialRecurrenceOption =
+    val initialRecurrenceRule =
         remember(scheduled.scheduleUuid, scheduled.recurrenceRule) {
-            ScheduleSendRecurrenceOption.fromRule(scheduled.recurrenceRule)
+            RecurrenceRuleParser.normalize(scheduled.recurrenceRule)
         }
-    var selectedRecurrenceOption by rememberSaveable(
+    var selectedRecurrenceRule by rememberSaveable(
         scheduled.scheduleUuid,
         scheduled.recurrenceRule,
-        stateSaver = enumNameSaver(ScheduleSendRecurrenceOption.entries, initialRecurrenceOption),
     ) {
-        mutableStateOf(initialRecurrenceOption)
+        mutableStateOf(initialRecurrenceRule)
     }
     var hasModifiedRecurrence by rememberSaveable(scheduled.scheduleUuid, scheduled.recurrenceRule) {
         mutableStateOf(false)
@@ -506,6 +527,12 @@ internal fun EditScheduledMessageDialog(
     ) {
         mutableStateOf(false)
     }
+    var askBeforeSending by rememberSaveable(scheduled.scheduleUuid, scheduled.askBeforeSending) {
+        mutableStateOf(scheduled.askBeforeSending)
+    }
+    var hasModifiedAskBeforeSending by rememberSaveable(scheduled.scheduleUuid, scheduled.askBeforeSending) {
+        mutableStateOf(false)
+    }
     var validationError by rememberSaveable(scheduled.scheduleUuid) { mutableStateOf<String?>(null) }
     var showDatePicker by rememberSaveable(scheduled.scheduleUuid) { mutableStateOf(false) }
     var showTimePicker by rememberSaveable(scheduled.scheduleUuid) { mutableStateOf(false) }
@@ -519,9 +546,11 @@ internal fun EditScheduledMessageDialog(
                 InlineScheduledEditDraft(
                     bodyText = bodyText,
                     targetEpochMillis = targetEpochMillis,
-                    selectedRecurrenceOption = selectedRecurrenceOption,
+                    selectedRecurrenceOption = ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule),
                     selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
                     selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                    selectedRecurrenceRule = selectedRecurrenceRule,
+                    askBeforeSending = askBeforeSending,
                 ),
         )
     val requestDismiss: () -> Unit = {
@@ -617,22 +646,28 @@ internal fun EditScheduledMessageDialog(
                     onPickDate = { showDatePicker = true },
                     onPickTime = { showTimePicker = true },
                 )
-                if (onConfirmEditWithRecurrence != null || onConfirmEditWithRecurrenceEndRules != null) {
+                if (onConfirmEditWithConfirmation != null ||
+                    onConfirmEditWithRecurrence != null ||
+                    onConfirmEditWithRecurrenceEndRules != null
+                ) {
+                    val normalizedSelectedRule = RecurrenceRuleParser.normalize(selectedRecurrenceRule)
                     ScheduleSendRecurrenceSelector(
-                        selectedOption = selectedRecurrenceOption,
-                        onSelectOption = { option ->
-                            selectedRecurrenceOption = option
+                        selectedRecurrenceRule = normalizedSelectedRule,
+                        onSelectRecurrenceRule = { rule ->
+                            val normalized = RecurrenceRuleParser.normalize(rule)
+                            selectedRecurrenceRule = normalized
                             hasModifiedRecurrence = true
-                            if (option == ScheduleSendRecurrenceOption.NEVER) {
+                            if (normalized == null) {
                                 selectedRecurrenceEndEpochMillis = null
                                 selectedRecurrenceMaxOccurrences = null
                                 hasModifiedRecurrenceEndRules = true
                             }
                         },
+                        referenceEpochMillis = targetEpochMillis,
                         testTags = InboxScheduleSendTestTags,
                     )
-                    if (selectedRecurrenceOption != ScheduleSendRecurrenceOption.NEVER &&
-                        onConfirmEditWithRecurrenceEndRules != null
+                    if (normalizedSelectedRule != null &&
+                        (onConfirmEditWithConfirmation != null || onConfirmEditWithRecurrenceEndRules != null)
                     ) {
                         ScheduleSendRecurrenceEndSelector(
                             recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
@@ -647,6 +682,17 @@ internal fun EditScheduledMessageDialog(
                             },
                             referenceEpochMillis = targetEpochMillis,
                             testTags = InboxScheduleSendTestTags,
+                        )
+                    }
+                    if (onConfirmEditWithConfirmation != null) {
+                        ScheduleSendAskBeforeSendingRow(
+                            checked = askBeforeSending,
+                            onCheckedChange = { enabled ->
+                                askBeforeSending = enabled
+                                hasModifiedAskBeforeSending = true
+                            },
+                            rowTestTag = InboxScheduleSendTestTags.askBeforeSendingRow,
+                            switchTestTag = InboxScheduleSendTestTags.askBeforeSendingSwitch,
                         )
                     }
                 }
@@ -671,30 +717,45 @@ internal fun EditScheduledMessageDialog(
                     !ScheduleSendTimeCalculator.isFutureTimestamp(targetEpochMillis, System.currentTimeMillis()) ->
                         validationError = pastTimeError
                     else -> {
+                        val normalizedRule = RecurrenceRuleParser.normalize(selectedRecurrenceRule)
                         val updateRecurrence =
-                            hasModifiedRecurrence || selectedRecurrenceOption != initialRecurrenceOption
+                            hasModifiedRecurrence || normalizedRule != initialRecurrenceRule
                         val updateEndRules =
                             hasModifiedRecurrenceEndRules ||
                                 selectedRecurrenceEndEpochMillis != scheduled.recurrenceEndEpochMillis ||
                                 selectedRecurrenceMaxOccurrences != scheduled.recurrenceMaxOccurrences
+                        val updateAskBeforeSending =
+                            hasModifiedAskBeforeSending || askBeforeSending != scheduled.askBeforeSending
                         val effectiveEndEpochMillis =
-                            if (selectedRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+                            if (normalizedRule == null) {
                                 null
                             } else {
                                 selectedRecurrenceEndEpochMillis
                             }
                         val effectiveMaxOccurrences =
-                            if (selectedRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+                            if (normalizedRule == null) {
                                 null
                             } else {
                                 selectedRecurrenceMaxOccurrences
                             }
                         when {
+                            onConfirmEditWithConfirmation != null ->
+                                onConfirmEditWithConfirmation(
+                                    trimmed,
+                                    targetEpochMillis,
+                                    normalizedRule,
+                                    updateRecurrence,
+                                    effectiveEndEpochMillis,
+                                    effectiveMaxOccurrences,
+                                    updateEndRules,
+                                    askBeforeSending,
+                                    updateAskBeforeSending,
+                                )
                             onConfirmEditWithRecurrenceEndRules != null ->
                                 onConfirmEditWithRecurrenceEndRules(
                                     trimmed,
                                     targetEpochMillis,
-                                    selectedRecurrenceOption.rfc5545Rule,
+                                    normalizedRule,
                                     updateRecurrence,
                                     effectiveEndEpochMillis,
                                     effectiveMaxOccurrences,
@@ -704,7 +765,7 @@ internal fun EditScheduledMessageDialog(
                                 onConfirmEditWithRecurrence(
                                     trimmed,
                                     targetEpochMillis,
-                                    selectedRecurrenceOption.rfc5545Rule,
+                                    normalizedRule,
                                     updateRecurrence,
                                 )
                             else -> onConfirmEdit(trimmed, targetEpochMillis)
@@ -741,42 +802,52 @@ internal data class InlineScheduledEditDraft(
     val selectedRecurrenceOption: ScheduleSendRecurrenceOption,
     val selectedRecurrenceEndEpochMillis: Long?,
     val selectedRecurrenceMaxOccurrences: Int?,
+    val selectedRecurrenceRule: String? = selectedRecurrenceOption.rfc5545Rule,
+    val askBeforeSending: Boolean = false,
 )
 
 internal fun hasUnsavedScheduledEditChanges(
     scheduled: InlineScheduledMessageUiModel,
     draft: InlineScheduledEditDraft,
 ): Boolean {
-    val initialRecurrenceOption = ScheduleSendRecurrenceOption.fromRule(scheduled.recurrenceRule)
+    val initialNormalizedRule = RecurrenceRuleParser.normalize(scheduled.recurrenceRule)
+    val effectiveDraftRule =
+        if (draft.selectedRecurrenceOption == ScheduleSendRecurrenceOption.CUSTOM) {
+            draft.selectedRecurrenceRule
+        } else {
+            draft.selectedRecurrenceOption.rfc5545Rule
+        }
+    val currentNormalizedRule = RecurrenceRuleParser.normalize(effectiveDraftRule)
     val initialEffectiveEndEpochMillis =
-        if (initialRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+        if (initialNormalizedRule == null) {
             null
         } else {
             scheduled.recurrenceEndEpochMillis
         }
     val initialEffectiveMaxOccurrences =
-        if (initialRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+        if (initialNormalizedRule == null) {
             null
         } else {
             scheduled.recurrenceMaxOccurrences
         }
     val currentEffectiveEndEpochMillis =
-        if (draft.selectedRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+        if (currentNormalizedRule == null) {
             null
         } else {
             draft.selectedRecurrenceEndEpochMillis
         }
     val currentEffectiveMaxOccurrences =
-        if (draft.selectedRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+        if (currentNormalizedRule == null) {
             null
         } else {
             draft.selectedRecurrenceMaxOccurrences
         }
     return draft.bodyText != scheduled.bodyText ||
         draft.targetEpochMillis != scheduled.scheduledForEpochMillis ||
-        draft.selectedRecurrenceOption != initialRecurrenceOption ||
+        currentNormalizedRule != initialNormalizedRule ||
         currentEffectiveEndEpochMillis != initialEffectiveEndEpochMillis ||
-        currentEffectiveMaxOccurrences != initialEffectiveMaxOccurrences
+        currentEffectiveMaxOccurrences != initialEffectiveMaxOccurrences ||
+        draft.askBeforeSending != scheduled.askBeforeSending
 }
 
 @Composable
