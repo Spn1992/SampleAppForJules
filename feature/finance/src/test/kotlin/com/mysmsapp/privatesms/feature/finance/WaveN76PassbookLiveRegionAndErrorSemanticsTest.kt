@@ -143,8 +143,12 @@ class WaveN76PassbookLiveRegionAndErrorSemanticsTest {
         composeRule.waitForIdle()
 
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
             .performClick()
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitInput(card.accountId))

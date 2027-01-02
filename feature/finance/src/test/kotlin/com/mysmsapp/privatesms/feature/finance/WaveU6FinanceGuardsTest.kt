@@ -322,6 +322,8 @@ class WaveU6FinanceGuardsTest {
         assertEquals(1, dismissedCount)
 
         // Start renaming and type draft without saving -> Done prompts discard dialog
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(account.accountId)).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId)).performClick()
         composeRule.waitForIdle()
         composeRule

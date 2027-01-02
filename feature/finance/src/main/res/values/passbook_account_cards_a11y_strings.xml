@@ -1,8 +1,14 @@
 <resources>
     <!-- WCAG 2.2 SC 2.5.3 / SC 2.4.6 / SC 4.1.2 per-account action descriptions for ManageAccountRow -->
+    <string name="passbook_accounts_options_cd">More options for %1$s</string>
     <string name="passbook_accounts_cash_opening_balance_action_cd">Opening balance for %1$s</string>
     <string name="passbook_accounts_card_settings_action_cd">Limit &amp; cycle for %1$s</string>
     <string name="passbook_accounts_rename_action_cd">Rename %1$s</string>
     <string name="passbook_accounts_hide_action_cd">Hide %1$s</string>
     <string name="passbook_accounts_restore_action_cd">Restore %1$s</string>
+    <string name="passbook_manual_accounts_options_cd">More options for %1$s</string>
+    <string name="passbook_manual_accounts_edit_action_cd">Edit %1$s</string>
+    <string name="passbook_manual_accounts_hide_action_cd">Hide %1$s</string>
+    <string name="passbook_manual_accounts_restore_action_cd">Restore %1$s</string>
+    <string name="passbook_manual_accounts_delete_action_cd">Delete %1$s</string>
 </resources>

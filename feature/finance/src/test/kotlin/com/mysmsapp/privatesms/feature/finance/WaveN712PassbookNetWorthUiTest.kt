@@ -122,7 +122,7 @@ class WaveN712PassbookNetWorthUiTest {
         assertEquals("SBI FD", created.name)
         assertEquals(50_000_000L, created.currentBalancePaise)
 
-        scrollAndClick(PassbookManualAccountsTestTags.editButton(created.accountId))
+        openManualAccountMenuAction(created.accountId, PassbookManualAccountsTestTags.editButton(created.accountId))
         composeRule.onNodeWithTag(PassbookManualAccountsTestTags.BALANCE_INPUT).performScrollTo().performTextClearance()
         composeRule.onNodeWithTag(PassbookManualAccountsTestTags.BALANCE_INPUT).performScrollTo().performTextInput("550000")
         scrollAndClick(PassbookManualAccountsTestTags.SAVE_BUTTON)
@@ -134,7 +134,7 @@ class WaveN712PassbookNetWorthUiTest {
                 .currentBalancePaise,
         )
 
-        scrollAndClick(PassbookManualAccountsTestTags.hideToggleButton(created.accountId))
+        openManualAccountMenuAction(created.accountId, PassbookManualAccountsTestTags.hideToggleButton(created.accountId))
         composeRule.waitForIdle()
         assertTrue(
             store.manualAccounts.value
@@ -142,7 +142,7 @@ class WaveN712PassbookNetWorthUiTest {
                 .isHidden,
         )
 
-        scrollAndClick(PassbookManualAccountsTestTags.hideToggleButton(created.accountId))
+        openManualAccountMenuAction(created.accountId, PassbookManualAccountsTestTags.hideToggleButton(created.accountId))
         composeRule.waitForIdle()
         assertFalse(
             store.manualAccounts.value
@@ -150,7 +150,7 @@ class WaveN712PassbookNetWorthUiTest {
                 .isHidden,
         )
 
-        scrollAndClick(PassbookManualAccountsTestTags.deleteButton(created.accountId))
+        openManualAccountMenuAction(created.accountId, PassbookManualAccountsTestTags.deleteButton(created.accountId))
         composeRule.onNodeWithTag("passbook_manual_account_delete_confirm_button").performClick()
         composeRule.waitForIdle()
         assertTrue(store.manualAccounts.value.isEmpty())
@@ -182,7 +182,7 @@ class WaveN712PassbookNetWorthUiTest {
         }
 
         // Open edit mode under privacy mode: tapping Cancel closes inline editor without discard dialog
-        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        openManualAccountMenuAction(existing.accountId, PassbookManualAccountsTestTags.editButton(existing.accountId))
         composeRule.waitForIdle()
         scrollAndClick(PassbookManualAccountsTestTags.CANCEL_BUTTON)
         composeRule.waitForIdle()
@@ -191,7 +191,7 @@ class WaveN712PassbookNetWorthUiTest {
         assertEquals(0, dismissedCount)
 
         // Open edit mode, toggle balance reveal and re-hide without typing: Done closes cleanly without discard dialog
-        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        openManualAccountMenuAction(existing.accountId, PassbookManualAccountsTestTags.editButton(existing.accountId))
         composeRule.waitForIdle()
         scrollAndClick(PassbookManualAccountsTestTags.BALANCE_REVEAL_BUTTON)
         composeRule.waitForIdle()
@@ -264,7 +264,7 @@ class WaveN712PassbookNetWorthUiTest {
         assertEquals(1, dismissedCount)
 
         // Edit mode: changing only category triggers discard dialog on Done; Discard dismisses sheet and resets editor
-        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        openManualAccountMenuAction(existing.accountId, PassbookManualAccountsTestTags.editButton(existing.accountId))
         composeRule.waitForIdle()
         scrollAndClick(PassbookManualAccountsTestTags.categoryChip(PassbookManualAccountCategory.GOLD))
         composeRule.waitForIdle()
@@ -283,7 +283,7 @@ class WaveN712PassbookNetWorthUiTest {
         )
 
         // Edit mode: changing only note triggers discard dialog on Cancel; Keep Editing preserves typed note
-        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        openManualAccountMenuAction(existing.accountId, PassbookManualAccountsTestTags.editButton(existing.accountId))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookManualAccountsTestTags.NOTE_INPUT).performScrollTo().performTextClearance()
         composeRule
@@ -308,7 +308,7 @@ class WaveN712PassbookNetWorthUiTest {
         assertEquals(2, dismissedCount)
 
         // Edit mode: changing only name triggers discard dialog on Cancel
-        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        openManualAccountMenuAction(existing.accountId, PassbookManualAccountsTestTags.editButton(existing.accountId))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookManualAccountsTestTags.NAME_INPUT).performScrollTo().performTextClearance()
         composeRule
@@ -324,7 +324,7 @@ class WaveN712PassbookNetWorthUiTest {
         assertEquals(2, dismissedCount)
 
         // Edit mode: changing only balance triggers discard dialog on Cancel
-        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        openManualAccountMenuAction(existing.accountId, PassbookManualAccountsTestTags.editButton(existing.accountId))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookManualAccountsTestTags.BALANCE_INPUT).performScrollTo().performTextClearance()
         composeRule
@@ -537,6 +537,15 @@ class WaveN712PassbookNetWorthUiTest {
             visibleManualAssetCount = 2,
             visibleManualLiabilityCount = 1,
         )
+
+    private fun openManualAccountMenuAction(
+        accountId: String,
+        actionTag: String,
+    ) {
+        scrollAndClick(PassbookManualAccountsTestTags.optionsButton(accountId))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(actionTag).performClick()
+    }
 
     private fun sampleNetWorthTrend(): PassbookNetWorthTrendSummary =
         PassbookNetWorthTrendSummary(

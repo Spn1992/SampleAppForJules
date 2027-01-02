@@ -169,10 +169,24 @@ class WaveN1110PassbookAccountCardsA11yTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun manageAccountRow_exposesPerAccountLabelInNameAndUpdatesHideRestoreSemantics() {
         val bank = sampleBankAccount()
         val card = sampleCreditCard()
         val cash = sampleCashWallet()
+        val manual =
+            PassbookManualAccount(
+                accountId = "manual_fd_1",
+                name = "Emergency FD",
+                side = PassbookManualAccountSide.ASSET,
+                category = PassbookManualAccountCategory.FIXED_DEPOSIT,
+                currentBalancePaise = 25_000_000L,
+                currencyCode = "INR",
+                note = null,
+                isHidden = false,
+                createdAtEpochMillis = 1_700_000_000_000L,
+                updatedAtEpochMillis = 1_700_000_000_000L,
+            )
         val nicknames = mapOf(bank.accountId to "Salary Bank", card.accountId to "Travel Card")
         var bankHidden by mutableStateOf(false)
 
@@ -185,38 +199,108 @@ class WaveN1110PassbookAccountCardsA11yTest {
                     onSetAccountHidden = { id, hidden -> if (id == bank.accountId) bankHidden = hidden },
                     onRestoreAllHiddenAccounts = {},
                     onDismiss = {},
+                    manualAccounts = listOf(manual),
                     onOpenOfflineFxRates = {},
                 )
             }
         }
         composeRule.waitForIdle()
 
-        assertButtonLabelAndCd(
-            PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON,
-            "Opening balance",
-            "Opening balance for Cash Wallet",
+        composeRule
+            .onNodeWithText("SMS & Cash accounts")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(isHeading())
+        composeRule
+            .onNodeWithText("Manual Assets & Liabilities")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(isHeading())
+
+        assertOptionsTriggerCd(
+            PassbookAccountCardsTestTags.accountOptionsButton(cash.accountId),
+            "More options for Cash Wallet",
         )
-        assertButtonLabelAndCd(
-            PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId),
-            "Limit & cycle",
-            "Limit & cycle for Travel Card",
+        assertOptionsTriggerCd(
+            PassbookAccountCardsTestTags.accountOptionsButton(card.accountId),
+            "More options for Travel Card",
         )
-        assertButtonLabelAndCd(PassbookAccountCardsTestTags.accountRenameButton(bank.accountId), "Rename", "Rename Salary Bank")
-        assertButtonLabelAndCd(PassbookAccountCardsTestTags.accountToggle(bank.accountId), "Hide", "Hide Salary Bank")
+        assertOptionsTriggerCd(
+            PassbookAccountCardsTestTags.accountOptionsButton(bank.accountId),
+            "More options for Salary Bank",
+        )
+        assertOptionsTriggerCd(
+            PassbookManualAccountsTestTags.optionsButton(manual.accountId),
+            "More options for Emergency FD",
+        )
 
         val sheetNodeBefore = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).fetchSemanticsNode()
         sheetNodeBefore.assertSubtreeVoiceLabelAndToggleSemantics()
         sheetNodeBefore.assertClickableNodesHaveRole()
 
-        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(bank.accountId)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(cash.accountId)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertMenuItemLabelAndCd(
+            PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON,
+            "Opening balance",
+            "Opening balance for Cash Wallet",
+        )
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON).performClick()
         composeRule.waitForIdle()
 
-        assertButtonLabelAndCd(PassbookAccountCardsTestTags.accountToggle(bank.accountId), "Restore", "Restore Salary Bank")
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertMenuItemLabelAndCd(
+            PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId),
+            "Limit & cycle",
+            "Limit & cycle for Travel Card",
+        )
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId)).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(bank.accountId)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertMenuItemLabelAndCd(PassbookAccountCardsTestTags.accountRenameButton(bank.accountId), "Rename", "Rename Salary Bank")
+        assertMenuItemLabelAndCd(PassbookAccountCardsTestTags.accountToggle(bank.accountId), "Hide", "Hide Salary Bank")
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(bank.accountId)).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(bank.accountId)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertMenuItemLabelAndCd(PassbookAccountCardsTestTags.accountToggle(bank.accountId), "Restore", "Restore Salary Bank")
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(bank.accountId)).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.optionsButton(manual.accountId)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertMenuItemLabelAndCd(PassbookManualAccountsTestTags.editButton(manual.accountId), "Edit", "Edit Emergency FD")
+        assertMenuItemLabelAndCd(PassbookManualAccountsTestTags.hideToggleButton(manual.accountId), "Hide", "Hide Emergency FD")
+        assertMenuItemLabelAndCd(PassbookManualAccountsTestTags.deleteButton(manual.accountId), "Delete", "Delete Emergency FD")
+
         val sheetNodeAfter = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).fetchSemanticsNode()
         sheetNodeAfter.assertSubtreeVoiceLabelAndToggleSemantics()
     }
 
-    private fun assertButtonLabelAndCd(
+    private fun assertOptionsTriggerCd(
+        testTag: String,
+        expectedContentDescription: String,
+    ) {
+        val node =
+            composeRule
+                .onNodeWithTag(testTag)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+        val contentDescription =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.firstOrNull()
+                .orEmpty()
+        assertEquals(expectedContentDescription, contentDescription)
+    }
+
+    private fun assertMenuItemLabelAndCd(
         testTag: String,
         expectedVisibleLabel: String,
         expectedContentDescription: String,
@@ -224,7 +308,6 @@ class WaveN1110PassbookAccountCardsA11yTest {
         val node =
             composeRule
                 .onNodeWithTag(testTag)
-                .performScrollTo()
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
                 .fetchSemanticsNode()

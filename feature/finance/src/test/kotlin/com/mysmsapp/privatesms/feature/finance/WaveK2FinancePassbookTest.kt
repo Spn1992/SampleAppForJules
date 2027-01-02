@@ -240,12 +240,11 @@ class WaveK2FinancePassbookTest {
         scrollPassbookToTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON)
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performClick()
         composeRule.waitForIdle()
+        val id = hdfcAccount.accountId
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).assertIsDisplayed()
 
-        composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(hdfcAccount.accountId))
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(id)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(id)).performClick()
         composeRule.waitForIdle()
 
         composeRule
@@ -270,10 +269,8 @@ class WaveK2FinancePassbookTest {
         scrollPassbookToTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON)
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performClick()
         composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(hdfcAccount.accountId))
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(hdfcAccount.accountId)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(hdfcAccount.accountId)).performClick()
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.accountNicknameInput(hdfcAccount.accountId))
