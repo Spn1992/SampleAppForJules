@@ -83,6 +83,7 @@ object AppLockTestTags {
     const val BIOMETRIC_UNLOCK_PLACEHOLDER = "app_lock_biometric_unlock_placeholder"
     const val TIMEOUT_CARD = "app_lock_timeout_card"
     const val BACKGROUND_GRACE_CARD = "app_lock_background_grace_card"
+    const val BACKGROUND_GRACE_CAP_HELPER = "app_lock_background_grace_cap_helper"
     const val SETUP_PIN_BUTTON = "app_lock_setup_pin_button"
     const val RECOVER_HIDDEN_VAULT_CARD = "app_lock_recover_hidden_vault_card"
     const val RECOVER_HIDDEN_VAULT_BUTTON = "app_lock_recover_hidden_vault_button"
@@ -96,6 +97,7 @@ object AppLockTestTags {
     const val GATE_PIN_BTN = "app_lock_gate_pin_btn"
     const val GATE_RETRY_AVAILABILITY_BTN = "app_lock_gate_retry_availability_btn"
     const val GATE_FEEDBACK = "app_lock_gate_feedback"
+    const val GATE_FOOTER = "app_lock_gate_footer"
 
     fun timeoutOption(timeoutMillis: Long): String = "app_lock_timeout_${timeoutMillis / 60_000L}m"
 
@@ -176,7 +178,7 @@ private class AppLockRouteController(
         } else {
             try {
                 authSessionManager.setAppLockEnabled(enabled = true, unlockCurrentSession = true)
-                val graceMillis = authSessionManager.backgroundGraceTimeoutMillis.value
+                val graceMillis = authSessionManager.effectiveBackgroundGraceTimeoutMillis()
                 val enabledFeedback =
                     if (graceMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
                         resources.getString(R.string.applock_enabled_feedback)
@@ -881,15 +883,32 @@ fun AppLockRoute(
             onSelectInactivityTimeout = { timeoutMillis ->
                 val currentResources = latestResources.value
                 try {
+                    val previousGraceMillis = authSessionManager.effectiveBackgroundGraceTimeoutMillis()
                     authSessionManager.setInactivityTimeoutMillis(timeoutMillis)
+                    val updatedGraceMillis = authSessionManager.effectiveBackgroundGraceTimeoutMillis()
                     val timeoutLabel =
                         currentResources.getString(
                             R.string.applock_timeout_minutes_format,
                             (timeoutMillis / 60_000L).coerceAtLeast(1L),
                         )
-                    controller.updateFeedback(
-                        currentResources.getString(R.string.applock_timeout_updated_format, timeoutLabel),
-                    )
+                    val feedbackText =
+                        if (updatedGraceMillis < previousGraceMillis) {
+                            if (updatedGraceMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                                currentResources.getString(
+                                    R.string.applock_timeout_updated_with_immediate_grace_clamp_format,
+                                    timeoutLabel,
+                                )
+                            } else {
+                                currentResources.getString(
+                                    R.string.applock_timeout_updated_with_grace_clamp_format,
+                                    timeoutLabel,
+                                    formatBackgroundGraceLabel(currentResources, updatedGraceMillis),
+                                )
+                            }
+                        } else {
+                            currentResources.getString(R.string.applock_timeout_updated_format, timeoutLabel)
+                        }
+                    controller.updateFeedback(feedbackText)
                 } catch (_: IllegalStateException) {
                     controller.updateFeedback(
                         currentResources.getString(R.string.applock_auth_required_error),
@@ -902,13 +921,14 @@ fun AppLockRoute(
                 val currentResources = latestResources.value
                 try {
                     authSessionManager.setBackgroundGraceTimeoutMillis(timeoutMillis)
+                    val effectiveGraceMillis = authSessionManager.effectiveBackgroundGraceTimeoutMillis()
                     val feedbackText =
-                        if (timeoutMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                        if (effectiveGraceMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
                             currentResources.getString(R.string.applock_background_grace_updated_immediate_feedback)
                         } else {
                             currentResources.getString(
                                 R.string.applock_background_grace_updated_format,
-                                formatBackgroundGraceLabel(currentResources, timeoutMillis),
+                                formatBackgroundGraceLabel(currentResources, effectiveGraceMillis),
                             )
                         }
                     controller.updateFeedback(feedbackText)
@@ -1240,18 +1260,10 @@ fun AppLockScreen(
                 onSelectPreset = onSelectInactivityTimeout,
             )
 
-            AppLockPresetSelectorCard(
-                cardTestTag = AppLockTestTags.BACKGROUND_GRACE_CARD,
-                icon = Icons.Outlined.Lock,
-                title = stringResource(R.string.applock_background_grace_title),
-                helperText = stringResource(R.string.applock_background_grace_helper),
-                presets = VaultAuthSessionManager.SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS,
-                selectedPresetMillis = backgroundGraceTimeoutMillis,
-                formatPresetLabel = { presetMillis -> formatBackgroundGraceLabel(presetMillis) },
-                selectedContentDescriptionRes = R.string.applock_background_grace_selected_cd_format,
-                unselectedContentDescriptionRes = R.string.applock_background_grace_set_cd_format,
-                optionTestTag = AppLockTestTags::backgroundGraceOption,
-                onSelectPreset = onSelectBackgroundGraceTimeout,
+            BackgroundGraceSelectorCard(
+                inactivityTimeoutMillis = inactivityTimeoutMillis,
+                backgroundGraceTimeoutMillis = backgroundGraceTimeoutMillis,
+                onSelectBackgroundGraceTimeout = onSelectBackgroundGraceTimeout,
             )
 
             Surface(

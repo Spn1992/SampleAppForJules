@@ -15,6 +15,8 @@
     <string name="applock_background_grace_seconds_format">%1$d sec</string>
     <string name="applock_background_grace_selected_cd_format">%1$s background lock delay selected</string>
     <string name="applock_background_grace_set_cd_format">Set background lock delay to %1$s</string>
+    <string name="applock_background_grace_disabled_cd_format">%1$s background lock delay unavailable; exceeds %2$s inactivity timeout</string>
+    <string name="applock_background_grace_cap_helper_format">Background lock delay cannot exceed your %1$s inactivity timeout.</string>
     <string name="applock_background_grace_helper">Applies only to whole-app lock when switching apps. Private Vault and Finance Lock always lock immediately.</string>
     <string name="applock_pin_fallback_title">Shared Vault PIN Fallback</string>
     <string name="applock_pin_configured_description">Vault PIN is set and securely protected on this device.</string>
@@ -30,12 +32,15 @@
     <string name="applock_gate_pin_primary_cta">Unlock with Vault PIN</string>
     <string name="applock_gate_retry_availability_cta">Retry availability check</string>
     <string name="applock_gate_footer">Auto-locks when you leave the app · Screenshots blocked</string>
+    <string name="applock_gate_footer_with_grace_format">Locks after %1$s in background · Screenshots blocked</string>
     <string name="applock_enable_requires_auth">Set up a Vault PIN or enable a device screen lock/biometrics before turning on App Lock.</string>
     <string name="applock_enabled_feedback">Whole-app lock enabled. Leaving the app will lock immediately.</string>
     <string name="applock_enabled_with_grace_feedback_format">Whole-app lock enabled. Locks %1$s after leaving the app.</string>
     <string name="applock_disabled_feedback">Whole-app lock disabled.</string>
     <string name="applock_auth_required_error">Unlock App Lock before changing App Lock settings.</string>
     <string name="applock_timeout_updated_format">Auto-lock after inactivity set to %1$s.</string>
+    <string name="applock_timeout_updated_with_grace_clamp_format">Auto-lock after inactivity set to %1$s. Background lock delay adjusted to %2$s to match.</string>
+    <string name="applock_timeout_updated_with_immediate_grace_clamp_format">Auto-lock after inactivity set to %1$s. Background lock delay adjusted to Immediate to match.</string>
     <string name="applock_background_grace_updated_immediate_feedback">Whole-app lock will lock immediately when leaving the app.</string>
     <string name="applock_background_grace_updated_format">Background lock delay set to %1$s. Private Vault and Finance Lock still lock immediately.</string>
     <string name="applock_pin_saved_feedback">Vault PIN saved for App Lock and Private Vault.</string>

@@ -230,6 +230,12 @@ class VaultAuthSessionManager(
         return true
     }
 
+    fun effectiveBackgroundGraceTimeoutMillis(): Long =
+        effectiveBackgroundGraceTimeoutMillis(
+            backgroundGraceTimeoutMillis = _backgroundGraceTimeoutMillis.value,
+            inactivityTimeoutMillis = _inactivityTimeoutMillis.value,
+        )
+
     fun setInactivityTimeoutMillis(timeoutMillis: Long) {
         require(timeoutMillis in SUPPORTED_INACTIVITY_TIMEOUTS_MILLIS) {
             "Unsupported inactivity timeout preset: $timeoutMillis ms."
@@ -244,6 +250,17 @@ class VaultAuthSessionManager(
                 "Authenticate to unlock App Lock before changing the inactivity timeout."
             }
             persistedInactivityTimeoutMillis = timeoutMillis
+            val clampedGrace =
+                effectiveBackgroundGraceTimeoutMillis(
+                    backgroundGraceTimeoutMillis = persistedBackgroundGraceTimeoutMillis,
+                    inactivityTimeoutMillis = timeoutMillis,
+                )
+            if (clampedGrace != persistedBackgroundGraceTimeoutMillis) {
+                persistedBackgroundGraceTimeoutMillis = clampedGrace
+                if (clampedGrace == BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                    clearBackgroundGraceDeadlineLocked()
+                }
+            }
         }
     }
 
@@ -260,8 +277,13 @@ class VaultAuthSessionManager(
             ) {
                 "Authenticate to unlock App Lock before changing the background lock delay."
             }
-            persistedBackgroundGraceTimeoutMillis = timeoutMillis
-            if (timeoutMillis == BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+            val effectiveGrace =
+                effectiveBackgroundGraceTimeoutMillis(
+                    backgroundGraceTimeoutMillis = timeoutMillis,
+                    inactivityTimeoutMillis = persistedInactivityTimeoutMillis,
+                )
+            persistedBackgroundGraceTimeoutMillis = effectiveGrace
+            if (effectiveGrace == BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
                 clearBackgroundGraceDeadlineLocked()
             }
         }
@@ -1065,8 +1087,14 @@ class VaultAuthSessionManager(
                     if (hasReadError) {
                         DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
                     } else {
-                        record.backgroundGraceTimeoutMillis.takeIf { it in SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS }
-                            ?: DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
+                        val hydratedGrace =
+                            record.backgroundGraceTimeoutMillis.takeIf {
+                                it in SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS
+                            } ?: DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS
+                        effectiveBackgroundGraceTimeoutMillis(
+                            backgroundGraceTimeoutMillis = hydratedGrace,
+                            inactivityTimeoutMillis = persistedInactivityTimeoutMillis,
+                        )
                     }
             }
             if (hasReadError) {
@@ -1147,6 +1175,20 @@ class VaultAuthSessionManager(
                 BACKGROUND_GRACE_1_MIN_MILLIS,
                 BACKGROUND_GRACE_5_MIN_MILLIS,
             )
+
+        fun effectiveBackgroundGraceTimeoutMillis(
+            backgroundGraceTimeoutMillis: Long,
+            inactivityTimeoutMillis: Long,
+        ): Long {
+            if (backgroundGraceTimeoutMillis <= BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+                return BACKGROUND_GRACE_IMMEDIATE_MILLIS
+            }
+            val cappedMillis = minOf(backgroundGraceTimeoutMillis, inactivityTimeoutMillis)
+            return SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS
+                .lastOrNull { it <= cappedMillis }
+                ?: BACKGROUND_GRACE_IMMEDIATE_MILLIS
+        }
+
         const val DEFAULT_PBKDF2_ITERATIONS = PinAuthSessionCore.DEFAULT_PBKDF2_ITERATIONS
 
         private fun defaultMonotonicClockMillis(): Long =

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.applock
 
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +16,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -37,6 +40,53 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractive
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 
 @Composable
+internal fun BackgroundGraceSelectorCard(
+    inactivityTimeoutMillis: Long,
+    backgroundGraceTimeoutMillis: Long,
+    onSelectBackgroundGraceTimeout: (Long) -> Unit,
+) {
+    val effectiveGraceMillis =
+        VaultAuthSessionManager.effectiveBackgroundGraceTimeoutMillis(
+            backgroundGraceTimeoutMillis = backgroundGraceTimeoutMillis,
+            inactivityTimeoutMillis = inactivityTimeoutMillis,
+        )
+    val inactivityLabel =
+        stringResource(
+            R.string.applock_timeout_minutes_format,
+            (inactivityTimeoutMillis / 60_000L).coerceAtLeast(1L),
+        )
+    val hasCappedPresets =
+        VaultAuthSessionManager.SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS.any {
+            it > inactivityTimeoutMillis
+        }
+    val capHelperText =
+        if (hasCappedPresets) {
+            stringResource(R.string.applock_background_grace_cap_helper_format, inactivityLabel)
+        } else {
+            null
+        }
+    AppLockPresetSelectorCard(
+        cardTestTag = AppLockTestTags.BACKGROUND_GRACE_CARD,
+        icon = Icons.Outlined.Lock,
+        title = stringResource(R.string.applock_background_grace_title),
+        helperText = stringResource(R.string.applock_background_grace_helper),
+        presets = VaultAuthSessionManager.SUPPORTED_BACKGROUND_GRACE_TIMEOUTS_MILLIS,
+        selectedPresetMillis = effectiveGraceMillis,
+        formatPresetLabel = { presetMillis -> formatBackgroundGraceLabel(presetMillis) },
+        selectedContentDescriptionRes = R.string.applock_background_grace_selected_cd_format,
+        unselectedContentDescriptionRes = R.string.applock_background_grace_set_cd_format,
+        optionTestTag = AppLockTestTags::backgroundGraceOption,
+        onSelectPreset = onSelectBackgroundGraceTimeout,
+        isPresetEnabled = { presetMillis -> presetMillis <= inactivityTimeoutMillis },
+        disabledContentDescription = { label ->
+            stringResource(R.string.applock_background_grace_disabled_cd_format, label, inactivityLabel)
+        },
+        capHelperText = capHelperText,
+        capHelperTestTag = AppLockTestTags.BACKGROUND_GRACE_CAP_HELPER,
+    )
+}
+
+@Composable
 internal fun AppLockPresetSelectorCard(
     cardTestTag: String,
     icon: ImageVector,
@@ -49,6 +99,10 @@ internal fun AppLockPresetSelectorCard(
     @StringRes unselectedContentDescriptionRes: Int,
     optionTestTag: (Long) -> String,
     onSelectPreset: (Long) -> Unit,
+    isPresetEnabled: (Long) -> Boolean = { true },
+    disabledContentDescription: (@Composable (String) -> String)? = null,
+    capHelperText: String? = null,
+    capHelperTestTag: String? = null,
 ) {
     Surface(
         modifier =
@@ -88,15 +142,37 @@ internal fun AppLockPresetSelectorCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 presets.forEach { presetMillis ->
+                    val label = formatPresetLabel(presetMillis)
+                    val enabled = isPresetEnabled(presetMillis)
                     AppLockPresetChip(
-                        label = formatPresetLabel(presetMillis),
+                        label = label,
                         isSelected = selectedPresetMillis == presetMillis,
+                        enabled = enabled,
                         selectedContentDescriptionRes = selectedContentDescriptionRes,
                         unselectedContentDescriptionRes = unselectedContentDescriptionRes,
+                        disabledContentDescription =
+                            if (!enabled) {
+                                disabledContentDescription?.invoke(label)
+                            } else {
+                                null
+                            },
                         testTag = optionTestTag(presetMillis),
                         onSelect = { onSelectPreset(presetMillis) },
                     )
                 }
+            }
+            if (!capHelperText.isNullOrBlank()) {
+                Text(
+                    text = capHelperText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        if (capHelperTestTag != null) {
+                            Modifier.testTag(capHelperTestTag)
+                        } else {
+                            Modifier
+                        },
+                )
             }
             Text(
                 text = helperText,
@@ -107,41 +183,68 @@ internal fun AppLockPresetSelectorCard(
     }
 }
 
+private data class PresetChipVisuals(
+    val containerColor: Color,
+    val border: BorderStroke,
+    val contentColor: Color,
+)
+
+@Composable
+private fun resolvePresetChipVisuals(
+    enabled: Boolean,
+    selected: Boolean,
+): PresetChipVisuals =
+    when {
+        !enabled ->
+            PresetChipVisuals(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+            )
+        selected ->
+            PresetChipVisuals(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                border = PrivateSmsInteractiveSurfaceDefaults.prominentBorder(),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        else ->
+            PresetChipVisuals(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                border = PrivateSmsInteractiveSurfaceDefaults.border(),
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+    }
+
 @Composable
 private fun AppLockPresetChip(
     label: String,
     isSelected: Boolean,
+    enabled: Boolean,
     @StringRes selectedContentDescriptionRes: Int,
     @StringRes unselectedContentDescriptionRes: Int,
+    disabledContentDescription: String?,
     testTag: String,
     onSelect: () -> Unit,
 ) {
+    val effectiveSelected = isSelected && enabled
+    val visuals = resolvePresetChipVisuals(enabled = enabled, selected = effectiveSelected)
     val optionContentDescription =
-        if (isSelected) {
-            stringResource(selectedContentDescriptionRes, label)
-        } else {
-            stringResource(unselectedContentDescriptionRes, label)
+        when {
+            !enabled && disabledContentDescription != null -> disabledContentDescription
+            effectiveSelected -> stringResource(selectedContentDescriptionRes, label)
+            else -> stringResource(unselectedContentDescriptionRes, label)
         }
     Surface(
         shape = CircleShape,
-        color =
-            if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer
-            },
-        border =
-            if (isSelected) {
-                PrivateSmsInteractiveSurfaceDefaults.prominentBorder()
-            } else {
-                PrivateSmsInteractiveSurfaceDefaults.border()
-            },
+        color = visuals.containerColor,
+        border = visuals.border,
         modifier =
             Modifier
                 .heightIn(min = 48.dp)
                 .clip(CircleShape)
                 .selectable(
-                    selected = isSelected,
+                    selected = effectiveSelected,
+                    enabled = enabled,
                     role = Role.RadioButton,
                     onClick = onSelect,
                 ).semantics {
@@ -153,11 +256,11 @@ private fun AppLockPresetChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         ) {
-            if (isSelected) {
+            if (effectiveSelected) {
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = visuals.contentColor,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -166,12 +269,7 @@ private fun AppLockPresetChip(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color =
-                    if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                color = visuals.contentColor,
                 maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
             )
         }
@@ -192,13 +290,18 @@ internal fun formatAppLockStatusText(
             R.string.applock_timeout_minutes_format,
             (inactivityTimeoutMillis / 60_000L).coerceAtLeast(1L),
         )
-    return if (backgroundGraceTimeoutMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
+    val effectiveGraceMillis =
+        VaultAuthSessionManager.effectiveBackgroundGraceTimeoutMillis(
+            backgroundGraceTimeoutMillis = backgroundGraceTimeoutMillis,
+            inactivityTimeoutMillis = inactivityTimeoutMillis,
+        )
+    return if (effectiveGraceMillis <= VaultAuthSessionManager.BACKGROUND_GRACE_IMMEDIATE_MILLIS) {
         stringResource(R.string.applock_status_active_format, inactivityLabel)
     } else {
         stringResource(
             R.string.applock_status_active_with_grace_format,
             inactivityLabel,
-            formatBackgroundGraceLabel(backgroundGraceTimeoutMillis),
+            formatBackgroundGraceLabel(effectiveGraceMillis),
         )
     }
 }
