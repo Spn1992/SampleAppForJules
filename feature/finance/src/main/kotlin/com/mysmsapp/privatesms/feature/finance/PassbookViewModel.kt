@@ -8870,6 +8870,7 @@ class PassbookViewModel(
     }
 
     private fun canAuthorizeFinanceLockMutation(): Boolean {
+        financeAuthSessionManager.checkAutoLockOnTimeout()
         if (financeAuthSessionManager.isFinanceUnlocked.value) return true
         return financeAuthSessionManager.isAuthStateHydrated.value &&
             !financeAuthSessionManager.hasPinStorageReadError.value &&

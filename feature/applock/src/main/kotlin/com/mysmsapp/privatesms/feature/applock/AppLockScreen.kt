@@ -203,20 +203,12 @@ private class AppLockRouteController(
         isVaultUnlocked: Boolean,
     ) {
         if (enable) {
-            if (isPinConfigured && !isVaultUnlocked) {
-                viewModel.updateRouteState { state ->
-                    state.copy(
-                        activePinPurpose = AppLockPinSheetPurpose.ENABLE_BIOMETRIC_UNLOCK,
-                        pendingDisableBiometricUnlock = false,
-                        feedback = null,
-                        pinPrompt = null,
-                        pinError = null,
-                    )
-                }
-            } else {
-                authSessionManager.setBiometricUnlockEnabled(true)
-                updateFeedback(resources.getString(R.string.applock_biometric_unlock_enabled_feedback))
-            }
+            enableBiometricUnlock(
+                authSessionManager = authSessionManager,
+                viewModel = viewModel,
+                resources = resources,
+                isPinConfigured = isPinConfigured,
+            )
             return
         }
         if (!isPinConfigured) {
@@ -757,6 +749,47 @@ private class AppLockRouteController(
                     } else {
                         state.pinError
                     },
+            )
+        }
+    }
+}
+
+private fun enableBiometricUnlock(
+    authSessionManager: VaultAuthSessionManager,
+    viewModel: AppLockViewModel,
+    resources: Resources,
+    isPinConfigured: Boolean,
+) {
+    authSessionManager.checkVaultAutoLockOnTimeout()
+    val vaultUnlocked = authSessionManager.isUnlocked.value
+    val isHydratedWithoutReadError =
+        authSessionManager.isAuthStateHydrated.value && !authSessionManager.hasPinStorageReadError.value
+    if (isPinConfigured && !vaultUnlocked) {
+        viewModel.updateRouteState { state ->
+            state.copy(
+                activePinPurpose = AppLockPinSheetPurpose.ENABLE_BIOMETRIC_UNLOCK,
+                pendingDisableBiometricUnlock = false,
+                feedback = null,
+                pinPrompt = null,
+                pinError = null,
+            )
+        }
+    } else if (!vaultUnlocked && !isHydratedWithoutReadError) {
+        viewModel.updateFeedback(
+            message = resources.getString(R.string.applock_auth_required_error),
+            severity = AppLockFeedbackSeverity.ERROR,
+        )
+    } else {
+        try {
+            authSessionManager.setBiometricUnlockEnabled(true)
+            viewModel.updateFeedback(
+                message = resources.getString(R.string.applock_biometric_unlock_enabled_feedback),
+                severity = AppLockFeedbackSeverity.INFO,
+            )
+        } catch (_: IllegalStateException) {
+            viewModel.updateFeedback(
+                message = resources.getString(R.string.applock_auth_required_error),
+                severity = AppLockFeedbackSeverity.ERROR,
             )
         }
     }

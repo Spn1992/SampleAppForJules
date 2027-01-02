@@ -157,6 +157,7 @@ class VaultAuthSessionManager(
         unlockCurrentSession: Boolean = false,
     ) {
         sessionCore.mutateDomainAndEnqueueWrite {
+            enforceAppLockTimeoutsLocked(clearGraceIfWithinWindow = false)
             val requiresAuthorization = !enabled || unlockCurrentSession
             if (requiresAuthorization) {
                 val unauthenticatedSetupAllowed =
@@ -184,22 +185,35 @@ class VaultAuthSessionManager(
     }
 
     fun setBiometricUnlockEnabled(enabled: Boolean) {
-        sessionCore.mutateDomainAndEnqueueWrite {
-            if (!enabled) {
-                check(!sessionCore.hasReadErrorLocked && sessionCore.hasPinMaterialLocked) {
-                    "Set up a Vault PIN before disabling biometric unlock."
+        var shouldNotifyLocked = false
+        try {
+            sessionCore.mutateDomainAndEnqueueWrite {
+                if (enforceExpiredVaultTimeoutLocked()) {
+                    shouldNotifyLocked = true
                 }
-            } else if (!sessionCore.hasReadErrorLocked &&
-                sessionCore.hasPinMaterialLocked &&
-                !persistedBiometricUnlockEnabled
-            ) {
-                check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
-                    "Verify your Vault PIN or unlock Private Vault before re-enabling biometric unlock."
+                if (!enabled) {
+                    check(!sessionCore.hasReadErrorLocked && sessionCore.hasPinMaterialLocked) {
+                        "Set up a Vault PIN before disabling biometric unlock."
+                    }
+                } else {
+                    val requiresVaultUnlock =
+                        !sessionCore.isHydratedOnceLocked ||
+                            sessionCore.hasReadErrorLocked ||
+                            (sessionCore.hasPinMaterialLocked && !persistedBiometricUnlockEnabled)
+                    if (requiresVaultUnlock) {
+                        check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
+                            "Verify your Vault PIN or unlock Private Vault before re-enabling biometric unlock."
+                        }
+                    }
+                }
+                persistedBiometricUnlockEnabled = enabled
+                if (!sessionCore.isHydratedOnceLocked) {
+                    biometricUnlockMutatedBeforeHydration = true
                 }
             }
-            persistedBiometricUnlockEnabled = enabled
-            if (!sessionCore.isHydratedOnceLocked) {
-                biometricUnlockMutatedBeforeHydration = true
+        } finally {
+            if (shouldNotifyLocked) {
+                notifyLockListeners()
             }
         }
     }
@@ -221,6 +235,7 @@ class VaultAuthSessionManager(
             "Unsupported inactivity timeout preset: $timeoutMillis ms."
         }
         sessionCore.mutateDomainAndEnqueueWrite {
+            enforceAppLockTimeoutsLocked(clearGraceIfWithinWindow = false)
             check(
                 sessionCore.isHydratedOnceLocked &&
                     !sessionCore.hasReadErrorLocked &&
@@ -237,6 +252,7 @@ class VaultAuthSessionManager(
             "Unsupported background grace timeout preset: $timeoutMillis ms."
         }
         sessionCore.mutateDomainAndEnqueueWrite {
+            enforceAppLockTimeoutsLocked(clearGraceIfWithinWindow = false)
             check(
                 sessionCore.isHydratedOnceLocked &&
                     !sessionCore.hasReadErrorLocked &&
@@ -252,13 +268,23 @@ class VaultAuthSessionManager(
     }
 
     fun setHideVaultEntryPoints(enabled: Boolean) {
-        sessionCore.mutateDomainAndEnqueueWrite {
-            check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
-                "Unlock Private Vault with your primary credential before changing Stealth Entry."
+        var shouldNotifyLocked = false
+        try {
+            sessionCore.mutateDomainAndEnqueueWrite {
+                if (enforceExpiredVaultTimeoutLocked()) {
+                    shouldNotifyLocked = true
+                }
+                check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
+                    "Unlock Private Vault with your primary credential before changing Stealth Entry."
+                }
+                persistedHideVaultEntryPoints = enabled
+                if (!sessionCore.isHydratedOnceLocked) {
+                    hideVaultEntryMutatedBeforeHydration = true
+                }
             }
-            persistedHideVaultEntryPoints = enabled
-            if (!sessionCore.isHydratedOnceLocked) {
-                hideVaultEntryMutatedBeforeHydration = true
+        } finally {
+            if (shouldNotifyLocked) {
+                notifyLockListeners()
             }
         }
     }
@@ -324,48 +350,62 @@ class VaultAuthSessionManager(
         hasExistingProtectedVaultItems: Boolean = false,
     ) {
         var isInitialBootstrap = false
+        var shouldNotifyLocked = false
         val collidesWithExistingDecoy = matchesDecoyPinWithoutZeroizingInput(pin)
-        sessionCore.configurePin(
-            pin = pin,
-            domainLabel = "Vault PIN",
-            requireAuthorizedLocked = {
-                requireVaultPinConfigAuthorizedLocked(hasExistingProtectedVaultItems)
-                isInitialBootstrap =
-                    !_isUnlocked.value &&
-                    !pinConfigurationAuthorized &&
-                    canBootstrapInitialPinLocked(hasExistingProtectedVaultItems)
-            },
-            onCommittedLocked = {
-                pinConfigurationAuthorized = false
-                if (collidesWithExistingDecoy) {
-                    clearDecoyPinMaterialLocked()
-                    if (!sessionCore.isHydratedOnceLocked) {
-                        decoyPinMutatedBeforeHydration = true
+        try {
+            sessionCore.configurePin(
+                pin = pin,
+                domainLabel = "Vault PIN",
+                requireAuthorizedLocked = {
+                    if (enforceExpiredVaultTimeoutLocked()) {
+                        shouldNotifyLocked = true
                     }
+                    requireVaultPinConfigAuthorizedLocked(hasExistingProtectedVaultItems)
+                    isInitialBootstrap =
+                        !_isUnlocked.value &&
+                        !pinConfigurationAuthorized &&
+                        canBootstrapInitialPinLocked(hasExistingProtectedVaultItems)
+                },
+                onCommittedLocked = {
+                    pinConfigurationAuthorized = false
+                    if (collidesWithExistingDecoy) {
+                        clearDecoyPinMaterialLocked()
+                        if (!sessionCore.isHydratedOnceLocked) {
+                            decoyPinMutatedBeforeHydration = true
+                        }
+                    }
+                    if (isInitialBootstrap) {
+                        val now = clockMillis()
+                        lastVaultActivityMillis = now
+                        lastAppActivityMillis = now
+                        setVaultSessionModeLocked(VaultSessionMode.UNLOCKED_REAL)
+                        _isAppUnlocked.value = true
+                    }
+                },
+            )
+            if (collidesWithExistingDecoy) {
+                sessionCore.mutateDomainAndEnqueueWrite {
+                    clearDecoyPinMaterialLocked()
                 }
-                if (isInitialBootstrap) {
-                    val now = clockMillis()
-                    lastVaultActivityMillis = now
-                    lastAppActivityMillis = now
-                    setVaultSessionModeLocked(VaultSessionMode.UNLOCKED_REAL)
-                    _isAppUnlocked.value = true
-                }
-            },
-        )
-        if (collidesWithExistingDecoy) {
-            sessionCore.mutateDomainAndEnqueueWrite {
-                clearDecoyPinMaterialLocked()
+            }
+        } finally {
+            if (shouldNotifyLocked) {
+                notifyLockListeners()
             }
         }
     }
 
     fun configureDecoyVaultPin(pin: CharArray) {
         var committed = false
+        var shouldNotifyLocked = false
         var decoySalt: ByteArray? = null
         var decoyHash: ByteArray? = null
         try {
             PinAuthSessionCore.validatePinFormat(pin = pin, domainLabel = "Decoy Vault PIN")
             sessionCore.withStateLock {
+                if (enforceExpiredVaultTimeoutLocked()) {
+                    shouldNotifyLocked = true
+                }
                 requireRealVaultUnlockedForDecoyConfigLocked()
             }
             require(!sessionCore.matchesPrimaryPinWithoutZeroizingInput(pin)) {
@@ -376,6 +416,9 @@ class VaultAuthSessionManager(
             val encoder = Base64.getEncoder()
             sessionCore.commitDomainStateAtomically(
                 buildCandidateLocked = {
+                    if (enforceExpiredVaultTimeoutLocked()) {
+                        shouldNotifyLocked = true
+                    }
                     requireRealVaultUnlockedForDecoyConfigLocked()
                     sessionCore.buildCurrentRecordLocked().copy(
                         decoySaltBase64 = encoder.encodeToString(salt),
@@ -400,17 +443,30 @@ class VaultAuthSessionManager(
                 decoySalt?.let { SecretMemory.zeroize(it) }
                 decoyHash?.let { SecretMemory.zeroize(it) }
             }
+            if (shouldNotifyLocked) {
+                notifyLockListeners()
+            }
         }
     }
 
     fun clearDecoyVaultPin() {
-        sessionCore.mutateDomainAndEnqueueWrite {
-            check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
-                "Unlock Private Vault with your primary credential before removing the Decoy PIN."
+        var shouldNotifyLocked = false
+        try {
+            sessionCore.mutateDomainAndEnqueueWrite {
+                if (enforceExpiredVaultTimeoutLocked()) {
+                    shouldNotifyLocked = true
+                }
+                check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
+                    "Unlock Private Vault with your primary credential before removing the Decoy PIN."
+                }
+                clearDecoyPinMaterialLocked()
+                if (!sessionCore.isHydratedOnceLocked) {
+                    decoyPinMutatedBeforeHydration = true
+                }
             }
-            clearDecoyPinMaterialLocked()
-            if (!sessionCore.isHydratedOnceLocked) {
-                decoyPinMutatedBeforeHydration = true
+        } finally {
+            if (shouldNotifyLocked) {
+                notifyLockListeners()
             }
         }
     }
@@ -681,15 +737,19 @@ class VaultAuthSessionManager(
     fun checkVaultAutoLockOnTimeout() {
         val shouldNotifyLocked =
             sessionCore.withStateLock {
-                val now = clockMillis()
-                if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
-                    setVaultSessionModeLocked(VaultSessionMode.LOCKED)
-                } else {
-                    false
-                }
+                enforceExpiredVaultTimeoutLocked()
             }
         if (shouldNotifyLocked) {
             notifyLockListeners()
+        }
+    }
+
+    private fun enforceExpiredVaultTimeoutLocked(): Boolean {
+        val now = clockMillis()
+        return if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
+            setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+        } else {
+            false
         }
     }
 
@@ -703,18 +763,22 @@ class VaultAuthSessionManager(
 
     private fun enforceAppLockTimeouts(clearGraceIfWithinWindow: Boolean) {
         sessionCore.withStateLock {
-            if (evaluateBackgroundGraceLocked(clearIfWithinGrace = clearGraceIfWithinWindow)) {
-                return@withStateLock
-            }
-            val now = clockMillis()
-            val appLockActive = persistedAppLockEnabled || sessionCore.hasReadErrorLocked
-            if (_isAppUnlocked.value &&
-                appLockActive &&
-                now - lastAppActivityMillis >= persistedInactivityTimeoutMillis
-            ) {
-                clearBackgroundGraceDeadlineLocked()
-                _isAppUnlocked.value = false
-            }
+            enforceAppLockTimeoutsLocked(clearGraceIfWithinWindow = clearGraceIfWithinWindow)
+        }
+    }
+
+    private fun enforceAppLockTimeoutsLocked(clearGraceIfWithinWindow: Boolean) {
+        if (evaluateBackgroundGraceLocked(clearIfWithinGrace = clearGraceIfWithinWindow)) {
+            return
+        }
+        val now = clockMillis()
+        val appLockActive = persistedAppLockEnabled || sessionCore.hasReadErrorLocked
+        if (_isAppUnlocked.value &&
+            appLockActive &&
+            now - lastAppActivityMillis >= persistedInactivityTimeoutMillis
+        ) {
+            clearBackgroundGraceDeadlineLocked()
+            _isAppUnlocked.value = false
         }
     }
 
