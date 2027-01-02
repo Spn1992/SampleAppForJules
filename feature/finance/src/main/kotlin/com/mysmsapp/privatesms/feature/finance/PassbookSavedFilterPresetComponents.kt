@@ -6,15 +6,13 @@ import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
@@ -34,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +55,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.currentChipAvailableWidth
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.shouldWrapChipLabel
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.model.MAX_SAVED_FILTER_PRESET_NAME_LENGTH
@@ -116,25 +116,28 @@ internal fun PassbookSavedFilterPresetStrip(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (presets.isNotEmpty()) {
-            LazyRow(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                         .testTag(PassbookSavedFilterPresetTestTags.PRESET_STRIP),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                items(items = presets, key = { it.id }) { preset ->
-                    SavedFilterPresetChipItem(
-                        preset = preset,
-                        selected = preset.id == activePresetId,
-                        hasSaveableFilters = hasSaveableFilters,
-                        onApply = { onApplyPreset(preset) },
-                        onRename = { onRequestRenamePreset(preset) },
-                        onOverwrite = { onOverwritePreset(preset) },
-                        onDelete = { onRequestDeletePreset(preset) },
-                    )
+                presets.forEach { preset ->
+                    key(preset.id) {
+                        SavedFilterPresetChipItem(
+                            preset = preset,
+                            selected = preset.id == activePresetId,
+                            hasSaveableFilters = hasSaveableFilters,
+                            onApply = { onApplyPreset(preset) },
+                            onRename = { onRequestRenamePreset(preset) },
+                            onOverwrite = { onOverwritePreset(preset) },
+                            onDelete = { onRequestDeletePreset(preset) },
+                        )
+                    }
                 }
             }
         }
@@ -226,6 +229,7 @@ private fun SavedFilterPresetChipItem(
                 modifier =
                     Modifier
                         .size(48.dp)
+                        .disclosureState(menuExpanded)
                         .testTag(PassbookSavedFilterPresetTestTags.presetOptionsButton(preset.id)),
             ) {
                 Icon(

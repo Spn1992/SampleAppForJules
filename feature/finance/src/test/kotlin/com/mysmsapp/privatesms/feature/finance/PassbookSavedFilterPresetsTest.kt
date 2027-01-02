@@ -1,7 +1,10 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -12,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -33,6 +37,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
@@ -53,6 +58,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -319,6 +325,147 @@ class PassbookSavedFilterPresetsTest {
             "Expected options button right bound (${optionsBounds.right}) to stay within 320.dp viewport",
             optionsBounds.right <= 320.5.dp,
         )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xxhdpi", fontScale = 2.0f)
+    fun presetStrip_at320dpAnd2xFontScale_wrapsMultiplePresetsIntoRowsWithinBoundsAnd48dpTargets() {
+        val presets =
+            listOf(
+                PassbookSavedFilterPreset(id = "preset_1", name = "Dining", searchQuery = "dining"),
+                PassbookSavedFilterPreset(id = "preset_2", name = "Groceries", searchQuery = "groceries"),
+                PassbookSavedFilterPreset(id = "preset_3", name = "Commute", searchQuery = "metro"),
+                PassbookSavedFilterPreset(id = "preset_4", name = "Utilities", searchQuery = "power"),
+            )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        PassbookSavedFilterPresetStrip(
+                            presets = presets,
+                            activePresetId = "preset_1",
+                            hasSaveableFilters = true,
+                            feedback = null,
+                            onApplyPreset = {},
+                            onRequestRenamePreset = {},
+                            onOverwritePreset = {},
+                            onRequestDeletePreset = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val stripBounds =
+            composeRule
+                .onNodeWithTag(PassbookSavedFilterPresetTestTags.PRESET_STRIP)
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+        presets.forEach { preset ->
+            assertPresetWithinStripBounds(presetId = preset.id, stripBounds = stripBounds)
+        }
+
+        val firstChipBounds =
+            composeRule
+                .onNodeWithTag(PassbookSavedFilterPresetTestTags.presetChip(presets.first().id))
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val lastChipBounds =
+            composeRule
+                .onNodeWithTag(PassbookSavedFilterPresetTestTags.presetChip(presets.last().id))
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue(
+            "Expected presets to wrap onto multiple vertical rows at 320dp / 2.0f fontScale " +
+                "($firstChipBounds vs $lastChipBounds)",
+            lastChipBounds.top >= firstChipBounds.bottom - 1f,
+        )
+    }
+
+    private fun assertPresetWithinStripBounds(
+        presetId: String,
+        stripBounds: Rect,
+    ) {
+        val chipNode =
+            composeRule
+                .onNodeWithTag(PassbookSavedFilterPresetTestTags.presetChip(presetId))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+        val chipBounds = chipNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Preset chip $presetId exceeded horizontal bounds ($chipBounds vs $stripBounds)",
+            chipBounds.left >= stripBounds.left - 1f && chipBounds.right <= stripBounds.right + 1f,
+        )
+
+        val optionsNode =
+            composeRule
+                .onNodeWithTag(PassbookSavedFilterPresetTestTags.presetOptionsButton(presetId))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+        val optionsBounds = optionsNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Preset options button $presetId exceeded horizontal bounds ($optionsBounds vs $stripBounds)",
+            optionsBounds.left >= stripBounds.left - 1f && optionsBounds.right <= stripBounds.right + 1f,
+        )
+        val optionsBoundsDp = optionsNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected options button $presetId right bound (${optionsBoundsDp.right}) within 320.dp",
+            optionsBoundsDp.right <= 320.5.dp,
+        )
+    }
+
+    @Test
+    fun presetOptionsButton_reportsDisclosureStateAcrossOpenAndDismiss() {
+        val preset =
+            PassbookSavedFilterPreset(
+                id = "preset_disclosure",
+                name = "Office Meals",
+                selectedTag = "office",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavedFilterPresetStrip(
+                    presets = listOf(preset),
+                    activePresetId = null,
+                    hasSaveableFilters = true,
+                    feedback = null,
+                    onApplyPreset = {},
+                    onRequestRenamePreset = {},
+                    onOverwritePreset = {},
+                    onRequestDeletePreset = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val optionsButton =
+            composeRule.onNodeWithTag(PassbookSavedFilterPresetTestTags.presetOptionsButton(preset.id))
+
+        optionsButton
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+
+        optionsButton.performClick()
+        composeRule.waitForIdle()
+
+        optionsButton.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+
+        composeRule.onNodeWithTag(PassbookSavedFilterPresetTestTags.MENU_RENAME).performClick()
+        composeRule.waitForIdle()
+
+        optionsButton.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
     }
 
     @Test
