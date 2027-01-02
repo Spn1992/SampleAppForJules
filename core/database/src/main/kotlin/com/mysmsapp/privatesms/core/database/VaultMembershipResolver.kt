@@ -37,6 +37,16 @@ data class VaultMembershipSnapshot(
         return normalized.isNotEmpty() && normalized in vaultedNormalizedAddresses
     }
 
+    fun isVaulted(
+        threadId: Long?,
+        normalizedSenderKey: String?,
+        senderAddress: String?,
+    ): Boolean {
+        if (isEmpty) return false
+        return isVaulted(threadId = threadId, address = normalizedSenderKey) ||
+            isVaulted(threadId = null, address = senderAddress)
+    }
+
     companion object {
         val EMPTY = VaultMembershipSnapshot()
     }

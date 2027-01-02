@@ -71,6 +71,33 @@ class ActiveBillReminderSummaryDaoTest {
         }
 
     @Test
+    fun observeActiveBillSummariesProjectsVaultSenderMetadataColumns() =
+        runBlocking {
+            val now = 1_760_000_000_000L
+            val dao = db.reminderScheduleDao()
+            dao.upsertReminders(
+                listOf(
+                    sampleBill("bill-with-sender", ReminderStatus.ACTIVE, "Card Bill", now + 60_000L, 120_000L)
+                        .copy(
+                            sourceThreadId = 42L,
+                            normalizedSenderKey = "+15550107788",
+                            conversationSender = "+1 (555) 010-7788",
+                        ),
+                    sampleBill("bill-standalone", ReminderStatus.ACTIVE, "Manual Bill", now + 120_000L, 50_000L),
+                ),
+            )
+
+            val summaries = dao.observeActiveBillSummaries().first()
+            assertEquals(2, summaries.size)
+            assertEquals(42L, summaries[0].sourceThreadId)
+            assertEquals("+15550107788", summaries[0].normalizedSenderKey)
+            assertEquals("+1 (555) 010-7788", summaries[0].conversationSender)
+            assertEquals(null, summaries[1].sourceThreadId)
+            assertEquals(null, summaries[1].normalizedSenderKey)
+            assertEquals(null, summaries[1].conversationSender)
+        }
+
+    @Test
     fun benchmarkNarrowActiveBillQueryReturnsFewerRowsAndRunsFasterThanLegacyFullHistoryQuery() =
         runBlocking {
             val now = 1_760_000_000_000L

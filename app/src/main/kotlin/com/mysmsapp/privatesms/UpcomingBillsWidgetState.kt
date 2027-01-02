@@ -10,6 +10,8 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.ActiveBillReminderSummary
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
@@ -61,6 +63,7 @@ internal data class UpcomingBillsWidgetDependencies(
     val vaultAuthSessionManager: VaultAuthSessionManager,
     val financeAuthSessionManager: FinanceAuthSessionManager,
     val reminderScheduleDao: ReminderScheduleDao,
+    val vaultMembershipResolver: VaultMembershipResolver? = null,
     val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
     val previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
     val hideBalancesOverride: (suspend () -> Boolean)? = null,
@@ -96,13 +99,47 @@ internal suspend fun loadUpcomingBillsWidgetState(
             override = dependencies.hideBalancesOverride,
         ) ?: return UpcomingBillsWidgetState.LoadError
 
-    val activeBills = dependencies.reminderScheduleDao.observeActiveBillSummaries().first()
+    val vaultSnapshot =
+        resolveUpcomingBillsVaultSnapshot(dependencies.vaultMembershipResolver)
+            ?: return UpcomingBillsWidgetState.LoadError
+
+    val activeBills =
+        runCatching {
+            dependencies.reminderScheduleDao.observeActiveBillSummaries().first()
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            return UpcomingBillsWidgetState.LoadError
+        }
+    val visibleBills =
+        if (vaultSnapshot.isEmpty || activeBills.isEmpty()) {
+            activeBills
+        } else {
+            activeBills.filterNot { bill ->
+                vaultSnapshot.isVaulted(
+                    threadId = bill.sourceThreadId,
+                    normalizedSenderKey = bill.normalizedSenderKey,
+                    senderAddress = bill.conversationSender,
+                )
+            }
+        }
     return buildUpcomingBillsContentState(
-        activeBills = activeBills,
+        activeBills = visibleBills,
         hideBalances = hideBalances,
         nowEpochMs = dependencies.nowEpochMs,
         defaultBillTitle = dependencies.defaultBillTitle,
     )
+}
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun resolveUpcomingBillsVaultSnapshot(vaultMembershipResolver: VaultMembershipResolver?): VaultMembershipSnapshot? {
+    val resolver = vaultMembershipResolver ?: return VaultMembershipSnapshot.EMPTY
+    return try {
+        resolver.loadSnapshot()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 internal fun shouldRedactFinanceWidget(
