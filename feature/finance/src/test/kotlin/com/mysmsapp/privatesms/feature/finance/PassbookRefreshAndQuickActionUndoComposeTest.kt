@@ -231,8 +231,13 @@ class PassbookRefreshAndQuickActionUndoComposeTest {
         composeRule.waitForIdle()
 
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(account.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(account.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(account.accountId))
             .performClick()
         composeRule.waitForIdle()
 
