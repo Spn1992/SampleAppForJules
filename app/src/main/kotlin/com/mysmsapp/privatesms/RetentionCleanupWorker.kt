@@ -27,9 +27,11 @@ import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
@@ -76,6 +78,33 @@ data class RetentionCleanupReport(
     val skippedAllDisabled: Boolean = false,
 )
 
+enum class OnDemandCleanupScope {
+    PROMOTIONS,
+    EXPIRED_OTPS,
+}
+
+data class ScopedCleanupPreview(
+    val scope: OnDemandCleanupScope,
+    val eligibleCount: Int = 0,
+    val sparedStarredCount: Int = 0,
+    val sparedPinnedCount: Int = 0,
+    val sparedUnreadCount: Int = 0,
+    val activeWindowDays: Int = 0,
+    val skippedNoRole: Boolean = false,
+) {
+    val totalSparedCount: Int
+        get() = sparedStarredCount + sparedPinnedCount + sparedUnreadCount
+}
+
+data class ScopedCleanupExecutionResult(
+    val scope: OnDemandCleanupScope,
+    val movedMetaIds: List<Long> = emptyList(),
+    val sparedStarredCount: Int = 0,
+    val sparedPinnedCount: Int = 0,
+    val sparedUnreadCount: Int = 0,
+    val skippedNoRole: Boolean = false,
+)
+
 /**
  * Evaluates configured OTP, Promotions, Blocked, and Spam retention policies against
  * `PROVIDER_BACKED` rows in bounded SQLite pages and transitions expired items into
@@ -93,24 +122,24 @@ data class RetentionCleanupReport(
  */
 @Suppress("LongParameterList")
 class RetentionCleanupCoordinator(
-    private val isSmsRoleHeld: () -> Boolean,
-    private val retentionPreferencesStore: RetentionPreferencesStore,
-    private val boundedMessageQueryDao: BoundedMessageQueryDao,
-    private val classificationAuditDao: ClassificationAuditDao,
+    internal val isSmsRoleHeld: () -> Boolean,
+    internal val retentionPreferencesStore: RetentionPreferencesStore,
+    internal val boundedMessageQueryDao: BoundedMessageQueryDao,
+    internal val classificationAuditDao: ClassificationAuditDao,
     private val starredMessageDao: StarredMessageDao,
     private val blockRuleMatcher: BlockRuleMatcher,
-    private val vaultTrashStateMachine: VaultTrashStateMachine,
-    private val clockMillis: () -> Long = { System.currentTimeMillis() },
-    private val singleMessageOverrideDao: SingleMessageOverrideDao? = null,
+    internal val vaultTrashStateMachine: VaultTrashStateMachine,
+    internal val clockMillis: () -> Long = { System.currentTimeMillis() },
+    internal val singleMessageOverrideDao: SingleMessageOverrideDao? = null,
     private val trustedSenderDao: TrustedSenderDao? = null,
     private val scopedMoveRuleDao: ScopedMoveRuleDao? = null,
     private val keywordSortingRuleDao: KeywordSortingRuleDao? = null,
-    private val telephonyProviderGateway: TelephonyProviderGateway? = null,
+    internal val telephonyProviderGateway: TelephonyProviderGateway? = null,
     private val pinnedMessageDao: PinnedMessageDao? = null,
     private val threadAutoDeleteDao: ThreadAutoDeleteDao? = null,
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
 ) {
-    private data class CleanupRuleSnapshot(
+    internal data class CleanupRuleSnapshot(
         val starredIds: Set<String>,
         val pinnedIds: Set<String>,
         val blockRuleSnapshot: CompiledBlockRuleSnapshot,
@@ -119,7 +148,7 @@ class RetentionCleanupCoordinator(
         val compiledKeywordRules: CompiledKeywordRuleMatcher,
     )
 
-    private data class CategoryResolution(
+    internal data class CategoryResolution(
         val effectiveCategory: SmsCategory?,
         val hasOtpLabel: Boolean,
         val isOtpRetentionExempt: Boolean,
@@ -128,13 +157,13 @@ class RetentionCleanupCoordinator(
         val hasProtectedAnchor: Boolean,
     )
 
-    private data class ExpiredCandidate(
+    internal data class ExpiredCandidate(
         val messageMetaId: Long,
         val protocol: MessageProtocol,
         val providerMessageId: Long?,
     )
 
-    private data class PendingKeywordRescueCandidate(
+    internal data class PendingKeywordRescueCandidate(
         val entity: MessageMetaEntity,
         val resolution: CategoryResolution,
         val isBlocked: Boolean,
@@ -391,7 +420,7 @@ class RetentionCleanupCoordinator(
         )
     }
 
-    private suspend fun loadRuleSnapshot(): CleanupRuleSnapshot {
+    internal suspend fun loadRuleSnapshot(): CleanupRuleSnapshot {
         val starredIds = starredMessageDao.getStarredMessageIds().toHashSet()
         val pinnedIds = pinnedMessageDao?.getPinnedMessageIds().orEmpty().toHashSet()
         val blockRuleSnapshot = blockRuleMatcher.loadCompiledSnapshot()
@@ -425,7 +454,7 @@ class RetentionCleanupCoordinator(
     }
 
     @Suppress("CyclomaticComplexMethod")
-    private fun resolveCategory(
+    internal fun resolveCategory(
         entity: MessageMetaEntity,
         audit: ClassificationAuditEntity?,
         singleOverride: SingleMessageOverrideEntity?,
@@ -552,7 +581,7 @@ class RetentionCleanupCoordinator(
         return candidateWindows.minOrNull()
     }
 
-    private fun resolveUnrescuedCandidates(
+    internal fun resolveUnrescuedCandidates(
         pendingCandidates: List<PendingKeywordRescueCandidate>,
         gateway: TelephonyProviderGateway,
         compiledKeywordRules: CompiledKeywordRuleMatcher,
@@ -608,7 +637,7 @@ class RetentionCleanupCoordinator(
             }.map { it.toExpiredCandidate() }
     }
 
-    private fun filterOutLiveUnreadCandidates(
+    internal fun filterOutLiveUnreadCandidates(
         candidates: List<ExpiredCandidate>,
         gateway: TelephonyProviderGateway,
     ): List<Long> {
@@ -646,9 +675,11 @@ class RetentionCleanupCoordinator(
         return liveMeta == null || liveMeta.isRead
     }
 
-    private companion object {
+    internal companion object {
         const val PAGE_SIZE = 250
         const val TRASH_BATCH_SIZE = 50
+        const val ON_DEMAND_DEFAULT_PROMO_DAYS = 7
+        const val ON_DEMAND_DEFAULT_OTP_DAYS = 1
         val FINANCIAL_LEDGER_LABELS =
             setOf(
                 MessageLabel.FINANCIAL_TRANSACTION,
@@ -678,6 +709,277 @@ class RetentionCleanupCoordinator(
                 .toList()
     }
 }
+
+private data class ScopedCleanupEvaluation(
+    val candidates: List<RetentionCleanupCoordinator.ExpiredCandidate>,
+    val sparedStarredCount: Int,
+    val sparedPinnedCount: Int,
+    val sparedUnreadCount: Int,
+    val activeWindowDays: Int,
+    val keepUnread: Boolean,
+)
+
+suspend fun RetentionCleanupCoordinator.previewScopedCleanup(scope: OnDemandCleanupScope): ScopedCleanupPreview {
+    val roleHeld = isSmsRoleHeld()
+    val evaluation =
+        evaluateScopedCleanupCandidates(
+            scope = scope,
+            allowLiveProviderRead = roleHeld,
+        )
+    return ScopedCleanupPreview(
+        scope = scope,
+        eligibleCount = evaluation.candidates.size,
+        sparedStarredCount = evaluation.sparedStarredCount,
+        sparedPinnedCount = evaluation.sparedPinnedCount,
+        sparedUnreadCount = evaluation.sparedUnreadCount,
+        activeWindowDays = evaluation.activeWindowDays,
+        skippedNoRole = !roleHeld,
+    )
+}
+
+suspend fun RetentionCleanupCoordinator.runScopedCleanup(scope: OnDemandCleanupScope): ScopedCleanupExecutionResult {
+    if (!isSmsRoleHeld()) {
+        return ScopedCleanupExecutionResult(
+            scope = scope,
+            skippedNoRole = true,
+        )
+    }
+    val evaluation =
+        evaluateScopedCleanupCandidates(
+            scope = scope,
+            allowLiveProviderRead = true,
+        )
+    var sparedUnreadCount = evaluation.sparedUnreadCount
+    val movedMetaIds = ArrayList<Long>(evaluation.candidates.size)
+    for (chunk in evaluation.candidates.chunked(RetentionCleanupCoordinator.TRASH_BATCH_SIZE)) {
+        if (!isSmsRoleHeld()) break
+        val eligibleMetaIds =
+            if (evaluation.keepUnread && telephonyProviderGateway != null) {
+                filterOutLiveUnreadCandidates(chunk, telephonyProviderGateway)
+            } else {
+                chunk.map { it.messageMetaId }
+            }
+        sparedUnreadCount += chunk.size - eligibleMetaIds.size
+        if (eligibleMetaIds.isNotEmpty()) {
+            val moved = vaultTrashStateMachine.moveToTrash(eligibleMetaIds)
+            movedMetaIds.addAll(moved.map { it.messageMetaId })
+        }
+    }
+    return ScopedCleanupExecutionResult(
+        scope = scope,
+        movedMetaIds = movedMetaIds,
+        sparedStarredCount = evaluation.sparedStarredCount,
+        sparedPinnedCount = evaluation.sparedPinnedCount,
+        sparedUnreadCount = sparedUnreadCount,
+    )
+}
+
+@Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
+private suspend fun RetentionCleanupCoordinator.evaluateScopedCleanupCandidates(
+    scope: OnDemandCleanupScope,
+    allowLiveProviderRead: Boolean,
+): ScopedCleanupEvaluation {
+    val preferences = retentionPreferencesStore.getPreferences()
+    val (windowMillis, activeWindowDays) = resolveOnDemandWindow(scope, preferences)
+    val now = EpochMillis(clockMillis())
+    val cutoffMillis = RetentionPolicy.computeCutoff(now, windowMillis)?.value ?: 0L
+    if (cutoffMillis <= 0L) {
+        return ScopedCleanupEvaluation(
+            candidates = emptyList(),
+            sparedStarredCount = 0,
+            sparedPinnedCount = 0,
+            sparedUnreadCount = 0,
+            activeWindowDays = activeWindowDays,
+            keepUnread = preferences.keepUnread,
+        )
+    }
+    val scopedPreferences =
+        when (scope) {
+            OnDemandCleanupScope.PROMOTIONS ->
+                RetentionPreferences(
+                    promotions =
+                        if (preferences.promotions != FolderRetentionWindow.OFF) {
+                            preferences.promotions
+                        } else {
+                            FolderRetentionWindow.DAYS_7
+                        },
+                    keepUnread = preferences.keepUnread,
+                    recycleBin = preferences.recycleBin,
+                )
+            OnDemandCleanupScope.EXPIRED_OTPS ->
+                RetentionPreferences(
+                    otp =
+                        if (preferences.otp != OtpRetentionWindow.OFF) {
+                            preferences.otp
+                        } else {
+                            OtpRetentionWindow.DAYS_1
+                        },
+                    keepUnread = preferences.keepUnread,
+                    recycleBin = preferences.recycleBin,
+                )
+        }
+    val rules = loadRuleSnapshot()
+    var cursorTimestampMillis = 0L
+    var cursorMessageMetaId = 0L
+    var sparedStarredCount = 0
+    var sparedPinnedCount = 0
+    var sparedUnreadCount = 0
+    val expiredCandidates = ArrayList<RetentionCleanupCoordinator.ExpiredCandidate>()
+
+    while (true) {
+        val page =
+            boundedMessageQueryDao.getProviderBackedPageUpToTimestamp(
+                maxTimestampMillis = cutoffMillis,
+                cursorTimestampMillis = cursorTimestampMillis,
+                cursorMessageMetaId = cursorMessageMetaId,
+                limit = RetentionCleanupCoordinator.PAGE_SIZE,
+            )
+        if (page.isEmpty()) break
+
+        val validRows =
+            page.mapNotNull { entity ->
+                if (entity.storageState != MessageStorageState.PROVIDER_BACKED || entity.timestampMillis <= 0L) {
+                    null
+                } else {
+                    entity to entity.toDomainModel().canonicalMessageId()
+                }
+            }
+        val distinctCanonicalIds = validRows.mapNotNull { it.second }.distinct()
+        val auditsByCanonicalId =
+            if (distinctCanonicalIds.isEmpty()) {
+                emptyMap()
+            } else {
+                classificationAuditDao
+                    .getByMessageIdsChunked(distinctCanonicalIds)
+                    .associateBy { it.messageId }
+            }
+        val overridesByCanonicalId =
+            if (distinctCanonicalIds.isEmpty() || singleMessageOverrideDao == null) {
+                emptyMap()
+            } else {
+                singleMessageOverrideDao
+                    .getByMessageIdsChunked(distinctCanonicalIds)
+                    .associateBy { it.messageId }
+            }
+        val pendingRescueCandidates = ArrayList<RetentionCleanupCoordinator.PendingKeywordRescueCandidate>()
+
+        for ((entity, canonicalId) in validRows) {
+            val audit = canonicalId?.let { auditsByCanonicalId[it] }
+            val singleOverride = canonicalId?.let { overridesByCanonicalId[it] }
+            val resolution = resolveCategory(entity, audit, singleOverride, rules)
+            if (!matchesOnDemandScope(scope, resolution)) continue
+
+            val isStarred = canonicalId != null && canonicalId in rules.starredIds
+            if (isStarred) {
+                sparedStarredCount++
+                continue
+            }
+            val isPinned = canonicalId != null && canonicalId in rules.pinnedIds
+            if (isPinned) {
+                sparedPinnedCount++
+                continue
+            }
+            val eligible =
+                RetentionPolicy.isEligibleForCleanup(
+                    messageTimestamp = EpochMillis(entity.timestampMillis),
+                    now = now,
+                    retentionWindowMillis = windowMillis,
+                    isStarred = false,
+                    isRead = entity.isRead,
+                    keepUnread = scopedPreferences.keepUnread,
+                )
+            if (eligible) {
+                val needsFullBodyKeywordCheck =
+                    allowLiveProviderRead &&
+                        !resolution.resolvedByHigherPrecedenceRule &&
+                        !rules.compiledKeywordRules.isEmpty &&
+                        telephonyProviderGateway != null &&
+                        entity.providerMessageId != null
+                if (needsFullBodyKeywordCheck) {
+                    pendingRescueCandidates +=
+                        RetentionCleanupCoordinator.PendingKeywordRescueCandidate(
+                            entity = entity,
+                            resolution = resolution,
+                            isBlocked = false,
+                            isTrustedSender = false,
+                            threadAutoDeleteWindowMillis = null,
+                        )
+                } else {
+                    expiredCandidates +=
+                        RetentionCleanupCoordinator.ExpiredCandidate(
+                            messageMetaId = entity.messageMetaId,
+                            protocol = entity.protocol,
+                            providerMessageId = entity.providerMessageId,
+                        )
+                }
+            } else if (scopedPreferences.keepUnread && !entity.isRead) {
+                sparedUnreadCount++
+            }
+        }
+
+        if (pendingRescueCandidates.isNotEmpty() && allowLiveProviderRead && telephonyProviderGateway != null) {
+            expiredCandidates +=
+                resolveUnrescuedCandidates(
+                    pendingCandidates = pendingRescueCandidates,
+                    gateway = telephonyProviderGateway,
+                    compiledKeywordRules = rules.compiledKeywordRules,
+                    preferences = scopedPreferences,
+                    now = now,
+                )
+        }
+
+        val last = page.last()
+        if (last.timestampMillis == cursorTimestampMillis && last.messageMetaId == cursorMessageMetaId) {
+            break
+        }
+        cursorTimestampMillis = last.timestampMillis
+        cursorMessageMetaId = last.messageMetaId
+        if (page.size < RetentionCleanupCoordinator.PAGE_SIZE) break
+    }
+
+    return ScopedCleanupEvaluation(
+        candidates = expiredCandidates,
+        sparedStarredCount = sparedStarredCount,
+        sparedPinnedCount = sparedPinnedCount,
+        sparedUnreadCount = sparedUnreadCount,
+        activeWindowDays = activeWindowDays,
+        keepUnread = scopedPreferences.keepUnread,
+    )
+}
+
+private fun resolveOnDemandWindow(
+    scope: OnDemandCleanupScope,
+    preferences: RetentionPreferences,
+): Pair<Long, Int> =
+    when (scope) {
+        OnDemandCleanupScope.PROMOTIONS -> {
+            val window =
+                if (preferences.promotions != FolderRetentionWindow.OFF) {
+                    preferences.promotions
+                } else {
+                    FolderRetentionWindow.DAYS_7
+                }
+            window.retentionMillis to (window.days ?: RetentionCleanupCoordinator.ON_DEMAND_DEFAULT_PROMO_DAYS)
+        }
+        OnDemandCleanupScope.EXPIRED_OTPS -> {
+            val window =
+                if (preferences.otp != OtpRetentionWindow.OFF) {
+                    preferences.otp
+                } else {
+                    OtpRetentionWindow.DAYS_1
+                }
+            window.retentionMillis to (window.days ?: RetentionCleanupCoordinator.ON_DEMAND_DEFAULT_OTP_DAYS)
+        }
+    }
+
+private fun matchesOnDemandScope(
+    scope: OnDemandCleanupScope,
+    resolution: RetentionCleanupCoordinator.CategoryResolution,
+): Boolean =
+    when (scope) {
+        OnDemandCleanupScope.PROMOTIONS -> resolution.effectiveCategory == SmsCategory.PROMOTIONS
+        OnDemandCleanupScope.EXPIRED_OTPS -> resolution.hasOtpLabel && !resolution.isOtpRetentionExempt
+    }
 
 private const val SAFETY_GUARD_RULE_SUFFIX = ".safety_guard"
 
@@ -809,6 +1111,27 @@ class RetentionCleanupWorkerFactory
         private val threadAutoDeleteDao: Lazy<ThreadAutoDeleteDao>,
         private val contactsResolver: Lazy<ContactsResolver>,
     ) : WorkerFactory() {
+        fun createCoordinator(): RetentionCleanupCoordinator {
+            val guard = accessGuard.get()
+            return RetentionCleanupCoordinator(
+                isSmsRoleHeld = { guard.canAcceptInboundCustody() },
+                retentionPreferencesStore = retentionPreferencesStore.get(),
+                boundedMessageQueryDao = boundedMessageQueryDao.get(),
+                classificationAuditDao = classificationAuditDao.get(),
+                starredMessageDao = starredMessageDao.get(),
+                blockRuleMatcher = blockRuleMatcher.get(),
+                vaultTrashStateMachine = vaultTrashStateMachine.get(),
+                singleMessageOverrideDao = singleMessageOverrideDao.get(),
+                trustedSenderDao = trustedSenderDao.get(),
+                scopedMoveRuleDao = scopedMoveRuleDao.get(),
+                keywordSortingRuleDao = keywordSortingRuleDao.get(),
+                telephonyProviderGateway = telephonyProviderGateway.get(),
+                pinnedMessageDao = pinnedMessageDao.get(),
+                threadAutoDeleteDao = threadAutoDeleteDao.get(),
+                contactsResolver = contactsResolver.get(),
+            )
+        }
+
         override fun createWorker(
             appContext: Context,
             workerClassName: String,
@@ -817,29 +1140,10 @@ class RetentionCleanupWorkerFactory
             if (workerClassName != RetentionCleanupWorker::class.java.name) {
                 return null
             }
-            val guard = accessGuard.get()
-            val coordinator =
-                RetentionCleanupCoordinator(
-                    isSmsRoleHeld = { guard.canAcceptInboundCustody() },
-                    retentionPreferencesStore = retentionPreferencesStore.get(),
-                    boundedMessageQueryDao = boundedMessageQueryDao.get(),
-                    classificationAuditDao = classificationAuditDao.get(),
-                    starredMessageDao = starredMessageDao.get(),
-                    blockRuleMatcher = blockRuleMatcher.get(),
-                    vaultTrashStateMachine = vaultTrashStateMachine.get(),
-                    singleMessageOverrideDao = singleMessageOverrideDao.get(),
-                    trustedSenderDao = trustedSenderDao.get(),
-                    scopedMoveRuleDao = scopedMoveRuleDao.get(),
-                    keywordSortingRuleDao = keywordSortingRuleDao.get(),
-                    telephonyProviderGateway = telephonyProviderGateway.get(),
-                    pinnedMessageDao = pinnedMessageDao.get(),
-                    threadAutoDeleteDao = threadAutoDeleteDao.get(),
-                    contactsResolver = contactsResolver.get(),
-                )
             return RetentionCleanupWorker(
                 appContext = appContext,
                 params = workerParameters,
-                injectedCoordinator = coordinator,
+                injectedCoordinator = createCoordinator(),
             )
         }
     }

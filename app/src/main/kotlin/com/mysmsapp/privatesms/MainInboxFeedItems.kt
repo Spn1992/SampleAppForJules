@@ -11,6 +11,7 @@ internal enum class MainInboxContentType {
     LOST_DEFAULT_SMS_BANNER,
     DEFAULT_SMS_ROLE_BANNER,
     RECENT_OTPS_STRIP,
+    CLEANUP_BANNER,
     SORTING_STATUS_CARD,
     EMPTY_THREADS_CARD,
     STARRED_SECTION_HEADER,
@@ -27,6 +28,7 @@ internal data class MainInboxFeedConfig(
     val isStarredTabActive: Boolean,
     val visibleStarredMessages: List<InboxStarredMessageItem>,
     val displayedThreads: List<InboxThreadSummary>,
+    val showCleanupBanner: Boolean = false,
 )
 
 @Suppress("LongParameterList")
@@ -40,6 +42,7 @@ internal class MainInboxFeedSlots(
     val starredMessageRow: @Composable LazyItemScope.(Int, InboxStarredMessageItem) -> Unit,
     val starredConversationsHeader: @Composable LazyItemScope.() -> Unit,
     val threadRow: @Composable LazyItemScope.(Int, InboxThreadSummary) -> Unit,
+    val cleanupBanner: @Composable LazyItemScope.() -> Unit = {},
 )
 
 internal fun LazyListScope.mainInboxFeedItems(
@@ -65,6 +68,13 @@ internal fun LazyListScope.mainInboxFeedItems(
             key = "recent_otps_strip",
             contentType = MainInboxContentType.RECENT_OTPS_STRIP,
             content = slots.recentOtpsStrip,
+        )
+    }
+    if (config.showCleanupBanner) {
+        item(
+            key = "inbox_cleanup_banner",
+            contentType = MainInboxContentType.CLEANUP_BANNER,
+            content = slots.cleanupBanner,
         )
     }
     if (config.showSortingStatusCard) {

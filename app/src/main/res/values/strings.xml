@@ -218,6 +218,8 @@
     <string name="inbox_feedback_code_copied">Code copied</string>
     <string name="inbox_feedback_message_copied">Message copied to clipboard.</string>
     <string name="inbox_feedback_copy_failed">Could not copy to clipboard.</string>
+    <string name="inbox_feedback_starred_batch_load_failed">Could not load selected messages. Please try again.</string>
+    <string name="inbox_feedback_starred_batch_unavailable">No copyable text is available for the selected messages.</string>
     <string name="inbox_feedback_notification_settings_unavailable">Notification settings are not available on this device.</string>
     <string name="bubble_handoff_unavailable_error">Could not open the full screen on this device.</string>
     <string name="inbox_feedback_message_clipboard_label">Message</string>
@@ -363,6 +365,52 @@
     <string name="recent_otps_mark_read_cd">Mark OTP from %1$s as read</string>
     <string name="recent_otps_delete_cd">Delete OTP from %1$s</string>
     <string name="recent_otps_open_thread_label">Open conversation</string>
+    <string name="recent_otps_clear_expired">Clear expired</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated recent_otps_clear_expired label. -->
+    <plurals name="recent_otps_clear_expired_cd">
+        <item quantity="one">Clear expired, %1$d expired verification code</item>
+        <item quantity="other">Clear expired, %1$d expired verification codes</item>
+    </plurals>
+    <string name="inbox_cleanup_default_sms_required_state">Requires default SMS app permission</string>
+    <plurals name="inbox_promo_cleanup_banner_message">
+        <item quantity="one">%1$d promotional message older than %2$d days can be moved to the Recycle Bin.</item>
+        <item quantity="other">%1$d promotional messages older than %2$d days can be moved to the Recycle Bin.</item>
+    </plurals>
+    <string name="inbox_promo_cleanup_banner_action">Clean up</string>
+    <plurals name="inbox_promo_cleanup_banner_action_cd">
+        <item quantity="one">Clean up %1$d old promotional message</item>
+        <item quantity="other">Clean up %1$d old promotional messages</item>
+    </plurals>
+    <plurals name="inbox_expired_otp_cleanup_banner_message_days">
+        <item quantity="one">%1$d expired OTP older than %2$d days can be moved to the Recycle Bin.</item>
+        <item quantity="other">%1$d expired OTPs older than %2$d days can be moved to the Recycle Bin.</item>
+    </plurals>
+    <plurals name="inbox_expired_otp_cleanup_banner_message_24h">
+        <item quantity="one">%1$d expired OTP older than 24 hours can be moved to the Recycle Bin.</item>
+        <item quantity="other">%1$d expired OTPs older than 24 hours can be moved to the Recycle Bin.</item>
+    </plurals>
+    <string name="inbox_expired_otp_cleanup_banner_action">Clear expired</string>
+    <plurals name="inbox_expired_otp_cleanup_banner_action_cd">
+        <item quantity="one">Clear expired, %1$d expired OTP message</item>
+        <item quantity="other">Clear expired, %1$d expired OTP messages</item>
+    </plurals>
+    <string name="inbox_promo_cleanup_dialog_title">Clean up old promotions?</string>
+    <string name="inbox_expired_otp_cleanup_dialog_title">Clear expired OTPs?</string>
+    <plurals name="inbox_cleanup_dialog_body_with_spared">
+        <item quantity="one">%1$d message will move to the Recycle Bin and stay recoverable for 30 days. %2$d starred, pinned, or unread messages will stay safe.</item>
+        <item quantity="other">%1$d messages will move to the Recycle Bin and stay recoverable for 30 days. %2$d starred, pinned, or unread messages will stay safe.</item>
+    </plurals>
+    <plurals name="inbox_cleanup_dialog_body_no_spared">
+        <item quantity="one">%1$d message will move to the Recycle Bin and stay recoverable for 30 days. Starred, pinned, and unread messages stay safe.</item>
+        <item quantity="other">%1$d messages will move to the Recycle Bin and stay recoverable for 30 days. Starred, pinned, and unread messages stay safe.</item>
+    </plurals>
+    <plurals name="inbox_recent_otps_clear_expired_dialog_body">
+        <item quantity="one">%1$d expired OTP will move to the Recycle Bin and stay recoverable for 30 days. Starred and pinned messages stay safe.</item>
+        <item quantity="other">%1$d expired OTPs will move to the Recycle Bin and stay recoverable for 30 days. Starred and pinned messages stay safe.</item>
+    </plurals>
+    <string name="inbox_cleanup_confirm_action">Move to Recycle Bin</string>
+    <string name="inbox_cleanup_default_sms_required_feedback">Set as default SMS app to clean up messages.</string>
+    <string name="inbox_cleanup_nothing_moved_feedback">No unprotected messages were eligible to move.</string>
     <string name="inbox_sim_filter_all">All SIMs</string>
     <string name="inbox_sim_filter_row_cd">Filter conversations by SIM card</string>
 

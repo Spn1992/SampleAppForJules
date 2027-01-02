@@ -106,6 +106,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -138,6 +140,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -503,6 +506,13 @@ object InboxTestTags {
     const val STARRED_SELECTION_COPY_BUTTON = "inbox_starred_action_copy"
     const val STARRED_SELECTION_FORWARD_BUTTON = "inbox_starred_action_forward"
     const val STARRED_SELECTION_UNSTAR_BUTTON = "inbox_starred_action_unstar"
+    const val PROMO_CLEANUP_BANNER = "inbox_promo_cleanup_banner"
+    const val PROMO_CLEANUP_BUTTON = "inbox_promo_cleanup_btn"
+    const val EXPIRED_OTP_CLEANUP_BANNER = "inbox_expired_otp_cleanup_banner"
+    const val EXPIRED_OTP_CLEANUP_BUTTON = "inbox_expired_otp_cleanup_btn"
+    const val CLEANUP_CONFIRM_DIALOG = "inbox_cleanup_confirm_dialog"
+    const val CLEANUP_CONFIRM_BUTTON = "inbox_cleanup_confirm_btn"
+    const val CLEANUP_CANCEL_BUTTON = "inbox_cleanup_cancel_btn"
 
     fun starredMessageRow(messageId: String): String = "inbox_starred_message_$messageId"
 
@@ -993,6 +1003,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var blockingRepository: Lazy<BlockingRepository>
+
+    @Inject
+    lateinit var retentionCleanupWorkerFactory: Lazy<RetentionCleanupWorkerFactory>
 
     private val lastSyncedShortcutSignature = AtomicReference<LauncherShortcutSyncSignature?>(null)
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
@@ -2349,6 +2362,49 @@ class MainActivity : FragmentActivity() {
 
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
 
+                                    var cleanupRefreshToken by remember { mutableIntStateOf(0) }
+                                    var isCleanupRunning by remember { mutableStateOf(false) }
+                                    val promoCleanupPreview by produceState<ScopedCleanupPreview?>(
+                                        initialValue = null,
+                                        key1 = visibleDisplayThreads.size,
+                                        key2 = isRoleHeld,
+                                        key3 = cleanupRefreshToken,
+                                    ) {
+                                        if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                                            value = null
+                                        } else {
+                                            value =
+                                                withContext(Dispatchers.IO) {
+                                                    runCatchingNonCancellation {
+                                                        retentionCleanupWorkerFactory
+                                                            .get()
+                                                            .createCoordinator()
+                                                            .previewScopedCleanup(OnDemandCleanupScope.PROMOTIONS)
+                                                    }.getOrNull()
+                                                }
+                                        }
+                                    }
+                                    val expiredOtpCleanupPreview by produceState<ScopedCleanupPreview?>(
+                                        initialValue = null,
+                                        key1 = visibleDisplayThreads.size,
+                                        key2 = isRoleHeld,
+                                        key3 = cleanupRefreshToken,
+                                    ) {
+                                        if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                                            value = null
+                                        } else {
+                                            value =
+                                                withContext(Dispatchers.IO) {
+                                                    runCatchingNonCancellation {
+                                                        retentionCleanupWorkerFactory
+                                                            .get()
+                                                            .createCoordinator()
+                                                            .previewScopedCleanup(OnDemandCleanupScope.EXPIRED_OTPS)
+                                                    }.getOrNull()
+                                                }
+                                        }
+                                    }
+
                                     DisposableEffect(onboardingState, isRoleHeld) {
                                         val observerLock = Any()
                                         val uriBatcher = TelephonyObserverUriBatcher()
@@ -2858,52 +2914,212 @@ class MainActivity : FragmentActivity() {
                                                     ),
                                             )
                                         },
-                                        onCopyStarredMessagesClick = { items ->
+                                        onCopyStarredMessagesWithResult = { items, onSuccess ->
                                             resumeScope.launch {
-                                                val combinedText =
-                                                    loadStarredMessagesBatchText(
-                                                        database = privateSmsDatabase.get(),
-                                                        selectedItems = items,
-                                                    )
-                                                if (combinedText.isBlank()) return@launch
-                                                val copied =
-                                                    copyConversationMessageToClipboard(
-                                                        context = this@MainActivity,
-                                                        label = getString(R.string.inbox_feedback_message_clipboard_label),
-                                                        messageBody = combinedText,
-                                                        isOtp = false,
-                                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
-                                                    )
-                                                if (copied) {
-                                                    showInboxStatus(
-                                                        resources.getQuantityString(
-                                                            R.plurals.inbox_feedback_messages_copied,
-                                                            items.size,
-                                                            items.size,
-                                                        ),
-                                                    )
-                                                } else {
-                                                    showInboxStatus(
-                                                        getString(R.string.inbox_feedback_copy_failed),
-                                                        isError = true,
-                                                    )
+                                                when (
+                                                    val result =
+                                                        loadStarredMessagesBatchResult(
+                                                            database = privateSmsDatabase.get(),
+                                                            selectedItems = items,
+                                                        )
+                                                ) {
+                                                    StarredMessagesBatchLoadResult.ReadError -> {
+                                                        showInboxStatus(
+                                                            getString(R.string.inbox_feedback_starred_batch_load_failed),
+                                                            isError = true,
+                                                        )
+                                                    }
+                                                    StarredMessagesBatchLoadResult.Unavailable -> {
+                                                        showInboxStatus(
+                                                            getString(R.string.inbox_feedback_starred_batch_unavailable),
+                                                            isError = true,
+                                                        )
+                                                    }
+                                                    is StarredMessagesBatchLoadResult.Ready -> {
+                                                        val copied =
+                                                            copyConversationMessageToClipboard(
+                                                                context = this@MainActivity,
+                                                                label =
+                                                                    getString(R.string.inbox_feedback_message_clipboard_label),
+                                                                messageBody = result.text,
+                                                                isOtp = result.containsOtp,
+                                                                otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
+                                                            )
+                                                        if (copied) {
+                                                            onSuccess()
+                                                            showInboxStatus(
+                                                                resources.getQuantityString(
+                                                                    R.plurals.inbox_feedback_messages_copied,
+                                                                    result.copiedCount,
+                                                                    result.copiedCount,
+                                                                ),
+                                                            )
+                                                        } else {
+                                                            showInboxStatus(
+                                                                getString(R.string.inbox_feedback_copy_failed),
+                                                                isError = true,
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         },
-                                        onForwardStarredMessagesClick = { items ->
+                                        onForwardStarredMessagesWithResult = { items, onSuccess ->
                                             resumeScope.launch {
-                                                val combinedText =
-                                                    loadStarredMessagesBatchText(
-                                                        database = privateSmsDatabase.get(),
-                                                        selectedItems = items,
+                                                when (
+                                                    val result =
+                                                        loadStarredMessagesBatchResult(
+                                                            database = privateSmsDatabase.get(),
+                                                            selectedItems = items,
+                                                        )
+                                                ) {
+                                                    StarredMessagesBatchLoadResult.ReadError -> {
+                                                        showInboxStatus(
+                                                            getString(R.string.inbox_feedback_starred_batch_load_failed),
+                                                            isError = true,
+                                                        )
+                                                    }
+                                                    StarredMessagesBatchLoadResult.Unavailable -> {
+                                                        showInboxStatus(
+                                                            getString(R.string.inbox_feedback_starred_batch_unavailable),
+                                                            isError = true,
+                                                        )
+                                                    }
+                                                    is StarredMessagesBatchLoadResult.Ready -> {
+                                                        val route =
+                                                            AppRoutes.composeRouteWithAttachments(
+                                                                body = result.text,
+                                                            )
+                                                        navController.navigate(route) {
+                                                            launchSingleTop = true
+                                                        }
+                                                        onSuccess()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        promoCleanupPreview = promoCleanupPreview,
+                                        expiredOtpCleanupPreview = expiredOtpCleanupPreview,
+                                        isCleanupRunning = isCleanupRunning,
+                                        onConfirmScopedCleanup = { scope ->
+                                            if (!smsRoleController.isSmsRoleHeld()) {
+                                                showInboxStatus(
+                                                    message = getString(R.string.inbox_cleanup_default_sms_required_feedback),
+                                                    isError = true,
+                                                )
+                                            } else if (!isCleanupRunning) {
+                                                isCleanupRunning = true
+                                                preLockScope.launch(Dispatchers.IO) {
+                                                    val result =
+                                                        runCatchingNonCancellation {
+                                                            retentionCleanupWorkerFactory
+                                                                .get()
+                                                                .createCoordinator()
+                                                                .runScopedCleanup(scope)
+                                                        }
+                                                    if (result.getOrNull()?.movedMetaIds?.isNotEmpty() == true) {
+                                                        runCatchingNonCancellation {
+                                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                        }
+                                                    }
+                                                    withContext(Dispatchers.Main) {
+                                                        isCleanupRunning = false
+                                                        cleanupRefreshToken++
+                                                        val execution = result.getOrNull()
+                                                        when {
+                                                            execution == null -> {
+                                                                showInboxStatus(
+                                                                    message = getString(R.string.inbox_feedback_move_trash_failed),
+                                                                    isError = true,
+                                                                )
+                                                            }
+                                                            execution.skippedNoRole -> {
+                                                                showInboxStatus(
+                                                                    message =
+                                                                        getString(
+                                                                            R.string.inbox_cleanup_default_sms_required_feedback,
+                                                                        ),
+                                                                    isError = true,
+                                                                )
+                                                            }
+                                                            execution.movedMetaIds.isNotEmpty() -> {
+                                                                clearInboxStatus()
+                                                                showTrashUndoSnackbar(execution.movedMetaIds)
+                                                            }
+                                                            else -> {
+                                                                showInboxStatus(
+                                                                    message = getString(R.string.inbox_cleanup_nothing_moved_feedback),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onConfirmClearExpiredRecentOtps = { expiredItems ->
+                                            if (!smsRoleController.isSmsRoleHeld()) {
+                                                showInboxStatus(
+                                                    message = getString(R.string.inbox_cleanup_default_sms_required_feedback),
+                                                    isError = true,
+                                                )
+                                            } else if (!isCleanupRunning) {
+                                                val messageIds =
+                                                    expiredItems
+                                                        .mapNotNull { it.messageId?.takeIf(String::isNotBlank) }
+                                                        .distinct()
+                                                if (messageIds.isEmpty()) {
+                                                    showInboxStatus(
+                                                        message = getString(R.string.inbox_cleanup_nothing_moved_feedback),
                                                     )
-                                                if (combinedText.isBlank()) return@launch
-                                                val route =
-                                                    AppRoutes.composeRouteWithAttachments(
-                                                        body = combinedText,
-                                                    )
-                                                navController.navigate(route) {
-                                                    launchSingleTop = true
+                                                } else {
+                                                    isCleanupRunning = true
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        val movedIds =
+                                                            runCatchingNonCancellation {
+                                                                val db = privateSmsDatabase.get()
+                                                                val starredIds = db.starredMessageDao().getStarredMessageIds().toHashSet()
+                                                                val pinnedIds = db.pinnedMessageDao().getPinnedMessageIds().toHashSet()
+                                                                val unprotectedIds =
+                                                                    messageIds.filter { id ->
+                                                                        id !in starredIds && id !in pinnedIds
+                                                                    }
+                                                                if (unprotectedIds.isEmpty()) {
+                                                                    emptyList<Long>()
+                                                                } else {
+                                                                    vaultTrashCoordinator
+                                                                        .moveMessagesToTrashBatch(unprotectedIds)
+                                                                        .values
+                                                                        .flatten()
+                                                                }
+                                                            }
+                                                        if (movedIds.getOrNull()?.isNotEmpty() == true) {
+                                                            runCatchingNonCancellation {
+                                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                            }
+                                                        }
+                                                        withContext(Dispatchers.Main) {
+                                                            isCleanupRunning = false
+                                                            cleanupRefreshToken++
+                                                            val moved = movedIds.getOrNull()
+                                                            when {
+                                                                moved == null -> {
+                                                                    showInboxStatus(
+                                                                        message = getString(R.string.inbox_feedback_move_trash_failed),
+                                                                        isError = true,
+                                                                    )
+                                                                }
+                                                                moved.isNotEmpty() -> {
+                                                                    clearInboxStatus()
+                                                                    showTrashUndoSnackbar(moved)
+                                                                }
+                                                                else -> {
+                                                                    showInboxStatus(
+                                                                        message = getString(R.string.inbox_cleanup_nothing_moved_feedback),
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         },
@@ -5565,6 +5781,13 @@ internal fun MainWorkspaceShell(
     onUnstarMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
     onCopyStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
     onForwardStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    onCopyStarredMessagesWithResult: ((List<InboxStarredMessageItem>, () -> Unit) -> Unit)? = null,
+    onForwardStarredMessagesWithResult: ((List<InboxStarredMessageItem>, () -> Unit) -> Unit)? = null,
+    promoCleanupPreview: ScopedCleanupPreview? = null,
+    expiredOtpCleanupPreview: ScopedCleanupPreview? = null,
+    isCleanupRunning: Boolean = false,
+    onConfirmScopedCleanup: ((OnDemandCleanupScope) -> Unit)? = null,
+    onConfirmClearExpiredRecentOtps: ((List<RecentOtpItem>) -> Unit)? = null,
     pendingUnstarredMessageIds: Set<String>? = null,
     onOpenSearchConversation: (String, Long, String?) -> Unit = { _, _, _ -> },
     isVaultPinConfigured: () -> Boolean = { true },
@@ -5686,6 +5909,13 @@ internal fun MainWorkspaceShell(
                                 onUnstarMessagesClick = onUnstarMessagesClick,
                                 onCopyStarredMessagesClick = onCopyStarredMessagesClick,
                                 onForwardStarredMessagesClick = onForwardStarredMessagesClick,
+                                onCopyStarredMessagesWithResult = onCopyStarredMessagesWithResult,
+                                onForwardStarredMessagesWithResult = onForwardStarredMessagesWithResult,
+                                promoCleanupPreview = promoCleanupPreview,
+                                expiredOtpCleanupPreview = expiredOtpCleanupPreview,
+                                isCleanupRunning = isCleanupRunning,
+                                onConfirmScopedCleanup = onConfirmScopedCleanup,
+                                onConfirmClearExpiredRecentOtps = onConfirmClearExpiredRecentOtps,
                                 isVaultPinConfigured = isVaultPinConfigured,
                                 onLockThreadsToVault = onLockThreadsToVault,
                                 onMoveThreadsToTrash = onMoveThreadsToTrash,
@@ -5833,6 +6063,13 @@ fun InboxHomeScreen(
     onUnstarMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
     onCopyStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
     onForwardStarredMessagesClick: ((List<InboxStarredMessageItem>) -> Unit)? = null,
+    onCopyStarredMessagesWithResult: ((List<InboxStarredMessageItem>, () -> Unit) -> Unit)? = null,
+    onForwardStarredMessagesWithResult: ((List<InboxStarredMessageItem>, () -> Unit) -> Unit)? = null,
+    promoCleanupPreview: ScopedCleanupPreview? = null,
+    expiredOtpCleanupPreview: ScopedCleanupPreview? = null,
+    isCleanupRunning: Boolean = false,
+    onConfirmScopedCleanup: ((OnDemandCleanupScope) -> Unit)? = null,
+    onConfirmClearExpiredRecentOtps: ((List<RecentOtpItem>) -> Unit)? = null,
     pendingUnstarredMessageIds: Set<String>? = null,
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
     statusBannerMessage: String? = null,
@@ -5960,11 +6197,20 @@ fun InboxHomeScreen(
             lastAppliedFilterResetToken = filterResetToken
         }
     }
-    val selectedThreadKeysState = remember { mutableStateOf(setOf<String>()) }
+    val selectedThreadKeysState =
+        rememberSaveable(stateSaver = InboxHomeStringSetSaver) {
+            mutableStateOf(emptySet())
+        }
     val isSelectionModeState =
         remember {
             derivedStateOf { selectedThreadKeysState.value.isNotEmpty() }
         }
+    var showSelectionMoreMenu by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(isSelectionModeState.value) {
+        if (!isSelectionModeState.value && showSelectionMoreMenu) {
+            showSelectionMoreMenu = false
+        }
+    }
     val selectedStarredMessageIdsState = remember { mutableStateOf(setOf<String>()) }
     val isStarredSelectionModeState =
         remember {
@@ -5974,14 +6220,32 @@ fun InboxHomeScreen(
         remember {
             derivedStateOf { isSelectionModeState.value || isStarredSelectionModeState.value }
         }
-    var moveToSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
-    var snoozeSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
-    var pendingVaultLockConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
-    var clearSelectionOnVaultLockConfirm by remember { mutableStateOf(false) }
-    var pendingDiscardDraftConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
-    var clearSelectionOnDiscardDraftConfirm by remember { mutableStateOf(false) }
-    var pendingBlockConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
+    var moveToSheetThreadKeys by
+        rememberSaveable(stateSaver = InboxHomeStringListSaver) {
+            mutableStateOf(emptyList())
+        }
+    var snoozeSheetThreadKeys by
+        rememberSaveable(stateSaver = InboxHomeStringListSaver) {
+            mutableStateOf(emptyList())
+        }
+    var pendingVaultLockConfirmThreadKeys by
+        rememberSaveable(stateSaver = InboxHomeStringListSaver) {
+            mutableStateOf(emptyList())
+        }
+    var clearSelectionOnVaultLockConfirm by rememberSaveable { mutableStateOf(false) }
+    var pendingDiscardDraftConfirmThreadKeys by
+        rememberSaveable(stateSaver = InboxHomeStringListSaver) {
+            mutableStateOf(emptyList())
+        }
+    var clearSelectionOnDiscardDraftConfirm by rememberSaveable { mutableStateOf(false) }
+    var pendingBlockConfirmThreadKeys by
+        rememberSaveable(stateSaver = InboxHomeStringListSaver) {
+            mutableStateOf(emptyList())
+        }
+    var pendingScopedCleanupScope by rememberSaveable { mutableStateOf<OnDemandCleanupScope?>(null) }
+    var pendingClearExpiredOtpItems by remember { mutableStateOf<List<RecentOtpItem>>(emptyList()) }
     var localOtpCopiedBanner by remember { mutableStateOf<String?>(null) }
+    var localStatusBannerIsError by remember { mutableStateOf(false) }
     var localPendingUnstarredMessageIds by remember { mutableStateOf(emptySet<String>()) }
     val effectivePendingUnstarredMessageIds = pendingUnstarredMessageIds ?: localPendingUnstarredMessageIds
 
@@ -6006,6 +6270,81 @@ fun InboxHomeScreen(
     val unblockedThreads =
         remember(threads, blockedSenderFilter) {
             blockedSenderFilter.filterVisibleThreads(threads)
+        }
+    val unblockedThreadsByKey =
+        remember(unblockedThreads) {
+            unblockedThreads.associateBy { it.threadKey }
+        }
+    var hasObservedNonEmptyThreads by remember { mutableStateOf(unblockedThreads.isNotEmpty()) }
+    LaunchedEffect(unblockedThreadsByKey) {
+        if (unblockedThreadsByKey.isNotEmpty()) {
+            hasObservedNonEmptyThreads = true
+        }
+        if (unblockedThreadsByKey.isNotEmpty() || hasObservedNonEmptyThreads) {
+            val currentSelected = selectedThreadKeysState.value
+            if (currentSelected.isNotEmpty()) {
+                val retainedSelected = currentSelected.filterTo(LinkedHashSet()) { it in unblockedThreadsByKey }
+                if (retainedSelected.size != currentSelected.size) {
+                    selectedThreadKeysState.value = retainedSelected
+                }
+            }
+            if (moveToSheetThreadKeys.isNotEmpty()) {
+                val retained = moveToSheetThreadKeys.filter { it in unblockedThreadsByKey }
+                if (retained.size != moveToSheetThreadKeys.size) {
+                    moveToSheetThreadKeys = retained
+                }
+            }
+            if (snoozeSheetThreadKeys.isNotEmpty()) {
+                val retained = snoozeSheetThreadKeys.filter { it in unblockedThreadsByKey }
+                if (retained.size != snoozeSheetThreadKeys.size) {
+                    snoozeSheetThreadKeys = retained
+                }
+            }
+            if (pendingVaultLockConfirmThreadKeys.isNotEmpty()) {
+                val retained = pendingVaultLockConfirmThreadKeys.filter { it in unblockedThreadsByKey }
+                if (retained.size != pendingVaultLockConfirmThreadKeys.size) {
+                    pendingVaultLockConfirmThreadKeys = retained
+                    if (retained.isEmpty()) {
+                        clearSelectionOnVaultLockConfirm = false
+                    }
+                }
+            }
+            if (pendingDiscardDraftConfirmThreadKeys.isNotEmpty()) {
+                val retained = pendingDiscardDraftConfirmThreadKeys.filter { it in unblockedThreadsByKey }
+                if (retained.size != pendingDiscardDraftConfirmThreadKeys.size) {
+                    pendingDiscardDraftConfirmThreadKeys = retained
+                    if (retained.isEmpty()) {
+                        clearSelectionOnDiscardDraftConfirm = false
+                    }
+                }
+            }
+            if (pendingBlockConfirmThreadKeys.isNotEmpty()) {
+                val retained = pendingBlockConfirmThreadKeys.filter { it in unblockedThreadsByKey }
+                if (retained.size != pendingBlockConfirmThreadKeys.size) {
+                    pendingBlockConfirmThreadKeys = retained
+                }
+            }
+        }
+    }
+    val moveToSheetThreads =
+        remember(moveToSheetThreadKeys, unblockedThreadsByKey) {
+            moveToSheetThreadKeys.mapNotNull(unblockedThreadsByKey::get)
+        }
+    val snoozeSheetThreads =
+        remember(snoozeSheetThreadKeys, unblockedThreadsByKey) {
+            snoozeSheetThreadKeys.mapNotNull(unblockedThreadsByKey::get)
+        }
+    val pendingVaultLockConfirmThreads =
+        remember(pendingVaultLockConfirmThreadKeys, unblockedThreadsByKey) {
+            pendingVaultLockConfirmThreadKeys.mapNotNull(unblockedThreadsByKey::get)
+        }
+    val pendingDiscardDraftConfirmThreads =
+        remember(pendingDiscardDraftConfirmThreadKeys, unblockedThreadsByKey) {
+            pendingDiscardDraftConfirmThreadKeys.mapNotNull(unblockedThreadsByKey::get)
+        }
+    val pendingBlockConfirmThreads =
+        remember(pendingBlockConfirmThreadKeys, unblockedThreadsByKey) {
+            pendingBlockConfirmThreadKeys.mapNotNull(unblockedThreadsByKey::get)
         }
     val effectiveCustomFolders =
         remember(customFolders, unblockedThreads) {
@@ -6171,7 +6510,7 @@ fun InboxHomeScreen(
             { targets, clearSelectionOnConfirm ->
                 if (targets.isNotEmpty()) {
                     if (isVaultPinConfigured()) {
-                        pendingVaultLockConfirmThreads = targets
+                        pendingVaultLockConfirmThreadKeys = targets.map { it.threadKey }
                         clearSelectionOnVaultLockConfirm = clearSelectionOnConfirm
                     } else {
                         if (clearSelectionOnConfirm) {
@@ -6212,10 +6551,10 @@ fun InboxHomeScreen(
                         }
                     }
                     InboxSwipeAction.ARCHIVE -> onToggleArchiveThreads(listOf(thread), !thread.isArchived)
-                    InboxSwipeAction.MOVE_TO -> moveToSheetThreads = listOf(thread)
+                    InboxSwipeAction.MOVE_TO -> moveToSheetThreadKeys = listOf(thread.threadKey)
                     InboxSwipeAction.STAR -> onToggleStarThreads(listOf(thread), !thread.isStarred)
                     InboxSwipeAction.MUTE -> onToggleMuteThreads(listOf(thread), !thread.isEffectivelyMutedAt(inboxNowEpochMillis))
-                    InboxSwipeAction.SNOOZE -> snoozeSheetThreads = listOf(thread)
+                    InboxSwipeAction.SNOOZE -> snoozeSheetThreadKeys = listOf(thread.threadKey)
                     InboxSwipeAction.MOVE_TO_TRASH -> {
                         if (isSmsRoleHeld) {
                             onMoveThreadsToTrash(listOf(thread))
@@ -6263,40 +6602,89 @@ fun InboxHomeScreen(
                 val isUncontrolledPendingUnstar = pendingUnstarredMessageIds == null
                 val clipboardLabel = stringResource(R.string.inbox_feedback_message_clipboard_label)
                 val copyFailedMessage = stringResource(R.string.inbox_feedback_copy_failed)
+                val unavailableMessage = stringResource(R.string.inbox_feedback_starred_batch_unavailable)
+                val loadFailedMessage = stringResource(R.string.inbox_feedback_starred_batch_load_failed)
                 val resources = LocalResources.current
                 InboxStarredSelectionTopBar(
                     visibleStarredMessages = visibleStarredMessages,
                     selectedStarredMessageIdsState = selectedStarredMessageIdsState,
                     onCloseSelection = clearSelection,
                     onCopyStarredMessages = { targets ->
-                        if (onCopyStarredMessagesClick != null) {
-                            onCopyStarredMessagesClick(targets)
-                        } else {
-                            val combinedText = formatStarredMessagesBatchText(targets)
-                            if (combinedText.isNotBlank()) {
-                                val copied =
-                                    copyConversationMessageToClipboard(
-                                        context = inboxContext,
-                                        label = clipboardLabel,
-                                        messageBody = combinedText,
-                                        isOtp = false,
-                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
-                                    )
-                                localOtpCopiedBanner =
-                                    if (copied) {
-                                        resources.getQuantityString(
-                                            R.plurals.inbox_feedback_messages_copied,
-                                            targets.size,
-                                            targets.size,
-                                        )
-                                    } else {
-                                        copyFailedMessage
+                        when {
+                            onCopyStarredMessagesWithResult != null -> {
+                                onCopyStarredMessagesWithResult(targets) {
+                                    selectedStarredMessageIdsState.value = emptySet()
+                                }
+                            }
+                            onCopyStarredMessagesClick != null -> {
+                                selectedStarredMessageIdsState.value = emptySet()
+                                onCopyStarredMessagesClick(targets)
+                            }
+                            else -> {
+                                when (val payload = buildStarredMessagesBatchPayload(targets)) {
+                                    StarredMessagesBatchLoadResult.Unavailable -> {
+                                        localStatusBannerIsError = true
+                                        localOtpCopiedBanner = unavailableMessage
                                     }
+                                    StarredMessagesBatchLoadResult.ReadError -> {
+                                        localStatusBannerIsError = true
+                                        localOtpCopiedBanner = loadFailedMessage
+                                    }
+                                    is StarredMessagesBatchLoadResult.Ready -> {
+                                        val copied =
+                                            copyConversationMessageToClipboard(
+                                                context = inboxContext,
+                                                label = clipboardLabel,
+                                                messageBody = payload.text,
+                                                isOtp = payload.containsOtp,
+                                                otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
+                                            )
+                                        if (copied) {
+                                            selectedStarredMessageIdsState.value = emptySet()
+                                            localStatusBannerIsError = false
+                                            localOtpCopiedBanner =
+                                                resources.getQuantityString(
+                                                    R.plurals.inbox_feedback_messages_copied,
+                                                    payload.copiedCount,
+                                                    payload.copiedCount,
+                                                )
+                                        } else {
+                                            localStatusBannerIsError = true
+                                            localOtpCopiedBanner = copyFailedMessage
+                                        }
+                                    }
+                                }
                             }
                         }
                     },
                     onForwardStarredMessages = { targets ->
-                        onForwardStarredMessagesClick?.invoke(targets)
+                        when {
+                            onForwardStarredMessagesWithResult != null -> {
+                                onForwardStarredMessagesWithResult(targets) {
+                                    selectedStarredMessageIdsState.value = emptySet()
+                                }
+                            }
+                            onForwardStarredMessagesClick != null -> {
+                                when (buildStarredMessagesBatchPayload(targets)) {
+                                    is StarredMessagesBatchLoadResult.Ready -> {
+                                        selectedStarredMessageIdsState.value = emptySet()
+                                        onForwardStarredMessagesClick(targets)
+                                    }
+                                    StarredMessagesBatchLoadResult.Unavailable -> {
+                                        localStatusBannerIsError = true
+                                        localOtpCopiedBanner = unavailableMessage
+                                    }
+                                    StarredMessagesBatchLoadResult.ReadError -> {
+                                        localStatusBannerIsError = true
+                                        localOtpCopiedBanner = loadFailedMessage
+                                    }
+                                }
+                            }
+                            else -> {
+                                localStatusBannerIsError = true
+                                localOtpCopiedBanner = unavailableMessage
+                            }
+                        }
                     },
                     onUnstarStarredMessages = { targets ->
                         if (isUncontrolledPendingUnstar) {
@@ -6311,14 +6699,10 @@ fun InboxHomeScreen(
                     },
                 )
             } else if (isSelectionModeState.value) {
-                val threadsByKey =
-                    remember(unblockedThreads) {
-                        unblockedThreads.associateBy { it.threadKey }
-                    }
                 val selectedKeys = selectedThreadKeysState.value
                 val selectedThreads =
-                    remember(threadsByKey, selectedKeys) {
-                        selectedKeys.mapNotNull { threadsByKey[it] }
+                    remember(unblockedThreadsByKey, selectedKeys) {
+                        selectedKeys.mapNotNull { unblockedThreadsByKey[it] }
                     }
                 val draftSelectedThreads =
                     remember(selectedThreads) {
@@ -6339,7 +6723,6 @@ fun InboxHomeScreen(
                 val allDisplayedSelected =
                     displayedThreadKeys.isNotEmpty() && displayedThreadKeys.all { it in selectedKeys }
 
-                var showSelectionMoreMenu by remember { mutableStateOf(false) }
                 val selectionIconButtonColors =
                     IconButtonDefaults.iconButtonColors(
                         contentColor = selectionContentColor,
@@ -6367,6 +6750,7 @@ fun InboxHomeScreen(
                         },
                     allSelected = allDisplayedSelected,
                     selectAllButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON),
+                    actionCount = if (hideVaultEntryPoints) 4 else 5,
                 ) {
                     IconButton(
                         onClick = {
@@ -6539,9 +6923,9 @@ fun InboxHomeScreen(
                                 },
                                 onClick = {
                                     showSelectionMoreMenu = false
-                                    val targets = selectedThreads
+                                    val targetKeys = selectedThreads.map { it.threadKey }
                                     selectedThreadKeysState.value = emptySet()
-                                    moveToSheetThreads = targets
+                                    moveToSheetThreadKeys = targetKeys
                                 },
                                 modifier =
                                     Modifier
@@ -6593,9 +6977,9 @@ fun InboxHomeScreen(
                                 },
                                 onClick = {
                                     showSelectionMoreMenu = false
-                                    val targets = selectedThreads
+                                    val targetKeys = selectedThreads.map { it.threadKey }
                                     selectedThreadKeysState.value = emptySet()
-                                    snoozeSheetThreads = targets
+                                    snoozeSheetThreadKeys = targetKeys
                                 },
                                 modifier =
                                     Modifier
@@ -6616,7 +7000,7 @@ fun InboxHomeScreen(
                                     },
                                     onClick = {
                                         showSelectionMoreMenu = false
-                                        pendingDiscardDraftConfirmThreads = draftSelectedThreads
+                                        pendingDiscardDraftConfirmThreadKeys = draftSelectedThreads.map { it.threadKey }
                                         clearSelectionOnDiscardDraftConfirm = true
                                     },
                                     modifier =
@@ -6639,7 +7023,7 @@ fun InboxHomeScreen(
                                 },
                                 onClick = {
                                     showSelectionMoreMenu = false
-                                    pendingBlockConfirmThreads = selectedThreads
+                                    pendingBlockConfirmThreadKeys = selectedThreads.map { it.threadKey }
                                 },
                                 modifier =
                                     Modifier
@@ -6866,7 +7250,12 @@ fun InboxHomeScreen(
             }
 
             if (!effectiveStatusBanner.isNullOrBlank()) {
-                val isErrorBanner = statusBannerIsError && !statusBannerMessage.isNullOrBlank()
+                val isErrorBanner =
+                    if (!statusBannerMessage.isNullOrBlank()) {
+                        statusBannerIsError
+                    } else {
+                        localStatusBannerIsError
+                    }
                 val actionColor =
                     if (isErrorBanner) {
                         MaterialTheme.colorScheme.onErrorContainer
@@ -6922,6 +7311,7 @@ fun InboxHomeScreen(
                         TextButton(
                             onClick = {
                                 localOtpCopiedBanner = null
+                                localStatusBannerIsError = false
                                 onDismissStatusBanner()
                             },
                             modifier = Modifier.heightIn(min = 48.dp),
@@ -6961,12 +7351,22 @@ fun InboxHomeScreen(
                 val shouldShowOtpStrip =
                     selectedCustomFolder == null &&
                         (selectedTab == InboxFilterTab.ALL_MESSAGES || selectedTab == InboxFilterTab.TRANSACTIONS)
+                val activeCleanupPreview =
+                    when {
+                        selectedCustomFolder != null -> null
+                        selectedTab == InboxFilterTab.PROMOTIONS ->
+                            promoCleanupPreview?.takeIf { it.eligibleCount > 0 && onConfirmScopedCleanup != null }
+                        selectedTab == InboxFilterTab.TRANSACTIONS ->
+                            expiredOtpCleanupPreview?.takeIf { it.eligibleCount > 0 && onConfirmScopedCleanup != null }
+                        else -> null
+                    }
                 mainInboxFeedItems(
                     config =
                         MainInboxFeedConfig(
                             showLostDefaultSmsBanner = !isSmsRoleHeld && !showHiddenRoleBanner,
                             showHiddenRoleBanner = showHiddenRoleBanner,
                             shouldShowOtpStrip = shouldShowOtpStrip,
+                            showCleanupBanner = activeCleanupPreview != null,
                             showSortingStatusCard = sortingState !is InboxSortingState.UpToDate,
                             isEmptyList = isEmptyList,
                             isStarredTabActive = isStarredTabActive,
@@ -7012,6 +7412,7 @@ fun InboxHomeScreen(
                                                     otpCode = otpItem.code,
                                                     autoClearDelaySeconds = otpClipboardAutoClearSeconds,
                                                 )
+                                                localStatusBannerIsError = false
                                                 localOtpCopiedBanner = otpCopiedMessage
                                                 if (otpItem.isUnread && isSmsRoleHeld) {
                                                     latestThreads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
@@ -7054,7 +7455,26 @@ fun InboxHomeScreen(
                                     onMarkOtpRead = handleMarkOtpRead,
                                     onDeleteOtp = onDeleteRecentOtp,
                                     onOpenOtpThread = handleOpenOtpThread,
+                                    onClearExpiredOtps =
+                                        if (onConfirmClearExpiredRecentOtps != null) {
+                                            { expiredItems ->
+                                                pendingClearExpiredOtpItems = expiredItems
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    clearExpiredEnabled = isSmsRoleHeld && !isCleanupRunning,
                                     modifier = Modifier.padding(vertical = 4.dp),
+                                )
+                            },
+                            cleanupBanner = {
+                                val preview = activeCleanupPreview ?: return@MainInboxFeedSlots
+                                InboxScopedCleanupBanner(
+                                    preview = preview,
+                                    isSmsRoleHeld = isSmsRoleHeld,
+                                    isBusy = isCleanupRunning,
+                                    onRequestCleanup = { pendingScopedCleanupScope = preview.scope },
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                 )
                             },
                             sortingStatusCard = {
@@ -7215,10 +7635,10 @@ fun InboxHomeScreen(
                                                     !thread.isEffectivelyMutedAt(inboxNowEpochMillis),
                                                 )
                                             },
-                                            onSnooze = { snoozeSheetThreads = listOf(thread) },
-                                            onMoveTo = { moveToSheetThreads = listOf(thread) },
+                                            onSnooze = { snoozeSheetThreadKeys = listOf(thread.threadKey) },
+                                            onMoveTo = { moveToSheetThreadKeys = listOf(thread.threadKey) },
                                             onDiscardDraft = {
-                                                pendingDiscardDraftConfirmThreads = listOf(thread)
+                                                pendingDiscardDraftConfirmThreadKeys = listOf(thread.threadKey)
                                                 clearSelectionOnDiscardDraftConfirm = false
                                             },
                                             onLockToVault = { requestLockThreadsToVault(listOf(thread), false) },
@@ -7323,15 +7743,15 @@ fun InboxHomeScreen(
             targetThreads = moveToSheetThreads,
             customFolders = effectiveCustomFolders,
             customFolderOptions = effectiveCustomFolderOptions,
-            onDismiss = { moveToSheetThreads = emptyList() },
+            onDismiss = { moveToSheetThreadKeys = emptyList() },
             onConfirmMove = { destination, scope ->
                 val targets = moveToSheetThreads
-                moveToSheetThreads = emptyList()
+                moveToSheetThreadKeys = emptyList()
                 onMoveThreadsToCustomFolder(targets, destination, scope, null)
             },
             onConfirmMoveToCustomFolder = { destination, scope, customFolderName ->
                 val targets = moveToSheetThreads
-                moveToSheetThreads = emptyList()
+                moveToSheetThreadKeys = emptyList()
                 onMoveThreadsToCustomFolder(targets, destination, scope, customFolderName)
             },
         )
@@ -7342,15 +7762,15 @@ fun InboxHomeScreen(
             isCurrentlySnoozed = snoozeSheetThreads.any { it.isSnoozedAt(inboxNowEpochMillis) },
             onSelectPreset = { preset ->
                 val targets = snoozeSheetThreads
-                snoozeSheetThreads = emptyList()
+                snoozeSheetThreadKeys = emptyList()
                 onSnoozeThreads(targets, preset)
             },
             onClearSnooze = {
                 val targets = snoozeSheetThreads
-                snoozeSheetThreads = emptyList()
+                snoozeSheetThreadKeys = emptyList()
                 onClearSnoozeThreads(targets)
             },
-            onDismiss = { snoozeSheetThreads = emptyList() },
+            onDismiss = { snoozeSheetThreadKeys = emptyList() },
         )
     }
 
@@ -7368,7 +7788,7 @@ fun InboxHomeScreen(
             onConfirm = {
                 val targets = pendingDiscardDraftConfirmThreads
                 val shouldClearSelection = clearSelectionOnDiscardDraftConfirm
-                pendingDiscardDraftConfirmThreads = emptyList()
+                pendingDiscardDraftConfirmThreadKeys = emptyList()
                 clearSelectionOnDiscardDraftConfirm = false
                 if (shouldClearSelection) {
                     selectedThreadKeysState.value = emptySet()
@@ -7376,7 +7796,7 @@ fun InboxHomeScreen(
                 onDiscardDraftThreads(targets)
             },
             onDismiss = {
-                pendingDiscardDraftConfirmThreads = emptyList()
+                pendingDiscardDraftConfirmThreadKeys = emptyList()
                 clearSelectionOnDiscardDraftConfirm = false
             },
         )
@@ -7396,7 +7816,7 @@ fun InboxHomeScreen(
             onConfirm = {
                 val targets = pendingVaultLockConfirmThreads
                 val shouldClearSelection = clearSelectionOnVaultLockConfirm
-                pendingVaultLockConfirmThreads = emptyList()
+                pendingVaultLockConfirmThreadKeys = emptyList()
                 clearSelectionOnVaultLockConfirm = false
                 if (shouldClearSelection) {
                     selectedThreadKeysState.value = emptySet()
@@ -7404,7 +7824,7 @@ fun InboxHomeScreen(
                 onLockThreadsToVault(targets)
             },
             onDismiss = {
-                pendingVaultLockConfirmThreads = emptyList()
+                pendingVaultLockConfirmThreadKeys = emptyList()
                 clearSelectionOnVaultLockConfirm = false
             },
         )
@@ -7451,18 +7871,198 @@ fun InboxHomeScreen(
                 isDestructive = false,
                 onConfirm = {
                     val targets = pendingBlockConfirmThreads
-                    pendingBlockConfirmThreads = emptyList()
+                    pendingBlockConfirmThreadKeys = emptyList()
                     selectedThreadKeysState.value = emptySet()
                     onBlockThreads(targets)
                 },
                 onDismiss = {
-                    pendingBlockConfirmThreads = emptyList()
+                    pendingBlockConfirmThreadKeys = emptyList()
                 },
             )
         } else {
-            pendingBlockConfirmThreads = emptyList()
+            pendingBlockConfirmThreadKeys = emptyList()
         }
     }
+
+    val confirmCleanupPreview =
+        when (pendingScopedCleanupScope) {
+            OnDemandCleanupScope.PROMOTIONS -> promoCleanupPreview
+            OnDemandCleanupScope.EXPIRED_OTPS -> expiredOtpCleanupPreview
+            null -> null
+        }
+    if (confirmCleanupPreview != null && confirmCleanupPreview.eligibleCount > 0 && onConfirmScopedCleanup != null) {
+        val eligibleCount = confirmCleanupPreview.eligibleCount
+        val sparedCount = confirmCleanupPreview.totalSparedCount
+        val dialogTitle =
+            when (confirmCleanupPreview.scope) {
+                OnDemandCleanupScope.PROMOTIONS -> stringResource(R.string.inbox_promo_cleanup_dialog_title)
+                OnDemandCleanupScope.EXPIRED_OTPS -> stringResource(R.string.inbox_expired_otp_cleanup_dialog_title)
+            }
+        val dialogBody =
+            if (sparedCount > 0) {
+                pluralStringResource(
+                    R.plurals.inbox_cleanup_dialog_body_with_spared,
+                    eligibleCount,
+                    eligibleCount,
+                    sparedCount,
+                )
+            } else {
+                pluralStringResource(
+                    R.plurals.inbox_cleanup_dialog_body_no_spared,
+                    eligibleCount,
+                    eligibleCount,
+                )
+            }
+        InboxConfirmationDialog(
+            title = dialogTitle,
+            body = dialogBody,
+            confirmLabel = stringResource(R.string.inbox_cleanup_confirm_action),
+            cancelLabel = stringResource(R.string.action_cancel),
+            dialogTestTag = InboxTestTags.CLEANUP_CONFIRM_DIALOG,
+            cancelTestTag = InboxTestTags.CLEANUP_CANCEL_BUTTON,
+            confirmTestTag = InboxTestTags.CLEANUP_CONFIRM_BUTTON,
+            isDestructive = true,
+            onConfirm = {
+                val targetScope = confirmCleanupPreview.scope
+                pendingScopedCleanupScope = null
+                onConfirmScopedCleanup(targetScope)
+            },
+            onDismiss = { pendingScopedCleanupScope = null },
+        )
+    } else if (pendingScopedCleanupScope != null) {
+        pendingScopedCleanupScope = null
+    }
+
+    if (pendingClearExpiredOtpItems.isNotEmpty() && onConfirmClearExpiredRecentOtps != null) {
+        val expiredCount = pendingClearExpiredOtpItems.size
+        InboxConfirmationDialog(
+            title = stringResource(R.string.inbox_expired_otp_cleanup_dialog_title),
+            body =
+                pluralStringResource(
+                    R.plurals.inbox_recent_otps_clear_expired_dialog_body,
+                    expiredCount,
+                    expiredCount,
+                ),
+            confirmLabel = stringResource(R.string.inbox_cleanup_confirm_action),
+            cancelLabel = stringResource(R.string.action_cancel),
+            dialogTestTag = InboxTestTags.CLEANUP_CONFIRM_DIALOG,
+            cancelTestTag = InboxTestTags.CLEANUP_CANCEL_BUTTON,
+            confirmTestTag = InboxTestTags.CLEANUP_CONFIRM_BUTTON,
+            isDestructive = true,
+            onConfirm = {
+                val targets = pendingClearExpiredOtpItems
+                pendingClearExpiredOtpItems = emptyList()
+                onConfirmClearExpiredRecentOtps(targets)
+            },
+            onDismiss = { pendingClearExpiredOtpItems = emptyList() },
+        )
+    }
+}
+
+private val InboxHomeStringSetSaver: Saver<Set<String>, Any> =
+    listSaver(
+        save = { it.toList() },
+        restore = { it.toSet() },
+    )
+
+private val InboxHomeStringListSaver: Saver<List<String>, Any> =
+    listSaver(
+        save = { it.toList() },
+        restore = { it.toList() },
+    )
+
+@Composable
+private fun InboxScopedCleanupBanner(
+    preview: ScopedCleanupPreview,
+    isSmsRoleHeld: Boolean,
+    isBusy: Boolean,
+    onRequestCleanup: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isPromo = preview.scope == OnDemandCleanupScope.PROMOTIONS
+    val message =
+        when {
+            isPromo ->
+                pluralStringResource(
+                    R.plurals.inbox_promo_cleanup_banner_message,
+                    preview.eligibleCount,
+                    preview.eligibleCount,
+                    preview.activeWindowDays,
+                )
+            preview.activeWindowDays <= 1 ->
+                pluralStringResource(
+                    R.plurals.inbox_expired_otp_cleanup_banner_message_24h,
+                    preview.eligibleCount,
+                    preview.eligibleCount,
+                )
+            else ->
+                pluralStringResource(
+                    R.plurals.inbox_expired_otp_cleanup_banner_message_days,
+                    preview.eligibleCount,
+                    preview.eligibleCount,
+                    preview.activeWindowDays,
+                )
+        }
+    val actionLabel =
+        stringResource(
+            if (isPromo) {
+                R.string.inbox_promo_cleanup_banner_action
+            } else {
+                R.string.inbox_expired_otp_cleanup_banner_action
+            },
+        )
+    val actionCd =
+        pluralStringResource(
+            if (isPromo) {
+                R.plurals.inbox_promo_cleanup_banner_action_cd
+            } else {
+                R.plurals.inbox_expired_otp_cleanup_banner_action_cd
+            },
+            preview.eligibleCount,
+            preview.eligibleCount,
+        )
+    val roleRequiredState = stringResource(R.string.inbox_cleanup_default_sms_required_state)
+    val bannerTag =
+        if (isPromo) InboxTestTags.PROMO_CLEANUP_BANNER else InboxTestTags.EXPIRED_OTP_CLEANUP_BANNER
+    val buttonTag =
+        if (isPromo) InboxTestTags.PROMO_CLEANUP_BUTTON else InboxTestTags.EXPIRED_OTP_CLEANUP_BUTTON
+
+    AccessibleStatusBanner(
+        message = message,
+        severity = AccessibleStatusBannerSeverity.Warning,
+        leadingIcon = Icons.Outlined.DeleteSweep,
+        leadingIconContentDescription = null,
+        actionsContent = {
+            TextButton(
+                onClick = onRequestCleanup,
+                enabled = isSmsRoleHeld && !isBusy,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = actionCd
+                            if (!isSmsRoleHeld) {
+                                stateDescription = roleRequiredState
+                            }
+                        }.testTag(buttonTag),
+            ) {
+                Text(
+                    text = actionLabel,
+                    color =
+                        if (isSmsRoleHeld && !isBusy) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        },
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        modifier =
+            modifier
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag(bannerTag),
+    )
 }
 
 internal var onInboxHomeScreenComposedForTest: (() -> Unit)? = null
@@ -7528,12 +8128,12 @@ private fun InboxStarredSelectionTopBar(
             },
         allSelected = allVisibleSelected,
         selectAllButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON),
+        actionCount = 3,
     ) {
         IconButton(
             enabled = hasCopyableText,
             onClick = {
                 val targets = selectedItems
-                selectedStarredMessageIdsState.value = emptySet()
                 if (targets.isNotEmpty()) {
                     onCopyStarredMessages(targets)
                 }
@@ -7554,7 +8154,6 @@ private fun InboxStarredSelectionTopBar(
             enabled = hasCopyableText,
             onClick = {
                 val targets = selectedItems
-                selectedStarredMessageIdsState.value = emptySet()
                 if (targets.isNotEmpty()) {
                     onForwardStarredMessages(targets)
                 }
