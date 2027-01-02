@@ -58,6 +58,7 @@ internal fun BlocklistTransferOverflowMenu(
     isSystemBlocklistAvailable: Boolean = true,
     onImportSystemBlocklist: () -> Unit = {},
     onOpenStarterSpamPacks: () -> Unit = {},
+    onOpenRuleSimulator: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     var showTransferMenu by remember { mutableStateOf(false) }
@@ -79,6 +80,17 @@ internal fun BlocklistTransferOverflowMenu(
             expanded = showTransferMenu,
             onDismissRequest = { showTransferMenu = false },
         ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.blocking_rule_simulator_menu_item)) },
+                onClick = {
+                    showTransferMenu = false
+                    onOpenRuleSimulator()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("blocking_rule_simulator_menu_item"),
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.blocking_starter_packs_menu_item)) },
                 enabled = !transferInProgress,

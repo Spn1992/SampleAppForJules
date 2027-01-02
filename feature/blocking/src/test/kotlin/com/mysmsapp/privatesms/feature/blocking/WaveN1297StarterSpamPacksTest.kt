@@ -330,7 +330,7 @@ class WaveN1297StarterSpamPacksTest {
         }
 
     @Test
-    fun starterPackSheet_staysOpenAccumulatesSessionUndoAndSwitchesQuarantinedTabOnDone() =
+    fun starterPackSheet_staysOpenAccumulatesSessionUndoAndRespectsSplitDismissActions() =
         runTest(testDispatcher) {
             val viewModel = createViewModel()
             advanceUntilIdle()
@@ -344,6 +344,7 @@ class WaveN1297StarterSpamPacksTest {
             // Sheet remains open with inline feedback
             assertTrue(viewModel.uiState.value.activeOverlay is BlockingOverlayState.StarterSpamPacks)
             assertTrue(viewModel.uiState.value.hasAppliedStarterPackInSheet)
+            assertFalse(viewModel.uiState.value.starterPacksSheetFeedbackIsError)
             assertNotNull(viewModel.uiState.value.starterPacksSheetFeedbackRes)
 
             // Apply a second pack in the same sheet session
@@ -360,10 +361,10 @@ class WaveN1297StarterSpamPacksTest {
                     ?.count,
             )
 
-            // Dismissing sheet switches QUARANTINED -> BLOCK_RULES
-            viewModel.dismissStarterSpamPacks()
+            // Done / scrim dismiss (navigateToBlockRules = false) keeps QUARANTINED tab
+            viewModel.dismissStarterSpamPacks(navigateToBlockRules = false)
             advanceUntilIdle()
-            assertEquals(BlockingTab.BLOCK_RULES, viewModel.uiState.value.selectedTab)
+            assertEquals(BlockingTab.QUARANTINED, viewModel.uiState.value.selectedTab)
             assertTrue(viewModel.uiState.value.activeOverlay is BlockingOverlayState.None)
 
             // Single undo reverts both packs applied in the session
@@ -372,6 +373,93 @@ class WaveN1297StarterSpamPacksTest {
             assertEquals(0, database.blockRuleDao().getAllRules().size)
             val undone = viewModel.uiState.value.statusBannerRes as? BlockingTextResource.StarterPackUndone
             assertEquals(2, undone?.appliedPackCount)
+
+            // Re-open from QUARANTINED, apply, and tap View rules (navigateToBlockRules = true) -> switches to BLOCK_RULES
+            viewModel.openStarterSpamPacks()
+            advanceUntilIdle()
+            viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
+            advanceUntilIdle()
+            viewModel.dismissStarterSpamPacks(navigateToBlockRules = true)
+            advanceUntilIdle()
+            assertEquals(BlockingTab.BLOCK_RULES, viewModel.uiState.value.selectedTab)
+            assertTrue(viewModel.uiState.value.activeOverlay is BlockingOverlayState.None)
+        }
+
+    @Test
+    fun starterPackSheet_applyFailureSetsErrorFlagAndPreservesPriorSessionUndo() =
+        runTest(testDispatcher) {
+            var shouldFailUpsert = false
+            val baseDao = database.blockRuleDao()
+            val failingDao =
+                object : com.mysmsapp.privatesms.core.database.BlockRuleDao by baseDao {
+                    override suspend fun upsertRules(rules: List<com.mysmsapp.privatesms.core.database.BlockRuleEntity>) {
+                        if (shouldFailUpsert) {
+                            throw IllegalStateException("Simulated disk write failure")
+                        }
+                        baseDao.upsertRules(rules)
+                    }
+                }
+            val failingRepo =
+                BlockingRepository(
+                    blockRuleDao = failingDao,
+                    passbookDao = database.passbookDao(),
+                    singleMessageOverrideDao = database.singleMessageOverrideDao(),
+                    blockRuleMatcher = BlockRuleMatcher(failingDao, database.trustedSenderDao()),
+                    appMetadataDao = database.appMetadataDao(),
+                    trustedSenderDao = database.trustedSenderDao(),
+                    database = null,
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
+                )
+            val viewModel =
+                BlockingViewModel(
+                    repository = failingRepo,
+                    report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
+                    ioDispatcher = testDispatcher,
+                    computeDispatcher = testDispatcher,
+                    previewDebounceMillis = 0L,
+                    ruleSearchDebounceMillis = 0L,
+                ).also { createdViewModels.add(it) }
+            advanceUntilIdle()
+
+            viewModel.openStarterSpamPacks()
+            advanceUntilIdle()
+
+            // First pack succeeds
+            viewModel.applyStarterSpamPack(StarterSpamPackId.LOAN_OFFERS)
+            advanceUntilIdle()
+            val expectedFirstCount = StarterSpamPacks.findById(StarterSpamPackId.LOAN_OFFERS).ruleCount
+            val bannerAfterFirst = viewModel.uiState.value.statusBannerRes
+            assertNotNull(viewModel.uiState.value.activeStarterPackUndo)
+            assertEquals(
+                expectedFirstCount,
+                viewModel.uiState.value.activeStarterPackUndo
+                    ?.count,
+            )
+            assertFalse(viewModel.uiState.value.starterPacksSheetFeedbackIsError)
+
+            // Second pack fails while sheet is open
+            shouldFailUpsert = true
+            viewModel.applyStarterSpamPack(StarterSpamPackId.GAMBLING_BETTING)
+            advanceUntilIdle()
+
+            val stateAfterFailure = viewModel.uiState.value
+            assertTrue(stateAfterFailure.activeOverlay is BlockingOverlayState.StarterSpamPacks)
+            assertTrue(stateAfterFailure.starterPacksSheetFeedbackIsError)
+            assertEquals(
+                BlockingTextResource.Plain(R.string.blocking_error_starter_pack_apply),
+                stateAfterFailure.starterPacksSheetFeedbackRes,
+            )
+            // Prior session undo and screen banner must be preserved
+            assertNotNull(stateAfterFailure.activeStarterPackUndo)
+            assertEquals(expectedFirstCount, stateAfterFailure.activeStarterPackUndo?.count)
+            assertEquals(bannerAfterFirst, stateAfterFailure.statusBannerRes)
+            assertFalse(stateAfterFailure.statusBannerIsError)
+
+            // Dismissing the sheet clears the error flag and leaves Undo usable
+            viewModel.dismissStarterSpamPacks(navigateToBlockRules = false)
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.starterPacksSheetFeedbackIsError)
+            assertNotNull(viewModel.uiState.value.activeStarterPackUndo)
         }
 
     @Test

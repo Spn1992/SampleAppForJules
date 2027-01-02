@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.asVaultedAddressPredicate
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SavedContactMembershipChecker
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -2386,10 +2387,107 @@ class BlockingRepository internal constructor(
         }
     }
 
+    suspend fun loadRecentMessagesForRuleSimulator(limit: Int = DEFAULT_SIMULATOR_RECENT_LIMIT): List<BlockingRuleSimulationSampleSms> {
+        if (limit <= 0) return emptyList()
+        val messageDao = passbookDao ?: return emptyList()
+        val visibility = resolveVaultVisibility()
+        if (visibility is BlockingVaultVisibility.FailClosed) return emptyList()
+        val isVaultedAddress =
+            (visibility as? BlockingVaultVisibility.Filtered)?.snapshot?.asVaultedAddressPredicate()
+        return messageDao
+            .getRecentMessagesSnapshot(limit * SIMULATOR_RECENT_FETCH_MULTIPLIER)
+            .asSequence()
+            .filter { msg -> msg.senderAddress.isNotBlank() || msg.previewBody.isNotBlank() }
+            .filterNot { msg -> isVaultedAddress?.invoke(msg.senderAddress) == true }
+            .take(limit)
+            .map { msg ->
+                BlockingRuleSimulationSampleSms(
+                    smsId = msg.smsId,
+                    senderAddress = msg.senderAddress,
+                    body = msg.previewBody,
+                    timestampEpochMillis = msg.timestampEpochMillis,
+                    storedCategory = msg.category.takeIf { it.isNotBlank() },
+                )
+            }.toList()
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun simulateMessageBlocking(
+        senderAddress: String,
+        messageBody: String,
+        storedSmsCategory: String? = null,
+    ): BlockingRuleSimulationResult {
+        val visibility = resolveVaultVisibility()
+        val visibleRules =
+            blockRuleDao
+                .getAllRules()
+                .filter { entity -> BlockingVaultPolicy.isBlockRuleEntityVisible(entity, visibility) }
+        val visibleTrustedSenders =
+            BlockingVaultPolicy.filterVisibleTrustedSenders(
+                senders = trustedSenderStore.getTrustedSenders(),
+                visibility = visibility,
+            )
+        val unknownSenderMode = observeUnknownSenderQuarantineMode().first()
+        val hasReadContactsPermission = contactsResolver.hasReadContactsPermission()
+        val trimmedSender = senderAddress.trim()
+        val isSavedContact =
+            if (hasReadContactsPermission &&
+                trimmedSender.isNotEmpty() &&
+                UnknownSenderQuarantinePolicy.isPhoneLookupCandidate(trimmedSender)
+            ) {
+                try {
+                    contactsResolver.resolveSavedContactStatus(listOf(trimmedSender))[trimmedSender] == true
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    false
+                }
+            } else {
+                false
+            }
+        val hasOutboundParticipation =
+            resolveOutboundParticipationForSimulator(
+                senderAddress = trimmedSender,
+                visibility = visibility,
+            )
+        return BlockingRuleSimulatorEvaluator.evaluate(
+            BlockingRuleSimulationInput(
+                senderAddress = trimmedSender,
+                messageBody = messageBody,
+                visibleRules = visibleRules,
+                visibleTrustedSenders = visibleTrustedSenders,
+                unknownSenderMode = unknownSenderMode,
+                hasReadContactsPermission = hasReadContactsPermission,
+                isSavedContact = isSavedContact,
+                hasOutboundParticipation = hasOutboundParticipation,
+                storedSmsCategory = storedSmsCategory,
+            ),
+        )
+    }
+
+    private suspend fun resolveOutboundParticipationForSimulator(
+        senderAddress: String,
+        visibility: BlockingVaultVisibility,
+    ): Boolean {
+        if (senderAddress.isEmpty() || visibility is BlockingVaultVisibility.FailClosed) return false
+        val isVaultedAddress =
+            (visibility as? BlockingVaultVisibility.Filtered)?.snapshot?.asVaultedAddressPredicate()
+        if (isVaultedAddress?.invoke(senderAddress) == true) return false
+        val normalizedCandidate = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
+        if (normalizedCandidate.isBlank()) return false
+        val outboundSenders = observeOutboundParticipatedSenders().first()
+        return outboundSenders.any { outbound ->
+            isVaultedAddress?.invoke(outbound) != true &&
+                SenderAddressNormalizer.DEFAULT.normalize(outbound) == normalizedCandidate
+        }
+    }
+
     companion object {
         const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
         const val KEY_SYNC_SYSTEM_BLOCKLIST = SystemBlocklistSyncCoordinator.KEY_SYNC_SYSTEM_BLOCKLIST
         const val MIN_KEYWORD_RULE_LENGTH = 2
+        private const val DEFAULT_SIMULATOR_RECENT_LIMIT = 10
+        private const val SIMULATOR_RECENT_FETCH_MULTIPLIER = 3
     }
 }
 

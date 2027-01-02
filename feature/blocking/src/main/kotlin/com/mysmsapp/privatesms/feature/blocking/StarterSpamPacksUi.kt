@@ -102,9 +102,11 @@ internal fun StarterSpamPacksSheetHost(
     applyingPackId: StarterSpamPackId?,
     onApplyStarterPack: (StarterSpamPackId) -> Unit,
     onDismiss: () -> Unit,
+    onViewRules: () -> Unit = onDismiss,
     starterPackStatuses: Map<StarterSpamPackId, StarterSpamPackStatus> = emptyMap(),
     sheetFeedbackMessage: String? = null,
     sheetFeedbackRes: BlockingTextResource? = null,
+    sheetFeedbackIsError: Boolean = false,
     showViewRulesAction: Boolean = false,
 ) {
     if (activeOverlay is BlockingOverlayState.StarterSpamPacks) {
@@ -112,9 +114,11 @@ internal fun StarterSpamPacksSheetHost(
             applyingPackId = applyingPackId,
             onApplyStarterPack = onApplyStarterPack,
             onDismiss = onDismiss,
+            onViewRules = onViewRules,
             starterPackStatuses = starterPackStatuses,
             sheetFeedbackMessage = sheetFeedbackMessage,
             sheetFeedbackRes = sheetFeedbackRes,
+            sheetFeedbackIsError = sheetFeedbackIsError,
             showViewRulesAction = showViewRulesAction,
         )
     }
@@ -126,9 +130,11 @@ internal fun StarterSpamPacksSheet(
     applyingPackId: StarterSpamPackId?,
     onApplyStarterPack: (StarterSpamPackId) -> Unit,
     onDismiss: () -> Unit,
+    onViewRules: () -> Unit = onDismiss,
     starterPackStatuses: Map<StarterSpamPackId, StarterSpamPackStatus> = emptyMap(),
     sheetFeedbackMessage: String? = null,
     sheetFeedbackRes: BlockingTextResource? = null,
+    sheetFeedbackIsError: Boolean = false,
     showViewRulesAction: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -162,19 +168,25 @@ internal fun StarterSpamPacksSheet(
                 color = colors.onSurfaceVariant,
             )
             if (!resolvedFeedback.isNullOrBlank()) {
+                val feedbackContainerColor =
+                    if (sheetFeedbackIsError) colors.errorContainer else colors.secondaryContainer
+                val feedbackContentColor =
+                    if (sheetFeedbackIsError) colors.onErrorContainer else colors.onSecondaryContainer
+                val feedbackLiveRegion =
+                    if (sheetFeedbackIsError) LiveRegionMode.Assertive else LiveRegionMode.Polite
                 Surface(
-                    color = colors.secondaryContainer,
+                    color = feedbackContainerColor,
                     shape = MaterialTheme.shapes.medium,
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .semantics { liveRegion = feedbackLiveRegion }
                             .testTag("blocking_starter_packs_sheet_feedback"),
                 ) {
                     Text(
                         text = resolvedFeedback,
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSecondaryContainer,
+                        color = feedbackContentColor,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
@@ -191,7 +203,7 @@ internal fun StarterSpamPacksSheet(
             AdaptiveActionRow {
                 if (showViewRulesAction) {
                     TextButton(
-                        onClick = onDismiss,
+                        onClick = onViewRules,
                         enabled = !isApplying,
                         modifier =
                             Modifier
@@ -471,21 +483,39 @@ internal fun BlockingTextResource.StarterPackAppliedSummary.resolveStarterPackAp
                 reEnabledRulesCount,
                 reEnabledRulesCount,
             )
-        val parts =
-            buildList {
-                if (addedRulesCount > 0) {
-                    add("added $addedText")
-                }
-                add(reEnabledText)
-                if (duplicateCount > 0) {
-                    add("skipped $duplicateText")
-                }
-            }
-        return stringResource(
-            R.string.blocking_status_starter_pack_applied_detailed_format,
-            packTitle,
-            parts.joinToString(separator = ", "),
-        )
+        return when {
+            addedRulesCount > 0 && duplicateCount > 0 ->
+                stringResource(
+                    R.string.blocking_status_starter_pack_applied_added_reenabled_skipped_format,
+                    packTitle,
+                    addedText,
+                    reEnabledText,
+                    duplicateText,
+                )
+
+            addedRulesCount > 0 ->
+                stringResource(
+                    R.string.blocking_status_starter_pack_applied_added_reenabled_format,
+                    packTitle,
+                    addedText,
+                    reEnabledText,
+                )
+
+            duplicateCount > 0 ->
+                stringResource(
+                    R.string.blocking_status_starter_pack_applied_reenabled_skipped_format,
+                    packTitle,
+                    reEnabledText,
+                    duplicateText,
+                )
+
+            else ->
+                stringResource(
+                    R.string.blocking_status_starter_pack_applied_reenabled_format,
+                    packTitle,
+                    reEnabledText,
+                )
+        }
     }
     return when {
         addedRulesCount > 0 && duplicateCount > 0 ->
