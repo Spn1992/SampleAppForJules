@@ -8,8 +8,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
@@ -123,11 +126,13 @@ class SchedulerScreenComposeAndScreenshotTest {
 
     private fun assertActionSheetCancelConfirmationFlow(confirmedCancelUuid: () -> String?) {
         // Tap ScheduledQueueCard -> opens ScheduledMessageActionSheet for Rohan Sharma
-        composeRule
-            .onNodeWithTag("scheduled_edit_22222222-3333-4444-8555-666666666666")
-            .performScrollTo()
+        composeRule.onNodeWithTag("scheduled_edit_22222222-3333-4444-8555-666666666666").assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduled_cancel_22222222-3333-4444-8555-666666666666").assertDoesNotExist()
+        composeRule.onRoot().performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("scheduled_queue_card_22222222-3333-4444-8555-666666666666")
+            .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
 
@@ -136,7 +141,7 @@ class SchedulerScreenComposeAndScreenshotTest {
         composeRule.onNodeWithText("Rohan Sharma · Tomorrow, 8:30 AM").assertIsDisplayed()
         composeRule.onNodeWithText("Edit message & time").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel scheduled message").assertIsDisplayed()
-        composeRule.onNodeWithText("Dismiss").assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.DISMISS_BUTTON).assertDoesNotExist()
 
         val sheetScreenshotFile = File("/tmp/scheduler_action_sheet_stitch.png")
         saveAllRootViewsScreenshot(sheetScreenshotFile)
@@ -177,6 +182,9 @@ class SchedulerScreenComposeAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Already sent parts (2) will not be sent again.").assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).assertIsNotEnabled()
+        val editSheetScreenshotFile = File("/tmp/scheduler_edit_sheet_stitch.png")
+        saveAllRootViewsScreenshot(editSheetScreenshotFile)
+        assertTrue("Edit sheet screenshot must be non-empty", editSheetScreenshotFile.length() > 1024)
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H).performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()

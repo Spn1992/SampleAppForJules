@@ -191,6 +191,9 @@ class WaveI1SchedulerUiTest {
             .assertIsDisplayed()
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.DISMISS_BUTTON)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW)
             .performScrollTo()
             .assertIsDisplayed()
 

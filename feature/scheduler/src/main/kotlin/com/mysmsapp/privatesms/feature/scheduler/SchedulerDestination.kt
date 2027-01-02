@@ -40,6 +40,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,10 +51,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -69,8 +74,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
@@ -87,10 +90,13 @@ import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateIte
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 /**
@@ -160,6 +166,14 @@ sealed interface SchedulerStatusMessage {
     data class DuplicatedWithoutAttachments(
         val formattedTime: String,
     ) : SchedulerStatusMessage
+
+    data object CancelRestored : SchedulerStatusMessage
+
+    data class SkipRestored(
+        val formattedTime: String,
+    ) : SchedulerStatusMessage
+
+    data object SkipUndoTimeElapsed : SchedulerStatusMessage
 }
 
 data class ScheduledQueueItemUiModel(
@@ -225,6 +239,7 @@ object SchedulerTestTags {
     const val SKIP_NEXT_CONFIRM_DIALOG = "scheduler_skip_next_confirm_dialog"
     const val SKIP_NEXT_CONFIRM_BUTTON = "scheduler_skip_next_confirm_button"
     const val SKIP_NEXT_DISMISS_BUTTON = "scheduler_skip_next_dismiss_button"
+    const val SNACKBAR_HOST = "scheduler_snackbar_host"
 
     fun filterChip(filter: SchedulerStatusFilter): String =
         when (filter) {
@@ -288,6 +303,10 @@ fun SchedulerRoute(
     val sheetHostState by viewModel.sheetHostState.collectAsStateWithLifecycle()
     val actionSheetDraftState by viewModel.actionSheetDraftState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val resources = context.resources
+    val accessibilityManager = LocalAccessibilityManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val latestViewModel by rememberUpdatedState(viewModel)
     val exactAlarmSettingsError = stringResource(R.string.scheduler_error_exact_alarm_settings)
 
     LifecycleResumeEffect(viewModel) {
@@ -297,6 +316,51 @@ fun SchedulerRoute(
 
     LaunchedEffect(initialSelectedScheduleUuid) {
         viewModel.onInitialSelectedScheduleUuid(initialSelectedScheduleUuid)
+    }
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        var snackbarJob: Job? = null
+        viewModel.uiEvents.collect { event ->
+            when (event) {
+                SchedulerUiEvent.DismissActiveSnackbar -> {
+                    snackbarJob?.cancel()
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                }
+                is SchedulerUiEvent.ShowSnackbar -> {
+                    snackbarJob?.cancel()
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarJob =
+                        launch {
+                            val undoAction = event.undoAction
+                            var actionPerformed = false
+                            try {
+                                val message = formatSchedulerStatusMessage(resources, event.message)
+                                val actionLabel =
+                                    if (undoAction != null) {
+                                        resources.getString(R.string.scheduler_snackbar_undo_action)
+                                    } else {
+                                        null
+                                    }
+                                val result =
+                                    showAccessibleActionSnackbar(
+                                        snackbarHostState = snackbarHostState,
+                                        accessibilityManager = accessibilityManager,
+                                        message = message,
+                                        actionLabel = actionLabel,
+                                    )
+                                if (result == SnackbarResult.ActionPerformed && undoAction != null) {
+                                    actionPerformed = true
+                                    latestViewModel.onUndoAction(undoAction)
+                                }
+                            } finally {
+                                if (!actionPerformed && undoAction != null) {
+                                    latestViewModel.onSnackbarDismissed(undoAction)
+                                }
+                            }
+                        }
+                }
+            }
+        }
     }
 
     fun openInlineEdit(uuid: String) {
@@ -394,6 +458,8 @@ fun SchedulerRoute(
             },
             actionSheetDraftState = actionSheetDraftState,
             onActionSheetDraftStateChange = viewModel::onUpdateActionSheetDraft,
+            snackbarHostState = snackbarHostState,
+            showStatusSnackbarFromState = false,
         )
 
         val attentionUuid = sheetHostState.needsAttentionSheetUuid
@@ -762,7 +828,11 @@ fun SchedulerScreen(
     onActiveSheetUuidChange: ((String?) -> Unit)? = null,
     actionSheetDraftState: SchedulerActionSheetDraftState? = null,
     onActionSheetDraftStateChange: ((SchedulerActionSheetDraftState?) -> Unit)? = null,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    showStatusSnackbarFromState: Boolean = true,
 ) {
+    val accessibilityManager = LocalAccessibilityManager.current
+    val latestOnDismissStatusMessage by rememberUpdatedState(onDismissStatusMessage)
     var localActiveSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
     val resolvedActiveSheetUuid =
         if (onActiveSheetUuidChange != null) activeSheetUuid else localActiveSheetUuid
@@ -794,11 +864,31 @@ fun SchedulerScreen(
         resolvedActiveSheetUuid?.let { uuid ->
             resolveActionSheetTarget(state, uuid)
         }
+    val resolvedStatusMessage =
+        resolveSchedulerStatusMessage(state.statusMessageDisplay, state.statusMessage)
+
+    if (showStatusSnackbarFromState) {
+        LaunchedEffect(resolvedStatusMessage, snackbarHostState) {
+            val message = resolvedStatusMessage?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
+                message = message,
+            )
+            latestOnDismissStatusMessage()
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.testTag(SchedulerTestTags.SNACKBAR_HOST),
+                )
+            },
             floatingActionButton = {
                 val fabLabel = stringResource(R.string.scheduler_fab_label)
                 PrivateSmsExtendedFloatingActionButton(
@@ -906,8 +996,6 @@ fun SchedulerScreen(
                 !showFullErrorState &&
                     (state.hasAnyQueueItems || state.hasActiveSearchOrFilter || searchQuery.isNotBlank() || state.isFilteredEmpty)
             val resolvedFilterCounts = resolveEffectiveFilterCounts(state)
-            val resolvedStatusMessage =
-                resolveSchedulerStatusMessage(state.statusMessageDisplay, state.statusMessage)
             LazyColumn(
                 modifier =
                     Modifier
@@ -956,29 +1044,6 @@ fun SchedulerScreen(
                         )
                     }
                 }
-                if (!resolvedStatusMessage.isNullOrBlank()) {
-                    item(
-                        key = "scheduler_status_banner",
-                        contentType = SchedulerListContentType.STATUS_BANNER,
-                    ) {
-                        AccessibleStatusBanner(
-                            message = resolvedStatusMessage,
-                            severity = AccessibleStatusBannerSeverity.Info,
-                            modifier = Modifier.testTag("scheduler_status_banner"),
-                            trailingContent = {
-                                TextButton(
-                                    onClick = onDismissStatusMessage,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.scheduler_status_dismiss),
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            },
-                        )
-                    }
-                }
                 scheduleStatusBanners(
                     canScheduleExactAlarms = state.canScheduleExactAlarms,
                     isDirectBootReady = state.isDirectBootReady,
@@ -1020,22 +1085,23 @@ fun SchedulerScreen(
                                 onSkipNextScheduledSmsClick != null ||
                                 onTogglePauseScheduledSmsClick != null ||
                                 onDuplicateScheduledSmsClick != null
+                        val cardOpensActionSheet = useInternalActionSheetOnCardTap || hasHubScheduleActions
                         ScheduledQueueCard(
                             item = scheduled,
                             onClick =
-                                if (useInternalActionSheetOnCardTap || hasHubScheduleActions) {
+                                if (cardOpensActionSheet) {
                                     { setActiveSheetUuid(scheduled.scheduleUuid) }
                                 } else {
                                     null
                                 },
                             onEditClick =
-                                if (scheduled.isEditable) {
+                                if (scheduled.isEditable && !cardOpensActionSheet) {
                                     { onEditScheduledSmsClick(scheduled.scheduleUuid) }
                                 } else {
                                     null
                                 },
                             onCancelClick =
-                                if (scheduled.isEditable) {
+                                if (scheduled.isEditable && !cardOpensActionSheet) {
                                     {
                                         (onCancelScheduledSmsClick ?: onEditOrCancelClick)?.invoke(
                                             scheduled.scheduleUuid,
@@ -1197,34 +1263,6 @@ internal fun resolveActionSheetTarget(
     }
     return null
 }
-
-@Composable
-internal fun resolveSchedulerStatusMessage(
-    display: SchedulerStatusMessage?,
-    fallback: String?,
-): String? =
-    when (display) {
-        null -> fallback
-        SchedulerStatusMessage.Cancelled -> stringResource(R.string.scheduler_status_cancelled)
-        SchedulerStatusMessage.ChooseFutureTime -> stringResource(R.string.scheduler_status_choose_future_time)
-        SchedulerStatusMessage.RetryingFailedParts -> stringResource(R.string.scheduler_status_retrying_failed_parts)
-        is SchedulerStatusMessage.UpdatedFor ->
-            stringResource(R.string.scheduler_status_updated_format, display.formattedTime)
-        SchedulerStatusMessage.SendingNow ->
-            stringResource(R.string.scheduler_status_sending_now)
-        is SchedulerStatusMessage.SkippedNext ->
-            stringResource(R.string.scheduler_status_skipped_next_format, display.formattedTime)
-        SchedulerStatusMessage.SkipBlockedByEndRule ->
-            stringResource(R.string.scheduler_status_skip_blocked_end)
-        SchedulerStatusMessage.Paused ->
-            stringResource(R.string.scheduler_status_paused)
-        is SchedulerStatusMessage.ResumedFor ->
-            stringResource(R.string.scheduler_status_resumed_format, display.formattedTime)
-        is SchedulerStatusMessage.DuplicatedFor ->
-            stringResource(R.string.scheduler_status_duplicated_format, display.formattedTime)
-        is SchedulerStatusMessage.DuplicatedWithoutAttachments ->
-            stringResource(R.string.scheduler_status_duplicated_without_attachments_format, display.formattedTime)
-    }
 
 @Composable
 internal fun resolveScheduledTimingSubtitle(item: ScheduledQueueItemUiModel): String =

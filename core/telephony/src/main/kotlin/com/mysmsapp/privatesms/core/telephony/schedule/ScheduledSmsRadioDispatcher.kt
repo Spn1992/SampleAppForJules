@@ -477,6 +477,8 @@ class ScheduledSmsRadioDispatcher(
     }
 
     private val dispatchLocks = HashMap<String, RefCountedMutex>()
+    private val pendingCancelSuppressionUuids: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
 
     private suspend fun <T> withMessageDispatchLock(
         canonicalUuid: String,
@@ -1335,6 +1337,9 @@ class ScheduledSmsRadioDispatcher(
         canonicalUuid: String,
         nowEpochMillis: Long,
     ): Boolean {
+        if (canonicalUuid in pendingCancelSuppressionUuids) {
+            return false
+        }
         val dao = ledgerDaoProvider.get()
         var current = dao.getWithParts(canonicalUuid) ?: return false
         if (current.message.state != ScheduledMessageState.SCHEDULED.name) {
@@ -1794,6 +1799,68 @@ class ScheduledSmsRadioDispatcher(
             }
         }
 
+    /**
+     * Suppresses OS alarm/Direct Boot triggers and blocks in-flight radio dispatch for
+     * [scheduleUuid] during a deferred-cancel undo grace window without deleting the Room row
+     * or any staged encrypted MMS attachments.
+     */
+    suspend fun suppressTriggerForPendingCancel(
+        scheduleUuid: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Boolean =
+        withContext(ioDispatcher) {
+            val canonicalUuid =
+                runCatching {
+                    UUID.fromString(scheduleUuid).toString().lowercase()
+                }.getOrNull() ?: return@withContext false
+            withMessageDispatchLock(canonicalUuid) {
+                val dao = ledgerDaoProvider.get()
+                val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock false
+                if (existing.message.state == ScheduledMessageState.SENT.name) {
+                    return@withMessageDispatchLock false
+                }
+                pendingCancelSuppressionUuids.add(canonicalUuid)
+                cancelDirectBootTrigger(canonicalUuid, nowEpochMillis)
+                true
+            }
+        }
+
+    /**
+     * Lifts deferred-cancel suppression for [scheduleUuid] and re-arms its Direct Boot and OS
+     * alarm triggers when the message is still `SCHEDULED` and not vaulted, preserving all
+     * existing parts and staged MMS attachments.
+     */
+    suspend fun restoreTriggerFromPendingCancel(
+        scheduleUuid: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Boolean =
+        withContext(ioDispatcher) {
+            val canonicalUuid =
+                runCatching {
+                    UUID.fromString(scheduleUuid).toString().lowercase()
+                }.getOrNull() ?: return@withContext false
+            withMessageDispatchLock(canonicalUuid) {
+                pendingCancelSuppressionUuids.remove(canonicalUuid)
+                val dao = ledgerDaoProvider.get()
+                val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock false
+                if (existing.message.state == ScheduledMessageState.SCHEDULED.name) {
+                    if (isMessageVaulted(dao, existing.message)) {
+                        suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                    } else {
+                        val hasQueuedParts =
+                            existing.orderedParts.any { it.state == ScheduledMessagePartState.QUEUED.name }
+                        syncDirectBootTrigger(
+                            canonicalUuid = canonicalUuid,
+                            scheduledForEpochMillis = existing.message.scheduledForEpochMillis,
+                            hasQueuedParts = hasQueuedParts,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    }
+                }
+                true
+            }
+        }
+
     suspend fun cancelScheduledMessage(
         scheduleUuid: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
@@ -1803,6 +1870,7 @@ class ScheduledSmsRadioDispatcher(
                 UUID.fromString(scheduleUuid).toString().lowercase()
             }.getOrNull() ?: return@withContext
         withMessageDispatchLock(canonicalUuid) {
+            pendingCancelSuppressionUuids.remove(canonicalUuid)
             val dao = ledgerDaoProvider.get()
             val stagedAttachments = dao.getAttachmentsForMessage(canonicalUuid)
             val armedCount =

@@ -420,7 +420,6 @@ class WaveN1288SchedulerDuplicateAndScheduleAgainTest {
 
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON)
-            .performScrollTo()
             .assertIsEnabled()
             .performClick()
 
@@ -769,14 +768,13 @@ class WaveN1288SchedulerDuplicateAndScheduleAgainTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SCHEDULE_AGAIN_ROW).performClick()
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON)
-            .performScrollTo()
             .performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             viewModel.uiState.value.scheduledItems.size == 1 &&
                 viewModel.uiState.value.sentItems.size == 1
         }
-        composeRule.onNodeWithTag("scheduler_status_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag(SchedulerTestTags.SNACKBAR_HOST).assertIsDisplayed()
         composeRule.onNodeWithText("Scheduled copy for", substring = true).assertIsDisplayed()
     }
 }

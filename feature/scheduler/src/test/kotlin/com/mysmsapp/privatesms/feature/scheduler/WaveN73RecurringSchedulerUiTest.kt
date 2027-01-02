@@ -263,7 +263,6 @@ class WaveN73RecurringSchedulerUiTest {
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON)
-            .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
 

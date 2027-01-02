@@ -38,11 +38,12 @@ internal data class DuplicateScheduledMessageOutcome(
 
 internal fun SchedulerViewModel.duplicateScheduledMessage(request: DuplicateScheduledMessageRequest) {
     if (request.scheduledForEpochMillis <= request.nowEpochMillis) {
-        transientStatusMessage.value =
+        emitStatusFeedback(
             SchedulerStatusBannerState(
                 fallbackMessage = appContext.getString(R.string.scheduler_status_choose_future_time),
                 statusDisplay = SchedulerStatusMessage.ChooseFutureTime,
-            )
+            ),
+        )
         return
     }
     runAction(
@@ -55,7 +56,7 @@ internal fun SchedulerViewModel.duplicateScheduledMessage(request: DuplicateSche
         val outcome =
             executeDuplicateScheduledMessage(ledgerDao, radioDispatcher, dispatcherProvider, request)
                 ?: error("Unable to duplicate scheduled message")
-        transientStatusMessage.value = buildDuplicateStatusBanner(appContext, outcome)
+        emitStatusFeedback(buildDuplicateStatusBanner(appContext, outcome))
     }
 }
 
