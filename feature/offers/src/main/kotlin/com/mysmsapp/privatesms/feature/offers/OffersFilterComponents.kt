@@ -141,20 +141,41 @@ internal fun OffersSecondaryFiltersSection(
     selectedSort: OfferSortOption = OfferSortOption.EXPIRING_SOONEST,
     onOpenSortPicker: () -> Unit = {},
 ) {
+    val hasFilterDrawerOptions = brands.isNotEmpty() || categories.isNotEmpty()
     val activeFilterCount =
         (if (selectedBrand != null) 1 else 0) +
-            (if (selectedCategory != null) 1 else 0) +
-            (if (selectedSort != OfferSortOption.EXPIRING_SOONEST) 1 else 0)
+            (if (selectedCategory != null) 1 else 0)
+    val sortChipLabel =
+        stringResource(
+            R.string.offers_sort_chip,
+            stringResource(selectedSort.labelRes),
+        )
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OffersSecondaryFiltersToggleChip(
-            expanded = expanded,
-            activeFilterCount = activeFilterCount,
-            onToggleExpanded = onToggleExpanded,
-        )
-        if (expanded) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hasFilterDrawerOptions) {
+                OffersSecondaryFiltersToggleChip(
+                    expanded = expanded,
+                    activeFilterCount = activeFilterCount,
+                    onToggleExpanded = onToggleExpanded,
+                )
+            }
+            PrivateSmsFilterChip(
+                selected = selectedSort != OfferSortOption.EXPIRING_SOONEST,
+                onClick = onOpenSortPicker,
+                label = { Text(text = sortChipLabel) },
+                role = Role.Button,
+                modifier = Modifier.testTag(OffersTestTags.SORT_CHIP),
+            )
+        }
+        if (expanded && hasFilterDrawerOptions) {
             OffersSecondaryFilterRow(
                 brands = brands,
                 selectedBrand = selectedBrand,
@@ -162,8 +183,6 @@ internal fun OffersSecondaryFiltersSection(
                 categories = categories,
                 selectedCategory = selectedCategory,
                 onSelectCategory = onSelectCategory,
-                selectedSort = selectedSort,
-                onOpenSortPicker = onOpenSortPicker,
             )
         }
     }
@@ -269,34 +288,15 @@ internal fun OffersSecondaryFilterRow(
     selectedCategory: OfferCategory?,
     onSelectCategory: (OfferCategory?) -> Unit,
     modifier: Modifier = Modifier,
-    selectedSort: OfferSortOption = OfferSortOption.EXPIRING_SOONEST,
-    onOpenSortPicker: () -> Unit = {},
 ) {
     val selectedBrandDisplayName =
         brands.firstOrNull { it.normalizedKey == selectedBrand }?.displayName
     PrivateSmsSingleSelectChipGroup(
         layout = SingleSelectChipLayout.FlowWrap,
         modifier = modifier.testTag(OffersTestTags.CATEGORY_FILTERS_ROW),
-        leadingAccessory = {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                val sortChipLabel =
-                    stringResource(
-                        R.string.offers_sort_chip,
-                        stringResource(selectedSort.labelRes),
-                    )
-                PrivateSmsFilterChip(
-                    selected = selectedSort != OfferSortOption.EXPIRING_SOONEST,
-                    onClick = onOpenSortPicker,
-                    label = { Text(text = sortChipLabel) },
-                    role = Role.Button,
-                    modifier = Modifier.testTag(OffersTestTags.SORT_CHIP),
-                )
-                if (brands.isNotEmpty()) {
+        leadingAccessory =
+            if (brands.isNotEmpty()) {
+                {
                     val brandChipLabel =
                         if (selectedBrandDisplayName != null) {
                             stringResource(R.string.offers_filter_brand_selected, selectedBrandDisplayName)
@@ -311,8 +311,9 @@ internal fun OffersSecondaryFilterRow(
                         modifier = Modifier.testTag(OffersTestTags.BRAND_FILTER_CHIP),
                     )
                 }
-            }
-        },
+            } else {
+                null
+            },
     ) {
         categories.forEach { category ->
             val isSelected = selectedCategory == category

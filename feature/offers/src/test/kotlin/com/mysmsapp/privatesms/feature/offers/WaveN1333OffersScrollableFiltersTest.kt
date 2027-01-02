@@ -4,11 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +69,7 @@ class WaveN1333OffersScrollableFiltersTest {
         composeRule.onNodeWithTag(OffersTestTags.SEARCH_INPUT).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.FILTER_ALL_ACTIVE).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
     }
@@ -102,6 +106,7 @@ class WaveN1333OffersScrollableFiltersTest {
         composeRule.onNodeWithTag(OffersTestTags.SEARCH_INPUT).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.FILTER_ALL_ACTIVE).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertIsDisplayed()
 
         composeRule
@@ -112,6 +117,7 @@ class WaveN1333OffersScrollableFiltersTest {
         composeRule.onNodeWithTag(OffersTestTags.couponCard("offer-16")).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.SEARCH_INPUT).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.FILTER_ALL_ACTIVE).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
     }
 
@@ -149,16 +155,25 @@ class WaveN1333OffersScrollableFiltersTest {
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        assertSecondaryFiltersToggleState(
+            expectedState = "Collapsed",
+            expectedActionLabel = "Show brand and category filters",
+        )
+        composeRule
+            .onNodeWithTag(OffersTestTags.SORT_CHIP)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
 
         composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).performClick()
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        assertSecondaryFiltersToggleState(
+            expectedState = "Expanded",
+            expectedActionLabel = "Hide brand and category filters",
+        )
         composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.BRAND_FILTER_CHIP).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).assertIsDisplayed()
@@ -170,6 +185,18 @@ class WaveN1333OffersScrollableFiltersTest {
             .onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
         composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertIsDisplayed()
+    }
+
+    private fun assertSecondaryFiltersToggleState(
+        expectedState: String,
+        expectedActionLabel: String,
+    ) {
+        val toggleNode = composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE)
+        toggleNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expectedState))
+        assertEquals(
+            expectedActionLabel,
+            toggleNode.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+        )
     }
 
     @Test
@@ -236,7 +263,7 @@ class WaveN1333OffersScrollableFiltersTest {
     }
 
     @Test
-    fun secondaryFilters_countNonDefaultSortInBadgeAndKeepCollapsedToggleSelected() {
+    fun sortChip_staysVisibleOutsideFiltersDrawer_andNonDefaultSortDoesNotBadgeOrAutoExpandFilters() {
         var selectedSort by mutableStateOf(OfferSortOption.EXPIRING_SOONEST)
         var selectedBrand by mutableStateOf<String?>(null)
 
@@ -267,32 +294,77 @@ class WaveN1333OffersScrollableFiltersTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).assertIsDisplayed().assertIsNotSelected()
         composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
 
         selectedSort = OfferSortOption.NEWEST_RECEIVED
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertIsDisplayed()
-        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertIsNotSelected()
+        composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithText("Sort: Newest received").assertIsDisplayed()
 
         selectedBrand = "swiggy"
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertIsSelected()
-        composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).assertIsDisplayed().assertIsSelected()
 
         selectedBrand = null
         selectedSort = OfferSortOption.MERCHANT_AZ
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertIsSelected()
-        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertIsNotSelected()
+        composeRule.onNodeWithTag(OffersTestTags.SORT_CHIP).assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithText("Sort: Merchant A–Z").assertIsDisplayed()
+    }
+
+    @Test
+    fun sortChip_remainsVisibleWhenBrandsAndCategoriesAreEmpty() {
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            visibleOffers = listOf(sampleOffer("offer-1", "Swiggy")),
+                            availableBrands = emptyList(),
+                            availableCategories = emptyList(),
+                            activeCount = 1,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onOpenSourceSms = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(OffersTestTags.SORT_CHIP)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
     }
 
     @Test

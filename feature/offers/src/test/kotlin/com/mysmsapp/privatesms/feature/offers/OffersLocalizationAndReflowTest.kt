@@ -395,6 +395,7 @@ class OffersLocalizationAndReflowTest {
             OffersTestTags.FILTER_USED,
             OffersTestTags.FILTER_EXPIRED,
             OffersTestTags.SECONDARY_FILTERS_TOGGLE,
+            OffersTestTags.SORT_CHIP,
         ).forEach { tag ->
             val bounds = composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
             assertTrue("Expected chip '$tag' not to clip past 320dp right edge", bounds.right <= screenRight)
