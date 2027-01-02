@@ -463,6 +463,10 @@
     <string name="inbox_media_type_audio">audio</string>
     <string name="inbox_media_type_photo">photo</string>
     <string name="inbox_media_type_file">file</string>
+    <plurals name="inbox_draft_handoff_attachments_truncated_notice">
+        <item quantity="one">1 attachment wasn\'t carried over because this thread reached the %2$d-attachment MMS limit.</item>
+        <item quantity="other">%1$d attachments weren\'t carried over because this thread reached the %2$d-attachment MMS limit.</item>
+    </plurals>
     <plurals name="inbox_batch_deleted_summary">
         <item quantity="one">Deleted 1 message</item>
         <item quantity="other">Deleted %1$d messages</item>

@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteDao
 import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
+import com.mysmsapp.privatesms.core.database.ThreadReplyDraftMetadataKeys
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
@@ -2132,7 +2133,14 @@ class LiveConversationViewModel(
         val draft: String,
         val subject: String,
         val attachments: List<DraftMmsAttachment>,
-    )
+        val handoffStatusMessage: String? = null,
+    ) {
+        val isEmpty: Boolean
+            get() {
+                val hasDraftContent = draft.isNotBlank() || subject.isNotBlank() || attachments.isNotEmpty()
+                return !hasDraftContent && handoffStatusMessage == null
+            }
+    }
 
     private suspend fun restorePersistedDraft(
         threadId: Long,
@@ -2140,18 +2148,19 @@ class LiveConversationViewModel(
         expectedGeneration: Long,
     ) {
         val restored = loadPersistedDraftAndSubject(threadId = threadId, address = address)
-        if (bindGeneration.get() != expectedGeneration) return
-        if (restored.draft.isBlank() && restored.subject.isBlank() && restored.attachments.isEmpty()) return
+        if (bindGeneration.get() != expectedGeneration || restored.isEmpty) return
         applyRestoredDraftToState(restored)
     }
 
     private fun applyRestoredDraftToState(restored: RestoredPersistedDraft) {
         val (appliedBody, appliedSubject) = applyRestoredTextToReplyDraftState(restored)
         var appliedAttachments = false
+        val hasHandoffNotice = restored.handoffStatusMessage != null
         _uiState.update { current ->
             val canApplyAttachments = restored.attachments.isNotEmpty() && current.pendingAttachments.isEmpty()
             appliedAttachments = canApplyAttachments
-            if (!appliedBody && !appliedSubject && !canApplyAttachments) {
+            val hasDraftUpdates = appliedBody || appliedSubject || canApplyAttachments
+            if (!hasDraftUpdates && !hasHandoffNotice) {
                 current
             } else {
                 mergeRestoredDraftIntoUiState(
@@ -2202,7 +2211,8 @@ class LiveConversationViewModel(
             replySubject = if (appliedSubject && current.replySubject.isEmpty()) restored.subject else current.replySubject,
             isSubjectFieldVisible = current.isSubjectFieldVisible || appliedSubject,
             pendingAttachments = if (appliedAttachments) restored.attachments else current.pendingAttachments,
-            isDraftSaved = true,
+            mmsStatusMessage = restored.handoffStatusMessage ?: current.mmsStatusMessage,
+            isDraftSaved = if (appliedBody || appliedSubject || appliedAttachments) true else current.isDraftSaved,
         )
 
     private fun startObservingLiveThreadUpdates(
@@ -3852,7 +3862,9 @@ class LiveConversationViewModel(
                 }
             val subjectKey = replySubjectDraftMetadataKey(threadId = threadId, address = address)
             val attachmentsKey = replyAttachmentsDraftMetadataKey(threadId = threadId, address = address)
-            val keys = listOfNotNull(draftKey, subjectKey, attachmentsKey).distinct()
+            val handoffNoticeKey =
+                ThreadReplyDraftMetadataKeys.replyDraftHandoffNoticeKey(threadId = threadId, address = address)
+            val keys = listOfNotNull(draftKey, subjectKey, attachmentsKey, handoffNoticeKey).distinct()
             val valuesByKey =
                 if (keys.isEmpty()) {
                     emptyMap()
@@ -3883,12 +3895,44 @@ class LiveConversationViewModel(
                     attachmentsKey = attachmentsKey,
                     rawAttachments = attachmentsKey?.let { valuesByKey[it] },
                 )
+            val handoffStatusMessage =
+                consumeDraftHandoffNotice(
+                    noticeKey = handoffNoticeKey,
+                    rawNotice = handoffNoticeKey?.let { valuesByKey[it] },
+                )
             RestoredPersistedDraft(
                 draft = resolvedDraft,
                 subject = resolvedSubject,
                 attachments = resolvedAttachments,
+                handoffStatusMessage = handoffStatusMessage,
             )
         }
+
+    private suspend fun consumeDraftHandoffNotice(
+        noticeKey: String?,
+        rawNotice: String?,
+    ): String? {
+        if (noticeKey == null || rawNotice.isNullOrBlank()) return null
+        runCatching { appMetadataDao?.deleteByKey(noticeKey) }
+            .onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }
+        val (droppedCount, maxAttachments) =
+            ThreadReplyDraftMetadataKeys.parseAttachmentOverflowNotice(rawNotice) ?: return null
+        val fallback =
+            if (droppedCount == 1) {
+                "1 attachment wasn't carried over because this thread reached the $maxAttachments-attachment MMS limit."
+            } else {
+                "$droppedCount attachments weren't carried over because this thread reached the $maxAttachments-attachment MMS limit."
+            }
+        return resolveQuantityText(
+            resId = R.plurals.inbox_draft_handoff_attachments_truncated_notice,
+            quantity = droppedCount,
+            fallback = fallback,
+            droppedCount,
+            maxAttachments,
+        )
+    }
 
     private suspend fun resolveRestoredAttachments(
         attachmentsKey: String?,
@@ -4099,6 +4143,8 @@ class LiveConversationViewModel(
         val key = replyDraftMetadataKey(threadId = threadId, address = address)
         val subjectKey = replySubjectDraftMetadataKey(threadId = threadId, address = address)
         val attachmentsKey = replyAttachmentsDraftMetadataKey(threadId = threadId, address = address)
+        val handoffNoticeKey =
+            ThreadReplyDraftMetadataKeys.replyDraftHandoffNoticeKey(threadId = threadId, address = address)
         withContext(ioDispatcher) {
             telephonyThreadRepository.clearDraft(threadId = threadId, fallbackAddress = address)
             if (key != null) {
@@ -4110,6 +4156,9 @@ class LiveConversationViewModel(
             if (attachmentsKey != null) {
                 deletePersistedStagedDraftFiles(attachmentsKey)
                 appMetadataDao?.deleteByKey(attachmentsKey)
+            }
+            if (handoffNoticeKey != null) {
+                appMetadataDao?.deleteByKey(handoffNoticeKey)
             }
             draftMmsAttachmentStore?.deleteStagedAttachments(inMemoryAttachments)
         }
@@ -11573,9 +11622,6 @@ class LiveConversationViewModel(
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
         private const val DEFAULT_SEND_DELAY_TICK_MS = 1_000L
         private const val CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS = 150L
-        private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
-        private const val REPLY_SUBJECT_DRAFT_KEY_PREFIX = "reply_draft_subject:"
-        private const val REPLY_ATTACHMENTS_DRAFT_KEY_PREFIX = "reply_draft_attachments:"
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
         private const val CHAT_SNOOZE_METADATA_PREFIX = "chat_snooze:"
         private const val CHAT_NOTIF_MODE_METADATA_PREFIX = "chat_notif_mode:"
@@ -11594,38 +11640,17 @@ class LiveConversationViewModel(
         internal fun replyDraftMetadataKey(
             threadId: Long,
             address: String,
-        ): String? {
-            val trimmed = address.trim()
-            return when {
-                threadId > 0L -> "${REPLY_DRAFT_KEY_PREFIX}thread:$threadId"
-                trimmed.isNotEmpty() -> "${REPLY_DRAFT_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
-                else -> null
-            }
-        }
+        ): String? = ThreadReplyDraftMetadataKeys.replyDraftKey(threadId = threadId, address = address)
 
         internal fun replySubjectDraftMetadataKey(
             threadId: Long,
             address: String,
-        ): String? {
-            val trimmed = address.trim()
-            return when {
-                threadId > 0L -> "${REPLY_SUBJECT_DRAFT_KEY_PREFIX}thread:$threadId"
-                trimmed.isNotEmpty() -> "${REPLY_SUBJECT_DRAFT_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
-                else -> null
-            }
-        }
+        ): String? = ThreadReplyDraftMetadataKeys.replySubjectDraftKey(threadId = threadId, address = address)
 
         internal fun replyAttachmentsDraftMetadataKey(
             threadId: Long,
             address: String,
-        ): String? {
-            val trimmed = address.trim()
-            return when {
-                threadId > 0L -> "${REPLY_ATTACHMENTS_DRAFT_KEY_PREFIX}thread:$threadId"
-                trimmed.isNotEmpty() -> "${REPLY_ATTACHMENTS_DRAFT_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
-                else -> null
-            }
-        }
+        ): String? = ThreadReplyDraftMetadataKeys.replyAttachmentsDraftKey(threadId = threadId, address = address)
 
         internal fun threadSimMetadataKey(
             threadId: Long,

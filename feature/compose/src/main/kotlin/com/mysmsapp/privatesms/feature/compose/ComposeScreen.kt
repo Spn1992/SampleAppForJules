@@ -966,8 +966,22 @@ class ComposeViewModel(
             inboxThreadSummaryDao = inboxThreadSummaryDao,
             telephonyThreadRepository = telephonyThreadRepository,
         )
+    private val draftHandoffCoordinator =
+        ComposeDraftHandoffCoordinator(
+            appMetadataDao = appMetadataDao,
+            telephonyThreadRepository = telephonyThreadRepository,
+            draftStorage = draftStorage,
+            ioDispatcher = ioDispatcher,
+        )
     private var draftPersistJob: Job? = null
+    private var attachmentStagingJob: Job? = null
     private var accessibilityRecommendedSendDelayMillis: Long? = null
+
+    @Volatile
+    private var suppressDraftPersistOnExit: Boolean = false
+
+    @Volatile
+    private var isHandingOffExistingConversation: Boolean = false
 
     @Volatile
     private var hasLoadedSmsSendDelay: Boolean = false
@@ -3164,6 +3178,7 @@ class ComposeViewModel(
 
     fun persistDraftImmediately() {
         draftPersistJob?.cancel()
+        if (suppressDraftPersistOnExit) return
         val snapshot = _uiState.value
         if (snapshot.sentSuccessfully || snapshot.scheduledSuccessfully || snapshot.isEditingScheduledSms) {
             return
@@ -3174,8 +3189,58 @@ class ComposeViewModel(
             }
     }
 
+    /**
+     * Transfers unsent compose text, MMS subject, and staged attachments into [target] before
+     * navigating to the existing conversation and popping Compose. Clears compose-only draft keys
+     * without deleting transferred staged attachment files and suppresses exit re-persistence.
+     *
+     * Returns `false` if [target] is invalid, vaulted (fail-closed), or Compose is currently
+     * sending/editing a scheduled message or already handing off.
+     */
+    @Suppress("ReturnCount")
+    suspend fun handoffDraftToExistingConversation(target: ComposeExistingConversationTarget): Boolean {
+        val trimmedAddress = target.senderAddress.trim()
+        if (target.threadId <= 0L || trimmedAddress.isEmpty()) return false
+        val currentState = _uiState.value
+        if (currentState.isEditingScheduledSms || currentState.isSendCountdownActive || currentState.isSending) {
+            return false
+        }
+        if (isHandingOffExistingConversation) return false
+        isHandingOffExistingConversation = true
+        try {
+            val vaultSnapshot = existingConversationResolver.loadVaultSnapshotOrNull()
+            if (vaultSnapshot == null || vaultSnapshot.isVaulted(threadId = target.threadId, address = trimmedAddress)) {
+                return false
+            }
+            attachmentStagingJob?.join()
+            draftPersistJob?.cancel()
+            suppressDraftPersistOnExit = true
+            val snapshot = _uiState.value
+            draftHandoffCoordinator.handoffToExistingThread(
+                target = target.copy(senderAddress = trimmedAddress),
+                body = snapshot.body,
+                subject = snapshot.subject,
+                attachments = snapshot.pendingAttachments,
+                roleHeld = smsRoleController.isSmsRoleHeld(),
+            )
+            _uiState.update { current ->
+                current.copy(
+                    body = "",
+                    subject = "",
+                    isSubjectFieldVisible = false,
+                    pendingAttachments = emptyList(),
+                    mmsBudget = null,
+                    isDraftSaved = false,
+                )
+            }
+            return true
+        } finally {
+            isHandingOffExistingConversation = false
+        }
+    }
+
     private fun scheduleDraftPersist() {
-        if (_uiState.value.isEditingScheduledSms) return
+        if (suppressDraftPersistOnExit || _uiState.value.isEditingScheduledSms) return
         draftPersistJob?.cancel()
         draftPersistJob =
             viewModelScope.launch {
@@ -3185,6 +3250,7 @@ class ComposeViewModel(
     }
 
     private suspend fun persistDraftSnapshot(snapshot: ComposeUiState) {
+        if (suppressDraftPersistOnExit) return
         if (snapshot.sentSuccessfully || snapshot.scheduledSuccessfully || snapshot.isEditingScheduledSms) {
             return
         }
@@ -3268,33 +3334,34 @@ class ComposeViewModel(
     ) {
         if (uris.isEmpty() || _uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
         val subId = _uiState.value.selectedSubscriptionId
-        viewModelScope.launch {
-            val inspected =
-                withContext(ioDispatcher) {
-                    inspectAndValidateSharedAttachments(uris, subId, preExistingError)
+        attachmentStagingJob =
+            viewModelScope.launch {
+                val inspected =
+                    withContext(ioDispatcher) {
+                        inspectAndValidateSharedAttachments(uris, subId, preExistingError)
+                    }
+                var shouldRecalculate = false
+                var retainedUris = emptySet<String>()
+                _uiState.update { current ->
+                    val transition =
+                        applyValidatedSharedAttachments(current, inspected.validAttachments, inspected.errors)
+                    shouldRecalculate = transition.shouldRecalculate
+                    retainedUris = transition.nextState.pendingAttachments.mapTo(HashSet()) { it.uri }
+                    transition.nextState
                 }
-            var shouldRecalculate = false
-            var retainedUris = emptySet<String>()
-            _uiState.update { current ->
-                val transition =
-                    applyValidatedSharedAttachments(current, inspected.validAttachments, inspected.errors)
-                shouldRecalculate = transition.shouldRecalculate
-                retainedUris = transition.nextState.pendingAttachments.mapTo(HashSet()) { it.uri }
-                transition.nextState
-            }
-            val orphanedStaged = inspected.newlyStagedAttachments.filter { it.uri !in retainedUris }
-            if (orphanedStaged.isNotEmpty()) {
-                withContext(ioDispatcher) {
-                    draftMmsAttachmentStore?.deleteStagedAttachments(orphanedStaged)
+                val orphanedStaged = inspected.newlyStagedAttachments.filter { it.uri !in retainedUris }
+                if (orphanedStaged.isNotEmpty()) {
+                    withContext(ioDispatcher) {
+                        draftMmsAttachmentStore?.deleteStagedAttachments(orphanedStaged)
+                    }
+                }
+                if (shouldRecalculate) {
+                    recalculateMmsBudget()
+                }
+                if (inspected.validAttachments.isNotEmpty()) {
+                    scheduleDraftPersist()
                 }
             }
-            if (shouldRecalculate) {
-                recalculateMmsBudget()
-            }
-            if (inspected.validAttachments.isNotEmpty()) {
-                scheduleDraftPersist()
-            }
-        }
     }
 
     private data class InspectedSharedAttachments(
@@ -5177,7 +5244,12 @@ fun ComposeRoute(
         },
         onRetryStatusActionClick = viewModel::onRetryStatusAction,
         onBackClick = requestExitCompose,
-        onOpenExistingConversation = onOpenExistingConversation,
+        onOpenExistingConversation =
+            buildComposeExistingConversationClickHandler(
+                coroutineScope = coroutineScope,
+                viewModel = viewModel,
+                onOpenExistingConversation = onOpenExistingConversation,
+            ),
         onDismissAttachmentValidationError = viewModel::dismissAttachmentValidationError,
         onToggleSignatureEnabled = viewModel::setSignatureEnabled,
         onToggleSimpleCharacters = viewModel::setSimpleCharactersEnabled,
