@@ -110,11 +110,39 @@ data class ThreadUnreadStatusProjection(
     val latestMessageIsRead: Boolean,
 )
 
+/**
+ * Narrow 5-column projection for Direct Share shortcut resolution, avoiding full-table
+ * `SELECT *` reads of unused columns on `inbox_thread_summaries`.
+ */
+data class DirectShareThreadSummaryProjection(
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "sender_address")
+    val senderAddress: String,
+    @ColumnInfo(name = "snippet")
+    val snippet: String,
+    @ColumnInfo(name = "latest_message_is_mms")
+    val latestMessageIsMms: Boolean,
+    @ColumnInfo(name = "timestamp_epoch_ms")
+    val timestampEpochMs: Long,
+)
+
 @Dao
 @Suppress("TooManyFunctions")
 interface InboxThreadSummaryDao {
     @Query("SELECT * FROM inbox_thread_summaries ORDER BY timestamp_epoch_ms DESC")
     suspend fun getAll(): List<InboxThreadSummaryEntity>
+
+    suspend fun getDirectShareSummaries(): List<DirectShareThreadSummaryProjection> =
+        getAll().map { entity ->
+            DirectShareThreadSummaryProjection(
+                threadId = entity.threadId,
+                senderAddress = entity.senderAddress,
+                snippet = entity.snippet,
+                latestMessageIsMms = entity.latestMessageIsMms,
+                timestampEpochMs = entity.timestampEpochMs,
+            )
+        }
 
     suspend fun getUnreadSummaries(): List<UnreadInboxThreadSummaryProjection> =
         getAll()
@@ -336,6 +364,20 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
             },
         )
     }
+
+    @Query(
+        """
+        SELECT
+            thread_id,
+            sender_address,
+            snippet,
+            latest_message_is_mms,
+            timestamp_epoch_ms
+        FROM inbox_thread_summaries
+        ORDER BY timestamp_epoch_ms DESC
+        """,
+    )
+    abstract override suspend fun getDirectShareSummaries(): List<DirectShareThreadSummaryProjection>
 
     @Query(
         """
