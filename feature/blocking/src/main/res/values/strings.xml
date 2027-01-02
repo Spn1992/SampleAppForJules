@@ -483,7 +483,6 @@
     <string name="blocking_starter_pack_political_desc">Blocks unsolicited campaign, rally, donation, and voting texts.</string>
     <string name="blocking_status_starter_pack_applied_format">Applied %1$s: added %2$s.</string>
     <string name="blocking_status_starter_pack_applied_with_duplicates_format">Applied %1$s: added %2$s, skipped %3$s.</string>
-    <string name="blocking_status_starter_pack_applied_detailed_format">Applied %1$s: %2$s.</string>
     <string name="blocking_status_starter_pack_applied_reenabled_format">Applied %1$s: %2$s.</string>
     <string name="blocking_status_starter_pack_applied_added_reenabled_format">Applied %1$s: added %2$s, %3$s.</string>
     <string name="blocking_status_starter_pack_applied_reenabled_skipped_format">Applied %1$s: %2$s, skipped %3$s.</string>
