@@ -6,9 +6,12 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ActiveBillReminderSummary
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
@@ -304,6 +307,78 @@ class WidgetObserverDebounceTest {
 
             observerJob.cancel()
         }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun preRegisteredVaultContactChangesAndCorruptionTriggerUpcomingBillsWidgetRefresh() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            val syncDb = buildDirectExecutorDatabase()
+            try {
+                val preRegStore = VaultPreRegisteredContactsStore(syncDb.appMetadataDao())
+                val resolver = VaultMembershipResolver(syncDb.vaultTrashDao(), preRegStore)
+                val remindersFlow =
+                    MutableStateFlow(
+                        listOf(
+                            sampleActiveBillSummary("bill-vault", "Vaulted Bill", baseTs, 100_000L)
+                                .copy(conversationSender = "+15550107788"),
+                            sampleActiveBillSummary("bill-public", "Public Bill", baseTs + 1_000L, 200_000L)
+                                .copy(conversationSender = "+15550199999"),
+                        ),
+                    )
+                val refreshCount = AtomicInteger(0)
+                val observerJob =
+                    launch {
+                        collectUpcomingBillsWidgetRefreshes(
+                            remindersFlow = remindersFlow,
+                            vaultSnapshotFlow = resolver.observeSnapshot(),
+                            debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                            onRefresh = { refreshCount.incrementAndGet() },
+                        )
+                    }
+                runCurrent()
+                advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+                runCurrent()
+                assertEquals("Initial combined snapshot must not trigger a widget refresh", 0, refreshCount.get())
+
+                preRegStore.registerContact(rawAddress = "+15550107788", nowMillis = baseTs)
+                runCurrent()
+                advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+                runCurrent()
+                assertEquals("Pre-registering a Vault contact must refresh upcoming bills widget", 1, refreshCount.get())
+
+                preRegStore.removeContact(addressOrNormalized = "+15550107788")
+                runCurrent()
+                advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+                runCurrent()
+                assertEquals("Removing a pre-registered Vault contact must refresh upcoming bills widget", 2, refreshCount.get())
+
+                syncDb.appMetadataDao().upsert(
+                    AppMetadataEntity(
+                        metadataKey = VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS,
+                        metadataValue = "broken-json",
+                        createdAtEpochMillis = baseTs + 2L,
+                        updatedAtEpochMillis = baseTs + 2L,
+                    ),
+                )
+                runCurrent()
+                advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+                runCurrent()
+                assertEquals("Corrupting pre-registered contacts JSON must refresh upcoming bills widget", 3, refreshCount.get())
+
+                observerJob.cancel()
+            } finally {
+                syncDb.close()
+            }
+        }
+
+    private fun buildDirectExecutorDatabase(): PrivateSmsDatabase =
+        Room
+            .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
+            .build()
 
     private fun sampleActiveBillSummary(
         id: String,

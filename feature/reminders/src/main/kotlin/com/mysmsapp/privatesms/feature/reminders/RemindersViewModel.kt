@@ -309,10 +309,27 @@ class RemindersViewModel(
 
     private val visibleRemindersFlow: Flow<List<ReminderWithSchedules>> =
         remindersStreamRetryTrigger.flatMapLatest {
-            reminderDao
-                .observeNonDismissedRemindersWithSchedules()
-                .onEach { failedLoadStreamsFlow.update { it - LoadStream.REMINDERS } }
-                .distinctUntilChanged()
+            combine(
+                reminderDao
+                    .observeNonDismissedRemindersWithSchedules()
+                    .onEach { failedLoadStreamsFlow.update { it - LoadStream.REMINDERS } }
+                    .distinctUntilChanged(),
+                vaultGuard.vaultMembershipSnapshotFlow,
+            ) { reminders, vaultSnapshot ->
+                if (vaultSnapshot == null) {
+                    emptyList()
+                } else if (vaultSnapshot.isEmpty || reminders.isEmpty()) {
+                    reminders
+                } else {
+                    reminders.filterNot { bundle ->
+                        vaultSnapshot.isVaulted(
+                            threadId = bundle.reminder.sourceThreadId,
+                            normalizedSenderKey = bundle.reminder.normalizedSenderKey,
+                            senderAddress = bundle.reminder.conversationSender,
+                        )
+                    }
+                }
+            }.distinctUntilChanged()
                 .catch { throwable ->
                     if (throwable is CancellationException) throw throwable
                     failedLoadStreamsFlow.update { it + LoadStream.REMINDERS }

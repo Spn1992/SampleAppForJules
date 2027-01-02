@@ -14,6 +14,8 @@ import com.mysmsapp.privatesms.core.database.ActiveBillReminderSummary
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
@@ -44,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -115,6 +118,9 @@ class PrivateSmsApplication :
 
     @Inject
     lateinit var reminderScheduleDao: Lazy<ReminderScheduleDao>
+
+    @Inject
+    lateinit var vaultMembershipResolver: Lazy<VaultMembershipResolver>
 
     @Inject
     lateinit var passbookPrivacyPreferencesStore: Lazy<PassbookPrivacyPreferencesStore>
@@ -363,8 +369,15 @@ class PrivateSmsApplication :
 
             override suspend fun collectUpcomingBills() {
                 if (!::reminderScheduleDao.isInitialized) return
+                val vaultSnapshotFlow =
+                    if (::vaultMembershipResolver.isInitialized) {
+                        vaultMembershipResolver.get().observeSnapshot()
+                    } else {
+                        flowOf(VaultMembershipSnapshot.EMPTY)
+                    }
                 collectUpcomingBillsWidgetRefreshes(
                     remindersFlow = reminderScheduleDao.get().observeActiveBillSummaries(),
+                    vaultSnapshotFlow = vaultSnapshotFlow,
                     debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
                     onRefresh = {
                         UpcomingBillsWidgetProvider.requestRefresh(this@PrivateSmsApplication)
@@ -685,14 +698,62 @@ internal suspend fun collectHideBalancesWidgetRefreshes(
         }
 }
 
+internal data class WidgetUpcomingBillsRefreshSignature(
+    val isVaultSnapshotUnavailable: Boolean,
+    val vaultedThreadIds: Set<Long>,
+    val vaultedNormalizedAddresses: Set<String>,
+    val visibleBills: List<WidgetUpcomingBillSignature>,
+) {
+    companion object {
+        fun from(
+            reminders: List<ActiveBillReminderSummary>,
+            vaultSnapshot: VaultMembershipSnapshot?,
+        ): WidgetUpcomingBillsRefreshSignature {
+            if (vaultSnapshot == null) {
+                return WidgetUpcomingBillsRefreshSignature(
+                    isVaultSnapshotUnavailable = true,
+                    vaultedThreadIds = emptySet(),
+                    vaultedNormalizedAddresses = emptySet(),
+                    visibleBills = emptyList(),
+                )
+            }
+            val visibleReminders =
+                if (vaultSnapshot.isEmpty || reminders.isEmpty()) {
+                    reminders
+                } else {
+                    reminders.filterNot { bill ->
+                        vaultSnapshot.isVaulted(
+                            threadId = bill.sourceThreadId,
+                            normalizedSenderKey = bill.normalizedSenderKey,
+                            senderAddress = bill.conversationSender,
+                        )
+                    }
+                }
+            return WidgetUpcomingBillsRefreshSignature(
+                isVaultSnapshotUnavailable = false,
+                vaultedThreadIds = vaultSnapshot.vaultedThreadIds,
+                vaultedNormalizedAddresses = vaultSnapshot.vaultedNormalizedAddresses,
+                visibleBills = projectWidgetUpcomingBillsSignature(visibleReminders),
+            )
+        }
+    }
+}
+
 @OptIn(FlowPreview::class)
 internal suspend fun collectUpcomingBillsWidgetRefreshes(
     remindersFlow: Flow<List<ActiveBillReminderSummary>>,
+    vaultSnapshotFlow: Flow<VaultMembershipSnapshot> = flowOf(VaultMembershipSnapshot.EMPTY),
     debounceMs: Long = WIDGET_THREADS_DEBOUNCE_MS,
     onRefresh: () -> Unit,
 ) {
-    remindersFlow
-        .map(::projectWidgetUpcomingBillsSignature)
+    val safeVaultSnapshotFlow: Flow<VaultMembershipSnapshot?> =
+        vaultSnapshotFlow
+            .map<VaultMembershipSnapshot, VaultMembershipSnapshot?> { it }
+            .catch { throwable ->
+                if (throwable is CancellationException) throw throwable
+                emit(null)
+            }
+    combine(remindersFlow, safeVaultSnapshotFlow, WidgetUpcomingBillsRefreshSignature::from)
         .distinctUntilChanged()
         .drop(1)
         .debounce(debounceMs)

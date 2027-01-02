@@ -231,6 +231,12 @@ data class ActiveBillReminderSummary(
     val amountPaise: Long? = null,
     @ColumnInfo(name = "paid_amount_paise")
     val paidAmountPaise: Long = 0L,
+    @ColumnInfo(name = "source_thread_id")
+    val sourceThreadId: Long? = null,
+    @ColumnInfo(name = "normalized_sender_key")
+    val normalizedSenderKey: String? = null,
+    @ColumnInfo(name = "conversation_sender")
+    val conversationSender: String? = null,
 ) {
     val remainingAmountPaise: Long?
         get() = amountPaise?.let { total -> (total - paidAmountPaise).coerceAtLeast(0L) }
@@ -705,7 +711,10 @@ interface ReminderScheduleDao {
                       AND p.cycle_event_epoch_millis = r.event_epoch_millis
                 ),
                 0
-            ) AS paid_amount_paise
+            ) AS paid_amount_paise,
+            r.source_thread_id,
+            r.normalized_sender_key,
+            r.conversation_sender
         FROM reminders r
         WHERE r.status = 'ACTIVE'
           AND r.reminder_type = 'BILL'

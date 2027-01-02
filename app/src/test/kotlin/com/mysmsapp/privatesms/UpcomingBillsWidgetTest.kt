@@ -17,11 +17,14 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
@@ -540,6 +543,57 @@ class UpcomingBillsWidgetTest {
             } catch (_: CancellationException) {
                 // Expected cancellation propagation.
             }
+        }
+
+    @Test
+    fun preRegisteredVaultBillsAreExcludedAndMalformedJsonFailsClosedToLoadError() =
+        runBlocking {
+            val now = 1_760_000_000_000L
+            val dayMs = 24L * 60L * 60L * 1000L
+            val preRegStore = VaultPreRegisteredContactsStore(db.appMetadataDao())
+            preRegStore.registerContact(rawAddress = "+15550107788", nowMillis = now)
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), preRegStore)
+
+            db.reminderScheduleDao().upsertReminders(
+                listOf(
+                    sampleBillReminder("bill-prereg-sender", "Vaulted Card", now + dayMs, 400_000L)
+                        .copy(conversationSender = "+1 (555) 010-7788"),
+                    sampleBillReminder("bill-prereg-key", "Vaulted Loan", now + 2 * dayMs, 300_000L)
+                        .copy(normalizedSenderKey = "+15550107788"),
+                    sampleBillReminder("bill-public", "Public Electricity", now + 3 * dayMs, 150_000L)
+                        .copy(conversationSender = "+15550199999"),
+                    sampleBillReminder("bill-manual", "Manual Rent", now + 4 * dayMs, 250_000L),
+                ),
+            )
+
+            val deps =
+                UpcomingBillsWidgetDependencies(
+                    vaultAuthSessionManager = newVaultAuth(appLockEnabled = false),
+                    financeAuthSessionManager = newFinanceAuth(financeLockEnabled = false),
+                    reminderScheduleDao = db.reminderScheduleDao(),
+                    vaultMembershipResolver = resolver,
+                    passbookPrivacyPreferencesStore = PassbookPrivacyPreferencesStore(db.appMetadataDao()),
+                    nowEpochMs = now,
+                )
+
+            val filteredState = loadUpcomingBillsWidgetState(isUserUnlocked = true, dependencies = deps)
+            assertTrue("Expected Content state, got $filteredState", filteredState is UpcomingBillsWidgetState.Content)
+            val content = filteredState as UpcomingBillsWidgetState.Content
+            assertEquals(2, content.unpaidBillsCount)
+            assertEquals(400_000L, content.unpaidBillsTotalPaise)
+            assertEquals(listOf("bill-public", "bill-manual"), content.rows.map { it.reminderId })
+
+            // Malformed JSON must fail closed to LoadError
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS,
+                    metadataValue = "broken-json",
+                    createdAtEpochMillis = now + 1L,
+                    updatedAtEpochMillis = now + 1L,
+                ),
+            )
+            val failClosedState = loadUpcomingBillsWidgetState(isUserUnlocked = true, dependencies = deps)
+            assertEquals(UpcomingBillsWidgetState.LoadError, failClosedState)
         }
 
     @Test

@@ -16,6 +16,8 @@ import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -3762,6 +3764,7 @@ class PassbookViewModel(
     private val receiptAttachmentRepository: PassbookReceiptAttachmentRepository? = null,
     private val customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
     private val scopedInboxRepository: ScopedInboxRepository? = null,
+    private val vaultMembershipResolver: VaultMembershipResolver? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -3783,6 +3786,7 @@ class PassbookViewModel(
         receiptAttachmentRepository: PassbookReceiptAttachmentRepository,
         customSmsParserRuleRepository: CustomSmsParserRuleRepository,
         scopedInboxRepository: ScopedInboxRepository,
+        vaultMembershipResolver: VaultMembershipResolver,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -3806,6 +3810,7 @@ class PassbookViewModel(
         receiptAttachmentRepository = receiptAttachmentRepository,
         customSmsParserRuleRepository = customSmsParserRuleRepository,
         scopedInboxRepository = scopedInboxRepository,
+        vaultMembershipResolver = vaultMembershipResolver,
     )
 
     private data class LedgerTimeConfig(
@@ -4147,6 +4152,17 @@ class PassbookViewModel(
         }
     }
 
+    private fun observeVaultSnapshotOrFailClosed(): Flow<VaultMembershipSnapshot?> {
+        val resolver = vaultMembershipResolver ?: return flowOf(VaultMembershipSnapshot.EMPTY)
+        return resolver
+            .observeSnapshot()
+            .map<VaultMembershipSnapshot, VaultMembershipSnapshot?> { it }
+            .catch { throwable ->
+                if (throwable is CancellationException) throw throwable
+                emit(null)
+            }
+    }
+
     private fun observeCardBillReminders() {
         val dao = reminderScheduleDao ?: return
         viewModelScope.launch(defaultDispatcher) {
@@ -4154,8 +4170,30 @@ class PassbookViewModel(
                 _uiState
                     .map { it.summary.accounts to it.summary.settledActivity }
                     .distinctUntilChanged()
+            val remindersFlow =
+                combine(
+                    dao.observeNonDismissedRemindersWithSchedules().catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        emit(emptyList())
+                    },
+                    observeVaultSnapshotOrFailClosed(),
+                ) { reminders, vaultSnapshot ->
+                    if (vaultSnapshot == null) {
+                        emptyList()
+                    } else if (vaultSnapshot.isEmpty || reminders.isEmpty()) {
+                        reminders
+                    } else {
+                        reminders.filterNot { bundle ->
+                            vaultSnapshot.isVaulted(
+                                threadId = bundle.reminder.sourceThreadId,
+                                normalizedSenderKey = bundle.reminder.normalizedSenderKey,
+                                senderAddress = bundle.reminder.conversationSender,
+                            )
+                        }
+                    }
+                }.distinctUntilChanged()
             combine(
-                dao.observeNonDismissedRemindersWithSchedules().catch { emit(emptyList()) },
+                remindersFlow,
                 accountsAndTxnsFlow,
             ) { reminders: List<ReminderWithSchedules>, (accounts, settledActivity) ->
                 PassbookCardBillDueMatcher.matchCardBills(

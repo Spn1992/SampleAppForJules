@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
@@ -16,6 +17,8 @@ import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
@@ -314,6 +317,139 @@ class RemindersViewModelVaultIsolationTest {
                 }
             assertEquals(emptyList<String>(), failClosedState.needsAttentionMessages.map { it.scheduleUuid })
         }
+
+    @Test
+    fun preRegisteredVaultContactRemindersAreHiddenAcrossAllSectionsAndFailClosedOnCorruptedJson() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val preRegStore = VaultPreRegisteredContactsStore(database.appMetadataDao())
+            preRegStore.registerContact(rawAddress = "+15550107788", nowMillis = now)
+
+            database.reminderScheduleDao().upsertReminders(
+                listOf(
+                    // Pre-registered vaulted reminders across all three sections
+                    sampleReminder(
+                        reminderId = "vault-suggested",
+                        status = ReminderStatus.SUGGESTED,
+                        reminderType = ReminderType.BILL,
+                        dueEpochMillis = now + 60_000L,
+                        conversationSender = "+1 (555) 010-7788",
+                    ),
+                    sampleReminder(
+                        reminderId = "vault-active",
+                        status = ReminderStatus.ACTIVE,
+                        reminderType = ReminderType.BILL,
+                        dueEpochMillis = now + 120_000L,
+                        normalizedSenderKey = "+15550107788",
+                    ),
+                    sampleReminder(
+                        reminderId = "vault-completed",
+                        status = ReminderStatus.COMPLETED,
+                        reminderType = ReminderType.BILL,
+                        dueEpochMillis = now - 60_000L,
+                        conversationSender = "+15550107788",
+                    ),
+                    // Public reminders across all three sections + standalone manual CUSTOM reminder
+                    sampleReminder(
+                        reminderId = "public-suggested",
+                        status = ReminderStatus.SUGGESTED,
+                        reminderType = ReminderType.BILL,
+                        dueEpochMillis = now + 60_000L,
+                        conversationSender = "+15550199999",
+                    ),
+                    sampleReminder(
+                        reminderId = "public-active",
+                        status = ReminderStatus.ACTIVE,
+                        reminderType = ReminderType.BILL,
+                        dueEpochMillis = now + 120_000L,
+                        conversationSender = "+15550199999",
+                    ),
+                    sampleReminder(
+                        reminderId = "manual-custom-active",
+                        status = ReminderStatus.ACTIVE,
+                        reminderType = ReminderType.CUSTOM,
+                        dueEpochMillis = now + 180_000L,
+                        sourceThreadId = null,
+                        normalizedSenderKey = null,
+                        conversationSender = null,
+                    ),
+                    sampleReminder(
+                        reminderId = "public-completed",
+                        status = ReminderStatus.COMPLETED,
+                        reminderType = ReminderType.BILL,
+                        dueEpochMillis = now - 60_000L,
+                        conversationSender = "+15550199999",
+                    ),
+                ),
+            )
+
+            val vaultAuth = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+            val viewModel =
+                buildViewModel(
+                    vaultAuthSessionManager = vaultAuth,
+                    vaultMembershipResolver = VaultMembershipResolver(database.vaultTrashDao(), preRegStore),
+                )
+
+            val uiState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first {
+                        !it.isLoading &&
+                            it.suggestedReminders.isNotEmpty() &&
+                            it.activeReminders.isNotEmpty() &&
+                            it.completedReminders.isNotEmpty()
+                    }
+                }
+            assertEquals(listOf("public-suggested"), uiState.suggestedReminders.map { it.reminderId })
+            assertEquals(
+                listOf("public-active", "manual-custom-active"),
+                uiState.activeReminders.map { it.reminderId },
+            )
+            assertEquals(listOf("public-completed"), uiState.completedReminders.map { it.reminderId })
+
+            // Malformed JSON must fail closed across all three reminder sections
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS,
+                    metadataValue = "broken-json",
+                    createdAtEpochMillis = now + 1L,
+                    updatedAtEpochMillis = now + 1L,
+                ),
+            )
+            val failClosedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first {
+                        !it.isLoading &&
+                            it.suggestedReminders.isEmpty() &&
+                            it.activeReminders.isEmpty() &&
+                            it.completedReminders.isEmpty()
+                    }
+                }
+            assertEquals(emptyList<String>(), failClosedState.suggestedReminders.map { it.reminderId })
+            assertEquals(emptyList<String>(), failClosedState.activeReminders.map { it.reminderId })
+            assertEquals(emptyList<String>(), failClosedState.completedReminders.map { it.reminderId })
+        }
+
+    private fun sampleReminder(
+        reminderId: String,
+        status: ReminderStatus,
+        reminderType: ReminderType,
+        dueEpochMillis: Long,
+        sourceThreadId: Long? = null,
+        normalizedSenderKey: String? = null,
+        conversationSender: String? = null,
+    ): ReminderEntity =
+        ReminderEntity(
+            reminderId = reminderId,
+            reminderType = reminderType.name,
+            title = "Reminder $reminderId",
+            eventEpochMillis = dueEpochMillis,
+            status = status.name,
+            createdAtEpochMillis = dueEpochMillis - 10_000L,
+            updatedAtEpochMillis = dueEpochMillis - 10_000L,
+            sourceThreadId = sourceThreadId,
+            normalizedSenderKey = normalizedSenderKey,
+            conversationSender = conversationSender,
+        )
 
     private fun buildViewModel(
         ledgerDao: com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao = database.scheduledMessageLedgerDao(),

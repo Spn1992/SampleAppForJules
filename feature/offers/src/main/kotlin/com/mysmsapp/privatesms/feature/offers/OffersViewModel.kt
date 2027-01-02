@@ -11,6 +11,8 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.database.PromoOptOutStore
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
 import com.mysmsapp.privatesms.core.model.PromoOptOutMode
 import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -627,6 +630,7 @@ class OffersViewModel
         onScheduleExpiryRemindersBatch: (suspend (List<OfferExpiryReminderRequest>) -> Unit)? = null,
         onCancelExpiryRemindersBatch: (suspend (reminderIds: List<String>) -> Unit)? = null,
         private val promoOptOutStore: PromoOptOutStore? = null,
+        private val vaultMembershipResolver: VaultMembershipResolver? = null,
     ) : ViewModel() {
         internal constructor(
             extractedOfferDao: ExtractedOfferDao,
@@ -656,6 +660,7 @@ class OffersViewModel
             extractedOfferDao: ExtractedOfferDao,
             bookmarkStore: OfferBookmarkStore,
             promoOptOutStore: PromoOptOutStore,
+            vaultMembershipResolver: VaultMembershipResolver,
             @ApplicationContext context: Context,
         ) : this(
             extractedOfferDao = extractedOfferDao,
@@ -674,6 +679,7 @@ class OffersViewModel
             loadViewMode = { readViewModePreference(context) },
             persistViewMode = { viewMode -> writeViewModePreference(context, viewMode) },
             promoOptOutStore = promoOptOutStore,
+            vaultMembershipResolver = vaultMembershipResolver,
         )
 
         private val queryFlow = MutableStateFlow("")
@@ -762,6 +768,17 @@ class OffersViewModel
         val events: Flow<OffersUiEvent> = eventsChannel.receiveAsFlow()
         val expiredClearEvents: Flow<ExpiredOffersClearedEvent> = expiredClearEventsChannel.receiveAsFlow()
 
+        private fun observeVaultSnapshotOrFailClosed(): Flow<VaultMembershipSnapshot?> {
+            val resolver = vaultMembershipResolver ?: return flowOf(VaultMembershipSnapshot.EMPTY)
+            return resolver
+                .observeSnapshot()
+                .map<VaultMembershipSnapshot, VaultMembershipSnapshot?> { it }
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    emit(null)
+                }
+        }
+
         @OptIn(ExperimentalCoroutinesApi::class)
         private val offersStreamFlow: Flow<OffersStreamState> =
             loadRetryTrigger
@@ -770,9 +787,24 @@ class OffersViewModel
                         isStreamFailed = false
                         emit(OffersStreamState.Loading)
                         emitAll(
-                            extractedOfferDao
-                                .observeVisibleOffers(nowMillis = clockMillis())
-                                .distinctUntilChanged()
+                            combine(
+                                extractedOfferDao.observeVisibleOffers(nowMillis = clockMillis()),
+                                observeVaultSnapshotOrFailClosed(),
+                            ) { entities, vaultSnapshot ->
+                                if (vaultSnapshot == null) {
+                                    emptyList()
+                                } else if (vaultSnapshot.isEmpty || entities.isEmpty()) {
+                                    entities
+                                } else {
+                                    entities.filterNot { offer ->
+                                        vaultSnapshot.isVaulted(
+                                            threadId = offer.sourceThreadId,
+                                            normalizedSenderKey = offer.normalizedSenderKey,
+                                            senderAddress = offer.senderAddress,
+                                        )
+                                    }
+                                }
+                            }.distinctUntilChanged()
                                 .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
                                     isStreamFailed = false
                                     val (statusesById, expiriesById) =

@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -77,6 +78,7 @@ class UpcomingBillsWidgetProvider : AppWidgetProvider() {
                     vaultAuthSessionManager = entryPoint.vaultAuthSessionManager(),
                     financeAuthSessionManager = entryPoint.financeAuthSessionManager(),
                     reminderScheduleDao = entryPoint.reminderScheduleDao(),
+                    vaultMembershipResolver = entryPoint.vaultMembershipResolver(),
                     passbookPrivacyPreferencesStore = entryPoint.passbookPrivacyPreferencesStore(),
                     previewPreferencesStore = entryPoint.notificationPreviewPreferencesStore(),
                     defaultBillTitle = context.getString(R.string.widget_bills_default_title),
@@ -121,6 +123,8 @@ interface UpcomingBillsWidgetEntryPoint {
     fun financeAuthSessionManager(): FinanceAuthSessionManager
 
     fun reminderScheduleDao(): ReminderScheduleDao
+
+    fun vaultMembershipResolver(): VaultMembershipResolver
 
     fun passbookPrivacyPreferencesStore(): PassbookPrivacyPreferencesStore
 
