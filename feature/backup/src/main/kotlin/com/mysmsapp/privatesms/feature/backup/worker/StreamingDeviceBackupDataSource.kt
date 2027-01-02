@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
@@ -20,6 +21,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
@@ -159,6 +161,10 @@ internal class StreamingDeviceBackupDataSource(
     private var cachedMmsAddressByThreadId: Map<Long, String>? = null
     private var cachedNormalizedAddressByThreadId: Map<Long, String>? = null
     private var cachedFinanceTransactions: List<FinanceTransactionRecord>? = null
+    private var cachedVaultMembershipSnapshot: VaultMembershipSnapshot? = null
+    private var cachedVaultedThreads: List<VaultedThreadEntity>? = null
+    private var cachedCaptureSuppressionFilter: CaptureVaultSuppressionFilter? = null
+    private var cachedPlaintextSuppressionFilter: TelephonySuppressionFilter? = null
     private var capturedSmsWatermarkSummary: TelephonyWatermarkSummary? = null
     private var capturedMmsWatermarkSummary: TelephonyWatermarkSummary? = null
 
@@ -254,6 +260,7 @@ internal class StreamingDeviceBackupDataSource(
         cachedFinanceTransactions = null
         cachedHiddenMetasByProtocol = null
         cachedSettings = null
+        clearCachedSuppressionState()
         capturedSmsWatermarkSummary = null
         capturedMmsWatermarkSummary = null
         while (true) {
@@ -287,16 +294,86 @@ internal class StreamingDeviceBackupDataSource(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun loadCaptureVaultSuppressionFilter(): CaptureVaultSuppressionFilter =
-        try {
-            val vaultTrashDao = database.vaultTrashDao()
-            val vaultSnapshot =
+    private fun clearCachedSuppressionState() {
+        cachedVaultMembershipSnapshot = null
+        cachedVaultedThreads = null
+        cachedCaptureSuppressionFilter = null
+        cachedPlaintextSuppressionFilter = null
+    }
+
+    private suspend fun loadSessionVaultMembershipSnapshot(): VaultMembershipSnapshot {
+        if (!lightweightWatermarkMode) {
+            cachedVaultMembershipSnapshot?.let { return it }
+        }
+        val vaultTrashDao = database.vaultTrashDao()
+        val existingThreads = if (!lightweightWatermarkMode) cachedVaultedThreads else null
+        val snapshot =
+            if (existingThreads != null) {
+                val preRegistered = VaultPreRegisteredContactsStore(database.appMetadataDao()).getNormalizedAddressesStrict()
+                VaultMembershipResolver.buildSnapshot(
+                    vaultedThreads = existingThreads,
+                    preRegisteredAddresses = preRegistered,
+                )
+            } else {
                 VaultMembershipResolver(
                     vaultTrashDao = vaultTrashDao,
                     appMetadataDao = database.appMetadataDao(),
                 ).loadSnapshot()
-            val tombstones = vaultTrashDao.getAllSuppressionTombstones()
+            }
+        if (!lightweightWatermarkMode) {
+            cachedVaultMembershipSnapshot = snapshot
+            cachedVaultedThreads = snapshot.vaultedThreads
+        }
+        return snapshot
+    }
+
+    private suspend fun loadSessionVaultedThreads(): List<VaultedThreadEntity> {
+        if (!lightweightWatermarkMode) {
+            cachedVaultedThreads?.let { return it }
+            cachedVaultMembershipSnapshot?.vaultedThreads?.let {
+                cachedVaultedThreads = it
+                return it
+            }
+        }
+        val threads = database.vaultTrashDao().getAllVaultedThreads()
+        if (!lightweightWatermarkMode) {
+            cachedVaultedThreads = threads
+        }
+        return threads
+    }
+
+    private suspend fun loadSessionPlaintextSuppressionFilter(): TelephonySuppressionFilter {
+        if (!lightweightWatermarkMode) {
+            cachedPlaintextSuppressionFilter?.let { return it }
+            cachedCaptureSuppressionFilter?.let { captureFilter ->
+                val derived =
+                    TelephonySuppressionFilter(
+                        suppressedSmsProviderIds = captureFilter.suppressedSmsProviderIds,
+                        suppressedMmsProviderIds = captureFilter.suppressedMmsProviderIds,
+                        vaultedThreadIds = captureFilter.vaultSnapshot.vaultedThreadIds,
+                        vaultedNormalizedAddresses = captureFilter.vaultSnapshot.vaultedNormalizedAddresses,
+                        failClosed = false,
+                    )
+                cachedPlaintextSuppressionFilter = derived
+                return derived
+            }
+        }
+        val loaded = TelephonySuppressionFilter.loadFromDatabase(database)
+        if (!lightweightWatermarkMode && !loaded.failClosed) {
+            cachedPlaintextSuppressionFilter = loaded
+        }
+        return loaded
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadCaptureVaultSuppressionFilter(): CaptureVaultSuppressionFilter {
+        if (!lightweightWatermarkMode) {
+            cachedCaptureSuppressionFilter?.let { return it }
+        }
+        return try {
+            val vaultTrashDao = database.vaultTrashDao()
+            val vaultSnapshot = loadSessionVaultMembershipSnapshot()
+            val tombstones = vaultTrashDao.getSuppressionTombstoneProviderIds()
             val suppressedSmsIds = HashSet<Long>()
             val suppressedMmsIds = HashSet<Long>()
             for (tombstone in tombstones) {
@@ -311,13 +388,18 @@ internal class StreamingDeviceBackupDataSource(
                 vaultSnapshot = vaultSnapshot,
                 suppressedSmsProviderIds = suppressedSmsIds,
                 suppressedMmsProviderIds = suppressedMmsIds,
-            )
+            ).also { filter ->
+                if (!lightweightWatermarkMode) {
+                    cachedCaptureSuppressionFilter = filter
+                }
+            }
         } catch (ce: CancellationException) {
             currentCoroutineContext().ensureActive()
             throw IOException("Failed to load Vault suppression filter for backup", ce)
         } catch (e: Exception) {
             throw IOException("Failed to load Vault suppression filter for backup", e)
         }
+    }
 
     override fun smsMessages(): Flow<SmsMessageRecord> =
         flow {
@@ -516,10 +598,7 @@ internal class StreamingDeviceBackupDataSource(
             val vaultTrashDao = database.vaultTrashDao()
             val vaultSnapshot =
                 try {
-                    VaultMembershipResolver(
-                        vaultTrashDao = vaultTrashDao,
-                        appMetadataDao = database.appMetadataDao(),
-                    ).loadSnapshot()
+                    loadSessionVaultMembershipSnapshot()
                 } catch (ce: CancellationException) {
                     currentCoroutineContext().ensureActive()
                     throw IOException("Failed to load Vault membership snapshot for pinned messages backup", ce)
@@ -1390,7 +1469,7 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
-    override fun passbookReceiptAttachmentMetadata(): Flow<PassbookReceiptAttachmentWatermarkMetadata> =
+    private fun eligiblePassbookReceiptAttachmentEntities(): Flow<PassbookReceiptAttachmentEntity> =
         flow {
             val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
             if (entities.isEmpty()) return@flow
@@ -1412,6 +1491,13 @@ internal class StreamingDeviceBackupDataSource(
                 if (expectedSha256Hex.isBlank() || expectedSha256Hex.trim() != expectedSha256Hex) {
                     continue
                 }
+                emit(entity)
+            }
+        }
+
+    override fun passbookReceiptAttachmentMetadata(): Flow<PassbookReceiptAttachmentWatermarkMetadata> =
+        flow {
+            eligiblePassbookReceiptAttachmentEntities().collect { entity ->
                 emit(
                     PassbookReceiptAttachmentWatermarkMetadata(
                         attachmentId = entity.attachmentId,
@@ -1419,7 +1505,7 @@ internal class StreamingDeviceBackupDataSource(
                         displayName = entity.displayName,
                         mimeType = entity.mimeType,
                         plaintextByteSize = entity.plaintextByteSize,
-                        sha256Hex = expectedSha256Hex.lowercase(Locale.ROOT),
+                        sha256Hex = entity.sha256Hex.lowercase(Locale.ROOT),
                         imageWidth = entity.imageWidth,
                         imageHeight = entity.imageHeight,
                         pageCount = entity.pageCount,
@@ -1432,26 +1518,8 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun passbookReceiptAttachments(): Flow<PassbookReceiptAttachmentBackupRecord> =
         flow {
-            val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
-            if (entities.isEmpty()) return@flow
-            val candidateTransactionIds =
-                entities
-                    .asSequence()
-                    .map { it.transactionId.trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .toList()
-            if (candidateTransactionIds.isEmpty()) return@flow
-            val activeTransactionIds = loadActiveReceiptParentTransactionIds(candidateTransactionIds)
-            for (entity in entities) {
-                currentCoroutineContext().ensureActive()
-                if (entity.transactionId.trim() !in activeTransactionIds) {
-                    continue
-                }
+            eligiblePassbookReceiptAttachmentEntities().collect { entity ->
                 val expectedSha256Hex = entity.sha256Hex
-                if (expectedSha256Hex.isBlank() || expectedSha256Hex.trim() != expectedSha256Hex) {
-                    continue
-                }
                 val decryptedBytes =
                     runCatching {
                         receiptVaultCrypto.decryptReceipt(
@@ -1460,11 +1528,11 @@ internal class StreamingDeviceBackupDataSource(
                             mimeType = entity.mimeType,
                             expectedSha256Hex = expectedSha256Hex,
                         )
-                    }.getOrNull() ?: continue
+                    }.getOrNull() ?: return@collect
                 if (decryptedBytes.isEmpty() ||
                     decryptedBytes.size > PassbookReceiptVaultCrypto.MAX_RECEIPT_FILE_BYTES
                 ) {
-                    continue
+                    return@collect
                 }
                 val payloadBase64 = Base64.getEncoder().encodeToString(decryptedBytes)
                 emit(
@@ -1591,7 +1659,7 @@ internal class StreamingDeviceBackupDataSource(
             return emptyFlow()
         }
         return flow {
-            val suppressionFilter = TelephonySuppressionFilter.loadFromDatabase(database)
+            val suppressionFilter = loadSessionPlaintextSuppressionFilter()
             if (suppressionFilter.failClosed) return@flow
             val scopeFilter =
                 StreamingDeviceBackupPlaintextSupport.toScopeFilter(
@@ -1645,7 +1713,7 @@ internal class StreamingDeviceBackupDataSource(
             return emptyFlow()
         }
         return flow {
-            val suppressionFilter = TelephonySuppressionFilter.loadFromDatabase(database)
+            val suppressionFilter = loadSessionPlaintextSuppressionFilter()
             if (suppressionFilter.failClosed) return@flow
             val scopeFilter =
                 StreamingDeviceBackupPlaintextSupport.toScopeFilter(
@@ -1755,7 +1823,7 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun vaultedThreads(): Flow<VaultedThreadRecord> =
         flow {
-            for (entity in database.vaultTrashDao().getAllVaultedThreads()) {
+            for (entity in loadSessionVaultedThreads()) {
                 currentCoroutineContext().ensureActive()
                 emit(entity.toVaultedThreadRecord())
             }
@@ -1763,9 +1831,22 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun suppressionTombstones(): Flow<SuppressionTombstoneRecord> =
         flow {
-            for (entity in database.vaultTrashDao().getAllSuppressionTombstones()) {
+            val dao = database.vaultTrashDao()
+            var lastId = 0L
+            while (true) {
                 currentCoroutineContext().ensureActive()
-                emit(entity.toSuppressionTombstoneRecord())
+                val page =
+                    dao.getSuppressionTombstonesPage(
+                        afterTombstoneId = lastId,
+                        limit = TOMBSTONE_PAGE_SIZE,
+                    )
+                if (page.isEmpty()) break
+                for (entity in page) {
+                    currentCoroutineContext().ensureActive()
+                    emit(entity.toSuppressionTombstoneRecord())
+                }
+                lastId = page.last().tombstoneId
+                if (page.size < TOMBSTONE_PAGE_SIZE) break
             }
         }
 
@@ -1776,8 +1857,14 @@ internal class StreamingDeviceBackupDataSource(
         isRealVaultExportAuthorized: () -> Boolean,
         threadId: Long?,
         includedThreadIds: Set<Long>,
-    ): Int =
-        StreamingDeviceBackupPlaintextSupport.countPlaintextExportMessages(
+    ): Int {
+        currentCoroutineContext().ensureActive()
+        val effectiveThreadIds = StreamingDeviceBackupPlaintextSupport.resolveEffectiveThreadIds(threadId, includedThreadIds)
+        if (effectiveThreadIds != null && effectiveThreadIds.isEmpty()) {
+            return 0
+        }
+        val suppressionFilter = loadSessionPlaintextSuppressionFilter()
+        return StreamingDeviceBackupPlaintextSupport.countPlaintextExportMessages(
             contentResolver = context.contentResolver,
             database = database,
             hasMmsGateway = providerGateway != null,
@@ -1787,11 +1874,14 @@ internal class StreamingDeviceBackupDataSource(
             isRealVaultExportAuthorized = isRealVaultExportAuthorized,
             threadId = threadId,
             includedThreadIds = includedThreadIds,
+            suppressionFilter = suppressionFilter,
         )
+    }
 
     override suspend fun computeLightweightChangeWatermark(contentSelection: BackupContentSelection): String? {
         lightweightWatermarkMode = true
         cachedHiddenMetasByProtocol = null
+        clearCachedSuppressionState()
         return try {
             StreamingDeviceBackupLightweightSupport.computeLightweightWatermark(
                 contentResolver = context.contentResolver,
@@ -1804,6 +1894,7 @@ internal class StreamingDeviceBackupDataSource(
             )
         } finally {
             cachedHiddenMetasByProtocol = null
+            clearCachedSuppressionState()
             lightweightWatermarkMode = false
         }
     }
@@ -1811,6 +1902,7 @@ internal class StreamingDeviceBackupDataSource(
     companion object {
         private const val HIDDEN_PAGE_SIZE = 100
         private const val SMS_AUDIT_BATCH_SIZE = 250
+        private const val TOMBSTONE_PAGE_SIZE = 250
         private const val THREAD_KEY_PREFIX = "thread:"
     }
 }

@@ -119,7 +119,7 @@ internal data class TelephonySuppressionFilter(
             currentCoroutineContext().ensureActive()
             return try {
                 val vaultTrashDao = database.vaultTrashDao()
-                val tombstones = vaultTrashDao.getAllSuppressionTombstones()
+                val tombstones = vaultTrashDao.getSuppressionTombstoneProviderIds()
                 val smsIds = HashSet<Long>()
                 val mmsIds = HashSet<Long>()
                 for (tombstone in tombstones) {

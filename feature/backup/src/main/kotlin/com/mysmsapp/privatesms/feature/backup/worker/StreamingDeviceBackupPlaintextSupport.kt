@@ -3,10 +3,12 @@ package com.mysmsapp.privatesms.feature.backup.worker
 import android.content.ContentResolver
 import android.database.Cursor
 import android.database.sqlite.SQLiteException
+import android.net.Uri
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.PlaintextExportQueryFilter
 import kotlinx.coroutines.currentCoroutineContext
@@ -70,21 +72,22 @@ internal object StreamingDeviceBackupPlaintextSupport {
         isRealVaultExportAuthorized: () -> Boolean,
         threadId: Long?,
         includedThreadIds: Set<Long>,
+        suppressionFilter: TelephonySuppressionFilter? = null,
     ): Int {
         currentCoroutineContext().ensureActive()
         val effectiveThreadIds = resolveEffectiveThreadIds(threadId, includedThreadIds)
         if (effectiveThreadIds != null && effectiveThreadIds.isEmpty()) {
             return 0
         }
-        val suppressionFilter = TelephonySuppressionFilter.loadFromDatabase(database)
+        val resolvedSuppressionFilter = suppressionFilter ?: TelephonySuppressionFilter.loadFromDatabase(database)
         val scopeFilter = toScopeFilter(dateRangeFilter, effectiveThreadIds)
         var total = 0
-        if (!suppressionFilter.failClosed) {
+        if (!resolvedSuppressionFilter.failClosed) {
             total +=
                 countTelephonySmsMessagesFiltered(
                     contentResolver = contentResolver,
                     scopeFilter = scopeFilter,
-                    suppressionFilter = suppressionFilter,
+                    suppressionFilter = resolvedSuppressionFilter,
                 )
             if (includeMms && hasMmsGateway) {
                 currentCoroutineContext().ensureActive()
@@ -92,7 +95,7 @@ internal object StreamingDeviceBackupPlaintextSupport {
                     countTelephonyMmsMessagesFiltered(
                         contentResolver = contentResolver,
                         scopeFilter = scopeFilter,
-                        suppressionFilter = suppressionFilter,
+                        suppressionFilter = resolvedSuppressionFilter,
                     )
             }
         }
@@ -113,42 +116,60 @@ internal object StreamingDeviceBackupPlaintextSupport {
         database: PrivateSmsDatabase,
         filter: PlaintextExportQueryFilter,
         pageSize: Int,
-    ): List<MessageMetaEntity> {
-        val effectiveThreadIds = resolveEffectiveThreadIds(filter.threadId, filter.includedThreadIds)
-        if (effectiveThreadIds != null && effectiveThreadIds.isEmpty()) return emptyList()
-        val (startEpochMs, endEpochMs) = filter.dateRangeFilter?.normalizedBounds ?: (null to null)
-        val dao = database.vaultTrashDao()
-        if (effectiveThreadIds != null) {
-            currentCoroutineContext().ensureActive()
-            return dao.getHiddenSmsMessageMetasForThreads(
-                threadIds = effectiveThreadIds,
-                startEpochMs = startEpochMs,
-                endEpochMs = endEpochMs,
-            )
-        }
-        val result = ArrayList<MessageMetaEntity>()
-        var lastId = 0L
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val page =
-                dao.getHiddenSmsMessageMetasFilteredPage(
-                    afterMessageMetaId = lastId,
-                    limit = pageSize,
+    ): List<MessageMetaEntity> =
+        loadFilteredHiddenMetas(
+            database = database,
+            filter = filter,
+            pageSize = pageSize,
+            loadForThreads = { threadIds, startEpochMs, endEpochMs ->
+                getHiddenSmsMessageMetasForThreads(
+                    threadIds = threadIds,
                     startEpochMs = startEpochMs,
                     endEpochMs = endEpochMs,
                 )
-            if (page.isEmpty()) break
-            result.addAll(page)
-            lastId = page.last().messageMetaId
-            if (page.size < pageSize) break
-        }
-        return result
-    }
+            },
+            loadFilteredPage = { afterMessageMetaId, limit, startEpochMs, endEpochMs ->
+                getHiddenSmsMessageMetasFilteredPage(
+                    afterMessageMetaId = afterMessageMetaId,
+                    limit = limit,
+                    startEpochMs = startEpochMs,
+                    endEpochMs = endEpochMs,
+                )
+            },
+        )
 
     suspend fun loadFilteredHiddenMmsMetas(
         database: PrivateSmsDatabase,
         filter: PlaintextExportQueryFilter,
         pageSize: Int,
+    ): List<MessageMetaEntity> =
+        loadFilteredHiddenMetas(
+            database = database,
+            filter = filter,
+            pageSize = pageSize,
+            loadForThreads = { threadIds, startEpochMs, endEpochMs ->
+                getHiddenMmsMessageMetasForThreads(
+                    threadIds = threadIds,
+                    startEpochMs = startEpochMs,
+                    endEpochMs = endEpochMs,
+                )
+            },
+            loadFilteredPage = { afterMessageMetaId, limit, startEpochMs, endEpochMs ->
+                getHiddenMmsMessageMetasFilteredPage(
+                    afterMessageMetaId = afterMessageMetaId,
+                    limit = limit,
+                    startEpochMs = startEpochMs,
+                    endEpochMs = endEpochMs,
+                )
+            },
+        )
+
+    private suspend fun loadFilteredHiddenMetas(
+        database: PrivateSmsDatabase,
+        filter: PlaintextExportQueryFilter,
+        pageSize: Int,
+        loadForThreads: suspend VaultTrashDao.(Set<Long>, Long?, Long?) -> List<MessageMetaEntity>,
+        loadFilteredPage: suspend VaultTrashDao.(Long, Int, Long?, Long?) -> List<MessageMetaEntity>,
     ): List<MessageMetaEntity> {
         val effectiveThreadIds = resolveEffectiveThreadIds(filter.threadId, filter.includedThreadIds)
         if (effectiveThreadIds != null && effectiveThreadIds.isEmpty()) return emptyList()
@@ -156,23 +177,13 @@ internal object StreamingDeviceBackupPlaintextSupport {
         val dao = database.vaultTrashDao()
         if (effectiveThreadIds != null) {
             currentCoroutineContext().ensureActive()
-            return dao.getHiddenMmsMessageMetasForThreads(
-                threadIds = effectiveThreadIds,
-                startEpochMs = startEpochMs,
-                endEpochMs = endEpochMs,
-            )
+            return dao.loadForThreads(effectiveThreadIds, startEpochMs, endEpochMs)
         }
         val result = ArrayList<MessageMetaEntity>()
         var lastId = 0L
         while (true) {
             currentCoroutineContext().ensureActive()
-            val page =
-                dao.getHiddenMmsMessageMetasFilteredPage(
-                    afterMessageMetaId = lastId,
-                    limit = pageSize,
-                    startEpochMs = startEpochMs,
-                    endEpochMs = endEpochMs,
-                )
+            val page = dao.loadFilteredPage(lastId, pageSize, startEpochMs, endEpochMs)
             if (page.isEmpty()) break
             result.addAll(page)
             lastId = page.last().messageMetaId
@@ -190,7 +201,7 @@ internal object StreamingDeviceBackupPlaintextSupport {
         for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
             currentCoroutineContext().ensureActive()
             val predicate = BackupPreEstimatorSqlPredicates.buildSmsPredicate(chunkScope)
-            val cursor = querySmsCountCursor(contentResolver, predicate) ?: continue
+            val cursor = queryCountCursor(contentResolver, Telephony.Sms.CONTENT_URI, SMS_COUNT_PROJECTION, predicate) ?: continue
             total += cursor.use { PlaintextCountCursorHelper.countSmsCursorRows(it, chunkScope, suppressionFilter) }
         }
         return total
@@ -205,7 +216,7 @@ internal object StreamingDeviceBackupPlaintextSupport {
         for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
             currentCoroutineContext().ensureActive()
             val predicate = BackupPreEstimatorSqlPredicates.buildMmsPredicate(chunkScope)
-            val cursor = queryMmsCountCursor(contentResolver, predicate) ?: continue
+            val cursor = queryCountCursor(contentResolver, Telephony.Mms.CONTENT_URI, MMS_COUNT_PROJECTION, predicate) ?: continue
             total +=
                 PlaintextCountCursorHelper.countMmsCursorChunk(
                     contentResolver = contentResolver,
@@ -256,14 +267,16 @@ internal object StreamingDeviceBackupPlaintextSupport {
         return total
     }
 
-    private fun querySmsCountCursor(
+    private fun queryCountCursor(
         contentResolver: ContentResolver,
+        uri: Uri,
+        projection: Array<String>,
         predicate: TelephonyQueryPredicate,
     ): Cursor? =
         try {
             contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                SMS_COUNT_PROJECTION,
+                uri,
+                projection,
                 predicate.selection,
                 predicate.selectionArgs,
                 null,
@@ -271,43 +284,15 @@ internal object StreamingDeviceBackupPlaintextSupport {
         } catch (_: IllegalArgumentException) {
             BackupPreEstimatorSqlPredicates.queryFallback(
                 contentResolver = contentResolver,
-                uri = Telephony.Sms.CONTENT_URI,
-                projection = SMS_COUNT_PROJECTION,
+                uri = uri,
+                projection = projection,
                 hadSelection = predicate.selection != null,
             )
         } catch (_: SQLiteException) {
             BackupPreEstimatorSqlPredicates.queryFallback(
                 contentResolver = contentResolver,
-                uri = Telephony.Sms.CONTENT_URI,
-                projection = SMS_COUNT_PROJECTION,
-                hadSelection = predicate.selection != null,
-            )
-        }
-
-    private fun queryMmsCountCursor(
-        contentResolver: ContentResolver,
-        predicate: TelephonyQueryPredicate,
-    ): Cursor? =
-        try {
-            contentResolver.query(
-                Telephony.Mms.CONTENT_URI,
-                MMS_COUNT_PROJECTION,
-                predicate.selection,
-                predicate.selectionArgs,
-                null,
-            )
-        } catch (_: IllegalArgumentException) {
-            BackupPreEstimatorSqlPredicates.queryFallback(
-                contentResolver = contentResolver,
-                uri = Telephony.Mms.CONTENT_URI,
-                projection = MMS_COUNT_PROJECTION,
-                hadSelection = predicate.selection != null,
-            )
-        } catch (_: SQLiteException) {
-            BackupPreEstimatorSqlPredicates.queryFallback(
-                contentResolver = contentResolver,
-                uri = Telephony.Mms.CONTENT_URI,
-                projection = MMS_COUNT_PROJECTION,
+                uri = uri,
+                projection = projection,
                 hadSelection = predicate.selection != null,
             )
         }
