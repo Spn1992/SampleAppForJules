@@ -225,7 +225,6 @@
     <string name="settings_notifications_permission_granted">Granted</string>
     <string name="settings_notifications_permission_not_granted">Not granted</string>
     <string name="settings_notifications_system_settings_cta">System settings</string>
-    <string name="settings_notifications_all_channels_cta">All Notification Channels</string>
     <string name="settings_notifications_channel_open_cd">Open system notification settings for %1$s</string>
     <string name="settings_notifications_channel_row_cd">%1$s. Status: %2$s</string>
 
