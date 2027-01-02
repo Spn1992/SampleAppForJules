@@ -106,7 +106,9 @@ class BackupArchiveViewerUiTest {
             }
         }
 
-        composeRule.onNodeWithTag("saf_restore_view_backup_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("saf_archive_overflow_btn_${entry.name}").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saf_archive_view_btn_${entry.name}").assertIsDisplayed().performClick()
         assertEquals(entry, viewedEntry)
     }
 
@@ -137,7 +139,9 @@ class BackupArchiveViewerUiTest {
             }
         }
 
-        composeRule.onNodeWithTag("drive_restore_view_backup_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("drive_archive_overflow_btn_${archive.fileId}").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drive_archive_view_btn_${archive.fileId}").assertIsDisplayed().performClick()
         assertEquals(archive, viewedArchive)
     }
 

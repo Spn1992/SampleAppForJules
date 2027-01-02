@@ -12,7 +12,6 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -109,7 +108,7 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("drive_restore_picker_modal").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Restore from Google Drive")[1].assertIsDisplayed()
+        composeRule.onNodeWithText("Restore from Google Drive").assertIsDisplayed()
         composeRule.onNodeWithText("sms-backup-20261205-020000.psmsbak").assertIsDisplayed()
         composeRule.onNodeWithText("Latest").assertIsDisplayed()
         composeRule.onNodeWithTag("drive_archive_row_drive_arc_latest").assertIsSelected()
@@ -159,7 +158,12 @@ class BackupDriveRestoreUiAndViewModelTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("restore_backup_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_source_chooser_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("restore_drive_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("restore_psmsbak_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Wi-Fi only", substring = true).assertDoesNotExist()
 
         composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
@@ -187,23 +191,20 @@ class BackupDriveRestoreUiAndViewModelTest {
         val logger = PrivacySafeLogger()
         val repo =
             FakeBackupConfigRepository(
-                driveSyncStatus =
-                    DriveSyncStatus(
-                        enabled = true,
-                        scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
-                    ),
+                driveSyncStatus = DriveSyncStatus(enabled = true, scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE),
+            )
+        val orchestrator =
+            BackupOrchestrator(
+                configRepository = repo,
+                safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
+                driveSyncClient = DriveSyncClientFactory.create(logger),
+                logger = logger,
+                argon2Config = testArgon2Config(),
             )
         val viewModel =
             BackupSettingsViewModel(
                 configRepository = repo,
-                orchestrator =
-                    BackupOrchestrator(
-                        configRepository = repo,
-                        safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
-                        driveSyncClient = DriveSyncClientFactory.create(logger),
-                        logger = logger,
-                        argon2Config = testArgon2Config(),
-                    ),
+                orchestrator = orchestrator,
                 restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
                 options = BackupSettingsViewModelOptions(isDriveSupportedOverride = true, ioDispatcher = Dispatchers.Unconfined),
             )
@@ -221,7 +222,11 @@ class BackupDriveRestoreUiAndViewModelTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("restore_drive_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("restore_backup_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_source_chooser_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("restore_drive_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -232,21 +237,15 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.onNodeWithTag("schedule_row").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("schedule_wifi_only_switch").assertIsOn()
-        composeRule.onNodeWithTag("schedule_wifi_only_switch").performClick()
+        composeRule.onNodeWithTag("schedule_wifi_only_switch").assertIsOn().performClick()
         composeRule.waitForIdle()
-
         composeRule.onNodeWithTag("schedule_wifi_only_switch").assertIsOff()
         composeRule.onNodeWithTag("schedule_save_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(false, repo.getScheduleConfig().wifiOnlyForDriveMirror)
-        assertTrue(
-            !formatBackupScheduleSummary(
-                config = viewModel.uiState.value.scheduleConfig,
-                isDriveSupportedInFlavor = true,
-                isDriveSyncEnabled = true,
-            ).contains("Wi-Fi only"),
-        )
+        val summary =
+            formatBackupScheduleSummary(viewModel.uiState.value.scheduleConfig, isDriveSupportedInFlavor = true, isDriveSyncEnabled = true)
+        assertTrue(!summary.contains("Wi-Fi only"))
     }
 
     @Test

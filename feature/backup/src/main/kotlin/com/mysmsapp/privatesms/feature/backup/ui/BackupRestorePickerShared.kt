@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -23,9 +25,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,7 +88,9 @@ internal data class BackupRestorePickerTags(
     val continueBtnTag: String,
     val secondaryActionBtnTag: String,
     val archiveRowTagPrefix: String,
+    val archiveOverflowBtnTagPrefix: String,
     val archiveDeleteBtnTagPrefix: String,
+    val archiveViewMenuItemTagPrefix: String,
     val deleteConfirmDialogTag: String,
     val deleteConfirmBtnTag: String,
     val viewBackupBtnTag: String? = null,
@@ -154,6 +163,7 @@ internal fun <T> BackupRestorePickerBottomSheet(
         mutableStateOf(archives.firstOrNull()?.let(archiveKey))
     }
     var pendingDeleteArchiveKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedOverflowArchiveKey by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedArchive = archives.firstOrNull { archiveKey(it) == selectedKey } ?: archives.firstOrNull()
 
     BackupRestorePickerSheetShell(
@@ -171,19 +181,12 @@ internal fun <T> BackupRestorePickerBottomSheet(
             }
         },
         onSecondaryAction = onSecondaryAction,
-        onViewBackup =
-            onViewArchive?.let { callback ->
-                {
-                    if (selectedArchive != null) {
-                        callback(selectedArchive)
-                    }
-                }
-            },
     ) {
         archives.forEachIndexed { index, archive ->
             val key = archiveKey(archive)
             val name = archiveName(archive)
             val tagKey = archiveTestTagKey(archive)
+            val hasRowActions = onViewArchive != null || onDeleteArchive != null
             BackupRestoreArchiveRow(
                 archiveName = name,
                 metadata = formatMetadata(archive),
@@ -192,20 +195,72 @@ internal fun <T> BackupRestorePickerBottomSheet(
                 rowTestTag = "${tags.archiveRowTagPrefix}$tagKey",
                 onClick = { selectedKey = key },
                 trailingContent =
-                    if (onDeleteArchive != null) {
+                    if (hasRowActions) {
                         {
-                            IconButton(
-                                onClick = { pendingDeleteArchiveKey = key },
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("${tags.archiveDeleteBtnTagPrefix}$tagKey"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = stringResource(copy.deleteButtonContentDescriptionRes, name),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
+                            Box {
+                                IconButton(
+                                    onClick = { expandedOverflowArchiveKey = key },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("${tags.archiveOverflowBtnTagPrefix}$tagKey"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MoreVert,
+                                        contentDescription =
+                                            stringResource(R.string.backup_archive_row_more_actions_cd, name),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = expandedOverflowArchiveKey == key,
+                                    onDismissRequest = { expandedOverflowArchiveKey = null },
+                                ) {
+                                    if (onViewArchive != null && !copy.viewBackupLabel.isNullOrBlank()) {
+                                        DropdownMenuItem(
+                                            text = { Text(text = copy.viewBackupLabel) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Visibility,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                expandedOverflowArchiveKey = null
+                                                onViewArchive(archive)
+                                            },
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("${tags.archiveViewMenuItemTagPrefix}$tagKey"),
+                                        )
+                                    }
+                                    if (onDeleteArchive != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = stringResource(R.string.backup_archive_row_delete_menu_item),
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.DeleteOutline,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                )
+                                            },
+                                            onClick = {
+                                                expandedOverflowArchiveKey = null
+                                                pendingDeleteArchiveKey = key
+                                            },
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("${tags.archiveDeleteBtnTagPrefix}$tagKey"),
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -248,7 +303,6 @@ private fun BackupRestorePickerSheetShell(
     onRetry: () -> Unit,
     onContinue: () -> Unit,
     onSecondaryAction: () -> Unit,
-    onViewBackup: (() -> Unit)? = null,
     archiveListContent: @Composable () -> Unit,
 ) {
     MySmsModalBottomSheet(
@@ -262,9 +316,9 @@ private fun BackupRestorePickerSheetShell(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 24.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SectionHeader(
@@ -279,52 +333,59 @@ private fun BackupRestorePickerSheetShell(
                 )
             }
 
-            when {
-                isLoading ->
-                    BackupRestorePickerLoadingState(
-                        loadingTag = tags.loadingTag,
-                        contentDescription = copy.loadingContentDescription,
-                        label = copy.loadingLabel,
-                    )
-                !errorMessage.isNullOrBlank() ->
-                    BackupRestorePickerErrorState(
-                        errorMessage = errorMessage,
-                        errorBoxTag = tags.errorBoxTag,
-                        retryBtnTag = tags.retryBtnTag,
-                        onRetry = onRetry,
-                    )
-                isEmpty ->
-                    BackupRestorePickerEmptyState(
-                        emptyMessage = copy.emptyMessage,
-                        emptyIcon = copy.emptyIcon,
-                        emptyBoxTag = tags.emptyBoxTag,
-                        refreshBtnTag = tags.refreshEmptyBtnTag,
-                        refreshLabel = copy.refreshLabel,
-                        onRetry = onRetry,
-                    )
-                else ->
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .selectableGroup()
-                                .testTag(tags.archiveListTag),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        archiveListContent()
-                    }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+            ) {
+                when {
+                    isLoading ->
+                        BackupRestorePickerLoadingState(
+                            loadingTag = tags.loadingTag,
+                            contentDescription = copy.loadingContentDescription,
+                            label = copy.loadingLabel,
+                        )
+                    !errorMessage.isNullOrBlank() ->
+                        BackupRestorePickerErrorState(
+                            errorMessage = errorMessage,
+                            errorBoxTag = tags.errorBoxTag,
+                            retryBtnTag = tags.retryBtnTag,
+                            onRetry = onRetry,
+                        )
+                    isEmpty ->
+                        BackupRestorePickerEmptyState(
+                            emptyMessage = copy.emptyMessage,
+                            emptyIcon = copy.emptyIcon,
+                            emptyBoxTag = tags.emptyBoxTag,
+                            refreshBtnTag = tags.refreshEmptyBtnTag,
+                            refreshLabel = copy.refreshLabel,
+                            onRetry = onRetry,
+                        )
+                    else ->
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .selectableGroup()
+                                    .testTag(tags.archiveListTag),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            archiveListContent()
+                        }
+                }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
             BackupRestorePickerActions(
                 canContinue = canContinue,
                 continueLabel = copy.continueLabel,
                 continueBtnTag = tags.continueBtnTag,
-                viewBackupLabel = copy.viewBackupLabel,
-                viewBackupBtnTag = tags.viewBackupBtnTag,
                 secondaryActionLabel = copy.secondaryActionLabel,
                 secondaryActionBtnTag = tags.secondaryActionBtnTag,
                 onContinue = onContinue,
-                onViewBackup = onViewBackup,
                 onSecondaryAction = onSecondaryAction,
             )
         }
@@ -433,18 +494,15 @@ private fun BackupRestorePickerActions(
     canContinue: Boolean,
     continueLabel: String,
     continueBtnTag: String,
-    viewBackupLabel: String?,
-    viewBackupBtnTag: String?,
     secondaryActionLabel: String,
     secondaryActionBtnTag: String,
     onContinue: () -> Unit,
-    onViewBackup: (() -> Unit)?,
     onSecondaryAction: () -> Unit,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Button(
             onClick = onContinue,
@@ -466,27 +524,6 @@ private fun BackupRestorePickerActions(
                 text = continueLabel,
                 style = MaterialTheme.typography.labelLarge,
             )
-        }
-
-        if (onViewBackup != null && !viewBackupLabel.isNullOrBlank()) {
-            OutlinedButton(
-                onClick = onViewBackup,
-                enabled = canContinue,
-                shape = CircleShape,
-                border = BorderStroke(1.dp, extendedColors.controlBorder),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .let { mod -> if (viewBackupBtnTag != null) mod.testTag(viewBackupBtnTag) else mod },
-            ) {
-                Text(
-                    text = viewBackupLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
         }
 
         TextButton(
@@ -578,18 +615,28 @@ internal fun BackupRestoreArchiveRow(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    val hasMetadata = metadata.isNotBlank()
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = archiveName,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        if (hasMetadata) {
+                            Text(
+                                text = metadata,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        } else {
+                            Text(
+                                text = archiveName,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                         if (isLatest) {
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -604,11 +651,14 @@ internal fun BackupRestoreArchiveRow(
                             }
                         }
                     }
-                    Text(
-                        text = metadata,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (hasMetadata) {
+                        Text(
+                            text = archiveName,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             trailingContent?.invoke()

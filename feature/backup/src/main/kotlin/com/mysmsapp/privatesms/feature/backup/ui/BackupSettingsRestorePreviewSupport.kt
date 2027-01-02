@@ -30,6 +30,8 @@ internal fun buildPendingRestorePreviewState(
 ): Pair<BackupSettingsUiState, Boolean> =
     current.copy(
         isRestoring = false,
+        restoreProgressLabel = null,
+        activeRestoreSource = null,
         pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
         pendingRestoreConfirmation = null,
         pendingRestorePreview =

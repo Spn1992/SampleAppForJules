@@ -184,7 +184,9 @@ class BackupSubScreenHeaderAndStateRestorationTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("picker_row_arch-2").performScrollTo().performClick()
-        composeRule.onNodeWithTag("picker_del_arch-2").performScrollTo().performClick()
+        composeRule.onNodeWithTag("picker_overflow_arch-2").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("picker_del_arch-2").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("picker_del_dialog").assertIsDisplayed()
 
@@ -207,7 +209,9 @@ class BackupSubScreenHeaderAndStateRestorationTest {
             continueBtnTag = "picker_continue",
             secondaryActionBtnTag = "picker_secondary",
             archiveRowTagPrefix = "picker_row_",
+            archiveOverflowBtnTagPrefix = "picker_overflow_",
             archiveDeleteBtnTagPrefix = "picker_del_",
+            archiveViewMenuItemTagPrefix = "picker_view_",
             deleteConfirmDialogTag = "picker_del_dialog",
             deleteConfirmBtnTag = "picker_del_confirm",
         )
