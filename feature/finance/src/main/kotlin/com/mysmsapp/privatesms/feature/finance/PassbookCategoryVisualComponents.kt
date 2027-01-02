@@ -229,7 +229,7 @@ object PassbookCategoryVisualPalette {
                 labelResId = R.string.passbook_category_color_amber,
                 lightContainer = Color(0xFFFFE7B8),
                 lightContent = Color(0xFF7A4400),
-                lightAccent = Color(0xFFB26A00),
+                lightAccent = Color(0xFF8F5400),
                 darkContainer = Color(0xFF4D3208),
                 darkContent = Color(0xFFFFCE7A),
                 darkAccent = Color(0xFFFFB443),

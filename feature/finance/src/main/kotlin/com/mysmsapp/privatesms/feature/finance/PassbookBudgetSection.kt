@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -25,6 +28,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,9 +59,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PoliteStatusAnnouncement
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
@@ -68,8 +74,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
@@ -95,6 +103,9 @@ object PassbookBudgetTestTags {
     const val CATEGORY_BUDGETS_SCOPE_NOTE = "passbook_category_budgets_scope_note"
     const val CATEGORY_BUDGETS_MOVE_MONEY_BUTTON = "passbook_category_budgets_move_money_button"
     const val MOVE_MONEY_SHEET = "passbook_budget_move_money_sheet"
+    const val MOVE_MONEY_SOURCE_SELECTOR = "passbook_budget_move_money_source_selector"
+    const val MOVE_MONEY_TARGET_SELECTOR = "passbook_budget_move_money_target_selector"
+    const val MOVE_MONEY_PICKER_SHEET = "passbook_budget_move_money_picker_sheet"
     const val MOVE_MONEY_AMOUNT_INPUT = "passbook_budget_move_money_amount_input"
     const val MOVE_MONEY_AMOUNT_ERROR = "passbook_budget_move_money_amount_error"
     const val MOVE_MONEY_AMOUNT_REVEAL_BUTTON = "passbook_budget_move_money_amount_reveal_button"
@@ -2904,6 +2915,7 @@ internal fun PassbookMoveMoneySheet(
     var quickFillStatusPaise by remember(selectedTargetScopeKey) { mutableStateOf<Long?>(null) }
     var quickFillAnnouncementNonce by remember { mutableIntStateOf(0) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    var activePickerKind by remember { mutableStateOf<PassbookMoveMoneyPickerKind?>(null) }
 
     val hasUnsavedChanges =
         amountState.isDirty ||
@@ -3014,25 +3026,16 @@ internal fun PassbookMoveMoneySheet(
             }
         }
 
-        PassbookMoveMoneySourceSelector(
-            sourceOptions = sourceOptions,
-            selectedSourceScopeKey = selectedSourceScopeKey,
+        PassbookMoveMoneySourceSelectorRow(
+            selectedSource = selectedSource,
             hideBalances = effectiveHideBalances,
-            onSelectSource = { scopeKey ->
-                selectedSourceScopeKey = scopeKey
-                validationError = null
-            },
+            onClick = { activePickerKind = PassbookMoveMoneyPickerKind.SOURCE },
         )
 
-        PassbookMoveMoneyTargetSelector(
-            targetOptions = targetOptions,
-            selectedTargetScopeKey = selectedTargetScopeKey,
+        PassbookMoveMoneyTargetSelectorRow(
+            selectedTarget = selectedTarget,
             hideBalances = effectiveHideBalances,
-            onSelectTarget = { scopeKey ->
-                selectedTargetScopeKey = scopeKey
-                validationError = null
-                quickFillStatusPaise = null
-            },
+            onClick = { activePickerKind = PassbookMoveMoneyPickerKind.TARGET },
         )
 
         val amountFieldError =
@@ -3120,6 +3123,46 @@ internal fun PassbookMoveMoneySheet(
             )
         }
     }
+
+    when (activePickerKind) {
+        PassbookMoveMoneyPickerKind.SOURCE -> {
+            PassbookMoveMoneyCategoryPickerSheet(
+                title = stringResource(R.string.passbook_budget_move_money_source_label),
+                options = sourceOptions,
+                selectedScopeKey = selectedSourceScopeKey,
+                pickerKind = PassbookMoveMoneyPickerKind.SOURCE,
+                hideBalances = effectiveHideBalances,
+                onDismiss = { activePickerKind = null },
+                onSelectOption = { scopeKey ->
+                    selectedSourceScopeKey = scopeKey
+                    validationError = null
+                    activePickerKind = null
+                },
+            )
+        }
+        PassbookMoveMoneyPickerKind.TARGET -> {
+            PassbookMoveMoneyCategoryPickerSheet(
+                title = stringResource(R.string.passbook_budget_move_money_target_label),
+                options = targetOptions,
+                selectedScopeKey = selectedTargetScopeKey,
+                pickerKind = PassbookMoveMoneyPickerKind.TARGET,
+                hideBalances = effectiveHideBalances,
+                onDismiss = { activePickerKind = null },
+                onSelectOption = { scopeKey ->
+                    selectedTargetScopeKey = scopeKey
+                    validationError = null
+                    quickFillStatusPaise = null
+                    activePickerKind = null
+                },
+            )
+        }
+        null -> Unit
+    }
+}
+
+private enum class PassbookMoveMoneyPickerKind {
+    SOURCE,
+    TARGET,
 }
 
 private data class MoveMoneyPreviewState(
@@ -3141,127 +3184,273 @@ private fun resolveMoveMoneyPreviewState(
     return MoveMoneyPreviewState(source = resolvedSource, target = resolvedTarget, amountPaise = resolvedAmount)
 }
 
+private data class MoveMoneyOptionLabelSpec(
+    val visualText: String,
+    val supplementalContext: String? = null,
+    val maskedContentDescription: String? = null,
+)
+
 @Composable
-private fun PassbookMoveMoneySourceSelector(
-    sourceOptions: List<PassbookMoveMoneyCategoryOption>,
-    selectedSourceScopeKey: String?,
+private fun resolveSourceOptionLabelSpec(
+    option: PassbookMoveMoneyCategoryOption,
     hideBalances: Boolean,
-    onSelectSource: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        SectionHeader(
-            title = stringResource(R.string.passbook_budget_move_money_source_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+): MoveMoneyOptionLabelSpec {
+    val remainingDisplay = passbookMaskedAmountDisplay(option.remainingPaise, hideBalances)
+    val visualText =
+        stringResource(
+            R.string.passbook_budget_move_money_source_chip,
+            option.label,
+            remainingDisplay.visualText,
         )
-        PrivateSmsSingleSelectChipGroup(
-            layout = SingleSelectChipLayout.FlowWrap,
-            horizontalSpacing = 8.dp,
-            verticalSpacing = 6.dp,
-        ) {
-            sourceOptions.forEach { option ->
-                val remainingDisplay = passbookMaskedAmountDisplay(option.remainingPaise, hideBalances)
-                val chipVisual =
-                    stringResource(
-                        R.string.passbook_budget_move_money_source_chip,
-                        option.label,
-                        remainingDisplay.visualText,
-                    )
-                val chipSpoken =
-                    stringResource(
-                        R.string.passbook_budget_move_money_source_chip_cd,
-                        option.label,
-                        remainingDisplay.spokenText,
-                    )
-                RadioChip(
-                    selected = selectedSourceScopeKey == option.scopeKey,
-                    onClick = { onSelectSource(option.scopeKey) },
-                    label = { Text(chipVisual) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics { contentDescription = chipSpoken }
-                            .testTag(PassbookBudgetTestTags.moveMoneySourceChip(option.scopeKey)),
-                )
-            }
-        }
+    return if (hideBalances) {
+        MoveMoneyOptionLabelSpec(
+            visualText = visualText,
+            maskedContentDescription =
+                stringResource(
+                    R.string.passbook_budget_move_money_source_chip_cd,
+                    option.label,
+                    remainingDisplay.spokenText,
+                ),
+        )
+    } else {
+        MoveMoneyOptionLabelSpec(visualText = visualText)
     }
 }
 
 @Composable
-private fun PassbookMoveMoneyTargetSelector(
-    targetOptions: List<PassbookMoveMoneyCategoryOption>,
-    selectedTargetScopeKey: String?,
+private fun resolveTargetOptionLabelSpec(
+    option: PassbookMoveMoneyCategoryOption,
     hideBalances: Boolean,
-    onSelectTarget: (String) -> Unit,
+): MoveMoneyOptionLabelSpec =
+    when {
+        option.overspentPaise > 0L && !hideBalances -> {
+            val overspentDisplay = passbookMaskedAmountDisplay(option.overspentPaise, false)
+            MoveMoneyOptionLabelSpec(
+                visualText =
+                    stringResource(
+                        R.string.passbook_budget_move_money_target_chip_overspent,
+                        option.label,
+                        overspentDisplay.visualText,
+                    ),
+                supplementalContext = stringResource(R.string.passbook_budget_move_money_target_chip_overspent_cd),
+            )
+        }
+        option.hasBudget -> {
+            val limitDisplay = passbookMaskedAmountDisplay(option.baseLimitPaise, hideBalances)
+            val visualText =
+                stringResource(
+                    R.string.passbook_budget_move_money_target_chip_budgeted,
+                    option.label,
+                    limitDisplay.visualText,
+                )
+            if (hideBalances) {
+                MoveMoneyOptionLabelSpec(
+                    visualText = visualText,
+                    maskedContentDescription =
+                        stringResource(
+                            R.string.passbook_budget_move_money_target_chip_budgeted_cd,
+                            option.label,
+                            limitDisplay.spokenText,
+                        ),
+                )
+            } else {
+                MoveMoneyOptionLabelSpec(
+                    visualText = visualText,
+                    supplementalContext =
+                        stringResource(R.string.passbook_budget_move_money_target_chip_budgeted_context),
+                )
+            }
+        }
+        else -> {
+            MoveMoneyOptionLabelSpec(
+                visualText =
+                    stringResource(
+                        R.string.passbook_budget_move_money_target_chip_unbudgeted,
+                        option.label,
+                    ),
+                supplementalContext = stringResource(R.string.passbook_budget_move_money_target_chip_unbudgeted_cd),
+            )
+        }
+    }
+
+@Composable
+private fun PassbookMoveMoneySourceSelectorRow(
+    selectedSource: PassbookMoveMoneyCategoryOption?,
+    hideBalances: Boolean,
+    onClick: () -> Unit,
+) {
+    val sectionLabel = stringResource(R.string.passbook_budget_move_money_source_label)
+    val fallbackLabel = stringResource(R.string.passbook_budget_move_money_select_category)
+    val labelSpec = selectedSource?.let { resolveSourceOptionLabelSpec(it, hideBalances) }
+    val selectedVisual = labelSpec?.visualText ?: fallbackLabel
+    val maskedSelectorCd =
+        if (hideBalances && selectedSource != null) {
+            val remainingDisplay = passbookMaskedAmountDisplay(selectedSource.remainingPaise, true)
+            stringResource(
+                R.string.passbook_budget_move_money_source_selector_masked_cd,
+                selectedSource.label,
+                remainingDisplay.spokenText,
+            )
+        } else {
+            null
+        }
+    PassbookMoveMoneyCompactSelectorRow(
+        sectionLabel = sectionLabel,
+        selectedVisual = selectedVisual,
+        maskedContentDescription = maskedSelectorCd,
+        buttonTestTag = PassbookBudgetTestTags.MOVE_MONEY_SOURCE_SELECTOR,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun PassbookMoveMoneyTargetSelectorRow(
+    selectedTarget: PassbookMoveMoneyCategoryOption?,
+    hideBalances: Boolean,
+    onClick: () -> Unit,
+) {
+    val sectionLabel = stringResource(R.string.passbook_budget_move_money_target_label)
+    val fallbackLabel = stringResource(R.string.passbook_budget_move_money_select_category)
+    val labelSpec = selectedTarget?.let { resolveTargetOptionLabelSpec(it, hideBalances) }
+    val selectedVisual = labelSpec?.visualText ?: fallbackLabel
+    val maskedSelectorCd =
+        if (hideBalances && selectedTarget != null && selectedTarget.hasBudget) {
+            val limitDisplay = passbookMaskedAmountDisplay(selectedTarget.baseLimitPaise, true)
+            stringResource(
+                R.string.passbook_budget_move_money_target_selector_masked_cd,
+                selectedTarget.label,
+                limitDisplay.spokenText,
+            )
+        } else {
+            null
+        }
+    PassbookMoveMoneyCompactSelectorRow(
+        sectionLabel = sectionLabel,
+        selectedVisual = selectedVisual,
+        maskedContentDescription = maskedSelectorCd,
+        buttonTestTag = PassbookBudgetTestTags.MOVE_MONEY_TARGET_SELECTOR,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun PassbookMoveMoneyCompactSelectorRow(
+    sectionLabel: String,
+    selectedVisual: String,
+    maskedContentDescription: String?,
+    buttonTestTag: String,
+    onClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         SectionHeader(
-            title = stringResource(R.string.passbook_budget_move_money_target_label),
+            title = sectionLabel,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        PrivateSmsSingleSelectChipGroup(
-            layout = SingleSelectChipLayout.FlowWrap,
-            horizontalSpacing = 8.dp,
-            verticalSpacing = 6.dp,
+        val semanticsModifier =
+            if (maskedContentDescription != null) {
+                Modifier.semantics { contentDescription = maskedContentDescription }
+            } else {
+                Modifier.accessibleLabelWithContext(
+                    visibleLabel = selectedVisual,
+                    supplementalContext = sectionLabel,
+                )
+            }
+        PrivateSmsOutlinedButton(
+            onClick = onClick,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .then(semanticsModifier)
+                    .testTag(buttonTestTag),
         ) {
-            targetOptions.forEach { option ->
-                val (chipVisual, chipSpoken) =
-                    when {
-                        option.overspentPaise > 0L && !hideBalances -> {
-                            val overspentDisplay = passbookMaskedAmountDisplay(option.overspentPaise, false)
-                            stringResource(
-                                R.string.passbook_budget_move_money_target_chip_overspent,
-                                option.label,
-                                overspentDisplay.visualText,
-                            ) to
-                                stringResource(
-                                    R.string.passbook_budget_move_money_target_chip_overspent_cd,
-                                    option.label,
-                                    overspentDisplay.spokenText,
-                                )
-                        }
-                        option.hasBudget -> {
-                            val limitDisplay = passbookMaskedAmountDisplay(option.baseLimitPaise, hideBalances)
-                            stringResource(
-                                R.string.passbook_budget_move_money_target_chip_budgeted,
-                                option.label,
-                                limitDisplay.visualText,
-                            ) to
-                                stringResource(
-                                    R.string.passbook_budget_move_money_target_chip_budgeted_cd,
-                                    option.label,
-                                    limitDisplay.spokenText,
-                                )
-                        }
-                        else -> {
-                            stringResource(
-                                R.string.passbook_budget_move_money_target_chip_unbudgeted,
-                                option.label,
-                            ) to
-                                stringResource(
-                                    R.string.passbook_budget_move_money_target_chip_unbudgeted_cd,
-                                    option.label,
-                                )
-                        }
+            Text(selectedVisual)
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PassbookMoveMoneyCategoryPickerSheet(
+    title: String,
+    options: List<PassbookMoveMoneyCategoryOption>,
+    selectedScopeKey: String?,
+    pickerKind: PassbookMoveMoneyPickerKind,
+    hideBalances: Boolean,
+    onDismiss: () -> Unit,
+    onSelectOption: (String) -> Unit,
+) {
+    FlagSecureScreenEffect(enabled = true)
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = PassbookBudgetTestTags.MOVE_MONEY_PICKER_SHEET,
+        containerColor = MaterialTheme.colorScheme.surface,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        scrollable = true,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SectionHeader(
+                title = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            options.forEach { option ->
+                val isSelected = option.scopeKey == selectedScopeKey
+                val labelSpec =
+                    when (pickerKind) {
+                        PassbookMoveMoneyPickerKind.SOURCE -> resolveSourceOptionLabelSpec(option, hideBalances)
+                        PassbookMoveMoneyPickerKind.TARGET -> resolveTargetOptionLabelSpec(option, hideBalances)
                     }
-                RadioChip(
-                    selected = selectedTargetScopeKey == option.scopeKey,
-                    onClick = { onSelectTarget(option.scopeKey) },
-                    label = { Text(chipVisual) },
+                val optionTag =
+                    when (pickerKind) {
+                        PassbookMoveMoneyPickerKind.SOURCE -> PassbookBudgetTestTags.moveMoneySourceChip(option.scopeKey)
+                        PassbookMoveMoneyPickerKind.TARGET -> PassbookBudgetTestTags.moveMoneyTargetChip(option.scopeKey)
+                    }
+                val rowSemanticsModifier =
+                    if (labelSpec.maskedContentDescription != null) {
+                        Modifier.semantics { contentDescription = labelSpec.maskedContentDescription }
+                    } else {
+                        Modifier.accessibleLabelWithContext(
+                            visibleLabel = labelSpec.visualText,
+                            supplementalContext = labelSpec.supplementalContext,
+                        )
+                    }
+                Row(
                     modifier =
                         Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .semantics { contentDescription = chipSpoken }
-                            .testTag(PassbookBudgetTestTags.moveMoneyTargetChip(option.scopeKey)),
-                )
+                            .selectable(
+                                selected = isSelected,
+                                onClick = { onSelectOption(option.scopeKey) },
+                                role = Role.RadioButton,
+                            ).then(rowSemanticsModifier)
+                            .padding(vertical = 6.dp)
+                            .testTag(optionTag),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RadioButton(
+                        selected = isSelected,
+                        onClick = null,
+                    )
+                    Text(
+                        text = labelSpec.visualText,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
             }
         }
     }
@@ -3283,18 +3472,27 @@ private fun PassbookMoveMoneyQuickFillOverspentChip(
             },
             overspentDisplay.visualText,
         )
-    val chipSpoken =
-        stringResource(
-            R.string.passbook_budget_move_money_quick_fill_overspent_cd,
-            overspentDisplay.spokenText,
-        )
+    val chipSemanticsModifier =
+        if (hideBalances) {
+            val maskedSpoken =
+                stringResource(
+                    R.string.passbook_budget_move_money_quick_fill_overspent_masked_cd,
+                    overspentDisplay.spokenText,
+                )
+            Modifier.semantics { contentDescription = maskedSpoken }
+        } else {
+            Modifier.accessibleLabelWithContext(
+                visibleLabel = chipVisual,
+                supplementalContext = stringResource(R.string.passbook_budget_move_money_quick_fill_overspent_cd),
+            )
+        }
     PrivateSmsActionChip(
         onClick = { onApplyOverspentPaise(overspentPaise) },
         label = { Text(text = chipVisual, style = MaterialTheme.typography.labelMedium) },
         modifier =
             Modifier
                 .heightIn(min = 48.dp)
-                .semantics { contentDescription = chipSpoken }
+                .then(chipSemanticsModifier)
                 .testTag(PassbookBudgetTestTags.MOVE_MONEY_QUICK_FILL_OVERSPENT_CHIP),
     )
 }

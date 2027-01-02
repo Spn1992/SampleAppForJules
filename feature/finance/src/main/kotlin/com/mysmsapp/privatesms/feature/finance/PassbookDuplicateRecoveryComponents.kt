@@ -721,57 +721,6 @@ internal fun LazyListScope.mergedDuplicatesRecoveryItems(
 }
 
 @Composable
-internal fun MergedDuplicatesRecoverySection(
-    entries: List<PassbookMergedDuplicateEntry>,
-    hideBalances: Boolean,
-    onUnmergeDuplicateLink: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (entries.isEmpty()) return
-    val fontScale = LocalDensity.current.fontScale
-    val locale = LocalLocale.current.platformLocale
-    BoxWithConstraints(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(PassbookBulkSelectionTestTags.MERGED_DUPLICATES_SECTION),
-    ) {
-        val rowLayout =
-            computeMergedDuplicateRowLayout(
-                availableWidth = (maxWidth - 24.dp).coerceAtLeast(0.dp),
-                fontScale = fontScale,
-            )
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.passbook_duplicate_merged_section_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.passbook_duplicate_merged_section_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            entries.forEach { entry ->
-                MergedDuplicateEntryCard(
-                    entry = entry,
-                    hideBalances = hideBalances,
-                    showKeptLabel = true,
-                    rowLayout = rowLayout,
-                    locale = locale,
-                    unmergeButtonTag =
-                        PassbookBulkSelectionTestTags.reviewUnmergeButtonTag(entry.link.droppedTransactionId),
-                    onUnmergeClick = { onUnmergeDuplicateLink(entry.link.droppedTransactionId) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun TransactionDetailMergedDuplicatesCard(
     entries: List<PassbookMergedDuplicateEntry>,
     hideBalances: Boolean,
