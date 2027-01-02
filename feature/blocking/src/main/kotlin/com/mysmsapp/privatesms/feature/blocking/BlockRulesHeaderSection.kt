@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -38,11 +39,12 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 
 @Suppress("LongParameterList")
@@ -229,6 +231,8 @@ private fun RuleKindFilterTriggerRow(
     selectedKind: BlockingRuleKind?,
     onOpenRuleKindPicker: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val isFiltered = selectedKind != null
     val activeKindLabel =
         if (selectedKind != null) {
             stringResource(selectedKind.labelRes)
@@ -236,6 +240,31 @@ private fun RuleKindFilterTriggerRow(
             stringResource(R.string.blocking_filter_all)
         }
     val openPickerLabel = stringResource(R.string.blocking_rule_type_picker_open_cd)
+    val chipColors =
+        if (isFiltered) {
+            AssistChipDefaults.assistChipColors(
+                containerColor = colors.secondaryContainer,
+                labelColor = colors.onSecondaryContainer,
+                leadingIconContentColor = colors.onSecondaryContainer,
+                trailingIconContentColor = colors.onSecondaryContainer,
+            )
+        } else {
+            AssistChipDefaults.assistChipColors()
+        }
+    val chipBorder =
+        if (isFiltered) {
+            AssistChipDefaults.assistChipBorder(
+                enabled = true,
+                borderColor = colors.primary,
+                borderWidth = 1.5.dp,
+            )
+        } else {
+            AssistChipDefaults.assistChipBorder(
+                enabled = true,
+                borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
+                borderWidth = 1.dp,
+            )
+        }
     Row(
         modifier =
             Modifier
@@ -244,13 +273,12 @@ private fun RuleKindFilterTriggerRow(
                 .testTag("blocking_rule_kind_filter_row"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PrivateSmsFilterChip(
-            selected = selectedKind != null,
+        PrivateSmsActionChip(
             onClick = onOpenRuleKindPicker,
             label = {
                 Text(
                     text = stringResource(R.string.blocking_rule_type_picker_chip_format, activeKindLabel),
-                    fontWeight = if (selectedKind != null) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (isFiltered) FontWeight.SemiBold else FontWeight.Normal,
                 )
             },
             leadingIcon = {
@@ -267,6 +295,8 @@ private fun RuleKindFilterTriggerRow(
                     modifier = Modifier.size(18.dp),
                 )
             },
+            colors = chipColors,
+            border = chipBorder,
             modifier =
                 Modifier
                     .semantics { onClick(label = openPickerLabel, action = null) }

@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistReadResult
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistUnavailableReason
@@ -444,11 +445,13 @@ class BlockingViewModel(
     private val quarantineSearchDebounceMillis: Long = DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS,
     private val nowMillisProvider: () -> Long = System::currentTimeMillis,
     private val ruleSearchDebounceMillis: Long = DEFAULT_RULE_SEARCH_DEBOUNCE_MILLIS,
+    private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
 ) : ViewModel() {
     @Inject
     constructor(
         repository: BlockingRepository,
         report1909Dispatcher: Report1909Dispatcher,
+        vaultAuthSessionManager: VaultAuthSessionManager,
     ) : this(
         repository = repository,
         report1909Dispatcher = report1909Dispatcher,
@@ -458,6 +461,7 @@ class BlockingViewModel(
         quarantineSearchDebounceMillis = DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS,
         nowMillisProvider = System::currentTimeMillis,
         ruleSearchDebounceMillis = DEFAULT_RULE_SEARCH_DEBOUNCE_MILLIS,
+        vaultAuthSessionManager = vaultAuthSessionManager,
     )
 
     private val _uiState = MutableStateFlow(BlockingUiState())
@@ -470,6 +474,7 @@ class BlockingViewModel(
     private var observeReport1909HistoryJob: Job? = null
     private var observeSystemBlocklistSyncJob: Job? = null
     private var observeSystemSyncIssuesJob: Job? = null
+    private var observeVaultSessionJob: Job? = null
     private var initialSystemBlocklistAvailabilityJob: Job? = null
     private var previewJob: Job? = null
     private var quarantineFilterJob: Job? = null
@@ -516,7 +521,72 @@ class BlockingViewModel(
         startObservingSystemBlocklistSync()
         startObservingSystemSyncIssues()
         startObservingStarterPackPurgeTrigger()
+        startObservingVaultSession()
     }
+
+    private fun startObservingVaultSession() {
+        val sessionManager = vaultAuthSessionManager ?: return
+        observeVaultSessionJob?.cancel()
+        var wasUnlocked = sessionManager.isUnlocked.value
+        observeVaultSessionJob =
+            viewModelScope.launch {
+                sessionManager.isUnlocked.collect { unlocked ->
+                    if (wasUnlocked && !unlocked) {
+                        clearSensitiveStateOnVaultLock()
+                    }
+                    wasUnlocked = unlocked
+                }
+            }
+    }
+
+    private fun clearSensitiveStateOnVaultLock() {
+        previewJob?.cancel()
+        previewJob = null
+        invalidateDraftPreviewSnapshot()
+        repository.invalidateDraftPreviewSnapshot()
+        _uiState.update { state ->
+            val hadUndoBanner =
+                state.activeSenderBlockUndo != null ||
+                    state.activeBulkDeleteRulesUndo != null ||
+                    state.activeStarterPackUndo != null
+            state.copy(
+                activeOverlay = sanitizeOverlayOnVaultLock(state.activeOverlay),
+                pendingSenderBlockUndo = null,
+                pendingBulkDeleteRulesUndo = null,
+                pendingStarterPackUndo = null,
+                selectedRuleIds = emptySet(),
+                isRuleSelectionMode = false,
+                selectedQuarantinedIds = emptySet(),
+                isQuarantineSelectionMode = false,
+                multiNumberContactChoices = emptyList(),
+                statusBannerMessage = if (hadUndoBanner) null else state.statusBannerMessage,
+                statusBannerRes = if (hadUndoBanner) null else state.statusBannerRes,
+                statusBannerIsError = if (hadUndoBanner) false else state.statusBannerIsError,
+            )
+        }
+    }
+
+    private fun sanitizeOverlayOnVaultLock(overlay: BlockingOverlayState): BlockingOverlayState =
+        when (overlay) {
+            is BlockingOverlayState.AddRule,
+            is BlockingOverlayState.Report1909,
+            is BlockingOverlayState.BlocklistImportPreview,
+            is BlockingOverlayState.ReviewingQuarantined,
+            is BlockingOverlayState.ConfirmDeleteRule,
+            is BlockingOverlayState.ConfirmBulkDeleteRules,
+            is BlockingOverlayState.ConfirmDeleteQuarantined,
+            is BlockingOverlayState.ConfirmPermanentDeleteQuarantined,
+            is BlockingOverlayState.ConfirmBulkDeleteQuarantined,
+            is BlockingOverlayState.ConfirmPermanentBulkDeleteQuarantined,
+            -> BlockingOverlayState.None
+
+            is BlockingOverlayState.Report1909History ->
+                overlay.copy(pendingDeleteEntry = null)
+
+            BlockingOverlayState.None,
+            BlockingOverlayState.StarterSpamPacks,
+            -> overlay
+        }
 
     private fun startObservingStarterPackPurgeTrigger() {
         viewModelScope.launch {
@@ -3042,13 +3112,11 @@ class BlockingViewModel(
             runCatching {
                 withContext(ioDispatcher) {
                     val snapshot = cachedSnapshot ?: repository.loadDraftRulePreviewSnapshot()
-                    val result =
-                        repository.previewDraftRuleMatches(
-                            kind = kind,
-                            rawPattern = rawPattern,
-                            snapshot = snapshot,
-                        )
-                    snapshot to result
+                    repository.previewDraftRuleMatchesWithSnapshot(
+                        kind = kind,
+                        rawPattern = rawPattern,
+                        snapshot = snapshot,
+                    )
                 }
             }.getOrElse { error ->
                 if (error is CancellationException) throw error

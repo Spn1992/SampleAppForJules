@@ -158,17 +158,7 @@ class WaveJm1BlockingAccessibilityFixesTest {
             themePref = theme
             composeRule.waitForIdle()
 
-            composeRule
-                .onNodeWithTag("blocking_rule_kind_filter_chip")
-                .assertIsDisplayed()
-                .assertHeightIsAtLeast(48.dp)
-
-            composeRule
-                .onAllNodes(
-                    hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
-                        hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
-                    useUnmergedTree = true,
-                ).assertCountEquals(1)
+            assertRuleKindFilterChipButtonSemantics()
 
             composeRule.onNodeWithTag("blocking_rule_kind_filter_chip").performClick()
             composeRule.waitForIdle()
@@ -201,5 +191,22 @@ class WaveJm1BlockingAccessibilityFixesTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("blocking_filter_ALL").assertIsSelected()
         composeRule.onNodeWithTag("blocking_filter_KEYWORD").assertIsNotSelected()
+    }
+
+    private fun assertRuleKindFilterChipButtonSemantics() {
+        composeRule
+            .onNodeWithTag("blocking_rule_kind_filter_chip")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+
+        composeRule
+            .onAllNodes(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
+                useUnmergedTree = true,
+            ).assertCountEquals(0)
     }
 }
