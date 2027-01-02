@@ -56,6 +56,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -483,7 +485,10 @@ fun PrivateVaultManagementScreen(
     var activeThreadKey by remember { mutableStateOf<String?>(null) }
     var activeDraftContact by remember { mutableStateOf<VaultPreRegisteredContact?>(null) }
     var showNewChatSheet by remember { mutableStateOf(false) }
-    var showVaultSettingsSheet by remember { mutableStateOf(false) }
+    var showVaultSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var discreetLabelDraft by rememberSaveable(discreetVaultNotificationLabel) {
+        mutableStateOf(discreetVaultNotificationLabel)
+    }
     var isSavingPrivateContact by remember { mutableStateOf(false) }
     var selectedSimSubId by remember { mutableIntStateOf(defaultSmsSubId) }
     var failureRefreshNonce by remember { mutableIntStateOf(0) }
@@ -586,6 +591,7 @@ fun PrivateVaultManagementScreen(
             activeDraftContact = null
             showNewChatSheet = false
             showVaultSettingsSheet = false
+            discreetLabelDraft = discreetVaultNotificationLabel
             isSavingPrivateContact = false
             readerTargetItem = null
             readerContent = null
@@ -2047,6 +2053,7 @@ fun PrivateVaultManagementScreen(
             onDismissRequest = {
                 onUserInteraction()
                 showVaultSettingsSheet = false
+                discreetLabelDraft = discreetVaultNotificationLabel
             },
             testTag = "private_vault_settings_sheet",
             includeImeInsets = true,
@@ -2087,6 +2094,8 @@ fun PrivateVaultManagementScreen(
                     onToggleEnabled = onToggleDiscreetVaultNotifications,
                     onSaveCustomLabel = onSaveDiscreetVaultNotificationLabel,
                     onUserInteraction = onUserInteraction,
+                    draftLabel = discreetLabelDraft,
+                    onDraftLabelChange = { discreetLabelDraft = it },
                 )
             }
         }
@@ -2482,14 +2491,24 @@ fun RecycleBinReviewScreen(
         }
     val hasAnyTrash = !isLoading && visibleMessages.isNotEmpty()
 
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(RecycleBinFilter.ALL) }
-    var isSelectionMode by remember { mutableStateOf(false) }
-    val selectedIdsState = remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedFilter by rememberSaveable(stateSaver = RecycleBinFilterSaver) {
+        mutableStateOf(RecycleBinFilter.ALL)
+    }
+    var isSelectionMode by rememberSaveable { mutableStateOf(false) }
+    val selectedIdsState =
+        rememberSaveable(stateSaver = RecycleBinLongSetSaver) {
+            mutableStateOf<Set<Long>>(emptySet())
+        }
     val selectionState = rememberSelectionStateHolder(selectedIdsState)
-    var pendingDeleteForeverIds by remember { mutableStateOf<List<Long>?>(null) }
-    var showRestoreAllConfirm by remember { mutableStateOf(false) }
-    var pendingCleartextRestoreIds by remember { mutableStateOf<List<Long>?>(null) }
+    var pendingDeleteForeverIds by rememberSaveable(stateSaver = RecycleBinNullableLongListSaver) {
+        mutableStateOf<List<Long>?>(null)
+    }
+    var showRestoreAllConfirm by rememberSaveable { mutableStateOf(false) }
+    var pendingCleartextRestoreIds by rememberSaveable(stateSaver = RecycleBinNullableLongListSaver) {
+        mutableStateOf<List<Long>?>(null)
+    }
+    var wasVaultUnlocked by rememberSaveable { mutableStateOf(isVaultUnlocked) }
 
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val latestOnRestoreToInbox by rememberUpdatedState(onRestoreToInbox)
@@ -2535,22 +2554,29 @@ fun RecycleBinReviewScreen(
 
     LaunchedEffect(isVaultUnlocked) {
         if (!isVaultUnlocked) {
-            searchQuery = ""
-            selectedFilter = RecycleBinFilter.ALL
             val nonVaultIds =
                 trashedMessages
                     .filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
                     .map { it.messageMetaId }
                     .toSet()
-            selectedIdsState.value = selectedIdsState.value.intersect(nonVaultIds)
-            if (selectedIdsState.value.isEmpty()) {
+            val scrubbedSelection = selectedIdsState.value.intersect(nonVaultIds)
+            val removedVaultSelection = scrubbedSelection.size != selectedIdsState.value.size
+            selectedIdsState.value = scrubbedSelection
+            if (wasVaultUnlocked) {
+                searchQuery = ""
+                selectedFilter = RecycleBinFilter.ALL
+                showRestoreAllConfirm = false
+            } else if (selectedFilter == RecycleBinFilter.VAULT_ORIGIN) {
+                selectedFilter = RecycleBinFilter.ALL
+            }
+            if ((wasVaultUnlocked || removedVaultSelection) && scrubbedSelection.isEmpty()) {
                 isSelectionMode = false
             }
-            showRestoreAllConfirm = false
             pendingCleartextRestoreIds = null
             pendingDeleteForeverIds =
                 pendingDeleteForeverIds?.filter { it in nonVaultIds }?.takeIf { it.isNotEmpty() }
         }
+        wasVaultUnlocked = isVaultUnlocked
     }
 
     LaunchedEffect(visibleMessages) {
@@ -2918,6 +2944,26 @@ fun RecycleBinReviewScreen(
         )
     }
 }
+
+private val RecycleBinFilterSaver: Saver<RecycleBinFilter, String> =
+    Saver(
+        save = { it.name },
+        restore = { saved ->
+            RecycleBinFilter.entries.firstOrNull { it.name == saved } ?: RecycleBinFilter.ALL
+        },
+    )
+
+private val RecycleBinLongSetSaver: Saver<Set<Long>, Any> =
+    listSaver(
+        save = { it.toList() },
+        restore = { it.toSet() },
+    )
+
+private val RecycleBinNullableLongListSaver: Saver<List<Long>?, Any> =
+    listSaver(
+        save = { it.orEmpty() },
+        restore = { saved -> saved.takeIf { it.isNotEmpty() } },
+    )
 
 internal var onPrivateVaultRowComposedForTest: ((Long) -> Unit)? = null
 internal var onRecycleBinRowComposedForTest: ((Long) -> Unit)? = null
