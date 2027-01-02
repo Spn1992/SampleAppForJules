@@ -7,14 +7,18 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -23,8 +27,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -398,6 +406,161 @@ class WaveN1290AmountRangeUiTest {
         val maxBounds = maxNode.getUnclippedBoundsInRoot()
         assertTrue("Expected Min input to the left of Max input on wide viewport", minBounds.right <= maxBounds.left)
         assertEquals(minBounds.top, maxBounds.top)
+    }
+
+    @Test
+    fun tappingDone_withUnappliedValidBounds_autoCommitsAndClosesSheet() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        var dispatchCount = 0
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+            onAmountRangeDispatched = { dispatchCount++ },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("1200")
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performTextInput("1500")
+        composeRule.waitForIdle()
+
+        assertEquals(0, dispatchCount)
+
+        composeRule.onNodeWithTag("search_sheet_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, dispatchCount)
+        assertEquals(1200.0, filters.minAmount)
+        assertEquals(1500.0, filters.maxAmount)
+        composeRule.onNodeWithTag("offline_search_filters_sheet").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("search_active_filter_amounts")
+            .assertIsDisplayed()
+            .assertTextContains("Amounts: 1,200 – 1,500", substring = true)
+    }
+
+    @Test
+    fun tappingDone_withInvertedOrMalformedBounds_blocksDismissalAndShowsError() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        var dispatchCount = 0
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+            onAmountRangeDispatched = { dispatchCount++ },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("1000")
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performTextInput("5")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("search_sheet_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, dispatchCount)
+        assertNull(filters.minAmount)
+        assertNull(filters.maxAmount)
+        composeRule.onNodeWithTag("offline_search_filters_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_amount_range_error").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("-50")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("search_sheet_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, dispatchCount)
+        assertNull(filters.minAmount)
+        assertNull(filters.maxAmount)
+        composeRule.onNodeWithTag("offline_search_filters_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Enter a valid non-negative number.").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun dismissingSheetViaBackOrEscape_autoCommitsValidDraftAndDiscardsInvalidDraft() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        var dispatchCount = 0
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+            onAmountRangeDispatched = { dispatchCount++ },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("250")
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performTextInput("750")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("offline_search_filters_sheet").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, dispatchCount)
+        assertEquals(250.0, filters.minAmount)
+        assertEquals(750.0, filters.maxAmount)
+        composeRule.onNodeWithTag("offline_search_filters_sheet").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performTextInput("-50")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("offline_search_filters_sheet").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, dispatchCount)
+        assertEquals(250.0, filters.minAmount)
+        assertEquals(750.0, filters.maxAmount)
+        composeRule.onNodeWithTag("offline_search_filters_sheet").assertDoesNotExist()
+    }
+
+    @Test
+    fun imeNextMovesFocusToMaxAndImeDoneCommitsOnlyValidBounds() {
+        var filters by mutableStateOf(SearchFilterCriteria())
+        var dispatchCount = 0
+        renderSearchTabWithAmountState(
+            filtersProvider = { filters },
+            onUpdateFilters = { filters = it },
+            onAmountRangeDispatched = { dispatchCount++ },
+        )
+
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performTextInput("1200")
+        composeRule.onNodeWithTag("search_filter_amount_min_input").performImeAction()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("search_filter_amount_max_input").assertIsFocused()
+
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performTextInput("1500")
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performImeAction()
+        composeRule.waitForIdle()
+
+        assertEquals(1, dispatchCount)
+        assertEquals(1200.0, filters.minAmount)
+        assertEquals(1500.0, filters.maxAmount)
+        composeRule.onNodeWithTag("search_filter_amount_max_input").assertIsNotFocused()
+        composeRule.onNodeWithTag("search_filter_amount_apply").performScrollTo().assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performTextClearance()
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performTextInput("100")
+        composeRule.onNodeWithTag("search_filter_amount_max_input").performImeAction()
+        composeRule.waitForIdle()
+
+        assertEquals(1, dispatchCount)
+        assertEquals(1200.0, filters.minAmount)
+        assertEquals(1500.0, filters.maxAmount)
+        composeRule.onNodeWithTag("search_filter_amount_range_error").performScrollTo().assertIsDisplayed()
     }
 
     private fun renderSearchTabWithAmountState(
