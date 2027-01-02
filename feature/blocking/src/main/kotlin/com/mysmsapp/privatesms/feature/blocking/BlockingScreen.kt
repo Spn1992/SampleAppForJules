@@ -242,8 +242,18 @@ fun BlockingRoute(
         onUndoBulkDeleteRules = viewModel::undoLastBulkDeleteRules,
         onUndoStarterPackApply = viewModel::undoLastStarterPackApply,
         onOpenStarterSpamPacks = viewModel::openStarterSpamPacks,
-        onDismissStarterSpamPacks = viewModel::dismissStarterSpamPacks,
+        onDismissStarterSpamPacks = { viewModel.dismissStarterSpamPacks(navigateToBlockRules = false) },
+        onViewRulesFromStarterSpamPacks = { viewModel.dismissStarterSpamPacks(navigateToBlockRules = true) },
         onApplyStarterPack = viewModel::applyStarterSpamPack,
+        onOpenRuleSimulator = viewModel::openRuleSimulator,
+        onDismissRuleSimulator = viewModel::dismissRuleSimulator,
+        onRuleSimulatorSenderChange = viewModel::updateRuleSimulatorSender,
+        onRuleSimulatorBodyChange = viewModel::updateRuleSimulatorBody,
+        onSelectRuleSimulatorRecentMessage = viewModel::selectRuleSimulatorRecentMessage,
+        onRunRuleSimulation = viewModel::runRuleSimulation,
+        onEditRuleFromSimulator = viewModel::editRuleFromSimulator,
+        onResumePausedRuleFromSimulator = viewModel::resumePausedRuleFromSimulator,
+        onAddRuleFromSimulator = viewModel::addRuleFromSimulator,
         onSelectTab = viewModel::selectTab,
         onReviewQuarantinedMessage = viewModel::openQuarantinedReview,
         onDismissQuarantinedReview = viewModel::dismissQuarantinedReview,
@@ -434,10 +444,21 @@ fun BlockingScreen(
     onUndoBulkDeleteRules: () -> Unit = {},
     onOpenStarterSpamPacks: () -> Unit = {},
     onDismissStarterSpamPacks: () -> Unit = {},
+    onViewRulesFromStarterSpamPacks: () -> Unit = onDismissStarterSpamPacks,
     onApplyStarterPack: (StarterSpamPackId) -> Unit = {},
     onUndoStarterPackApply: () -> Unit = {},
+    onOpenRuleSimulator: () -> Unit = {},
+    onDismissRuleSimulator: () -> Unit = {},
+    onRuleSimulatorSenderChange: (String) -> Unit = {},
+    onRuleSimulatorBodyChange: (String) -> Unit = {},
+    onSelectRuleSimulatorRecentMessage: (BlockingRuleSimulationSampleSms) -> Unit = {},
+    onRunRuleSimulation: () -> Unit = {},
+    onEditRuleFromSimulator: (BlockRuleItem) -> Unit = {},
+    onResumePausedRuleFromSimulator: (String) -> Unit = {},
+    onAddRuleFromSimulator: (String) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
+    var showProtectionSheet by rememberSaveable { mutableStateOf(false) }
     val quarantinedCount =
         state.totalQuarantinedCount
             ?: (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size
@@ -543,6 +564,7 @@ fun BlockingScreen(
                                         isSystemBlocklistAvailable = state.isSystemBlocklistAvailable,
                                         onImportSystemBlocklist = onImportSystemBlocklist,
                                         onOpenStarterSpamPacks = onOpenStarterSpamPacks,
+                                        onOpenRuleSimulator = onOpenRuleSimulator,
                                     )
                                 }
                             },
@@ -694,6 +716,10 @@ fun BlockingScreen(
                             onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
                             onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
                             onApplyStarterPack = onApplyStarterPack,
+                            onOpenRuleSimulator = onOpenRuleSimulator,
+                            showProtectionSheet = showProtectionSheet,
+                            onOpenProtectionSheet = { showProtectionSheet = true },
+                            onDismissProtectionSheet = { showProtectionSheet = false },
                         )
                     }
                 }
@@ -751,10 +777,29 @@ fun BlockingScreen(
             applyingPackId = state.applyingStarterPackId,
             onApplyStarterPack = onApplyStarterPack,
             onDismiss = onDismissStarterSpamPacks,
+            onViewRules = onViewRulesFromStarterSpamPacks,
             starterPackStatuses = state.starterPackStatuses,
             sheetFeedbackMessage = state.starterPacksSheetFeedbackMessage,
             sheetFeedbackRes = state.starterPacksSheetFeedbackRes,
+            sheetFeedbackIsError = state.starterPacksSheetFeedbackIsError,
             showViewRulesAction = state.showStarterPacksViewRulesAction,
+        )
+
+        BlockingRuleSimulatorSheetHost(
+            activeOverlay = state.activeOverlay,
+            onSenderChange = onRuleSimulatorSenderChange,
+            onBodyChange = onRuleSimulatorBodyChange,
+            onSelectRecentMessage = onSelectRuleSimulatorRecentMessage,
+            onRunSimulation = onRunRuleSimulation,
+            onEditRule = onEditRuleFromSimulator,
+            onResumePausedRule = onResumePausedRuleFromSimulator,
+            onAddRuleForSender = onAddRuleFromSimulator,
+            onManageTrustedSenders = {
+                onDismissRuleSimulator()
+                onSelectTab(BlockingTab.BLOCK_RULES)
+                showProtectionSheet = true
+            },
+            onDismiss = onDismissRuleSimulator,
         )
 
         if (state.multiNumberContactChoices.isNotEmpty()) {
@@ -824,6 +869,7 @@ private fun BlockingOverlays(
     when (activeOverlay) {
         BlockingOverlayState.None,
         BlockingOverlayState.StarterSpamPacks,
+        is BlockingOverlayState.RuleSimulator,
         -> Unit
 
         is BlockingOverlayState.AddRule -> {
@@ -1619,15 +1665,18 @@ private fun BlockRulesTabContent(
     onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
     onSyncSystemBlocklistNow: () -> Unit = {},
     onApplyStarterPack: (StarterSpamPackId) -> Unit = {},
+    onOpenRuleSimulator: () -> Unit = {},
+    showProtectionSheet: Boolean = false,
+    onOpenProtectionSheet: () -> Unit = {},
+    onDismissProtectionSheet: () -> Unit = {},
 ) {
     val selectionState = rememberSelectionStateHolder(selectedRuleIdsState)
     val isSelectionMode by
         remember(state.isRuleSelectionMode, selectedRuleIdsState) {
             derivedStateOf { state.isRuleSelectionMode || selectedRuleIdsState.value.isNotEmpty() }
         }
-    var showProtectionSheet by rememberSaveable { mutableStateOf(false) }
     var showRuleKindPicker by rememberSaveable { mutableStateOf(false) }
-    val openProtectionSheet = remember { { showProtectionSheet = true } }
+    val openProtectionSheet = onOpenProtectionSheet
     val openRuleKindPicker = remember { { showRuleKindPicker = true } }
     SearchFilterBackHandler(
         hasActiveQuery = state.ruleSearchQuery.isNotBlank(),
@@ -1653,6 +1702,7 @@ private fun BlockRulesTabContent(
                 effectiveSpamStats = effectiveSpamStats,
                 onOpenProtectionSheet = openProtectionSheet,
                 onOpenRuleKindPicker = openRuleKindPicker,
+                onOpenRuleSimulator = onOpenRuleSimulator,
                 onSearchQueryChange = onRuleSearchQueryChange,
             ) {
                 AccessibleStatePlaceholder(
@@ -1673,6 +1723,7 @@ private fun BlockRulesTabContent(
                 effectiveSpamStats = effectiveSpamStats,
                 onOpenProtectionSheet = openProtectionSheet,
                 onOpenRuleKindPicker = openRuleKindPicker,
+                onOpenRuleSimulator = onOpenRuleSimulator,
                 onSearchQueryChange = onRuleSearchQueryChange,
             ) {
                 AccessibleStatePlaceholder(
@@ -1697,6 +1748,7 @@ private fun BlockRulesTabContent(
                 effectiveSpamStats = effectiveSpamStats,
                 onOpenProtectionSheet = openProtectionSheet,
                 onOpenRuleKindPicker = openRuleKindPicker,
+                onOpenRuleSimulator = onOpenRuleSimulator,
                 onSearchQueryChange = onRuleSearchQueryChange,
                 bottomPadding = 96.dp,
             ) {
@@ -1725,6 +1777,7 @@ private fun BlockRulesTabContent(
                 effectiveSpamStats = effectiveSpamStats,
                 onOpenProtectionSheet = openProtectionSheet,
                 onOpenRuleKindPicker = openRuleKindPicker,
+                onOpenRuleSimulator = onOpenRuleSimulator,
                 onRuleSearchQueryChange = onRuleSearchQueryChange,
                 onClearRuleFilters = onClearRuleFilters,
                 onOpenAddRule = onOpenAddRule,
@@ -1761,6 +1814,7 @@ private fun BlockRulesTabContent(
                             effectiveSpamStats = effectiveSpamStats,
                             onOpenProtectionSheet = openProtectionSheet,
                             onOpenRuleKindPicker = openRuleKindPicker,
+                            onOpenRuleSimulator = onOpenRuleSimulator,
                             onSearchQueryChange = onRuleSearchQueryChange,
                             isSelectionMode = isSelectionMode,
                             showSelectAction = content.rules.isNotEmpty(),
@@ -1810,7 +1864,7 @@ private fun BlockRulesTabContent(
             onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
             onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
             onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
-            onDismiss = { showProtectionSheet = false },
+            onDismiss = onDismissProtectionSheet,
         )
     }
 
@@ -2504,6 +2558,7 @@ private fun BlockRulesFilteredEmptyContent(
     effectiveSpamStats: SpamProtectionStats,
     onOpenProtectionSheet: () -> Unit,
     onOpenRuleKindPicker: () -> Unit,
+    onOpenRuleSimulator: () -> Unit,
     onRuleSearchQueryChange: (String) -> Unit,
     onClearRuleFilters: () -> Unit,
     onOpenAddRule: () -> Unit,
@@ -2534,6 +2589,7 @@ private fun BlockRulesFilteredEmptyContent(
         effectiveSpamStats = effectiveSpamStats,
         onOpenProtectionSheet = onOpenProtectionSheet,
         onOpenRuleKindPicker = onOpenRuleKindPicker,
+        onOpenRuleSimulator = onOpenRuleSimulator,
         onSearchQueryChange = onRuleSearchQueryChange,
         bottomPadding = 96.dp,
     ) {

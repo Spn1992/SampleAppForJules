@@ -309,6 +309,16 @@ sealed interface BlockingOverlayState {
     ) : BlockingOverlayState
 
     data object StarterSpamPacks : BlockingOverlayState
+
+    data class RuleSimulator(
+        val senderInput: String = "",
+        val bodyInput: String = "",
+        val selectedRecentSmsId: String? = null,
+        val selectedRecentSmsCategory: String? = null,
+        val recentMessages: List<BlockingRuleSimulationSampleSms> = emptyList(),
+        val isSimulating: Boolean = false,
+        val result: BlockingRuleSimulationResult? = null,
+    ) : BlockingOverlayState
 }
 
 data class BlockingUiState(
@@ -360,6 +370,7 @@ data class BlockingUiState(
     val starterPackStatuses: Map<StarterSpamPackId, StarterSpamPackStatus> = emptyMap(),
     val starterPacksSheetFeedbackMessage: String? = null,
     val starterPacksSheetFeedbackRes: BlockingTextResource? = null,
+    val starterPacksSheetFeedbackIsError: Boolean = false,
     val hasAppliedStarterPackInSheet: Boolean = false,
 ) {
     val activeSenderBlockUndo: PendingSenderBlockUndo?
@@ -472,6 +483,8 @@ class BlockingViewModel(
     private var observeSystemSyncIssuesJob: Job? = null
     private var initialSystemBlocklistAvailabilityJob: Job? = null
     private var previewJob: Job? = null
+    private var ruleSimulatorJob: Job? = null
+    private var ruleSimulatorRecentJob: Job? = null
     private var quarantineFilterJob: Job? = null
     private var quarantineFilterGeneration: Long = 0L
     private var quarantineDatasetGeneration: Long = 0L
@@ -4001,17 +4014,22 @@ class BlockingViewModel(
                 activeOverlay = BlockingOverlayState.StarterSpamPacks,
                 starterPacksSheetFeedbackMessage = null,
                 starterPacksSheetFeedbackRes = null,
+                starterPacksSheetFeedbackIsError = false,
                 hasAppliedStarterPackInSheet = false,
             )
         }
     }
 
-    fun dismissStarterSpamPacks() {
+    fun dismissStarterSpamPacks(navigateToBlockRules: Boolean = false) {
         _uiState.update { current ->
             if (current.activeOverlay !is BlockingOverlayState.StarterSpamPacks) return@update current
             if (current.applyingStarterPackId != null) return@update current
             val nextTab =
-                if (current.hasAppliedStarterPackInSheet && current.selectedTab == BlockingTab.QUARANTINED) {
+                if (
+                    navigateToBlockRules &&
+                    current.hasAppliedStarterPackInSheet &&
+                    current.selectedTab == BlockingTab.QUARANTINED
+                ) {
                     BlockingTab.BLOCK_RULES
                 } else {
                     current.selectedTab
@@ -4021,6 +4039,7 @@ class BlockingViewModel(
                 selectedTab = nextTab,
                 starterPacksSheetFeedbackMessage = null,
                 starterPacksSheetFeedbackRes = null,
+                starterPacksSheetFeedbackIsError = false,
                 hasAppliedStarterPackInSheet = false,
             )
         }
@@ -4094,6 +4113,7 @@ class BlockingViewModel(
                 isUndoingStarterPack = false,
                 starterPacksSheetFeedbackMessage = if (isSheetOpen) bannerText else null,
                 starterPacksSheetFeedbackRes = if (isSheetOpen) bannerRes else null,
+                starterPacksSheetFeedbackIsError = false,
                 hasAppliedStarterPackInSheet =
                     isSheetOpen && (current.hasAppliedStarterPackInSheet || affectedNewOrReEnabled),
             )
@@ -4148,20 +4168,179 @@ class BlockingViewModel(
     private fun onStarterPackApplyFailed() {
         _uiState.update { current ->
             val isSheetOpen = current.activeOverlay is BlockingOverlayState.StarterSpamPacks
+            val preservePriorSessionUndo = isSheetOpen && current.pendingStarterPackUndo != null
             val errorMsg = "Could not apply starter spam pack. Please try again."
             val errorRes = BlockingTextResource.Plain(R.string.blocking_error_starter_pack_apply)
             current.copy(
                 applyingStarterPackId = null,
-                statusBannerMessage = errorMsg,
-                statusBannerRes = errorRes,
-                statusBannerTransfer = null,
-                statusBannerIsError = true,
-                pendingStarterPackUndo = null,
+                statusBannerMessage = if (preservePriorSessionUndo) current.statusBannerMessage else errorMsg,
+                statusBannerRes = if (preservePriorSessionUndo) current.statusBannerRes else errorRes,
+                statusBannerTransfer = if (preservePriorSessionUndo) current.statusBannerTransfer else null,
+                statusBannerIsError = if (preservePriorSessionUndo) current.statusBannerIsError else true,
+                pendingStarterPackUndo = if (preservePriorSessionUndo) current.pendingStarterPackUndo else null,
                 isUndoingStarterPack = false,
                 starterPacksSheetFeedbackMessage = if (isSheetOpen) errorMsg else null,
                 starterPacksSheetFeedbackRes = if (isSheetOpen) errorRes else null,
+                starterPacksSheetFeedbackIsError = isSheetOpen,
             )
         }
+    }
+
+    fun openRuleSimulator() {
+        ruleSimulatorJob?.cancel()
+        ruleSimulatorJob = null
+        ruleSimulatorRecentJob?.cancel()
+        _uiState.update { current ->
+            current.copy(
+                activeOverlay = BlockingOverlayState.RuleSimulator(),
+            )
+        }
+        ruleSimulatorRecentJob =
+            viewModelScope.launch {
+                val recent =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            repository.loadRecentMessagesForRuleSimulator()
+                        }
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        emptyList()
+                    }
+                _uiState.update { current ->
+                    val simulator = current.activeOverlay as? BlockingOverlayState.RuleSimulator ?: return@update current
+                    current.copy(activeOverlay = simulator.copy(recentMessages = recent))
+                }
+            }
+    }
+
+    fun dismissRuleSimulator() {
+        ruleSimulatorJob?.cancel()
+        ruleSimulatorJob = null
+        ruleSimulatorRecentJob?.cancel()
+        ruleSimulatorRecentJob = null
+        _uiState.update { current ->
+            if (current.activeOverlay !is BlockingOverlayState.RuleSimulator) return@update current
+            current.copy(activeOverlay = BlockingOverlayState.None)
+        }
+    }
+
+    fun updateRuleSimulatorSender(sender: String) {
+        _uiState.update { current ->
+            val simulator = current.activeOverlay as? BlockingOverlayState.RuleSimulator ?: return@update current
+            current.copy(
+                activeOverlay =
+                    simulator.copy(
+                        senderInput = sender,
+                        selectedRecentSmsId = null,
+                        selectedRecentSmsCategory = null,
+                        result = null,
+                    ),
+            )
+        }
+    }
+
+    fun updateRuleSimulatorBody(body: String) {
+        _uiState.update { current ->
+            val simulator = current.activeOverlay as? BlockingOverlayState.RuleSimulator ?: return@update current
+            current.copy(
+                activeOverlay =
+                    simulator.copy(
+                        bodyInput = body,
+                        selectedRecentSmsId = null,
+                        selectedRecentSmsCategory = null,
+                        result = null,
+                    ),
+            )
+        }
+    }
+
+    fun selectRuleSimulatorRecentMessage(sample: BlockingRuleSimulationSampleSms) {
+        _uiState.update { current ->
+            val simulator = current.activeOverlay as? BlockingOverlayState.RuleSimulator ?: return@update current
+            current.copy(
+                activeOverlay =
+                    simulator.copy(
+                        senderInput = sample.senderAddress,
+                        bodyInput = sample.body,
+                        selectedRecentSmsId = sample.smsId,
+                        selectedRecentSmsCategory = sample.storedCategory,
+                        result = null,
+                    ),
+            )
+        }
+    }
+
+    fun runRuleSimulation() {
+        val snapshot = _uiState.value.activeOverlay as? BlockingOverlayState.RuleSimulator ?: return
+        if (snapshot.senderInput.isBlank() && snapshot.bodyInput.isBlank()) return
+        ruleSimulatorJob?.cancel()
+        _uiState.update { current ->
+            val simulator = current.activeOverlay as? BlockingOverlayState.RuleSimulator ?: return@update current
+            current.copy(activeOverlay = simulator.copy(isSimulating = true))
+        }
+        ruleSimulatorJob =
+            viewModelScope.launch {
+                val result =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            repository.simulateMessageBlocking(
+                                senderAddress = snapshot.senderInput,
+                                messageBody = snapshot.bodyInput,
+                                storedSmsCategory = snapshot.selectedRecentSmsCategory,
+                            )
+                        }
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        null
+                    }
+                _uiState.update { current ->
+                    val simulator = current.activeOverlay as? BlockingOverlayState.RuleSimulator ?: return@update current
+                    current.copy(
+                        activeOverlay =
+                            simulator.copy(
+                                isSimulating = false,
+                                result = result,
+                            ),
+                    )
+                }
+            }
+    }
+
+    fun editRuleFromSimulator(rule: BlockRuleItem) {
+        ruleSimulatorJob?.cancel()
+        ruleSimulatorJob = null
+        ruleSimulatorRecentJob?.cancel()
+        ruleSimulatorRecentJob = null
+        openEditRuleDialog(rule)
+    }
+
+    fun resumePausedRuleFromSimulator(ruleId: String) {
+        val simulator = _uiState.value.activeOverlay as? BlockingOverlayState.RuleSimulator ?: return
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.setRuleEnabled(ruleId, enabled = true, nowEpochMillis = nowMillisProvider())
+                }
+            }.onSuccess {
+                invalidateDraftPreviewSnapshot()
+                if (_uiState.value.activeOverlay is BlockingOverlayState.RuleSimulator) {
+                    runRuleSimulation()
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+        }
+    }
+
+    fun addRuleFromSimulator(senderAddress: String) {
+        ruleSimulatorJob?.cancel()
+        ruleSimulatorJob = null
+        ruleSimulatorRecentJob?.cancel()
+        ruleSimulatorRecentJob = null
+        openAddRuleOverlay(
+            initialKind = BlockingRuleKind.SENDER,
+            initialPattern = senderAddress.trim(),
+        )
     }
 
     fun undoLastStarterPackApply() {

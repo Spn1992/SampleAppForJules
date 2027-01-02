@@ -1,8 +1,10 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import android.content.Context
+import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -97,7 +99,8 @@ class WaveN1297StarterSpamPacksUiTest {
                 BlockingScreen(
                     state = state,
                     onOpenStarterSpamPacks = viewModel::openStarterSpamPacks,
-                    onDismissStarterSpamPacks = viewModel::dismissStarterSpamPacks,
+                    onDismissStarterSpamPacks = { viewModel.dismissStarterSpamPacks(navigateToBlockRules = false) },
+                    onViewRulesFromStarterSpamPacks = { viewModel.dismissStarterSpamPacks(navigateToBlockRules = true) },
                     onApplyStarterPack = viewModel::applyStarterSpamPack,
                     onUndoStarterPackApply = viewModel::undoLastStarterPackApply,
                     onDismissStatusBanner = viewModel::dismissStatusBanner,
@@ -459,5 +462,96 @@ class WaveN1297StarterSpamPacksUiTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun starterPackSheet_viewRulesAndDoneInvokeDistinctCallbacksAndErrorUsesAssertiveLiveRegion() {
+        var dismissCount = 0
+        var viewRulesCount = 0
+        composeRule.setContent {
+            MySmsTheme {
+                StarterSpamPacksSheet(
+                    applyingPackId = null,
+                    onApplyStarterPack = {},
+                    onDismiss = { dismissCount++ },
+                    onViewRules = { viewRulesCount++ },
+                    sheetFeedbackMessage = "Could not apply starter spam pack. Please try again.",
+                    sheetFeedbackIsError = true,
+                    showViewRulesAction = true,
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("blocking_starter_packs_sheet_feedback")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+
+        composeRule
+            .onNodeWithTag("blocking_starter_packs_sheet_view_rules")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, viewRulesCount)
+        assertEquals(0, dismissCount)
+
+        composeRule
+            .onNodeWithTag("blocking_starter_packs_sheet_dismiss")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, viewRulesCount)
+        assertEquals(1, dismissCount)
+    }
+
+    @Test
+    fun resolveStarterPackAppliedSummary_formatsAllReEnabledCombinationsViaLocalizedResources() {
+        var onlyReEnabled = ""
+        var addedAndReEnabled = ""
+        var reEnabledAndSkipped = ""
+        var allThree = ""
+        composeRule.setContent {
+            MySmsTheme {
+                onlyReEnabled =
+                    BlockingTextResource
+                        .StarterPackAppliedSummary(
+                            packId = StarterSpamPackId.LOAN_OFFERS,
+                            addedRulesCount = 0,
+                            duplicateCount = 0,
+                            reEnabledRulesCount = 1,
+                        ).resolveStarterPackAppliedSummary()
+                addedAndReEnabled =
+                    BlockingTextResource
+                        .StarterPackAppliedSummary(
+                            packId = StarterSpamPackId.LOAN_OFFERS,
+                            addedRulesCount = 2,
+                            duplicateCount = 0,
+                            reEnabledRulesCount = 1,
+                        ).resolveStarterPackAppliedSummary()
+                reEnabledAndSkipped =
+                    BlockingTextResource
+                        .StarterPackAppliedSummary(
+                            packId = StarterSpamPackId.LOAN_OFFERS,
+                            addedRulesCount = 0,
+                            duplicateCount = 3,
+                            reEnabledRulesCount = 2,
+                        ).resolveStarterPackAppliedSummary()
+                allThree =
+                    BlockingTextResource
+                        .StarterPackAppliedSummary(
+                            packId = StarterSpamPackId.LOAN_OFFERS,
+                            addedRulesCount = 2,
+                            duplicateCount = 1,
+                            reEnabledRulesCount = 1,
+                        ).resolveStarterPackAppliedSummary()
+                Text(text = allThree)
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("Applied Loan offers: 1 rule re-enabled.", onlyReEnabled)
+        assertEquals("Applied Loan offers: added 2 block rules, 1 rule re-enabled.", addedAndReEnabled)
+        assertEquals("Applied Loan offers: 2 rules re-enabled, skipped 3 duplicates.", reEnabledAndSkipped)
+        assertEquals("Applied Loan offers: added 2 block rules, 1 rule re-enabled, skipped 1 duplicate.", allThree)
     }
 }

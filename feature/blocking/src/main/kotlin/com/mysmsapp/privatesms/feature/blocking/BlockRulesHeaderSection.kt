@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.blocking
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,7 @@ internal fun BlockRulesHeaderSection(
     effectiveSpamStats: SpamProtectionStats = state.effectiveSpamStats,
     onOpenProtectionSheet: () -> Unit = {},
     onOpenRuleKindPicker: () -> Unit = {},
+    onOpenRuleSimulator: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
     isSelectionMode: Boolean = false,
     showSelectAction: Boolean = false,
@@ -126,7 +128,27 @@ internal fun BlockRulesHeaderSection(
             RuleKindFilterTriggerRow(
                 selectedKind = selectedKind,
                 onOpenRuleKindPicker = onOpenRuleKindPicker,
+                onOpenRuleSimulator = onOpenRuleSimulator,
             )
+        } else {
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PrivateSmsFilterChip(
+                    selected = false,
+                    onClick = onOpenRuleSimulator,
+                    label = { Text(stringResource(R.string.blocking_rule_simulator_header_cta)) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("blocking_header_test_message_button"),
+                )
+            }
         }
     }
 }
@@ -228,6 +250,7 @@ private fun ProtectionSummaryBar(
 private fun RuleKindFilterTriggerRow(
     selectedKind: BlockingRuleKind?,
     onOpenRuleKindPicker: () -> Unit,
+    onOpenRuleSimulator: () -> Unit,
 ) {
     val activeKindLabel =
         if (selectedKind != null) {
@@ -236,13 +259,14 @@ private fun RuleKindFilterTriggerRow(
             stringResource(R.string.blocking_filter_all)
         }
     val openPickerLabel = stringResource(R.string.blocking_rule_type_picker_open_cd)
-    Row(
+    FlowRow(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .testTag("blocking_rule_kind_filter_row"),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         PrivateSmsFilterChip(
             selected = selectedKind != null,
@@ -271,6 +295,15 @@ private fun RuleKindFilterTriggerRow(
                 Modifier
                     .semantics { onClick(label = openPickerLabel, action = null) }
                     .testTag("blocking_rule_kind_filter_chip"),
+        )
+        PrivateSmsFilterChip(
+            selected = false,
+            onClick = onOpenRuleSimulator,
+            label = { Text(stringResource(R.string.blocking_rule_simulator_header_cta)) },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("blocking_header_test_message_button"),
         )
     }
 }
@@ -335,6 +368,7 @@ internal fun BlockRulesScrollableStateContainer(
     effectiveSpamStats: SpamProtectionStats = state.effectiveSpamStats,
     onOpenProtectionSheet: () -> Unit = {},
     onOpenRuleKindPicker: () -> Unit = {},
+    onOpenRuleSimulator: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
     bottomPadding: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
@@ -351,6 +385,7 @@ internal fun BlockRulesScrollableStateContainer(
             effectiveSpamStats = effectiveSpamStats,
             onOpenProtectionSheet = onOpenProtectionSheet,
             onOpenRuleKindPicker = onOpenRuleKindPicker,
+            onOpenRuleSimulator = onOpenRuleSimulator,
             onSearchQueryChange = onSearchQueryChange,
         )
         content()
