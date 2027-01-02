@@ -82,6 +82,7 @@ sealed interface DraftRulePreviewState {
 internal data class DraftRulePreviewSnapshot(
     val candidates: List<QuarantineCandidateMessageProjection>,
     val compiledTrustedSenders: CompiledTrustedSenders,
+    val savedContactStatusBySender: Map<String, Boolean>? = null,
 )
 
 internal sealed interface DraftPreviewValidation {

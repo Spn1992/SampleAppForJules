@@ -569,6 +569,7 @@ class WaveN1344BlockingVaultIsolationTest {
             configurePrimaryAndDecoyPinsAndLock()
             seedVaultedAndPublicEntries()
 
+            assertTrue(vaultAuthSessionManager.unlockVaultWithPin(PRIMARY_PIN.toCharArray()))
             val vaultedReport =
                 repository.recordReport1909Attempt(
                     senderAddress = VAULTED_NUMBER,
@@ -577,6 +578,7 @@ class WaveN1344BlockingVaultIsolationTest {
                     result = Report1909DispatchResult.Queued,
                     nowEpochMillis = 10_000L,
                 )
+            vaultAuthSessionManager.lockVaultSession()
             val publicReport =
                 repository.recordReport1909Attempt(
                     senderAddress = PUBLIC_NUMBER,

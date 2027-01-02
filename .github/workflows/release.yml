@@ -117,13 +117,13 @@ jobs:
             echo "is_prerelease=$IS_PRERELEASE"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Cache verified security scanner (gitleaks)
+      - name: Cache verified security scanners (gitleaks, actionlint)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/security-scanner-cache
-          key: security-scanners-gitleaks-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install_security_scanners.sh') }}
+          key: security-scanners-quick-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install_security_scanners.sh') }}
 
-      - name: Install verified security scanners and run secrets scan (gitleaks)
+      - name: Install verified security scanners (gitleaks, actionlint) and run secrets scan
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SECURITY_SCANNER_CACHE_DIR: ${{ runner.temp }}/security-scanner-cache
@@ -131,6 +131,8 @@ jobs:
           set -euo pipefail
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only gitleaks
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only actionlint
+          echo "$RUNNER_TEMP/security-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
 
       - name: Self-test CI security scanner installer script
@@ -176,6 +178,23 @@ jobs:
           chmod +x scripts/ci/verify_branch_protection.sh
           ./scripts/ci/verify_branch_protection.sh
           ./scripts/ci/verify_branch_protection.sh --self-test
+
+  verify-isolation-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, and network isolation
+        env:
+          BUILD_TRACK: isolation
+        run: ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
 
   verify-unit-tests:
     name: Verify Unit Tests (${{ matrix.shard }})
@@ -357,7 +376,8 @@ jobs:
           STATIC_TRACK: quality-and-sbom
         run: |
           set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
 
       - name: Verify release license reports, CycloneDX SBOMs, and CVE scan (osv-scanner)
@@ -395,6 +415,7 @@ jobs:
   sign-and-package:
     needs:
       - verify-quick-and-version
+      - verify-isolation-gates
       - verify-unit-tests
       - verify-roborazzi-tests
       - verify-android-lint
@@ -454,7 +475,7 @@ jobs:
 
           export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$KEYSTORE_PATH"
 
-          ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
+          ./scripts/ci/verify_gradle_gates.sh --stage release-assemble --max-workers=2
 
       - name: Shred decoded production keystore
         if: always()

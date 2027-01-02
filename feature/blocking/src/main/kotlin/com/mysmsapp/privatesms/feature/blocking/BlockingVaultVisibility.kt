@@ -19,6 +19,32 @@ internal sealed interface BlockingVaultVisibility {
     ) : BlockingVaultVisibility
 }
 
+internal fun BlockingVaultVisibility.isAddressVisible(address: String): Boolean =
+    when (this) {
+        BlockingVaultVisibility.Unrestricted -> true
+        BlockingVaultVisibility.FailClosed -> false
+        is BlockingVaultVisibility.Filtered ->
+            !snapshot.asVaultedAddressPredicate()(address)
+    }
+
+internal fun BlockingVaultVisibility.isBlockRuleVisible(
+    kind: BlockingRuleKind,
+    displayPattern: String,
+    normalizedPattern: String,
+): Boolean =
+    when (this) {
+        BlockingVaultVisibility.Unrestricted -> true
+        BlockingVaultVisibility.FailClosed ->
+            VaultRuleIsolationPolicy.isNonContactBlockRuleType(kind.storageType)
+
+        is BlockingVaultVisibility.Filtered ->
+            !VaultRuleIsolationPolicy.isBlockRuleVaulted(
+                pattern = displayPattern,
+                normalizedPattern = normalizedPattern,
+                snapshot = snapshot,
+            )
+    }
+
 internal object BlockingVaultPolicy {
     fun isBlockRuleEntityVisible(
         entity: BlockRuleEntity,
