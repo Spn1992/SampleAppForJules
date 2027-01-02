@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingQuickSetupPreferences
@@ -46,6 +47,7 @@ class AppOnboardingQuickSetupPreferencesStore
                         themePreference = themeState.themePreference,
                         defaultInboxTab = defaultTab,
                         otpRetentionWindow = retentionPrefs.otp,
+                        promotionsRetentionWindow = retentionPrefs.promotions,
                         hideNotificationPreviews = settingsPrefs.hideNotificationPreviews,
                         wholeAppFlagSecureEnabled = flagSecureEnabled,
                     )
@@ -65,6 +67,10 @@ class AppOnboardingQuickSetupPreferencesStore
 
         override suspend fun setOtpRetentionWindow(window: OtpRetentionWindow) {
             retentionPreferencesStore.setOtpRetention(window)
+        }
+
+        override suspend fun setPromotionsRetentionWindow(window: FolderRetentionWindow) {
+            retentionPreferencesStore.setPromotionsRetention(window)
         }
 
         override suspend fun setHideNotificationPreviews(enabled: Boolean) {

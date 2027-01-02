@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
@@ -76,6 +77,7 @@ class AppOnboardingQuickSetupPreferencesStoreTest {
             assertEquals(ThemePreference.SYSTEM, initial.themePreference)
             assertEquals(InboxFilterTab.ALL_MESSAGES, initial.defaultInboxTab)
             assertEquals(OtpRetentionWindow.OFF, initial.otpRetentionWindow)
+            assertEquals(FolderRetentionWindow.OFF, initial.promotionsRetentionWindow)
             assertFalse(initial.hideNotificationPreviews)
             assertFalse(initial.wholeAppFlagSecureEnabled)
             assertFalse(initial.hidePassbookBalances)
@@ -83,6 +85,7 @@ class AppOnboardingQuickSetupPreferencesStoreTest {
             facade.setThemePreference(ThemePreference.AMOLED)
             facade.setDefaultInboxTab(InboxFilterTab.TRANSACTIONS)
             facade.setOtpRetentionWindow(OtpRetentionWindow.DAYS_7)
+            facade.setPromotionsRetentionWindow(FolderRetentionWindow.DAYS_30)
             facade.setHideNotificationPreviews(true)
             facade.setWholeAppFlagSecureEnabled(true)
             facade.setHidePassbookBalances(true)
@@ -90,6 +93,8 @@ class AppOnboardingQuickSetupPreferencesStoreTest {
             assertEquals(ThemePreference.AMOLED, themeStore.themeState.value.themePreference)
             assertEquals(InboxFilterTab.TRANSACTIONS, defaultTabStore.observeDefaultTab().first())
             assertEquals(OtpRetentionWindow.DAYS_7, retentionStore.getPreferences().otp)
+            assertEquals(FolderRetentionWindow.DAYS_30, retentionStore.getPreferences().promotions)
+            assertEquals(FolderRetentionWindow.DAYS_30, facade.preferences.first().promotionsRetentionWindow)
             assertTrue(settingsStore.observePreferences().first().hideNotificationPreviews)
             assertTrue(flagSecureStore.observeWholeAppFlagSecureEnabled().first())
             assertTrue(passbookPrivacyStore.observeHideBalancesDefault().first())

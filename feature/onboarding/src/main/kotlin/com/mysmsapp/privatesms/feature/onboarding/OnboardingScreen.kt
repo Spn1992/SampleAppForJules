@@ -60,6 +60,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.GuidedStepTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockScreen
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 
@@ -84,6 +85,7 @@ object OnboardingTestTags {
     const val QUICK_SETUP_THEME_CARD = "onboarding_quick_setup_theme_card"
     const val QUICK_SETUP_DEFAULT_TAB_CARD = "onboarding_quick_setup_default_tab_card"
     const val QUICK_SETUP_OTP_RETENTION_CARD = "onboarding_quick_setup_otp_retention_card"
+    const val QUICK_SETUP_PROMOTIONS_RETENTION_CARD = "onboarding_quick_setup_promotions_retention_card"
     const val QUICK_SETUP_PRIVACY_CARD = "onboarding_quick_setup_privacy_card"
     const val QUICK_SETUP_HIDE_NOTIFICATIONS_SWITCH = "onboarding_quick_setup_hide_notifications_switch"
     const val QUICK_SETUP_FLAG_SECURE_SWITCH = "onboarding_quick_setup_flag_secure_switch"
@@ -98,6 +100,9 @@ object OnboardingTestTags {
     fun quickSetupDefaultTabOption(tab: InboxFilterTab): String = "onboarding_quick_setup_default_tab_${tab.name.lowercase()}"
 
     fun quickSetupOtpRetentionOption(window: OtpRetentionWindow): String = "onboarding_quick_setup_otp_${window.name.lowercase()}"
+
+    fun quickSetupPromotionsRetentionOption(window: FolderRetentionWindow): String =
+        "onboarding_quick_setup_promotions_${window.name.lowercase()}"
 }
 
 @Composable
@@ -201,6 +206,7 @@ fun OnboardingRoute(
         onSelectThemePreference = viewModel::onSelectThemePreference,
         onSelectDefaultInboxTab = viewModel::onSelectDefaultInboxTab,
         onSelectOtpRetentionWindow = viewModel::onSelectOtpRetentionWindow,
+        onSelectPromotionsRetentionWindow = viewModel::onSelectPromotionsRetentionWindow,
         onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
         onToggleWholeAppFlagSecure = viewModel::onToggleWholeAppFlagSecure,
         onToggleHidePassbookBalances = viewModel::onToggleHidePassbookBalances,
@@ -237,6 +243,7 @@ fun OnboardingScreen(
     onSelectThemePreference: (ThemePreference) -> Unit = {},
     onSelectDefaultInboxTab: (InboxFilterTab) -> Unit = {},
     onSelectOtpRetentionWindow: (OtpRetentionWindow) -> Unit = {},
+    onSelectPromotionsRetentionWindow: (FolderRetentionWindow) -> Unit = {},
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
     onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
     onToggleHidePassbookBalances: (Boolean) -> Unit = {},
@@ -316,6 +323,7 @@ fun OnboardingScreen(
                         onSelectThemePreference = onSelectThemePreference,
                         onSelectDefaultInboxTab = onSelectDefaultInboxTab,
                         onSelectOtpRetentionWindow = onSelectOtpRetentionWindow,
+                        onSelectPromotionsRetentionWindow = onSelectPromotionsRetentionWindow,
                         onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
                         onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
                         onToggleHidePassbookBalances = onToggleHidePassbookBalances,

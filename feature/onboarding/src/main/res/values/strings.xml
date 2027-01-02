@@ -76,6 +76,9 @@
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>
     </plurals>
+    <string name="onboarding_quick_setup_promotions_title">Auto-delete old Promotions</string>
+    <string name="onboarding_quick_setup_promotions_subtitle">Off by default. Starred, vaulted, and unread promotional messages are always kept.</string>
+    <string name="onboarding_quick_setup_promotions_group_cd">Promotions auto-delete window options</string>
     <string name="onboarding_quick_setup_privacy_title">Privacy &amp; Passbook</string>
     <string name="onboarding_quick_setup_privacy_subtitle">Extra on-device protection for notifications, screens, and balances.</string>
     <string name="onboarding_quick_setup_hide_notifications_title">Hide notification previews</string>
