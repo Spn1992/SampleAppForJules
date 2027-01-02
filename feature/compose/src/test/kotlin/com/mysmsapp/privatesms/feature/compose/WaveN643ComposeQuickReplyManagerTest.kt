@@ -99,7 +99,6 @@ class WaveN643ComposeQuickReplyManagerTest {
         composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_STRIP).assertIsDisplayed()
         composeRule
             .onNodeWithTag(ComposeTestTags.QUICK_REPLY_MANAGE_CHIP)
-            .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()

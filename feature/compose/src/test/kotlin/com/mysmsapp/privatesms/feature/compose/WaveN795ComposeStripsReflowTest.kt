@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -71,7 +72,7 @@ class WaveN795ComposeStripsReflowTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("compose_quick_reply_toggle_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("compose_quick_reply_toggle_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         val quickReplyTags = templates.indices.map(ComposeTestTags::quickReplyChip)
@@ -102,11 +103,11 @@ class WaveN795ComposeStripsReflowTest {
         if (expectMultiRow) {
             composeRule.onNodeWithTag(tags.first()).performScrollTo()
             composeRule.waitForIdle()
-            val firstBounds = composeRule.onNodeWithTag(tags.first()).fetchSemanticsNode().boundsInRoot
-            val lastBounds = composeRule.onNodeWithTag(tags.last()).fetchSemanticsNode().boundsInRoot
+            val firstBounds = composeRule.onNodeWithTag(tags.first()).getUnclippedBoundsInRoot()
+            val lastBounds = composeRule.onNodeWithTag(tags.last()).getUnclippedBoundsInRoot()
             assertTrue(
                 "Expected multi-row wrapping at 320dp / 2.0f fontScale ($firstBounds vs $lastBounds)",
-                lastBounds.top >= firstBounds.bottom - 1f,
+                lastBounds.top >= firstBounds.bottom - 1.dp,
             )
         }
     }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
@@ -243,9 +244,10 @@ class ComposeSignatureOverrideTest {
 
             setComposeScreenContent(viewModel)
 
-            composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_PREVIEW).assertIsDisplayed()
+            composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_PREVIEW).performScrollTo().assertIsDisplayed()
             composeRule
                 .onNodeWithTag(ComposeTestTags.SIGNATURE_TOGGLE_BUTTON)
+                .performScrollTo()
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
                 .performClick()
@@ -257,7 +259,7 @@ class ComposeSignatureOverrideTest {
             assertNull(viewModel.uiState.value.activeSignature)
             assertEquals("Hello VIP", viewModel.uiState.value.effectiveBodyWithSignature)
             composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_PREVIEW).assertDoesNotExist()
-            composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_HIDDEN_ROW).assertIsDisplayed()
+            composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_HIDDEN_ROW).performScrollTo().assertIsDisplayed()
 
             viewModel.onSendClicked()
             advanceUntilIdle()
@@ -272,6 +274,7 @@ class ComposeSignatureOverrideTest {
 
             composeRule
                 .onNodeWithTag(ComposeTestTags.SIGNATURE_SHOW_BUTTON)
+                .performScrollTo()
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
                 .performClick()

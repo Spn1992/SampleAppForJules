@@ -423,6 +423,7 @@ class WaveN75ComposeScheduledMmsTest {
 
         composeRule
             .onNodeWithTag(ComposeTestTags.SCHEDULED_RECIPIENT_READONLY_NOTE)
+            .performScrollTo()
             .assertIsDisplayed()
             .assertTextContains("attachments", substring = true, ignoreCase = true)
         composeRule.onNodeWithTag(ComposeTestTags.recipientChip(0)).assertIsDisplayed()
@@ -435,7 +436,7 @@ class WaveN75ComposeScheduledMmsTest {
             .assertIsDisplayed()
             .assertTextContains("sunset.jpg", substring = true)
         composeRule.onNodeWithTag("compose_remove_attachment_0").assertDoesNotExist()
-        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag(ComposeTestTags.SUBJECT_INPUT).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON).assertIsEnabled()
         composeRule.onNodeWithTag(ComposeTestTags.MULTI_RECIPIENT_MODE_ROW).assertDoesNotExist()

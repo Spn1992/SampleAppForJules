@@ -354,7 +354,7 @@ class ComposeSavedListsAndGroupsTest {
                 .id
 
         // Open Groups sheet while READ_CONTACTS is denied: system labels degrade cleanly, saved list is visible
-        composeRule.onNodeWithTag(ComposeTestTags.GROUPS_BUTTON).performClick()
+        composeRule.onNodeWithTag(ComposeTestTags.GROUPS_BUTTON).performScrollTo().performClick()
         composeRule.onNodeWithTag(ComposeTestTags.GROUPS_SHEET_CONTACTS_PERMISSION_ROW).assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeRecipientGroupsTestTags.savedListRow(savedId)).assertIsDisplayed()
         composeRule.onNodeWithText("Weekend Broadcast").assertIsDisplayed()
