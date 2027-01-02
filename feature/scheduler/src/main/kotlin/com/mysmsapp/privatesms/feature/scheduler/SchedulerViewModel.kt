@@ -404,16 +404,6 @@ class SchedulerViewModel(
                     ),
             )
 
-    val activeActionSheetTarget: StateFlow<ScheduledMessageActionSheetTarget?> =
-        combine(uiState, sheetHostState) { state, host ->
-            host.activeSheetUuid?.let { resolveActionSheetTarget(state, it) }
-        }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    val activeInlineEditTarget: StateFlow<ScheduledMessageActionSheetTarget?> =
-        combine(uiState, sheetHostState) { state, host ->
-            host.editingUuid?.let { resolveActionSheetTarget(state, it) }
-        }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
     fun onInitialSelectedScheduleUuid(scheduleUuid: String?) = sheetStateController.onInitialSelectedScheduleUuid(scheduleUuid)
 
     fun openActionSheet(scheduleUuid: String) = sheetStateController.openActionSheet(scheduleUuid)
