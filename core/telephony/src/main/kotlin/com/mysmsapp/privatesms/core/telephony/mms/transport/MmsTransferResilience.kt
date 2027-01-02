@@ -429,7 +429,7 @@ internal object MmsTransferHookDispatcher {
                 subscriptionId = subscriptionId,
                 receivedAtEpochMs = receivedAtEpochMs,
             )
-        runCatching { lifecycleHooks.onInboundMmsCompleted(event) }
+        dispatchSync { lifecycleHooks.onInboundMmsCompleted(event) }
     }
 
     @Suppress("LongParameterList")
@@ -449,8 +449,7 @@ internal object MmsTransferHookDispatcher {
                 subscriptionId = subscriptionId,
                 receivedAtEpochMs = receivedAtEpochMs,
             )
-        runCatching { lifecycleHooks.onInboundMmsCompletedSuspend(event) }
-            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+        dispatchSuspend { lifecycleHooks.onInboundMmsCompletedSuspend(event) }
     }
 
     @Suppress("LongParameterList")
@@ -470,7 +469,7 @@ internal object MmsTransferHookDispatcher {
                 subscriptionId = subscriptionId,
                 receivedAtEpochMs = receivedAtEpochMs,
             )
-        runCatching { lifecycleHooks.onInboundMmsDeferred(event) }
+        dispatchSync { lifecycleHooks.onInboundMmsDeferred(event) }
     }
 
     @Suppress("LongParameterList")
@@ -490,8 +489,7 @@ internal object MmsTransferHookDispatcher {
                 subscriptionId = subscriptionId,
                 receivedAtEpochMs = receivedAtEpochMs,
             )
-        runCatching { lifecycleHooks.onInboundMmsDeferredSuspend(event) }
-            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+        dispatchSuspend { lifecycleHooks.onInboundMmsDeferredSuspend(event) }
     }
 
     @Suppress("LongParameterList")
@@ -513,7 +511,7 @@ internal object MmsTransferHookDispatcher {
                 error = error,
                 notificationRow = notificationRow,
             )
-        runCatching { lifecycleHooks.onInboundMmsDownloadFailed(event) }
+        dispatchSync { lifecycleHooks.onInboundMmsDownloadFailed(event) }
     }
 
     @Suppress("LongParameterList")
@@ -535,8 +533,7 @@ internal object MmsTransferHookDispatcher {
                 error = error,
                 notificationRow = notificationRow,
             )
-        runCatching { lifecycleHooks.onInboundMmsDownloadFailedSuspend(event) }
-            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+        dispatchSuspend { lifecycleHooks.onInboundMmsDownloadFailedSuspend(event) }
     }
 
     fun dispatchOutboundCompleted(
@@ -546,13 +543,12 @@ internal object MmsTransferHookDispatcher {
         completedAtEpochMs: Long,
     ) {
         val event =
-            OutboundMmsCompletedEvent(
+            buildOutboundCompletedEvent(
                 mmsId = mmsId,
-                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId.coerceAtLeast(0L)),
                 subscriptionId = subscriptionId,
                 completedAtEpochMs = completedAtEpochMs,
             )
-        runCatching { lifecycleHooks.onOutboundMmsCompleted(event) }
+        dispatchSync { lifecycleHooks.onOutboundMmsCompleted(event) }
     }
 
     suspend fun dispatchOutboundCompletedSuspend(
@@ -562,14 +558,12 @@ internal object MmsTransferHookDispatcher {
         completedAtEpochMs: Long,
     ) {
         val event =
-            OutboundMmsCompletedEvent(
+            buildOutboundCompletedEvent(
                 mmsId = mmsId,
-                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId.coerceAtLeast(0L)),
                 subscriptionId = subscriptionId,
                 completedAtEpochMs = completedAtEpochMs,
             )
-        runCatching { lifecycleHooks.onOutboundMmsCompletedSuspend(event) }
-            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+        dispatchSuspend { lifecycleHooks.onOutboundMmsCompletedSuspend(event) }
     }
 
     fun dispatchOutboundFailed(
@@ -586,7 +580,7 @@ internal object MmsTransferHookDispatcher {
                 subscriptionId = subscriptionId,
                 error = error,
             )
-        runCatching { lifecycleHooks.onOutboundMmsFailed(event) }
+        dispatchSync { lifecycleHooks.onOutboundMmsFailed(event) }
     }
 
     suspend fun dispatchOutboundFailedSuspend(
@@ -603,9 +597,29 @@ internal object MmsTransferHookDispatcher {
                 subscriptionId = subscriptionId,
                 error = error,
             )
-        runCatching { lifecycleHooks.onOutboundMmsFailedSuspend(event) }
+        dispatchSuspend { lifecycleHooks.onOutboundMmsFailedSuspend(event) }
+    }
+
+    private fun dispatchSync(block: () -> Unit) {
+        runCatching(block)
+    }
+
+    private suspend fun dispatchSuspend(block: suspend () -> Unit) {
+        runCatching { block() }
             .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
     }
+
+    private fun buildOutboundCompletedEvent(
+        mmsId: Long,
+        subscriptionId: Int,
+        completedAtEpochMs: Long,
+    ): OutboundMmsCompletedEvent =
+        OutboundMmsCompletedEvent(
+            mmsId = mmsId,
+            mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId.coerceAtLeast(0L)),
+            subscriptionId = subscriptionId,
+            completedAtEpochMs = completedAtEpochMs,
+        )
 
     private fun buildOutboundFailedEvent(
         persistenceAdapter: MmsProviderPersistenceAdapter,
