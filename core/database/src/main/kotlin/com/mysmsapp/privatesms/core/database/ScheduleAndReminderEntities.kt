@@ -207,6 +207,17 @@ data class ReminderWithSchedules(
                         .thenBy { it.paymentId },
                 )
 
+    val pastCyclePayments: List<ReminderPaymentEntity>
+        get() =
+            payments
+                .filter { it.cycleEventEpochMillis != reminder.eventEpochMillis }
+                .sortedWith(
+                    compareByDescending<ReminderPaymentEntity> { it.cycleEventEpochMillis }
+                        .thenByDescending { it.paidAtEpochMillis }
+                        .thenByDescending { it.createdAtEpochMillis }
+                        .thenByDescending { it.paymentId },
+                )
+
     val paidAmountPaise: Long
         get() = currentCyclePayments.sumOf { it.amountPaise.coerceAtLeast(0L) }
 

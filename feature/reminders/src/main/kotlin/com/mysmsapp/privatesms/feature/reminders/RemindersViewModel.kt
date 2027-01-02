@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PassbookMergedDuplicateObserver
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
+import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
@@ -1921,18 +1922,8 @@ private fun mapReminderCard(
         amountPaise = reminder.amountPaise,
         paidAmountPaise = bundle.paidAmountPaise,
         remainingAmountPaise = bundle.remainingAmountPaise,
-        payments =
-            bundle.currentCyclePayments.map { payment ->
-                ReminderPaymentUiModel(
-                    paymentId = payment.paymentId,
-                    amountPaise = payment.amountPaise,
-                    paidAtEpochMillis = payment.paidAtEpochMillis,
-                    formattedPaidAt = TelephonyTimeFormatters.formatDateTime(payment.paidAtEpochMillis),
-                    isAutoReconciled = payment.sourceType == ReminderPaymentSource.AUTO_RECONCILED,
-                    note = payment.note,
-                    linkedTransactionId = payment.linkedTransactionId,
-                )
-            },
+        payments = bundle.currentCyclePayments.map(ReminderPaymentMapper::mapPayment),
+        pastCycleGroups = ReminderPaymentMapper.mapPastCycleGroups(bundle.pastCyclePayments, zoneId),
         eventEpochMillis = reminder.eventEpochMillis,
         triggerEpochMillis = triggerTime,
         referenceCode = reminder.referenceCode,
@@ -2006,18 +1997,8 @@ private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCar
         amountPaise = reminder.amountPaise,
         paidAmountPaise = bundle.paidAmountPaise,
         remainingAmountPaise = bundle.remainingAmountPaise,
-        payments =
-            bundle.currentCyclePayments.map { payment ->
-                ReminderPaymentUiModel(
-                    paymentId = payment.paymentId,
-                    amountPaise = payment.amountPaise,
-                    paidAtEpochMillis = payment.paidAtEpochMillis,
-                    formattedPaidAt = TelephonyTimeFormatters.formatDateTime(payment.paidAtEpochMillis),
-                    isAutoReconciled = payment.sourceType == ReminderPaymentSource.AUTO_RECONCILED,
-                    note = payment.note,
-                    linkedTransactionId = payment.linkedTransactionId,
-                )
-            },
+        payments = bundle.currentCyclePayments.map(ReminderPaymentMapper::mapPayment),
+        pastCycleGroups = ReminderPaymentMapper.mapPastCycleGroups(bundle.pastCyclePayments),
         eventEpochMillis = reminder.eventEpochMillis,
         triggerEpochMillis = reminder.eventEpochMillis,
         referenceCode = reminder.referenceCode,
@@ -2034,6 +2015,34 @@ private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCar
 }
 
 private const val EXPANDED_BILL_LINK_CANDIDATE_LIMIT = 100
+
+private object ReminderPaymentMapper {
+    fun mapPayment(payment: ReminderPaymentEntity): ReminderPaymentUiModel =
+        ReminderPaymentUiModel(
+            paymentId = payment.paymentId,
+            amountPaise = payment.amountPaise,
+            paidAtEpochMillis = payment.paidAtEpochMillis,
+            formattedPaidAt = TelephonyTimeFormatters.formatDateTime(payment.paidAtEpochMillis),
+            isAutoReconciled = payment.sourceType == ReminderPaymentSource.AUTO_RECONCILED,
+            note = payment.note,
+            linkedTransactionId = payment.linkedTransactionId,
+        )
+
+    fun mapPastCycleGroups(
+        pastCyclePayments: List<ReminderPaymentEntity>,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): List<ReminderPaymentCycleGroupUiModel> =
+        pastCyclePayments
+            .groupBy { it.cycleEventEpochMillis }
+            .map { (cycleEventEpochMillis, cyclePayments) ->
+                ReminderPaymentCycleGroupUiModel(
+                    cycleEventEpochMillis = cycleEventEpochMillis,
+                    formattedCycleDueDate = TelephonyTimeFormatters.formatDateOnly(cycleEventEpochMillis, zoneId = zoneId),
+                    totalPaidAmountPaise = cyclePayments.sumOf { it.amountPaise.coerceAtLeast(0L) },
+                    payments = cyclePayments.map(::mapPayment),
+                )
+            }
+}
 
 private fun buildReminderSubtitleWithDisplay(
     providerName: String?,

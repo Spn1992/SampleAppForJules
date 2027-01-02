@@ -269,8 +269,12 @@ object RemindersTestTags {
     const val PAYMENT_LINK_SEARCH_EMPTY_STATE = "reminders_payment_link_search_empty_state"
     const val PAYMENT_LINK_SHOW_MORE_BUTTON = "reminders_payment_link_show_more_button"
     const val PAYMENT_HIDDEN_AMOUNT_HELPER = "reminders_payment_hidden_amount_helper"
+    const val PAYMENT_PAST_CYCLES_SECTION = "reminders_payment_past_cycles_section"
+    const val PAYMENT_PAST_CYCLES_TOGGLE_BUTTON = "reminders_payment_past_cycles_toggle_button"
 
     fun paymentLinkCandidateRow(transactionId: String): String = "reminder_payment_link_candidate_$transactionId"
+
+    fun paymentPastCycleGroup(cycleEventEpochMillis: Long): String = "reminder_payment_past_cycle_$cycleEventEpochMillis"
 }
 
 enum class ReminderFilterCategory(
@@ -353,6 +357,13 @@ data class ReminderPaymentUiModel(
     val linkedTransactionId: String? = null,
 )
 
+data class ReminderPaymentCycleGroupUiModel(
+    val cycleEventEpochMillis: Long,
+    val formattedCycleDueDate: String,
+    val totalPaidAmountPaise: Long,
+    val payments: List<ReminderPaymentUiModel>,
+)
+
 data class PassbookDebitCandidateUiModel(
     val transactionId: String,
     val merchantDisplayName: String,
@@ -378,6 +389,7 @@ data class ReminderCardUiModel(
     val paidAmountPaise: Long = 0L,
     val remainingAmountPaise: Long? = amountPaise?.let { (it - paidAmountPaise).coerceAtLeast(0L) },
     val payments: List<ReminderPaymentUiModel> = emptyList(),
+    val pastCycleGroups: List<ReminderPaymentCycleGroupUiModel> = emptyList(),
     val eventEpochMillis: Long = 0L,
     val triggerEpochMillis: Long = eventEpochMillis,
     val referenceCode: String? = null,
@@ -1497,7 +1509,7 @@ fun RemindersScreen(
                                     },
                                 onManagePaymentsClick =
                                     if (completed.reminderType == ReminderType.BILL &&
-                                        completed.payments.isNotEmpty()
+                                        (completed.payments.isNotEmpty() || completed.pastCycleGroups.isNotEmpty())
                                     ) {
                                         { paymentLedgerReminderId = completed.reminderId }
                                     } else {
@@ -2717,8 +2729,9 @@ private fun CompletedReminderOverflowMenu(
         menuTestTag = "completed_more_menu_${item.reminderId}",
     ) { dismiss ->
         if (onManagePaymentsClick != null) {
+            val totalRecordedPayments = item.payments.size + item.pastCycleGroups.sumOf { it.payments.size }
             ReminderOverflowMenuItem(
-                label = stringResource(R.string.reminder_bill_payment_history_count_action, item.payments.size),
+                label = stringResource(R.string.reminder_bill_payment_history_count_action, totalRecordedPayments),
                 icon = Icons.Outlined.Payments,
                 testTag = RemindersTestTags.logPaymentAction(item.reminderId),
                 onDismiss = dismiss,
@@ -3329,15 +3342,7 @@ private fun ReminderContextualActionsRow(
             }
         }
         if (showInlineBillPayment) {
-            val paymentActionLabel =
-                if (item.payments.isNotEmpty()) {
-                    stringResource(
-                        R.string.reminder_bill_payment_log_with_count_action,
-                        item.payments.size,
-                    )
-                } else {
-                    stringResource(R.string.reminder_bill_payment_log_partial_action)
-                }
+            val paymentActionLabel = resolveActiveBillPaymentActionLabel(item)
             OutlinedButton(
                 onClick = onManagePaymentsClick,
                 shape = CircleShape,
@@ -3522,15 +3527,7 @@ private fun ReminderOverflowMenu(
             onClick = onAddToCalendarClick,
         )
         if (item.reminderType == ReminderType.BILL) {
-            val paymentMenuLabel =
-                if (item.payments.isNotEmpty()) {
-                    stringResource(
-                        R.string.reminder_bill_payment_log_with_count_action,
-                        item.payments.size,
-                    )
-                } else {
-                    stringResource(R.string.reminder_bill_payment_log_partial_action)
-                }
+            val paymentMenuLabel = resolveActiveBillPaymentActionLabel(item)
             ReminderOverflowMenuItem(
                 label = paymentMenuLabel,
                 icon = Icons.Outlined.Payments,
@@ -3851,11 +3848,16 @@ internal fun BillPaymentLedgerDialog(
     var pendingDeletePaymentId by rememberSaveable(item.reminderId) { mutableStateOf<String?>(null) }
 
     val availableCandidates =
-        remember(passbookDebitCandidates, item.payments, isFinanceLocked) {
+        remember(passbookDebitCandidates, item.payments, item.pastCycleGroups, isFinanceLocked) {
             if (isFinanceLocked) {
                 emptyList()
             } else {
-                val alreadyLinkedIds = item.payments.mapNotNull { it.linkedTransactionId }.toSet()
+                val alreadyLinkedIds =
+                    (
+                        item.payments.asSequence() +
+                            item.pastCycleGroups.asSequence().flatMap { it.payments.asSequence() }
+                    ).mapNotNull { it.linkedTransactionId }
+                        .toSet()
                 passbookDebitCandidates.filterNot { it.transactionId in alreadyLinkedIds }
             }
         }
@@ -3866,7 +3868,9 @@ internal fun BillPaymentLedgerDialog(
             }
         }
     val shouldSecureDialog =
-        (!item.isCompleted && !isFinanceLocked && availableCandidates.isNotEmpty()) || item.payments.isNotEmpty()
+        (!item.isCompleted && !isFinanceLocked && availableCandidates.isNotEmpty()) ||
+            item.payments.isNotEmpty() ||
+            item.pastCycleGroups.isNotEmpty()
     FlagSecureScreenEffect(enabled = shouldSecureDialog)
 
     LaunchedEffect(isFinanceLocked) {
@@ -3889,9 +3893,16 @@ internal fun BillPaymentLedgerDialog(
         }
     }
 
-    val pendingDeletePayment =
-        remember(pendingDeletePaymentId, item.payments) {
-            pendingDeletePaymentId?.let { id -> item.payments.firstOrNull { it.paymentId == id } }
+    val pendingDeleteTarget =
+        remember(pendingDeletePaymentId, item.payments, item.pastCycleGroups) {
+            pendingDeletePaymentId?.let { id ->
+                item.payments.firstOrNull { it.paymentId == id }?.let { it to false }
+                    ?: item.pastCycleGroups
+                        .asSequence()
+                        .flatMap { it.payments.asSequence() }
+                        .firstOrNull { it.paymentId == id }
+                        ?.let { it to true }
+            }
         }
     val activeCurrencyCode = selectedCandidate?.currencyCode ?: InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
     val parsedPaise =
@@ -4066,13 +4077,21 @@ internal fun BillPaymentLedgerDialog(
                 onRequestDelete = { paymentId -> pendingDeletePaymentId = paymentId },
                 onOpenPassbookTransaction = onOpenPassbookTransaction,
             )
+
+            BillPaymentPastCyclesSection(
+                item = item,
+                hideBalances = shouldMaskAmounts,
+                onRequestDelete = { paymentId -> pendingDeletePaymentId = paymentId },
+                onOpenPassbookTransaction = onOpenPassbookTransaction,
+            )
         }
     }
 
-    pendingDeletePayment?.let { target ->
+    pendingDeleteTarget?.let { (target, isPastCycle) ->
         BillPaymentDeleteConfirmDialog(
             payment = target,
             hideBalances = shouldMaskAmounts,
+            isPastCycle = isPastCycle,
             onDismiss = { pendingDeletePaymentId = null },
             onConfirm = {
                 pendingDeletePaymentId = null
@@ -4709,6 +4728,23 @@ private fun BillPaymentFeedbackBanners(
 }
 
 @Composable
+private fun resolveActiveBillPaymentActionLabel(item: ReminderCardUiModel): String =
+    when {
+        item.payments.isNotEmpty() ->
+            stringResource(
+                R.string.reminder_bill_payment_log_with_count_action,
+                item.payments.size,
+            )
+        item.pastCycleGroups.isNotEmpty() ->
+            pluralStringResource(
+                R.plurals.reminder_bill_payment_log_with_history_action,
+                item.pastCycleGroups.size,
+                item.pastCycleGroups.size,
+            )
+        else -> stringResource(R.string.reminder_bill_payment_log_partial_action)
+    }
+
+@Composable
 private fun BillPaymentHistorySection(
     payments: List<ReminderPaymentUiModel>,
     hideBalances: Boolean,
@@ -4729,6 +4765,183 @@ private fun BillPaymentHistorySection(
             onRequestDelete = { onRequestDelete(payment.paymentId) },
             onOpenPassbookTransaction = onOpenPassbookTransaction,
         )
+    }
+}
+
+@Composable
+private fun BillPaymentPastCyclesSection(
+    item: ReminderCardUiModel,
+    hideBalances: Boolean,
+    onRequestDelete: (String) -> Unit,
+    onOpenPassbookTransaction: ((String) -> Unit)? = null,
+) {
+    val pastCycleGroups = item.pastCycleGroups
+    if (pastCycleGroups.isEmpty()) return
+    var isExpanded by rememberSaveable(item.reminderId) {
+        mutableStateOf(item.isCompleted && item.payments.isEmpty())
+    }
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(RemindersTestTags.PAYMENT_PAST_CYCLES_SECTION),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        HorizontalDivider()
+        SectionHeader(
+            title = stringResource(R.string.reminder_bill_payment_past_cycles_title),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        BillPaymentPastCyclesToggleHeader(
+            cycleCount = pastCycleGroups.size,
+            expanded = isExpanded,
+            onClick = { isExpanded = !isExpanded },
+        )
+        if (isExpanded) {
+            pastCycleGroups.forEach { group ->
+                BillPaymentPastCycleGroupCard(
+                    group = group,
+                    hideBalances = hideBalances,
+                    onRequestDelete = onRequestDelete,
+                    onOpenPassbookTransaction = onOpenPassbookTransaction,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BillPaymentPastCyclesToggleHeader(
+    cycleCount: Int,
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, extended.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { role = Role.Button }
+                .disclosureState(expanded = expanded)
+                .testTag(RemindersTestTags.PAYMENT_PAST_CYCLES_TOGGLE_BUTTON),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text =
+                        pluralStringResource(
+                            R.plurals.reminder_bill_payment_past_cycles_count,
+                            cycleCount,
+                            cycleCount,
+                        ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text =
+                        stringResource(
+                            if (expanded) {
+                                R.string.reminder_bill_payment_past_cycles_hide_hint
+                            } else {
+                                R.string.reminder_bill_payment_past_cycles_show_hint
+                            },
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BillPaymentPastCycleGroupCard(
+    group: ReminderPaymentCycleGroupUiModel,
+    hideBalances: Boolean,
+    onRequestDelete: (String) -> Unit,
+    onOpenPassbookTransaction: ((String) -> Unit)? = null,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val hiddenAmountLabel = stringResource(R.string.reminder_bill_payment_amount_hidden_cd)
+    val totalDisplay =
+        InrCurrencyFormatter.formatMaskedAmountDisplay(
+            paise = group.totalPaidAmountPaise,
+            hideBalances = hideBalances,
+            hiddenAmountLabel = hiddenAmountLabel,
+        )
+    val totalVisualText =
+        stringResource(R.string.reminder_bill_payment_past_cycle_total_label, totalDisplay.visualText)
+    val totalSpokenText =
+        stringResource(R.string.reminder_bill_payment_past_cycle_total_label, totalDisplay.spokenText)
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, extended.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(RemindersTestTags.paymentPastCycleGroup(group.cycleEventEpochMillis)),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text =
+                        stringResource(
+                            R.string.reminder_bill_payment_past_cycle_due_label,
+                            group.formattedCycleDueDate,
+                        ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = totalVisualText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        if (hideBalances) {
+                            Modifier.semantics { contentDescription = totalSpokenText }
+                        } else {
+                            Modifier
+                        },
+                )
+            }
+            group.payments.forEach { payment ->
+                BillPaymentHistoryRow(
+                    payment = payment,
+                    hideBalances = hideBalances,
+                    onRequestDelete = { onRequestDelete(payment.paymentId) },
+                    onOpenPassbookTransaction = onOpenPassbookTransaction,
+                )
+            }
+        }
     }
 }
 
@@ -4917,6 +5130,7 @@ private fun BillPaymentDeleteConfirmDialog(
     hideBalances: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    isPastCycle: Boolean = false,
 ) {
     val hiddenAmountLabel = stringResource(R.string.reminder_bill_payment_amount_hidden_cd)
     val amountDisplay =
@@ -4925,18 +5139,15 @@ private fun BillPaymentDeleteConfirmDialog(
             hideBalances = hideBalances,
             hiddenAmountLabel = hiddenAmountLabel,
         )
-    val impactSummary =
-        if (payment.isAutoReconciled) {
-            stringResource(R.string.reminder_bill_payment_delete_auto_confirm_body, amountDisplay.visualText)
-        } else {
-            stringResource(R.string.reminder_bill_payment_delete_manual_confirm_body, amountDisplay.visualText)
+    val bodyRes =
+        when {
+            isPastCycle && payment.isAutoReconciled -> R.string.reminder_bill_payment_delete_past_auto_confirm_body
+            isPastCycle -> R.string.reminder_bill_payment_delete_past_manual_confirm_body
+            payment.isAutoReconciled -> R.string.reminder_bill_payment_delete_auto_confirm_body
+            else -> R.string.reminder_bill_payment_delete_manual_confirm_body
         }
-    val spokenImpactSummary =
-        if (payment.isAutoReconciled) {
-            stringResource(R.string.reminder_bill_payment_delete_auto_confirm_body, amountDisplay.spokenText)
-        } else {
-            stringResource(R.string.reminder_bill_payment_delete_manual_confirm_body, amountDisplay.spokenText)
-        }
+    val impactSummary = stringResource(bodyRes, amountDisplay.visualText)
+    val spokenImpactSummary = stringResource(bodyRes, amountDisplay.spokenText)
     DestructiveActionConfirmDialog(
         title = stringResource(R.string.reminder_bill_payment_delete_confirm_title),
         impactSummary = impactSummary,

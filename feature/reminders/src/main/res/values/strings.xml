@@ -241,4 +241,19 @@
     <string name="reminder_bill_payment_link_show_fewer">Show fewer</string>
     <string name="reminder_bill_payment_link_expand_summary_format">%1$d recent debits available</string>
     <string name="reminder_bill_payment_hidden_amount_helper">Linked Passbook debit amount will be used automatically.</string>
+    <plurals name="reminder_bill_payment_log_with_history_action">
+        <item quantity="one">Log payment (%1$d past cycle)</item>
+        <item quantity="other">Log payment (%1$d past cycles)</item>
+    </plurals>
+    <string name="reminder_bill_payment_past_cycles_title">Previous billing cycles</string>
+    <plurals name="reminder_bill_payment_past_cycles_count">
+        <item quantity="one">%1$d previous cycle</item>
+        <item quantity="other">%1$d previous cycles</item>
+    </plurals>
+    <string name="reminder_bill_payment_past_cycles_show_hint">Show past cycle payments</string>
+    <string name="reminder_bill_payment_past_cycles_hide_hint">Hide past cycle payments</string>
+    <string name="reminder_bill_payment_past_cycle_due_label">Due %1$s</string>
+    <string name="reminder_bill_payment_past_cycle_total_label">Paid %1$s</string>
+    <string name="reminder_bill_payment_delete_past_manual_confirm_body">Delete the %1$s historical payment from a previous billing cycle? This removes the past record without changing your current billing cycle balance.</string>
+    <string name="reminder_bill_payment_delete_past_auto_confirm_body">Delete the %1$s historical payment from a previous billing cycle? This removes the past record and stops automatic SMS matching for this reminder without changing your current billing cycle balance.</string>
 </resources>
