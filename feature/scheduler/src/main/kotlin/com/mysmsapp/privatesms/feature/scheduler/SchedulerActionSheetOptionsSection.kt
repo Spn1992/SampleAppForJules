@@ -29,12 +29,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendAskBeforeSendingRow
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceEndSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceOption
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.RecurrenceRuleParser
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 private data class ActionSheetRowPalette(
@@ -150,6 +152,7 @@ internal fun resolveOptionsDisclosureSummary(
     selectedRecurrenceEndEpochMillis: Long?,
     selectedRecurrenceMaxOccurrences: Int?,
     baseRepeatLabel: String,
+    askBeforeSending: Boolean = false,
 ): String {
     val repeatSummary =
         when {
@@ -168,12 +171,22 @@ internal fun resolveOptionsDisclosureSummary(
                 )
             else -> baseRepeatLabel
         }
-    if (availableSims.isEmpty()) return repeatSummary
+    val withAskSummary =
+        if (askBeforeSending) {
+            stringResource(
+                R.string.scheduler_sheet_edit_options_summary_pair_format,
+                repeatSummary,
+                stringResource(R.string.scheduler_sheet_edit_options_ask_before_sending),
+            )
+        } else {
+            repeatSummary
+        }
+    if (availableSims.isEmpty()) return withAskSummary
     val simSummary =
         selectedSubId?.let { id ->
             availableSims.firstOrNull { it.subscriptionId == id }?.chipLabel ?: fallbackSimLabel
         } ?: stringResource(R.string.scheduler_edit_default_sim)
-    return stringResource(R.string.scheduler_sheet_edit_options_summary_pair_format, simSummary, repeatSummary)
+    return stringResource(R.string.scheduler_sheet_edit_options_summary_pair_format, simSummary, withAskSummary)
 }
 
 @Composable
@@ -193,9 +206,12 @@ internal fun SchedulerOptionsDisclosureSection(
     simSelectorContent: @Composable () -> Unit,
     recurrenceSelectorContent: @Composable () -> Unit,
     baseRepeatLabel: String,
+    askBeforeSending: Boolean = false,
+    onAskBeforeSendingChange: (Boolean) -> Unit = {},
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
-    val selectedOption = ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule)
+    val normalizedRule = RecurrenceRuleParser.normalize(selectedRecurrenceRule)
+    val selectedOption = ScheduleSendRecurrenceOption.fromRule(normalizedRule)
     val summaryText =
         resolveOptionsDisclosureSummary(
             availableSims = availableSims,
@@ -205,6 +221,7 @@ internal fun SchedulerOptionsDisclosureSection(
             selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
             selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
             baseRepeatLabel = baseRepeatLabel,
+            askBeforeSending = askBeforeSending,
         )
     val disclosureTitle =
         stringResource(
@@ -269,7 +286,7 @@ internal fun SchedulerOptionsDisclosureSection(
                 simSelectorContent()
             }
             recurrenceSelectorContent()
-            if (selectedOption != ScheduleSendRecurrenceOption.NEVER) {
+            if (normalizedRule != null) {
                 ScheduleSendRecurrenceEndSelector(
                     recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
                     recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
@@ -278,6 +295,10 @@ internal fun SchedulerOptionsDisclosureSection(
                     referenceEpochMillis = effectiveEpochMillis,
                 )
             }
+            ScheduleSendAskBeforeSendingRow(
+                checked = askBeforeSending,
+                onCheckedChange = onAskBeforeSendingChange,
+            )
         }
     }
 }

@@ -260,6 +260,7 @@ class ScheduleNotificationHelper private constructor(
                             )
                         addAction(
                             buildBroadcastAction(
+                                context = context,
                                 action = NotificationActionContract.ACTION_SNOOZE_REMINDER,
                                 label = snoozeActionLabel,
                                 iconRes = android.R.drawable.ic_popup_reminder,
@@ -279,6 +280,7 @@ class ScheduleNotificationHelper private constructor(
                             }
                         addAction(
                             buildBroadcastAction(
+                                context = context,
                                 action = NotificationActionContract.ACTION_MARK_REMINDER_DONE,
                                 label = completionLabel,
                                 iconRes = android.R.drawable.ic_menu_agenda,
@@ -290,7 +292,13 @@ class ScheduleNotificationHelper private constructor(
                             ),
                         )
                         if (reminderType == ReminderType.BILL) {
-                            addAction(buildPayBillAction(notificationId = notificationId))
+                            addAction(
+                                buildPayBillAction(
+                                    context = context,
+                                    notificationId = notificationId,
+                                    salt = ACTION_SALT_PAY_BILL,
+                                ),
+                            )
                         }
                     }
                 }.build()
@@ -360,6 +368,7 @@ class ScheduleNotificationHelper private constructor(
                     if (!shouldRedact && !succeeded && scheduleUuid.isNotBlank()) {
                         addAction(
                             buildBroadcastAction(
+                                context = context,
                                 action = NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS,
                                 label = context.getString(R.string.notification_action_retry),
                                 iconRes = android.R.drawable.ic_popup_sync,
@@ -375,6 +384,130 @@ class ScheduleNotificationHelper private constructor(
         return true
     }
 
+    @Suppress("LongMethod")
+    suspend fun postScheduledSmsConfirmationAlert(
+        scheduleUuid: String,
+        recipientDisplayName: String,
+        bodyPreview: String,
+        isVaultedConversation: Boolean,
+        snoozeDurationMillis: Long = NotificationActionContract.DEFAULT_SCHEDULED_SMS_SNOOZE_MILLIS,
+    ): Boolean {
+        val notificationId =
+            PendingIntentRequestCodes.forNotification(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = scheduleUuid,
+            )
+        if (isVaultedConversation) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)?.cancel(notificationId)
+            }
+            return false
+        }
+        ensureChannelsRegistered()
+        if (!NotificationChannelSupport.canPostNotifications(context)) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+
+        val shouldRedact =
+            isWholeAppLocked ||
+                resolvePreviewPrivacyMode().redactsNonMessageAlertDetails
+        val redactedTitle = context.getString(R.string.notification_scheduled_confirmation_title)
+        val redactedBody = context.getString(R.string.notification_redacted_scheduled_confirmation_body)
+        val trimmedRecipient = recipientDisplayName.trim()
+        val unredactedTitle =
+            if (trimmedRecipient.isNotEmpty()) {
+                context.getString(R.string.notification_scheduled_confirmation_to_title, trimmedRecipient)
+            } else {
+                redactedTitle
+            }
+        val unredactedBody =
+            bodyPreview.trim().ifEmpty {
+                context.getString(R.string.notification_scheduled_confirmation_empty_body)
+            }
+
+        val publicFallback =
+            NotificationCompat
+                .Builder(context, CHANNEL_SCHEDULED_MESSAGES)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle(redactedTitle)
+                .setContentText(redactedBody)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+
+        val notification =
+            NotificationCompat
+                .Builder(context, CHANNEL_SCHEDULED_MESSAGES)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle(if (shouldRedact) redactedTitle else unredactedTitle)
+                .setContentText(if (shouldRedact) redactedBody else unredactedBody)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicFallback)
+                .setAutoCancel(true)
+                .apply {
+                    NotificationLaunchIntentSupport
+                        .buildDestinationLaunchPendingIntent(
+                            context = context,
+                            requestCode = notificationId,
+                            destination = NotificationActionContract.DESTINATION_SCHEDULER,
+                        )?.let { setContentIntent(it) }
+                    if (!shouldRedact && scheduleUuid.isNotBlank()) {
+                        val effectiveSnoozeMillis =
+                            NotificationActionContract.resolveSnoozeDurationMillis(snoozeDurationMillis)
+                        addAction(
+                            buildBroadcastAction(
+                                context = context,
+                                action = NotificationActionContract.ACTION_CONFIRM_SCHEDULED_SMS,
+                                label = context.getString(R.string.notification_action_send_now),
+                                iconRes = android.R.drawable.ic_menu_send,
+                                notificationId = notificationId,
+                                salt = ACTION_SALT_CONFIRM_SCHEDULED_SMS,
+                                scheduleId = scheduleUuid,
+                            ),
+                        )
+                        addAction(
+                            buildBroadcastAction(
+                                context = context,
+                                action = NotificationActionContract.ACTION_SNOOZE_SCHEDULED_SMS,
+                                label = formatSnoozeActionLabel(context, effectiveSnoozeMillis),
+                                iconRes = android.R.drawable.ic_popup_reminder,
+                                notificationId = notificationId,
+                                salt = ACTION_SALT_SNOOZE_SCHEDULED_SMS,
+                                scheduleId = scheduleUuid,
+                                snoozeDurationMillis = effectiveSnoozeMillis,
+                            ),
+                        )
+                        addAction(
+                            buildBroadcastAction(
+                                context = context,
+                                action = NotificationActionContract.ACTION_CANCEL_SCHEDULED_SMS,
+                                label = context.getString(R.string.notification_action_cancel),
+                                iconRes = android.R.drawable.ic_menu_close_clear_cancel,
+                                notificationId = notificationId,
+                                salt = ACTION_SALT_CANCEL_SCHEDULED_SMS,
+                                scheduleId = scheduleUuid,
+                            ),
+                        )
+                    }
+                }.build()
+
+        manager.notify(notificationId, notification)
+        return true
+    }
+
+    fun cancelScheduledSmsAlert(scheduleUuid: String) {
+        val trimmed = scheduleUuid.trim()
+        if (trimmed.isEmpty()) return
+        val notificationId =
+            runCatching {
+                PendingIntentRequestCodes.forNotification(
+                    itemType = DirectBootItemType.SCHEDULED_SMS,
+                    scheduleUuid = trimmed,
+                )
+            }.getOrNull() ?: return
+        runCatching {
+            context.getSystemService(NotificationManager::class.java)?.cancel(notificationId)
+        }
+    }
+
     fun channelIdForDirectBootType(itemType: DirectBootItemType): String =
         when (itemType) {
             DirectBootItemType.TRAVEL_REMINDER,
@@ -383,79 +516,6 @@ class ScheduleNotificationHelper private constructor(
             DirectBootItemType.BILL_REMINDER -> CHANNEL_BILLS
             DirectBootItemType.SCHEDULED_SMS -> CHANNEL_SCHEDULED_MESSAGES
         }
-
-    private fun buildPayBillAction(notificationId: Int): NotificationCompat.Action {
-        val upiIntent =
-            Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_UPI_URI.toUri()).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-        val payIntent =
-            if (runCatching { upiIntent.resolveActivity(context.packageManager) }.getOrNull() != null) {
-                upiIntent
-            } else {
-                Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL.toUri()).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-            }
-        val pendingIntent =
-            PendingIntent.getActivity(
-                context,
-                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_PAY_BILL),
-                payIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        return NotificationCompat.Action
-            .Builder(
-                android.R.drawable.ic_menu_send,
-                context.getString(R.string.notification_action_pay_bill),
-                pendingIntent,
-            ).setShowsUserInterface(true)
-            .build()
-    }
-
-    @Suppress("LongParameterList")
-    private fun buildBroadcastAction(
-        action: String,
-        label: String,
-        iconRes: Int,
-        notificationId: Int,
-        salt: Int,
-        scheduleId: String,
-        reminderId: String? = null,
-        reminderType: ReminderType? = null,
-        snoozeDurationMillis: Long? = null,
-    ): NotificationCompat.Action {
-        val intent =
-            Intent(action).apply {
-                component =
-                    ComponentName(
-                        context.packageName,
-                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
-                    )
-                if (!reminderId.isNullOrBlank()) {
-                    putExtra(NotificationActionContract.EXTRA_REMINDER_ID, reminderId)
-                }
-                if (reminderType != null) {
-                    putExtra(NotificationActionContract.EXTRA_REMINDER_TYPE, reminderType.name)
-                }
-                if (snoozeDurationMillis != null) {
-                    putExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, snoozeDurationMillis)
-                }
-                putExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID, scheduleId)
-                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
-            }
-        val pendingIntent =
-            PendingIntent.getBroadcast(
-                context,
-                NotificationChannelSupport.requestCodeForAction(notificationId, salt),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        return NotificationCompat.Action
-            .Builder(iconRes, label, pendingIntent)
-            .setShowsUserInterface(false)
-            .build()
-    }
 
     companion object {
         const val CHANNEL_REMINDERS = "reminders"
@@ -466,6 +526,9 @@ class ScheduleNotificationHelper private constructor(
         private const val ACTION_SALT_MARK_REMINDER_DONE = 12
         private const val ACTION_SALT_RETRY_SCHEDULED_SMS = 13
         private const val ACTION_SALT_PAY_BILL = 14
+        private const val ACTION_SALT_CONFIRM_SCHEDULED_SMS = 15
+        private const val ACTION_SALT_SNOOZE_SCHEDULED_SMS = 16
+        private const val ACTION_SALT_CANCEL_SCHEDULED_SMS = 17
 
         fun cancelActiveBillReminderNotifications(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -527,4 +590,82 @@ private fun buildHydratedReminderContentIntent(
             destination = NotificationActionContract.DESTINATION_REMINDERS,
         )
     }
+}
+
+private fun buildPayBillAction(
+    context: Context,
+    notificationId: Int,
+    salt: Int,
+): NotificationCompat.Action {
+    val upiIntent =
+        Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_UPI_URI.toUri()).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+    val payIntent =
+        if (runCatching { upiIntent.resolveActivity(context.packageManager) }.getOrNull() != null) {
+            upiIntent
+        } else {
+            Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL.toUri()).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+        }
+    val pendingIntent =
+        PendingIntent.getActivity(
+            context,
+            NotificationChannelSupport.requestCodeForAction(notificationId, salt),
+            payIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    return NotificationCompat.Action
+        .Builder(
+            android.R.drawable.ic_menu_send,
+            context.getString(R.string.notification_action_pay_bill),
+            pendingIntent,
+        ).setShowsUserInterface(true)
+        .build()
+}
+
+@Suppress("LongParameterList")
+private fun buildBroadcastAction(
+    context: Context,
+    action: String,
+    label: String,
+    iconRes: Int,
+    notificationId: Int,
+    salt: Int,
+    scheduleId: String,
+    reminderId: String? = null,
+    reminderType: ReminderType? = null,
+    snoozeDurationMillis: Long? = null,
+): NotificationCompat.Action {
+    val intent =
+        Intent(action).apply {
+            component =
+                ComponentName(
+                    context.packageName,
+                    NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                )
+            if (!reminderId.isNullOrBlank()) {
+                putExtra(NotificationActionContract.EXTRA_REMINDER_ID, reminderId)
+            }
+            if (reminderType != null) {
+                putExtra(NotificationActionContract.EXTRA_REMINDER_TYPE, reminderType.name)
+            }
+            if (snoozeDurationMillis != null) {
+                putExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, snoozeDurationMillis)
+            }
+            putExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID, scheduleId)
+            putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+        }
+    val pendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            NotificationChannelSupport.requestCodeForAction(notificationId, salt),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    return NotificationCompat.Action
+        .Builder(iconRes, label, pendingIntent)
+        .setShowsUserInterface(false)
+        .build()
 }

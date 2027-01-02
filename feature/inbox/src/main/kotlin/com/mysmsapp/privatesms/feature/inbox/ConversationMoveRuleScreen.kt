@@ -481,9 +481,13 @@ class ConversationActionBridge(
     val onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
     val onSelectScheduleRecurrenceEndEpochMillis: ((Long?) -> Unit)? = null,
     val onSelectScheduleRecurrenceMaxOccurrences: ((Int?) -> Unit)? = null,
+    val onToggleScheduleAskBeforeSending: ((Boolean) -> Unit)? = null,
     val onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)? = null,
     val onEditScheduledMessageWithRecurrenceEndRules: (
         (String, String, Long, String?, Boolean, Long?, Int?, Boolean) -> Unit
+    )? = null,
+    val onEditScheduledMessageWithConfirmation: (
+        (String, String, Long, String?, Boolean, Long?, Int?, Boolean, Boolean, Boolean) -> Unit
     )? = null,
     val onTogglePinMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
     val onUnpinMessage: (() -> Unit)? = null,
@@ -615,6 +619,7 @@ data class ConversationMoveUiState(
     val selectedScheduleRecurrenceRule: String? = null,
     val selectedScheduleRecurrenceEndEpochMillis: Long? = null,
     val selectedScheduleRecurrenceMaxOccurrences: Int? = null,
+    val scheduleAskBeforeSending: Boolean = false,
     val customScheduledEpochMillis: Long? = null,
     val scheduleValidationError: String? = null,
     val scheduleConfirmationMessage: String? = null,
@@ -1261,11 +1266,15 @@ fun ConversationMoveRuleScreen(
         bridge?.onSelectScheduleRecurrenceEndEpochMillis
     val resolvedOnSelectScheduleRecurrenceMaxOccurrences =
         bridge?.onSelectScheduleRecurrenceMaxOccurrences
+    val resolvedOnToggleScheduleAskBeforeSending =
+        bridge?.onToggleScheduleAskBeforeSending
     val resolvedOnEditScheduledMessage = onEditScheduledMessage ?: bridge?.onEditScheduledMessage
     val resolvedOnEditScheduledMessageWithRecurrence =
         onEditScheduledMessageWithRecurrence ?: bridge?.onEditScheduledMessageWithRecurrence
     val resolvedOnEditScheduledMessageWithRecurrenceEndRules =
         bridge?.onEditScheduledMessageWithRecurrenceEndRules
+    val resolvedOnEditScheduledMessageWithConfirmation =
+        bridge?.onEditScheduledMessageWithConfirmation
     val resolvedOnSendScheduledMessageNow = onSendScheduledMessageNow ?: bridge?.onSendScheduledMessageNow
     val resolvedOnCancelScheduledMessage = onCancelScheduledMessage ?: bridge?.onCancelScheduledMessage
     val resolvedOnOpenSystemNotificationSettings =
@@ -2474,6 +2483,7 @@ fun ConversationMoveRuleScreen(
             onEditScheduledMessage = resolvedOnEditScheduledMessage,
             onEditScheduledMessageWithRecurrence = resolvedOnEditScheduledMessageWithRecurrence,
             onEditScheduledMessageWithRecurrenceEndRules = resolvedOnEditScheduledMessageWithRecurrenceEndRules,
+            onEditScheduledMessageWithConfirmation = resolvedOnEditScheduledMessageWithConfirmation,
             onDismiss = { editingScheduledMessageUuid = null },
             isVaultOwnedThread = state.isVaultOwnedThread,
         )
@@ -3128,6 +3138,7 @@ fun ConversationMoveRuleScreen(
                 onSelectScheduleRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule,
                 onSelectScheduleRecurrenceEndEpochMillis = resolvedOnSelectScheduleRecurrenceEndEpochMillis,
                 onSelectScheduleRecurrenceMaxOccurrences = resolvedOnSelectScheduleRecurrenceMaxOccurrences,
+                onToggleScheduleAskBeforeSending = resolvedOnToggleScheduleAskBeforeSending,
                 nowEpochMillis = scheduleNowProvider(),
             )
         } else {
@@ -5084,6 +5095,9 @@ private fun ConversationEditScheduledMessageOverlay(
     onEditScheduledMessageWithRecurrenceEndRules: (
         (String, String, Long, String?, Boolean, Long?, Int?, Boolean) -> Unit
     )?,
+    onEditScheduledMessageWithConfirmation: (
+        (String, String, Long, String?, Boolean, Long?, Int?, Boolean, Boolean, Boolean) -> Unit
+    )? = null,
     onDismiss: () -> Unit,
     isVaultOwnedThread: Boolean = false,
 ) {
@@ -5135,6 +5149,34 @@ private fun ConversationEditScheduledMessageOverlay(
                     )
                 }
             },
+        onConfirmEditWithConfirmation =
+            onEditScheduledMessageWithConfirmation?.let { editWithConfirmation ->
+                {
+                    updatedBody,
+                    updatedEpochMillis,
+                    recurrenceRule,
+                    updateRecurrenceRule,
+                    recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules,
+                    askBeforeSending,
+                    updateAskBeforeSending,
+                    ->
+                    onDismiss()
+                    editWithConfirmation(
+                        scheduled.scheduleUuid,
+                        updatedBody,
+                        updatedEpochMillis,
+                        recurrenceRule,
+                        updateRecurrenceRule,
+                        recurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences,
+                        updateRecurrenceEndRules,
+                        askBeforeSending,
+                        updateAskBeforeSending,
+                    )
+                }
+            },
         onDismiss = onDismiss,
     )
 }
@@ -5152,6 +5194,7 @@ private fun ConversationScheduleSheetOverlay(
     onSelectScheduleRecurrenceRule: ((String?) -> Unit)?,
     onSelectScheduleRecurrenceEndEpochMillis: ((Long?) -> Unit)?,
     onSelectScheduleRecurrenceMaxOccurrences: ((Int?) -> Unit)?,
+    onToggleScheduleAskBeforeSending: ((Boolean) -> Unit)? = null,
     nowEpochMillis: Long = System.currentTimeMillis(),
 ) {
     val activeScheduleDraft =
@@ -5217,6 +5260,8 @@ private fun ConversationScheduleSheetOverlay(
         onSelectRecurrenceEndEpochMillis = onSelectScheduleRecurrenceEndEpochMillis ?: {},
         selectedRecurrenceMaxOccurrences = state.selectedScheduleRecurrenceMaxOccurrences,
         onSelectRecurrenceMaxOccurrences = onSelectScheduleRecurrenceMaxOccurrences ?: {},
+        askBeforeSending = state.scheduleAskBeforeSending,
+        onAskBeforeSendingChange = onToggleScheduleAskBeforeSending ?: {},
         nowEpochMillis = nowEpochMillis,
     )
 }

@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageInput
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleRecurrenceLabelFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartStatusInput
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
@@ -477,6 +478,10 @@ class SchedulerViewModel(
         executeSendScheduledMessageNow(scheduleUuid)
     }
 
+    fun onSnoozeScheduledMessage(scheduleUuid: String) {
+        executeSnoozeScheduledMessage(scheduleUuid)
+    }
+
     fun onSkipNextOccurrence(scheduleUuid: String) {
         executeSkipNextOccurrence(scheduleUuid)
     }
@@ -519,6 +524,8 @@ class SchedulerViewModel(
         recurrenceEndEpochMillis: Long? = null,
         recurrenceMaxOccurrences: Int? = null,
         updateRecurrenceEndRules: Boolean = false,
+        askBeforeSending: Boolean = false,
+        updateAskBeforeSending: Boolean = false,
     ) {
         executeEditScheduledMessage(
             scheduleUuid = scheduleUuid,
@@ -533,6 +540,8 @@ class SchedulerViewModel(
             recurrenceEndEpochMillis = recurrenceEndEpochMillis,
             recurrenceMaxOccurrences = recurrenceMaxOccurrences,
             updateRecurrenceEndRules = updateRecurrenceEndRules,
+            askBeforeSending = askBeforeSending,
+            updateAskBeforeSending = updateAskBeforeSending,
         )
     }
 
@@ -562,6 +571,8 @@ class SchedulerViewModel(
         recurrenceEndEpochMillis: Long? = null,
         recurrenceMaxOccurrences: Int? = null,
         updateRecurrenceEndRules: Boolean = false,
+        askBeforeSending: Boolean = false,
+        updateAskBeforeSending: Boolean = false,
     ) = duplicateScheduledMessage(
         DuplicateScheduledMessageRequest(
             sourceScheduleUuid = sourceScheduleUuid,
@@ -576,6 +587,8 @@ class SchedulerViewModel(
             recurrenceEndEpochMillis = recurrenceEndEpochMillis,
             recurrenceMaxOccurrences = recurrenceMaxOccurrences,
             updateRecurrenceEndRules = updateRecurrenceEndRules,
+            askBeforeSending = askBeforeSending,
+            updateAskBeforeSending = updateAskBeforeSending,
         ),
     )
 
@@ -713,6 +726,8 @@ private fun SchedulerViewModel.executeEditScheduledMessage(
     recurrenceEndEpochMillis: Long?,
     recurrenceMaxOccurrences: Int?,
     updateRecurrenceEndRules: Boolean,
+    askBeforeSending: Boolean = false,
+    updateAskBeforeSending: Boolean = false,
 ) {
     if (scheduledForEpochMillis <= nowEpochMillis) {
         emitStatusFeedback(
@@ -737,6 +752,8 @@ private fun SchedulerViewModel.executeEditScheduledMessage(
             recurrenceEndEpochMillis = recurrenceEndEpochMillis,
             recurrenceMaxOccurrences = recurrenceMaxOccurrences,
             updateRecurrenceEndRules = updateRecurrenceEndRules,
+            askBeforeSending = askBeforeSending,
+            updateAskBeforeSending = updateAskBeforeSending,
         )
     }
     viewModelScope.launch {
@@ -771,6 +788,8 @@ private fun SchedulerViewModel.executeEditScheduledMessage(
                     recurrenceEndEpochMillis = recurrenceEndEpochMillis,
                     recurrenceMaxOccurrences = recurrenceMaxOccurrences,
                     updateRecurrenceEndRules = updateRecurrenceEndRules,
+                    askBeforeSending = askBeforeSending,
+                    updateAskBeforeSending = updateAskBeforeSending,
                 )
             }
         result
@@ -941,15 +960,18 @@ private fun buildSchedulerResolvedSnapshot(
             }
 
             ScheduledMessageState.SCHEDULED,
+            ScheduledMessageState.AWAITING_CONFIRMATION,
             ScheduledMessageState.PAUSED,
             ScheduledMessageState.SENDING,
             -> {
                 val formattedTime = TelephonyTimeFormatters.formatDateTime(bundle.message.scheduledForEpochMillis)
                 val bodyPreview = normalizeBodyPreview(bundle.message.bodyText)
                 val isPaused = state == ScheduledMessageState.PAUSED
+                val isAwaitingConfirmation = state == ScheduledMessageState.AWAITING_CONFIRMATION
                 val timingDisplay =
                     when {
                         state == ScheduledMessageState.SENDING -> ScheduledTimingDisplay.Sending(formattedTime)
+                        isAwaitingConfirmation -> ScheduledTimingDisplay.AwaitingConfirmation(formattedTime)
                         isPaused -> ScheduledTimingDisplay.Paused(formattedTime)
                         !canScheduleExactAlarms || !bundle.message.exactAlarmGranted ->
                             ScheduledTimingDisplay.ApproximateWindow(formattedTime)
@@ -959,6 +981,8 @@ private fun buildSchedulerResolvedSnapshot(
                     when (timingDisplay) {
                         is ScheduledTimingDisplay.Sending ->
                             resources.getString(R.string.scheduler_timing_sending_format, formattedTime)
+                        is ScheduledTimingDisplay.AwaitingConfirmation ->
+                            resources.getString(R.string.scheduler_timing_awaiting_confirmation_format, formattedTime)
                         is ScheduledTimingDisplay.Paused ->
                             resources.getString(R.string.scheduler_timing_paused_format, formattedTime)
                         is ScheduledTimingDisplay.ApproximateWindow ->
@@ -976,7 +1000,9 @@ private fun buildSchedulerResolvedSnapshot(
                             resources.getString(R.string.scheduler_sent_mms_format, formattedTime)
                     }
                 val canEditOrManage =
-                    state == ScheduledMessageState.SCHEDULED || state == ScheduledMessageState.PAUSED
+                    state == ScheduledMessageState.SCHEDULED ||
+                        state == ScheduledMessageState.AWAITING_CONFIRMATION ||
+                        state == ScheduledMessageState.PAUSED
                 scheduled +=
                     ResolvedQueueEntry(
                         uiModel =
@@ -995,6 +1021,8 @@ private fun buildSchedulerResolvedSnapshot(
                                 groupRecipientCount = groupRecipientCount,
                                 recurrenceProgressLabel = recurrenceProgressLabel,
                                 isPaused = isPaused,
+                                isAwaitingConfirmation = isAwaitingConfirmation,
+                                askBeforeSending = bundle.message.askBeforeSending,
                                 subId = bundle.message.subId,
                                 scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
                                 recurrenceRule = normalizedRecurrenceRule,
@@ -1019,6 +1047,7 @@ private fun buildSchedulerResolvedSnapshot(
                         groupRecipientCount = groupRecipientCount,
                         isPaused = isPaused,
                         isPending = canEditOrManage,
+                        isAwaitingConfirmation = isAwaitingConfirmation,
                     )
             }
 
@@ -1123,6 +1152,7 @@ private fun buildActionSheetTarget(
     isPaused: Boolean,
     isPending: Boolean,
     isSentHistory: Boolean = false,
+    isAwaitingConfirmation: Boolean = false,
 ): ScheduledMessageActionSheetTarget =
     ScheduledMessageActionSheetTarget(
         scheduleUuid = bundle.message.scheduleUuid,
@@ -1144,34 +1174,18 @@ private fun buildActionSheetTarget(
         isPaused = isPaused,
         isPending = isPending,
         isSentHistory = isSentHistory,
+        isAwaitingConfirmation = isAwaitingConfirmation,
+        askBeforeSending = bundle.message.askBeforeSending,
     )
 
 private val SCHEDULER_WHITESPACE_REGEX = Regex("\\s+")
 
 private fun normalizeBodyPreview(bodyText: String): String = bodyText.trim().replace(SCHEDULER_WHITESPACE_REGEX, " ")
 
-private fun formatRecurrenceBadgeLabel(
+internal fun formatRecurrenceBadgeLabel(
     normalizedRule: String?,
     resources: Resources,
-): String? =
-    when (normalizedRule) {
-        null -> null
-        ReminderRecurrenceCalculator.RULE_DAILY -> resources.getString(R.string.scheduler_recurrence_badge_daily)
-        ReminderRecurrenceCalculator.RULE_WEEKLY -> resources.getString(R.string.scheduler_recurrence_badge_weekly)
-        ReminderRecurrenceCalculator.RULE_MONTHLY -> resources.getString(R.string.scheduler_recurrence_badge_monthly)
-        ReminderRecurrenceCalculator.RULE_YEARLY -> resources.getString(R.string.scheduler_recurrence_badge_yearly)
-        else -> {
-            val interval =
-                normalizedRule
-                    .substringAfter("INTERVAL=", missingDelimiterValue = "")
-                    .toIntOrNull()
-            if (normalizedRule.startsWith("FREQ=MONTHLY") && interval != null && interval > 1) {
-                resources.getString(R.string.scheduler_recurrence_badge_every_n_months, interval)
-            } else {
-                null
-            }
-        }
-    }
+): String? = ScheduleRecurrenceLabelFormatter.formatBadge(normalizedRule, resources)
 
 private fun formatRecurrenceProgressLabel(
     normalizedRule: String?,

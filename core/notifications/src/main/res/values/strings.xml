@@ -86,6 +86,8 @@
     <string name="notification_action_mark_paid">Mark as paid</string>
     <string name="notification_action_pay_bill">Pay bill</string>
     <string name="notification_action_retry">Retry</string>
+    <string name="notification_action_send_now">Send now</string>
+    <string name="notification_action_cancel">Cancel</string>
 
     <!-- Direct Boot & scheduled/reminder notification labels -->
     <string name="notification_direct_boot_travel_title">Travel reminder active</string>
@@ -101,6 +103,10 @@
     <string name="notification_redacted_reminder_body">Unlock to view reminder details.</string>
     <string name="notification_scheduled_sent_title">Scheduled message sent</string>
     <string name="notification_scheduled_attention_title">Scheduled message needs attention</string>
+    <string name="notification_scheduled_confirmation_title">Confirm scheduled message</string>
+    <string name="notification_scheduled_confirmation_to_title">Confirm send to %1$s</string>
+    <string name="notification_scheduled_confirmation_empty_body">Ready to send your scheduled message.</string>
+    <string name="notification_redacted_scheduled_confirmation_body">Unlock to confirm or cancel your scheduled message.</string>
     <string name="notification_redacted_scheduled_body">Unlock to inspect scheduled message status.</string>
 
     <!-- Proactive Passbook budget alert notification labels -->

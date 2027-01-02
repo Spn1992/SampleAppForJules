@@ -1075,6 +1075,7 @@ data class PendingScheduledSmsBackupRecord(
     val recurrenceMaxOccurrences: Int? = null,
     val recurrenceCompletedCount: Int? = null,
     val recurrenceBoundsRecorded: Boolean = false,
+    val askBeforeSending: Boolean = false,
 )
 
 @Serializable

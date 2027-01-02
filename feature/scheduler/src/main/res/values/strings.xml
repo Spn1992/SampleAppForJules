@@ -165,4 +165,15 @@
     <string name="scheduler_status_skip_restored_format">Restored scheduled send for %1$s.</string>
     <string name="scheduler_status_skip_undo_elapsed">Original send time has already passed.</string>
     <string name="scheduler_error_undo">Unable to undo scheduled message change.</string>
+    <string name="scheduler_awaiting_confirmation_badge">Waiting for confirmation</string>
+    <string name="scheduler_timing_awaiting_confirmation_format">Waiting for confirmation · %1$s</string>
+    <string name="scheduler_sheet_snooze_title">Snooze 15 min</string>
+    <string name="scheduler_sheet_snooze_subtitle">Remind me to confirm again in 15 minutes</string>
+    <string name="scheduler_status_snoozed_format">Snoozed scheduled message until %1$s.</string>
+    <string name="scheduler_error_snooze">Unable to snooze scheduled message.</string>
+    <string name="scheduler_queue_card_send_now_cta">Send now</string>
+    <string name="scheduler_queue_card_send_now_cd_format">Send now to %1$s</string>
+    <string name="scheduler_queue_card_snooze_cta">Snooze</string>
+    <string name="scheduler_queue_card_snooze_cd_format">Snooze scheduled message for %1$s</string>
+    <string name="scheduler_sheet_edit_options_ask_before_sending">Ask before sending</string>
 </resources>

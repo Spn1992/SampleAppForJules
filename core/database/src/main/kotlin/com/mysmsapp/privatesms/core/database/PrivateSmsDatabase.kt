@@ -4198,6 +4198,24 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v81 -> v82 (Wave N1459): Non-destructive idempotent schema migration adding
+     * `ask_before_sending INTEGER NOT NULL DEFAULT 0` to `scheduled_messages` so users can
+     * opt into holding due scheduled SMS/MMS in `AWAITING_CONFIRMATION` with confirmation
+     * notification actions while preserving automatic dispatch for all existing rows.
+     */
+    val MIGRATION_81_82: Migration =
+        object : Migration(81, 82) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns = readTableColumns(db, "scheduled_messages")
+                if ("ask_before_sending" !in columns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `ask_before_sending` INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+            }
+        }
+
     private fun readTableColumns(
         db: SupportSQLiteDatabase,
         tableName: String,
@@ -4319,6 +4337,7 @@ object DatabaseMigrations {
             MIGRATION_78_79,
             MIGRATION_79_80,
             MIGRATION_80_81,
+            MIGRATION_81_82,
         )
 }
 
@@ -4379,7 +4398,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 81,
+    version = 82,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
