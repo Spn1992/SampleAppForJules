@@ -2604,6 +2604,57 @@ fun ConversationMoveRuleScreen(
                             ),
                     )
                 }
+                isInlineMessageActionBarVisible && selectedItem != null -> {
+                    val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
+                    val isSelectedPinned = effectivePinnedMessages.any { it.messageId == selectedItem.sms.messageId }
+                    MessageActionBar(
+                        isStarred = isSelectedStarred,
+                        isPinned = isSelectedPinned,
+                        onCloseClick = handleDismissSheet,
+                        onReplyClick = {
+                            handleStartQuotedReply(selectedItem.sms.messageId)
+                            onDismissSheet()
+                        },
+                        onCopyClick = {
+                            val isOtp = MessageLabel.OTP in selectedItem.decision.labels
+                            copyTextToClipboard(
+                                context = context,
+                                label =
+                                    if (isOtp) {
+                                        SensitiveClipboardCopier.OTP_CLIP_LABEL
+                                    } else {
+                                        clipboardLabelSms
+                                    },
+                                text = selectedItem.sms.body,
+                                isSensitive = isOtp,
+                            )
+                            onCopyMessage(selectedItem.sms.body)
+                        },
+                        onForwardClick = {
+                            val attachmentUris =
+                                state.mmsMetaByMessageId[selectedItem.sms.messageId]
+                                    ?.parts
+                                    ?.mapNotNull { it.partUri.toString().takeIf(String::isNotBlank) }
+                                    .orEmpty()
+                            if (onForwardMessageWithAttachments != null) {
+                                onForwardMessageWithAttachments(selectedItem, attachmentUris)
+                            } else {
+                                onForwardMessage(selectedItem)
+                            }
+                        },
+                        onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
+                        onPinClick = { handleTogglePinMessage(selectedItem) },
+                        onDeleteClick = { pendingDeleteMessageId = selectedItem.sms.messageId },
+                        onMoveToClick = onMoveSelectedMessage,
+                        onSelectTextClick =
+                            if (selectedItem.sms.body.isNotBlank()) {
+                                handleOpenSelectText
+                            } else {
+                                null
+                            },
+                        onInfoClick = handleOpenMessageDetails,
+                    )
+                }
                 searchController.isOpen -> {
                     ConversationThreadSearchTopBar(
                         query = searchController.query,
@@ -2917,57 +2968,6 @@ fun ConversationMoveRuleScreen(
                         Modifier
                             .weight(1f)
                             .fillMaxWidth(),
-                )
-            }
-
-            if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
-                val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
-                val isSelectedPinned = effectivePinnedMessages.any { it.messageId == selectedItem.sms.messageId }
-                MessageActionBar(
-                    isStarred = isSelectedStarred,
-                    isPinned = isSelectedPinned,
-                    onReplyClick = {
-                        handleStartQuotedReply(selectedItem.sms.messageId)
-                        onDismissSheet()
-                    },
-                    onCopyClick = {
-                        val isOtp = MessageLabel.OTP in selectedItem.decision.labels
-                        copyTextToClipboard(
-                            context = context,
-                            label =
-                                if (isOtp) {
-                                    SensitiveClipboardCopier.OTP_CLIP_LABEL
-                                } else {
-                                    clipboardLabelSms
-                                },
-                            text = selectedItem.sms.body,
-                            isSensitive = isOtp,
-                        )
-                        onCopyMessage(selectedItem.sms.body)
-                    },
-                    onForwardClick = {
-                        val attachmentUris =
-                            state.mmsMetaByMessageId[selectedItem.sms.messageId]
-                                ?.parts
-                                ?.mapNotNull { it.partUri.toString().takeIf(String::isNotBlank) }
-                                .orEmpty()
-                        if (onForwardMessageWithAttachments != null) {
-                            onForwardMessageWithAttachments(selectedItem, attachmentUris)
-                        } else {
-                            onForwardMessage(selectedItem)
-                        }
-                    },
-                    onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
-                    onPinClick = { handleTogglePinMessage(selectedItem) },
-                    onDeleteClick = { pendingDeleteMessageId = selectedItem.sms.messageId },
-                    onMoveToClick = onMoveSelectedMessage,
-                    onSelectTextClick =
-                        if (selectedItem.sms.body.isNotBlank()) {
-                            handleOpenSelectText
-                        } else {
-                            null
-                        },
-                    onInfoClick = handleOpenMessageDetails,
                 )
             }
 
@@ -9335,6 +9335,7 @@ private fun ConversationReplyAttachButton(
 private fun MessageActionBar(
     isStarred: Boolean,
     isPinned: Boolean = false,
+    onCloseClick: () -> Unit,
     onReplyClick: (() -> Unit)? = null,
     onCopyClick: () -> Unit,
     onForwardClick: () -> Unit,
@@ -9346,6 +9347,9 @@ private fun MessageActionBar(
     onInfoClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
+    var overflowExpanded by remember { mutableStateOf(false) }
+
     Surface(
         color = colors.surfaceContainerLow,
         modifier =
@@ -9353,149 +9357,246 @@ private fun MessageActionBar(
                 .fillMaxWidth()
                 .testTag("message_action_bar"),
     ) {
-        Surface(
-            color = colors.surfaceContainerLowest,
-            shape = MaterialTheme.shapes.medium,
-            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            FlowRow(
+        Column(modifier = Modifier.statusBarsPadding()) {
+            Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 56.dp)
                         .padding(horizontal = 4.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                maxItemsInEachRow = 4,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    onClick = onCloseClick,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("message_action_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.inbox_action_close_cd),
+                        tint = colors.onSurface,
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
                 if (onReplyClick != null) {
-                    MessageActionButton(
-                        icon = Icons.AutoMirrored.Outlined.Reply,
-                        label = stringResource(R.string.inbox_action_bar_reply),
-                        tint = colors.onSurfaceVariant,
-                        testTag = "message_action_reply",
+                    IconButton(
                         onClick = onReplyClick,
-                        modifier = Modifier.widthIn(min = 54.dp),
-                    )
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("message_action_reply"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Reply,
+                            contentDescription = stringResource(R.string.inbox_action_bar_reply),
+                            tint = colors.onSurface,
+                        )
+                    }
                 }
-                MessageActionButton(
-                    icon = Icons.Outlined.ContentCopy,
-                    label = stringResource(R.string.inbox_action_bar_copy),
-                    tint = colors.onSurfaceVariant,
-                    testTag = "message_action_copy",
+                IconButton(
                     onClick = onCopyClick,
-                    modifier = Modifier.widthIn(min = 54.dp),
-                )
-                if (onSelectTextClick != null) {
-                    MessageActionButton(
-                        icon = Icons.Outlined.SelectAll,
-                        label = stringResource(R.string.inbox_action_bar_select_text),
-                        tint = colors.onSurfaceVariant,
-                        testTag = "message_action_select_text",
-                        onClick = onSelectTextClick,
-                        modifier = Modifier.widthIn(min = 54.dp),
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("message_action_copy"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(R.string.inbox_action_bar_copy),
+                        tint = colors.onSurface,
                     )
                 }
-                MessageActionButton(
-                    icon = Icons.AutoMirrored.Outlined.Forward,
-                    label = stringResource(R.string.inbox_action_bar_forward),
-                    tint = colors.onSurfaceVariant,
-                    testTag = "message_action_forward",
+                IconButton(
                     onClick = onForwardClick,
-                    modifier = Modifier.widthIn(min = 54.dp),
-                )
-                MessageActionButton(
-                    icon = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    label = stringResource(R.string.inbox_action_bar_star),
-                    tint = if (isStarred) LocalPrivateSmsExtendedColors.current.starAccent else colors.onSurfaceVariant,
-                    testTag = "message_action_star",
-                    onClick = onStarClick,
-                    modifier = Modifier.widthIn(min = 54.dp),
-                )
-                if (onPinClick != null) {
-                    MessageActionButton(
-                        icon = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                        label =
-                            stringResource(
-                                if (isPinned) {
-                                    R.string.inbox_action_bar_unpin
-                                } else {
-                                    R.string.inbox_action_bar_pin
-                                },
-                            ),
-                        tint = if (isPinned) colors.primary else colors.onSurfaceVariant,
-                        testTag = "message_action_pin",
-                        onClick = onPinClick,
-                        modifier = Modifier.widthIn(min = 54.dp),
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("message_action_forward"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Forward,
+                        contentDescription = stringResource(R.string.inbox_action_bar_forward),
+                        tint = colors.onSurface,
                     )
                 }
-                MessageActionButton(
-                    icon = Icons.Outlined.Delete,
-                    label = stringResource(R.string.inbox_action_bar_delete),
-                    tint = colors.onSurfaceVariant,
-                    testTag = "message_action_delete",
+                IconButton(
                     onClick = onDeleteClick,
-                    modifier = Modifier.widthIn(min = 54.dp),
-                )
-                MessageActionButton(
-                    icon = Icons.AutoMirrored.Outlined.DriveFileMove,
-                    label = stringResource(R.string.inbox_action_bar_move_to),
-                    tint = colors.onSurfaceVariant,
-                    testTag = "message_action_move_to",
-                    onClick = onMoveToClick,
-                    modifier = Modifier.widthIn(min = 54.dp),
-                )
-                if (onInfoClick != null) {
-                    MessageActionButton(
-                        icon = Icons.Outlined.Info,
-                        label = stringResource(R.string.inbox_action_bar_info),
-                        tint = colors.onSurfaceVariant,
-                        testTag = "message_action_info",
-                        onClick = onInfoClick,
-                        modifier = Modifier.widthIn(min = 54.dp),
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("message_action_delete"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = stringResource(R.string.inbox_action_bar_delete),
+                        tint = colors.error,
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { overflowExpanded = true },
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("message_action_overflow"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.inbox_more_options_cd),
+                            tint = colors.onSurface,
+                        )
+                    }
+                    MessageActionOverflowMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false },
+                        isStarred = isStarred,
+                        isPinned = isPinned,
+                        onSelectTextClick = onSelectTextClick,
+                        onStarClick = onStarClick,
+                        onPinClick = onPinClick,
+                        onMoveToClick = onMoveToClick,
+                        onInfoClick = onInfoClick,
                     )
                 }
             }
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = extended.cardBorder,
+            )
         }
     }
 }
 
 @Composable
-private fun MessageActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    tint: Color,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+@Suppress("LongParameterList")
+private fun MessageActionOverflowMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    isStarred: Boolean,
+    isPinned: Boolean,
+    onSelectTextClick: (() -> Unit)?,
+    onStarClick: () -> Unit,
+    onPinClick: (() -> Unit)?,
+    onMoveToClick: () -> Unit,
+    onInfoClick: (() -> Unit)?,
 ) {
-    Column(
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.small)
-                .clickable(role = Role.Button, onClick = onClick)
-                .padding(vertical = 6.dp, horizontal = 2.dp)
-                .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+    val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(20.dp),
+        if (onSelectTextClick != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_action_bar_select_text)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.SelectAll,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onSelectTextClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("message_action_select_text"),
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.inbox_action_bar_star)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = null,
+                    tint = if (isStarred) extended.starAccent else colors.onSurfaceVariant,
+                )
+            },
+            onClick = {
+                onDismissRequest()
+                onStarClick()
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("message_action_star"),
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        if (onPinClick != null) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(
+                            if (isPinned) {
+                                R.string.inbox_action_bar_unpin
+                            } else {
+                                R.string.inbox_action_bar_pin
+                            },
+                        ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = null,
+                        tint = if (isPinned) colors.primary else colors.onSurfaceVariant,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onPinClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("message_action_pin"),
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.inbox_action_bar_move_to)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                )
+            },
+            onClick = {
+                onDismissRequest()
+                onMoveToClick()
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("message_action_move_to"),
         )
+        if (onInfoClick != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_action_bar_info)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onInfoClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("message_action_info"),
+            )
+        }
     }
 }
 

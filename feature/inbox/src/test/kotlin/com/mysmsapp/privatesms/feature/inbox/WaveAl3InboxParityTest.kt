@@ -442,6 +442,12 @@ class WaveAl3InboxParityTest {
         }
 
         composeRule
+            .onNodeWithTag("message_action_overflow")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag("message_action_info")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)

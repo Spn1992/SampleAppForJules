@@ -226,18 +226,21 @@ class ConversationMessageActionsAndOtpTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("message_action_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_close").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_reply").assertIsDisplayed()
         composeRule.onNodeWithTag("message_action_copy").assertIsDisplayed()
         composeRule.onNodeWithTag("message_action_forward").assertIsDisplayed()
-        composeRule.onNodeWithTag("message_action_star").assertIsDisplayed()
         composeRule.onNodeWithTag("message_action_delete").assertIsDisplayed()
-        composeRule.onNodeWithTag("message_action_move_to").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_overflow").assertIsDisplayed()
 
         val actionBarPng = File("src/test/screenshots/conversation_message_actions_and_otp.png")
         saveRootScreenshot(actionBarPng)
     }
 
     private fun assertActionBarCallbacks(harness: ActionBarTestHarness) {
-        composeRule.onNodeWithTag("message_action_star").performClick()
+        composeRule.onNodeWithTag("message_action_overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_action_star").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertTrue("msg-debit-today" !in harness.screenState.starredMessageIds)
 
@@ -268,7 +271,9 @@ class ConversationMessageActionsAndOtpTest {
 
         composeRule.onNodeWithTag("sms_bubble_msg-debit-today").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("message_action_move_to").performClick()
+        composeRule.onNodeWithTag("message_action_overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_action_move_to").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertTrue(harness.moveTriggered)
     }
