@@ -250,30 +250,28 @@ class WaveO2UiA11yPolishTest {
         val maxRight = rootBounds.right
 
         val titleNode = composeRule.onNodeWithText("MySMSApp").assertIsDisplayed().fetchSemanticsNode()
-        val offlineBadgeNode =
-            composeRule.onNodeWithTag(UnlockGuideTestTags.OFFLINE_BADGE).assertIsDisplayed().fetchSemanticsNode()
+        composeRule.onNodeWithTag(UnlockGuideTestTags.OFFLINE_BADGE).assertDoesNotExist()
         val markAllReadNode =
             composeRule.onNodeWithTag(InboxTestTags.MARK_ALL_READ_BUTTON).assertIsDisplayed().fetchSemanticsNode()
+        val sortButtonNode =
+            composeRule.onNodeWithTag(InboxTestTags.SORT_FILTER_CHIP).assertIsDisplayed().fetchSemanticsNode()
         val moreMenuNode =
             composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().fetchSemanticsNode()
 
-        val headerNodes = listOf(titleNode, offlineBadgeNode, markAllReadNode, moreMenuNode)
-
-        for (node in headerNodes) {
+        val headerNodes = listOf(titleNode, markAllReadNode, sortButtonNode, moreMenuNode)
+        headerNodes.forEach { node ->
             val b = node.boundsInRoot
-            assertTrue("Node bounds must have positive width: $b", b.width > 0f)
-            assertTrue("Node bounds must have positive height: $b", b.height > 0f)
-            assertTrue("Node left must not clip past 0: $b", b.left >= -1f)
-            assertTrue("Node right ($b) must not clip past root right ($maxRight)", b.right <= maxRight + 1f)
+            assertTrue(
+                "Node bounds must be positive and within root (maxRight=$maxRight): $b",
+                b.width > 0f && b.height > 0f && b.left >= -1f && b.right <= maxRight + 1f,
+            )
         }
-        assertTrue(
-            "Mark all read and More menu should remain on the same top bar row",
-            kotlin.math.abs(markAllReadNode.boundsInRoot.center.y - moreMenuNode.boundsInRoot.center.y) <= 4f,
-        )
-        assertTrue(
-            "OfflinePrivateBadge should sit below the title row",
-            offlineBadgeNode.boundsInRoot.top >= titleNode.boundsInRoot.bottom - 2f,
-        )
+        listOf(markAllReadNode, sortButtonNode).forEach { actionNode ->
+            assertTrue(
+                "Header action and More menu should remain on the same top bar row",
+                kotlin.math.abs(actionNode.boundsInRoot.center.y - moreMenuNode.boundsInRoot.center.y) <= 4f,
+            )
+        }
     }
 
     private fun contrastRatio(

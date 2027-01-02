@@ -329,7 +329,11 @@ class WaveO3InboxPerfOrgContrastTest {
             composeRule.waitForIdle()
 
             // Activate Unread chip so active primaryContainer + onPrimaryContainer styling is visible in screenshot.
-            composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).assertIsDisplayed().performClick()
+            composeRule
+                .onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .performClick()
             composeRule.waitForIdle()
 
             composeRule.onNodeWithText("VM-HDFCBK-T").assertIsDisplayed()

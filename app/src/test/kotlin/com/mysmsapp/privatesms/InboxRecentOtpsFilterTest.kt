@@ -157,7 +157,7 @@ class InboxRecentOtpsFilterTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertIsDisplayed()
         composeRule.onNodeWithTag(RecentOtpsTestTags.card("thread:otp_unread")).assertIsDisplayed()
@@ -169,7 +169,7 @@ class InboxRecentOtpsFilterTest {
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertDoesNotExist()
         composeRule.onNodeWithTag(InboxTestTags.EMPTY_STATE).assertIsDisplayed()
 
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertIsDisplayed()
         composeRule.onNodeWithTag(RecentOtpsTestTags.card("thread:otp_unread")).assertIsDisplayed()
@@ -202,7 +202,7 @@ class InboxRecentOtpsFilterTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertIsDisplayed()
         composeRule.onNodeWithTag(RecentOtpsTestTags.card("thread:otp_with_draft")).assertIsDisplayed()
@@ -215,7 +215,7 @@ class InboxRecentOtpsFilterTest {
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertDoesNotExist()
         composeRule.onNodeWithTag(InboxTestTags.EMPTY_STATE).assertIsDisplayed()
 
-        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertIsDisplayed()
         composeRule.onNodeWithTag(RecentOtpsTestTags.card("thread:otp_with_draft")).assertIsDisplayed()

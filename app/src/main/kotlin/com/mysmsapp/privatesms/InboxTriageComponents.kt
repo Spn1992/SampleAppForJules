@@ -56,6 +56,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -312,56 +313,131 @@ internal fun InboxSortFilterChip(
                 )
             },
         )
-        DropdownMenu(
+        InboxSortDropdownMenu(
             expanded = expanded,
+            selectedSortMode = selectedSortMode,
             onDismissRequest = { expanded = false },
-            properties = PopupProperties(focusable = true, securePolicy = SecureFlagPolicy.Inherit),
+            onSelectSortMode = onSelectSortMode,
+        )
+    }
+}
+
+/**
+ * Compact 48dp top-bar sort action button displaying active-state styling when a non-default
+ * [InboxSortMode] is active and opening the `FLAG_SECURE`-inheriting sort dropdown menu.
+ */
+@Composable
+internal fun InboxTopBarSortButton(
+    selectedSortMode: InboxSortMode,
+    onSelectSortMode: (InboxSortMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val extended = LocalPrivateSmsExtendedColors.current
+    val isCustomSort = selectedSortMode != InboxSortMode.DEFAULT
+    val activeModeLabel = selectedSortMode.inboxLabel()
+    val buttonLabel = stringResource(R.string.inbox_sort_chip_label_format, activeModeLabel)
+    val openActionLabel = stringResource(R.string.inbox_sort_chip_open_action)
+    val containerColor =
+        if (isCustomSort) {
+            extended.selectedSurface.container
+        } else {
+            Color.Transparent
+        }
+    val contentColor =
+        if (isCustomSort) {
+            extended.selectedSurface.content
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            colors =
+                IconButtonDefaults.iconButtonColors(
+                    containerColor = containerColor,
+                    contentColor = contentColor,
+                ),
             modifier =
-                Modifier
-                    .selectableGroup()
-                    .testTag(InboxTestTags.SORT_MENU),
-        ) {
-            InboxSortMode.entries.forEach { mode ->
-                val isSelected = mode == selectedSortMode
-                val optionLabel = mode.inboxLabel()
-                val selectOption = {
-                    expanded = false
-                    onSelectSortMode(mode)
-                }
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = optionLabel,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
+                modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics {
+                        role = Role.DropdownList
+                        onClick(label = openActionLabel, action = null)
                     },
-                    trailingIcon =
-                        if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    onClick = selectOption,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(InboxTestTags.sortOption(mode))
-                            .clearAndSetSemantics {
-                                contentDescription = optionLabel
-                                selected = isSelected
-                                role = Role.RadioButton
-                                onClick {
-                                    selectOption()
-                                    true
-                                }
-                            },
-                )
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Sort,
+                contentDescription = buttonLabel,
+                tint = contentColor,
+            )
+        }
+        InboxSortDropdownMenu(
+            expanded = expanded,
+            selectedSortMode = selectedSortMode,
+            onDismissRequest = { expanded = false },
+            onSelectSortMode = onSelectSortMode,
+        )
+    }
+}
+
+@Composable
+private fun InboxSortDropdownMenu(
+    expanded: Boolean,
+    selectedSortMode: InboxSortMode,
+    onDismissRequest: () -> Unit,
+    onSelectSortMode: (InboxSortMode) -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true, securePolicy = SecureFlagPolicy.Inherit),
+        modifier =
+            Modifier
+                .selectableGroup()
+                .testTag(InboxTestTags.SORT_MENU),
+    ) {
+        InboxSortMode.entries.forEach { mode ->
+            val isSelected = mode == selectedSortMode
+            val optionLabel = mode.inboxLabel()
+            val selectOption = {
+                onDismissRequest()
+                onSelectSortMode(mode)
             }
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = optionLabel,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                },
+                trailingIcon =
+                    if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                onClick = selectOption,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(InboxTestTags.sortOption(mode))
+                        .clearAndSetSemantics {
+                            contentDescription = optionLabel
+                            selected = isSelected
+                            role = Role.RadioButton
+                            onClick {
+                                selectOption()
+                                true
+                            }
+                        },
+            )
         }
     }
 }

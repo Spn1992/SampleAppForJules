@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -103,12 +104,13 @@ class InboxDraftsFilterTest {
 
         composeRule
             .onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP)
+            .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertIsOff()
         composeRule.onNodeWithText("Drafts (1)").assertIsDisplayed()
 
-        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performScrollTo().performClick()
         composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).assertIsOn()
 
         composeRule.onNodeWithTag(InboxTestTags.threadRow(draftThread.threadKey)).assertIsDisplayed()
@@ -167,15 +169,17 @@ class InboxDraftsFilterTest {
             }
         }
 
+        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performScrollTo()
         composeRule.onNodeWithText("Drafts (2)").assertIsDisplayed()
-        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performClick()
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performScrollTo().performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
 
         composeRule.onNodeWithTag(InboxTestTags.threadRow(sim1UnreadDraft.threadKey)).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.threadRow(sim2ReadDraft.threadKey)).assertDoesNotExist()
 
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
         composeRule.onNodeWithTag(InboxTestTags.simFilterChip(2)).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performScrollTo()
         composeRule.onNodeWithText("Drafts (1)").assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.threadRow(sim2ReadDraft.threadKey)).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.threadRow(sim1UnreadDraft.threadKey)).assertDoesNotExist()
@@ -212,7 +216,7 @@ class InboxDraftsFilterTest {
             }
         }
 
-        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performScrollTo().performClick()
         composeRule.onNodeWithTag(InboxTestTags.threadRow(draftThread.threadKey)).assertIsDisplayed()
 
         composeRule.runOnIdle {

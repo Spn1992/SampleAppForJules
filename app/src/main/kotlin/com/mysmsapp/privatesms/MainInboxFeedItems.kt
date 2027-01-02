@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 
 internal enum class MainInboxContentType {
+    SIM_FILTER_ROW,
     LOST_DEFAULT_SMS_BANNER,
     DEFAULT_SMS_ROLE_BANNER,
     RECENT_OTPS_STRIP,

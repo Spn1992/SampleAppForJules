@@ -22,6 +22,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -228,7 +229,9 @@ class InboxThreadScanConsolidationTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo()
         composeRule.onNodeWithText("Unread (1)").assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.DRAFTS_FILTER_CHIP).performScrollTo()
         composeRule.onNodeWithText("Drafts (1)").assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.MARK_ALL_READ_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -394,6 +397,7 @@ class InboxThreadScanConsolidationTest {
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP)
+            .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
@@ -401,13 +405,13 @@ class InboxThreadScanConsolidationTest {
             .assertIsOff()
         composeRule.onNodeWithText("Failed (1)").assertIsDisplayed()
 
-        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).assertIsOn()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:20")).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:21")).assertDoesNotExist()
 
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.EMPTY_STATE).assertIsDisplayed()
         composeRule.onNodeWithTag("inbox_empty_view_all_button").assertIsDisplayed().performClick()
@@ -415,7 +419,7 @@ class InboxThreadScanConsolidationTest {
         composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).assertIsOff()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:21")).assertIsDisplayed()
 
-        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.FAILED_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.runOnIdle {
             threads = listOf(sampleThread(20L, "Alice"), sampleThread(21L, "Bob", unread = 1))
