@@ -45,6 +45,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,11 +58,45 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Provider
+
+sealed interface SchedulerUndoAction {
+    val scheduleUuid: String
+    val token: Long
+    val lockGeneration: Long
+
+    data class Cancel(
+        override val scheduleUuid: String,
+        override val token: Long,
+        override val lockGeneration: Long,
+    ) : SchedulerUndoAction
+
+    data class TogglePause(
+        override val scheduleUuid: String,
+        val restorePaused: Boolean,
+        override val token: Long,
+        override val lockGeneration: Long,
+    ) : SchedulerUndoAction
+
+    data class RestoreSkippedOccurrence(
+        override val scheduleUuid: String,
+        val priorScheduledForEpochMillis: Long,
+        override val token: Long,
+        override val lockGeneration: Long,
+    ) : SchedulerUndoAction
+}
+
+sealed interface SchedulerUiEvent {
+    data class ShowSnackbar(
+        val message: SchedulerStatusMessage,
+        val undoAction: SchedulerUndoAction? = null,
+    ) : SchedulerUiEvent
+
+    data object DismissActiveSnackbar : SchedulerUiEvent
+}
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
@@ -75,7 +110,7 @@ class SchedulerViewModel(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     internal val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
-    private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
+    internal val vaultAuthSessionManager: VaultAuthSessionManager? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
     private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS,
     private val onFilterEvaluated: (
@@ -88,6 +123,7 @@ class SchedulerViewModel(
     )? = null,
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val nowEpochMillisProvider: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -120,7 +156,15 @@ class SchedulerViewModel(
 
     internal val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
     internal val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
-    private val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
+    internal val undoCoordinator =
+        SchedulerUndoCoordinator(
+            radioDispatcher = radioDispatcher,
+            appContext = appContext,
+            dispatcherProvider = dispatcherProvider,
+            nowEpochMillisProvider = nowEpochMillisProvider,
+        )
+    val uiEvents: SharedFlow<SchedulerUiEvent> = undoCoordinator.uiEvents
+    internal val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
     private val streamRetryTrigger = MutableStateFlow(0)
     private val simRefreshTrigger = MutableStateFlow(0)
     private val searchQueryState = MutableStateFlow("")
@@ -152,36 +196,34 @@ class SchedulerViewModel(
         )
 
     init {
-        var wasUnlocked = !vaultGuard.isVaultLocked()
-        viewModelScope.launch {
-            vaultGuard.isVaultLockedFlow.collect { isLocked ->
-                if (isLocked && wasUnlocked) {
-                    sheetStateController.clearAllSheets()
-                }
-                wasUnlocked = !isLocked
-            }
-        }
-        vaultAuthSessionManager?.let { authManager ->
-            viewModelScope.launch {
-                authManager.vaultSessionMode.collect { mode ->
-                    if (mode == VaultSessionMode.UNLOCKED_DECOY) {
-                        sheetStateController.clearAllSheets()
-                    }
-                }
-            }
-            viewModelScope.launch {
-                combine(
-                    authManager.isAppLockEnabled,
-                    authManager.hasPinStorageReadError,
-                    authManager.isAppUnlocked,
-                ) { enabled, hasReadError, isUnlocked ->
-                    (enabled || hasReadError) && !isUnlocked
-                }.distinctUntilChanged().collect { isAppLocked ->
-                    if (isAppLocked) {
-                        sheetStateController.clearAllSheets()
-                    }
-                }
-            }
+        observeSecurityLockTransitions()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        undoCoordinator.onCleared()
+    }
+
+    internal fun onSecurityLockTransition() {
+        sheetStateController.clearAllSheets()
+        transientStatusMessage.value = null
+        undoCoordinator.onSecurityLockTransition()
+    }
+
+    internal fun isSecurityLocked(): Boolean {
+        val authManager = vaultAuthSessionManager ?: return false
+        if (authManager.vaultSessionMode.value == VaultSessionMode.UNLOCKED_DECOY) return true
+        return (authManager.isAppLockEnabled.value || authManager.hasPinStorageReadError.value) &&
+            !authManager.isAppUnlocked.value
+    }
+
+    internal fun emitStatusFeedback(
+        banner: SchedulerStatusBannerState,
+        undoAction: SchedulerUndoAction? = null,
+    ) {
+        transientStatusMessage.value = banner
+        banner.statusDisplay?.let { display ->
+            undoCoordinator.emitSnackbarEvent(display = display, undoAction = undoAction)
         }
     }
 
@@ -220,14 +262,26 @@ class SchedulerViewModel(
             }.distinctUntilChanged()
             .flowOn(dispatcherProvider.io)
 
+    private val visibilityFilterFlow: Flow<SchedulerVisibilityFilter> =
+        combine(
+            vaultGuard.isVaultLockedFlow,
+            vaultGuard.vaultMembershipSnapshotFlow,
+            undoCoordinator.hiddenCancelUuidsFlow,
+        ) { isVaultLocked, vaultSnapshot, hiddenCancelUuids ->
+            SchedulerVisibilityFilter(
+                isVaultLocked = isVaultLocked,
+                vaultSnapshot = vaultSnapshot,
+                hiddenCancelUuids = hiddenCancelUuids,
+            )
+        }.distinctUntilChanged()
+
     private val baseSnapshotFlow: Flow<SchedulerResolvedSnapshot> =
         combine(
             observedMessages,
             coordinator.canScheduleExactAlarms,
             contactsPermissionTracker.refreshTrigger,
-            vaultGuard.isVaultLockedFlow,
-            vaultGuard.vaultMembershipSnapshotFlow,
-        ) { streamState, canExact, _, isVaultLocked, vaultSnapshot ->
+            visibilityFilterFlow,
+        ) { streamState, canExact, _, visibilityFilter ->
             contactsPermissionTracker.recordCurrentPermission()
             val (rawMessages, isLoading, hasLoadError) =
                 when (streamState) {
@@ -235,16 +289,22 @@ class SchedulerViewModel(
                     is ObservedMessagesState.Loaded -> Triple(streamState.messages, false, false)
                     is ObservedMessagesState.Error -> Triple(streamState.previousMessages, false, true)
                 }
-            val messages =
+            val vaultFiltered =
                 when {
-                    !isVaultLocked -> rawMessages
-                    vaultSnapshot == null -> emptyList()
+                    !visibilityFilter.isVaultLocked -> rawMessages
+                    visibilityFilter.vaultSnapshot == null -> emptyList()
                     rawMessages.isEmpty() -> rawMessages
                     else ->
                         ScheduledMessageVaultMatcher.filterNonVaulted(
                             messages = rawMessages,
-                            snapshot = vaultSnapshot,
+                            snapshot = visibilityFilter.vaultSnapshot,
                         )
+                }
+            val messages =
+                if (visibilityFilter.hiddenCancelUuids.isEmpty()) {
+                    vaultFiltered
+                } else {
+                    vaultFiltered.filterNot { it.message.scheduleUuid in visibilityFilter.hiddenCancelUuids }
                 }
             buildSchedulerResolvedSnapshot(
                 allMessages = messages,
@@ -416,119 +476,42 @@ class SchedulerViewModel(
     }
 
     fun onRetryFailedParts(scheduleUuid: String) {
-        var added = false
-        retryingScheduleUuids.update { current ->
-            if (scheduleUuid in current) {
-                current
-            } else {
-                added = true
-                current + scheduleUuid
-            }
-        }
-        if (!added) return
-        runAction(
-            errorMessageRes = R.string.scheduler_error_retry_parts,
-            retry = { onRetryFailedParts(scheduleUuid) },
-            onFinally = {
-                retryingScheduleUuids.update { it - scheduleUuid }
-            },
-        ) {
-            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
-            radioDispatcher.retryFailedParts(scheduleUuid)
-            transientStatusMessage.value =
-                SchedulerStatusBannerState(
-                    fallbackMessage = appContext.getString(R.string.scheduler_status_retrying_failed_parts),
-                    statusDisplay = SchedulerStatusMessage.RetryingFailedParts,
-                )
-        }
+        executeRetryFailedParts(scheduleUuid)
     }
 
     fun onCancelScheduledMessage(scheduleUuid: String) {
-        runAction(
-            errorMessageRes = R.string.scheduler_error_cancel,
-            retry = { onCancelScheduledMessage(scheduleUuid) },
-        ) {
-            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
-            radioDispatcher.cancelScheduledMessage(scheduleUuid)
-            transientStatusMessage.value =
-                SchedulerStatusBannerState(
-                    fallbackMessage = appContext.getString(R.string.scheduler_status_cancelled),
-                    statusDisplay = SchedulerStatusMessage.Cancelled,
-                )
-        }
+        executeCancelScheduledMessage(scheduleUuid)
     }
 
     fun onSendScheduledMessageNow(scheduleUuid: String) {
-        runAction(
-            errorMessageRes = R.string.scheduler_error_send_now,
-            retry = { onSendScheduledMessageNow(scheduleUuid) },
-        ) {
-            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
-            radioDispatcher.dispatchDueMessage(scheduleUuid)
-            transientStatusMessage.value =
-                SchedulerStatusBannerState(
-                    fallbackMessage = appContext.getString(R.string.scheduler_status_sending_now),
-                    statusDisplay = SchedulerStatusMessage.SendingNow,
-                )
-        }
+        executeSendScheduledMessageNow(scheduleUuid)
     }
 
     fun onSkipNextOccurrence(scheduleUuid: String) {
-        runAction(
-            errorMessageRes = R.string.scheduler_error_skip_next,
-            retry = { onSkipNextOccurrence(scheduleUuid) },
-        ) {
-            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
-            val updated = radioDispatcher.skipNextRecurringOccurrence(scheduleUuid)
-            if (updated != null) {
-                val formattedTime = TelephonyTimeFormatters.formatDateTime(updated.message.scheduledForEpochMillis)
-                transientStatusMessage.value =
-                    SchedulerStatusBannerState(
-                        fallbackMessage =
-                            appContext.getString(R.string.scheduler_status_skipped_next_format, formattedTime),
-                        statusDisplay = SchedulerStatusMessage.SkippedNext(formattedTime),
-                    )
-            } else {
-                transientStatusMessage.value =
-                    SchedulerStatusBannerState(
-                        fallbackMessage = appContext.getString(R.string.scheduler_status_skip_blocked_end),
-                        statusDisplay = SchedulerStatusMessage.SkipBlockedByEndRule,
-                    )
-            }
-        }
+        executeSkipNextOccurrence(scheduleUuid)
     }
 
     fun onTogglePauseScheduledMessage(
         scheduleUuid: String,
         pause: Boolean,
     ) {
+        executeTogglePauseScheduledMessage(scheduleUuid = scheduleUuid, pause = pause)
+    }
+
+    fun onSnackbarDismissed(action: SchedulerUndoAction) {
+        undoCoordinator.onSnackbarDismissed(action)
+    }
+
+    fun onUndoAction(action: SchedulerUndoAction) {
+        if (!undoCoordinator.consumeUndoToken(action.token, action.lockGeneration)) return
+        if (isSecurityLocked()) return
         runAction(
-            errorMessageRes = R.string.scheduler_error_pause_resume,
-            retry = { onTogglePauseScheduledMessage(scheduleUuid, pause) },
+            errorMessageRes = R.string.scheduler_error_undo,
+            retry = {},
         ) {
-            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
-            if (pause) {
-                val paused = radioDispatcher.pauseScheduledMessage(scheduleUuid)
-                if (paused != null) {
-                    transientStatusMessage.value =
-                        SchedulerStatusBannerState(
-                            fallbackMessage = appContext.getString(R.string.scheduler_status_paused),
-                            statusDisplay = SchedulerStatusMessage.Paused,
-                        )
-                }
-            } else {
-                val resumed = radioDispatcher.resumeScheduledMessage(scheduleUuid)
-                if (resumed != null) {
-                    val formattedTime =
-                        TelephonyTimeFormatters.formatDateTime(resumed.message.scheduledForEpochMillis)
-                    transientStatusMessage.value =
-                        SchedulerStatusBannerState(
-                            fallbackMessage =
-                                appContext.getString(R.string.scheduler_status_resumed_format, formattedTime),
-                            statusDisplay = SchedulerStatusMessage.ResumedFor(formattedTime),
-                        )
-                }
-            }
+            if (isSecurityLocked()) return@runAction
+            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(action.scheduleUuid)) return@runAction
+            undoCoordinator.executeUndo(action)?.let(::emitStatusFeedback)
         }
     }
 
@@ -720,6 +703,12 @@ private data class SchedulerFilterCriteria(
     val statusFilter: SchedulerStatusFilter = SchedulerStatusFilter.ALL,
 )
 
+private data class SchedulerVisibilityFilter(
+    val isVaultLocked: Boolean,
+    val vaultSnapshot: com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot?,
+    val hiddenCancelUuids: Set<String>,
+)
+
 @Suppress("LongParameterList", "LongMethod")
 private fun SchedulerViewModel.executeEditScheduledMessage(
     scheduleUuid: String,
@@ -736,11 +725,12 @@ private fun SchedulerViewModel.executeEditScheduledMessage(
     updateRecurrenceEndRules: Boolean,
 ) {
     if (scheduledForEpochMillis <= nowEpochMillis) {
-        transientStatusMessage.value =
+        emitStatusFeedback(
             SchedulerStatusBannerState(
                 fallbackMessage = appContext.getString(R.string.scheduler_status_choose_future_time),
                 statusDisplay = SchedulerStatusMessage.ChooseFutureTime,
-            )
+            ),
+        )
         return
     }
     val retryAction = {
@@ -798,12 +788,13 @@ private fun SchedulerViewModel.executeEditScheduledMessage(
                 if (updated != null) {
                     onDismissError()
                     val formattedTime = TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)
-                    transientStatusMessage.value =
+                    emitStatusFeedback(
                         SchedulerStatusBannerState(
                             fallbackMessage =
                                 appContext.getString(R.string.scheduler_status_updated_format, formattedTime),
                             statusDisplay = SchedulerStatusMessage.UpdatedFor(formattedTime),
-                        )
+                        ),
+                    )
                 } else {
                     lastFailedAction = retryAction
                     errorMessageState.value =

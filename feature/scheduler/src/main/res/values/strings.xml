@@ -153,4 +153,17 @@
     <string name="scheduler_status_duplicated_format">Scheduled copy for %1$s.</string>
     <string name="scheduler_status_duplicated_without_attachments_format">Scheduled copy for %1$s without original MMS attachments.</string>
     <string name="scheduler_error_duplicate">Unable to duplicate scheduled message.</string>
+    <string name="scheduler_sheet_edit_preset_custom">Custom</string>
+    <string name="scheduler_sheet_edit_options_title">SIM &amp; repeat options</string>
+    <string name="scheduler_sheet_edit_repeat_options_title">Repeat options</string>
+    <string name="scheduler_sheet_edit_options_summary_pair_format">%1$s · %2$s</string>
+    <string name="scheduler_sheet_edit_options_repeat_max_format">%1$s · %2$d sends</string>
+    <string name="scheduler_sheet_edit_options_repeat_end_format">%1$s · Ends %2$s</string>
+    <string name="scheduler_sheet_section_delivery">Delivery</string>
+    <string name="scheduler_sheet_section_manage">Manage schedule</string>
+    <string name="scheduler_snackbar_undo_action">Undo</string>
+    <string name="scheduler_status_cancel_restored">Scheduled message restored.</string>
+    <string name="scheduler_status_skip_restored_format">Restored scheduled send for %1$s.</string>
+    <string name="scheduler_status_skip_undo_elapsed">Original send time has already passed.</string>
+    <string name="scheduler_error_undo">Unable to undo scheduled message change.</string>
 </resources>

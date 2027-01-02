@@ -73,6 +73,7 @@ data class SchedulerActionSheetDraftState(
     val recurrenceEndRulesChanged: Boolean = false,
     val showPastTimeError: Boolean = false,
     val pendingDiscardTarget: PendingEditDiscardTarget? = null,
+    val isOptionsExpanded: Boolean? = null,
 ) {
     internal fun resetForForm(
         target: ScheduledMessageActionSheetTarget,
@@ -96,6 +97,7 @@ data class SchedulerActionSheetDraftState(
             recurrenceEndRulesChanged = false,
             showPastTimeError = false,
             pendingDiscardTarget = null,
+            isOptionsExpanded = null,
         )
 
     companion object {

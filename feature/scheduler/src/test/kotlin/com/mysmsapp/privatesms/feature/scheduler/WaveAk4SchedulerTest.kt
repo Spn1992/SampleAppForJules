@@ -146,9 +146,10 @@ class WaveAk4SchedulerTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SIM_SELECTOR_ROW).assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.simChip(2)).performClick()
 
-        // Subtract 15m -> moves into past -> Save shows assertive past-time error
+        // Select Custom -> Subtract 15m -> moves into past -> Save shows assertive past-time error
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_CUSTOM).performScrollTo().performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.ADJUST_MINUS_15M).performScrollTo().performClick()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.PAST_TIME_ERROR)
@@ -158,7 +159,7 @@ class WaveAk4SchedulerTest {
         // Add +15m +1m -> back in future (+3m from fixedNow) -> Save succeeds with subId = 2
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.ADJUST_PLUS_15M).performScrollTo().performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.ADJUST_PLUS_1M).performScrollTo().performClick()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
 
         assertEquals("See you soon", savedBody)
@@ -237,7 +238,7 @@ class WaveAk4SchedulerTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(0, saveCount)
 
@@ -245,7 +246,7 @@ class WaveAk4SchedulerTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextInput("Updated text")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_ERROR, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(1, saveCount)
     }
@@ -325,6 +326,7 @@ class WaveAk4SchedulerTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun unifiedActionSheet_opensDateAndTimePickerModalsAndSavesCustomSelection() {
         val fixedNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
         val initialTrigger = fixedNow + 2L * 3_600_000L
@@ -350,6 +352,12 @@ class WaveAk4SchedulerTest {
                 )
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_CUSTOM)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
 
         composeRule
@@ -381,7 +389,7 @@ class WaveAk4SchedulerTest {
 
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.TIME_PREVIEW).assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PAST_TIME_ERROR).assertDoesNotExist()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
 
         assertEquals(initialTrigger, savedTrigger)
@@ -414,7 +422,9 @@ class WaveAk4SchedulerTest {
         }
         composeRule.waitForIdle()
 
-        // Open time picker, advance live clock past initialTrigger, then confirm -> PAST_TIME_ERROR appears
+        // Select Custom -> Open time picker, advance live clock past initialTrigger, then confirm -> PAST_TIME_ERROR appears
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_CUSTOM).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PICK_TIME_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
         liveNow = initialTrigger + 60_000L

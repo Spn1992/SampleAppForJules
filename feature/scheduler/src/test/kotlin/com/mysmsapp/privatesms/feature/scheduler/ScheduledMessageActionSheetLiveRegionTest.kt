@@ -74,7 +74,6 @@ class ScheduledMessageActionSheetLiveRegionTest {
 
         val previewNode = composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.TIME_PREVIEW)
         previewNode
-            .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused))
@@ -89,13 +88,13 @@ class ScheduledMessageActionSheetLiveRegionTest {
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused))
 
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_KEEP).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_CUSTOM).performScrollTo().performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.ADJUST_MINUS_15M).performScrollTo().performClick()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
 
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.PAST_TIME_ERROR)
-            .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
     }

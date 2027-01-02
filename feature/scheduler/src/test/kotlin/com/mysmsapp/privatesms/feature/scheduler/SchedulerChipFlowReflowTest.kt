@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -92,6 +93,11 @@ class SchedulerChipFlowReflowTest {
                 }
             }
         }
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.OPTIONS_DISCLOSURE_TOGGLE)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
         assertSchedulerRowsWrapped(sims, "320dp/1.0x")
 
@@ -169,6 +175,7 @@ class SchedulerChipFlowReflowTest {
                 ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M,
                 ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H,
                 ScheduledMessageActionSheetTestTags.PRESET_TOMORROW,
+                ScheduledMessageActionSheetTestTags.PRESET_CUSTOM,
             )
         assertRowWrappedAndSelectable(
             rowTag = "scheduled_edit_presets_row",

@@ -335,9 +335,16 @@ class SchedulerQueueControlsTest {
         composeRule.onNodeWithText("Dismiss").performClick()
         composeRule.waitForIdle()
 
-        // 2. Tapping "Cancel" on ScheduledQueueCard shows confirmation dialog first
+        // 2. ScheduledQueueCard omits inline Edit/Cancel buttons; tapping card -> Cancel opens confirmation dialog first
+        composeRule.onNodeWithTag("scheduled_edit_$scheduledUuid").assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduled_cancel_$scheduledUuid").assertDoesNotExist()
         composeRule
-            .onNodeWithTag("scheduled_cancel_$scheduledUuid")
+            .onNodeWithTag("scheduled_queue_card_$scheduledUuid")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW)
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -357,9 +364,14 @@ class SchedulerQueueControlsTest {
             )
         }
 
-        // Confirming actually cancels the scheduled item
+        // Confirming hides immediately and commits cancellation once snackbar dismisses
         composeRule
-            .onNodeWithTag("scheduled_cancel_$scheduledUuid")
+            .onNodeWithTag("scheduled_queue_card_$scheduledUuid")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW)
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -576,9 +588,9 @@ class SchedulerQueueControlsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("scheduler_status_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag(SchedulerTestTags.SNACKBAR_HOST).assertIsDisplayed()
         composeRule
-            .onNode(hasText("Retrying failed parts…") and hasAnyAncestor(hasTestTag("scheduler_status_banner")))
+            .onNode(hasText("Retrying failed parts…") and hasAnyAncestor(hasTestTag(SchedulerTestTags.SNACKBAR_HOST)))
             .assertIsDisplayed()
 
         composeRule

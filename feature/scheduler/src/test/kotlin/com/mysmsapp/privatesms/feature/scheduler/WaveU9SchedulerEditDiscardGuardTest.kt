@@ -85,7 +85,6 @@ class WaveU9SchedulerEditDiscardGuardTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW).performClick()
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON)
-            .performScrollTo()
             .assertTextEquals("Back")
             .performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_DIALOG).assertDoesNotExist()
@@ -95,7 +94,7 @@ class WaveU9SchedulerEditDiscardGuardTest {
         // Open edit mode, change SIM selection -> dirty
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW).performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.simChip(2)).performScrollTo().performClick()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performClick()
 
         // Discard dialog shown; Keep editing keeps edit mode active
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_DIALOG).assertIsDisplayed()
@@ -107,7 +106,7 @@ class WaveU9SchedulerEditDiscardGuardTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).assertIsDisplayed()
 
         // Confirm Discard returns to actions
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performClick()
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_CONFIRM_BUTTON)
             .assertHeightIsAtLeast(48.dp)
@@ -137,7 +136,6 @@ class WaveU9SchedulerEditDiscardGuardTest {
         // Clean dismiss closes immediately and displays "Cancel" instead of "Back"
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON)
-            .performScrollTo()
             .assertTextEquals("Cancel")
             .performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_DIALOG).assertDoesNotExist()
@@ -145,13 +143,13 @@ class WaveU9SchedulerEditDiscardGuardTest {
 
         // Dirty via body edit -> prompts discard
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextInput("!")
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_DIALOG).assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_KEEP_BUTTON).performClick()
         assertEquals(1, dismissCount)
 
         // Confirm Discard dismisses sheet
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_CONFIRM_BUTTON).performClick()
         assertEquals(2, dismissCount)
     }
@@ -174,7 +172,7 @@ class WaveU9SchedulerEditDiscardGuardTest {
         }
 
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H).performScrollTo().performClick()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_DIALOG).assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_CONFIRM_BUTTON).performClick()
         assertEquals(1, dismissCount)

@@ -80,7 +80,7 @@ class SchedulerCopyContrastAndReflowTest {
             "Dismiss button clipped past banner right edge: $dismissBounds vs $bannerBounds",
             dismissBounds.right <= bannerBounds.right,
         )
-        composeRule.onNodeWithTag("scheduler_status_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag(SchedulerTestTags.SNACKBAR_HOST).assertIsDisplayed()
         composeRule.onNodeWithText("Scheduled message cancelled.").assertIsDisplayed()
     }
 

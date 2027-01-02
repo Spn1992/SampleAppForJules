@@ -5,13 +5,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -25,19 +23,17 @@ import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
@@ -46,9 +42,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,12 +58,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceEndSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceOption
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -86,10 +80,17 @@ object ScheduledMessageActionSheetTestTags {
     const val SCHEDULE_AGAIN_ROW = "scheduled_action_sheet_schedule_again_row"
     const val CANCEL_ROW = "scheduled_action_sheet_cancel_row"
     const val DISMISS_BUTTON = "scheduled_action_sheet_dismiss_button"
+    const val PRIMARY_ACTIONS_SECTION = "scheduled_action_sheet_primary_section"
+    const val MANAGEMENT_ACTIONS_SECTION = "scheduled_action_sheet_management_section"
+    const val DESTRUCTIVE_ACTIONS_SECTION = "scheduled_action_sheet_destructive_section"
+    const val DESTRUCTIVE_DIVIDER = "scheduled_action_sheet_destructive_divider"
     const val EDIT_BODY_FIELD = "scheduled_action_sheet_edit_body_field"
     const val EDIT_BODY_ERROR = "scheduled_action_sheet_edit_body_error"
     const val EDIT_SAVE_BUTTON = "scheduled_action_sheet_edit_save_button"
     const val EDIT_BACK_BUTTON = "scheduled_action_sheet_edit_back_button"
+    const val EDIT_STICKY_FOOTER = "scheduled_action_sheet_edit_sticky_footer"
+    const val OPTIONS_DISCLOSURE_TOGGLE = "scheduled_action_sheet_options_toggle"
+    const val OPTIONS_DISCLOSURE_SUMMARY = "scheduled_action_sheet_options_summary"
     const val EDIT_DISCARD_DIALOG = "scheduled_edit_discard_dialog"
     const val EDIT_DISCARD_CONFIRM_BUTTON = "scheduled_edit_discard_confirm_button"
     const val EDIT_DISCARD_KEEP_BUTTON = "scheduled_edit_discard_keep_button"
@@ -97,6 +98,7 @@ object ScheduledMessageActionSheetTestTags {
     const val PRESET_PLUS_15M = "scheduled_action_sheet_preset_15m"
     const val PRESET_PLUS_1H = "scheduled_action_sheet_preset_1h"
     const val PRESET_TOMORROW = "scheduled_action_sheet_preset_tomorrow"
+    const val PRESET_CUSTOM = "scheduled_action_sheet_preset_custom"
     const val CANCEL_CONFIRM_DIALOG = "scheduled_cancel_confirm_dialog"
     const val CANCEL_CONFIRM_BUTTON = "scheduled_cancel_confirm_button"
     const val CANCEL_DISMISS_BUTTON = "scheduled_cancel_dismiss_button"
@@ -391,19 +393,19 @@ fun ScheduledMessageActionSheet(
         modifier = modifier,
         scrollable = false,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (mode == ActionSheetMode.ACTIONS) {
-                val canManagePending = !target.isSentHistory && target.isPending
-                val canManageRecurring = canManagePending && !target.recurrenceRule.isNullOrBlank()
+        if (mode == ActionSheetMode.ACTIONS) {
+            val canManagePending = !target.isSentHistory && target.isPending
+            val canManageRecurring = canManagePending && !target.recurrenceRule.isNullOrBlank()
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
                 ActionSheetMainContent(
                     target = target,
                     onSendNowClick =
@@ -509,83 +511,85 @@ fun ScheduledMessageActionSheet(
                         } else {
                             null
                         },
-                    onDismiss = onDismiss,
                 )
-            } else {
-                val showMissingMmsAttachmentsWarning =
-                    isCloneMode && target.isSentHistory && target.isMms && target.attachmentCount > 0
-                val hasMmsPayload =
-                    if (showMissingMmsAttachmentsWarning) {
-                        !target.mmsSubject.isNullOrBlank()
-                    } else {
-                        target.attachmentCount > 0 || !target.mmsSubject.isNullOrBlank()
+            }
+        } else {
+            val showMissingMmsAttachmentsWarning =
+                isCloneMode && target.isSentHistory && target.isMms && target.attachmentCount > 0
+            val hasMmsPayload =
+                if (showMissingMmsAttachmentsWarning) {
+                    !target.mmsSubject.isNullOrBlank()
+                } else {
+                    target.attachmentCount > 0 || !target.mmsSubject.isNullOrBlank()
+                }
+            val showBodyError =
+                !isBodyLocked && !hasMmsPayload && (bodyDirty || submitAttempted) && draftBody.isBlank()
+            val showKeepCurrentPreset = !isCloneMode || target.scheduledForEpochMillis > nowEpochMillis
+            val hasNonDefaultOptions =
+                (availableSims.isNotEmpty() && selectedSubId != null) ||
+                    ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule) != ScheduleSendRecurrenceOption.NEVER ||
+                    selectedRecurrenceEndEpochMillis != null ||
+                    selectedRecurrenceMaxOccurrences != null
+            val isOptionsExpanded = effectiveDraft.isOptionsExpanded ?: hasNonDefaultOptions
+            ActionSheetEditContent(
+                target = target,
+                isCloneMode = isCloneMode,
+                showMissingMmsAttachmentsWarning = showMissingMmsAttachmentsWarning,
+                showKeepCurrentPreset = showKeepCurrentPreset,
+                openDirectlyInEditMode = openDirectlyInEditMode && !isCloneMode,
+                isBodyLocked = isBodyLocked,
+                draftBody = draftBody,
+                showBodyError = showBodyError,
+                onDraftBodyChange = {
+                    if (!isBodyLocked) {
+                        updateDraft { copy(draftBody = it, bodyDirty = true) }
                     }
-                val showBodyError =
-                    !isBodyLocked && !hasMmsPayload && (bodyDirty || submitAttempted) && draftBody.isBlank()
-                val showKeepCurrentPreset = !isCloneMode || target.scheduledForEpochMillis > nowEpochMillis
-                ActionSheetEditContent(
-                    target = target,
-                    isCloneMode = isCloneMode,
-                    showMissingMmsAttachmentsWarning = showMissingMmsAttachmentsWarning,
-                    showKeepCurrentPreset = showKeepCurrentPreset,
-                    openDirectlyInEditMode = openDirectlyInEditMode && !isCloneMode,
-                    isBodyLocked = isBodyLocked,
-                    draftBody = draftBody,
-                    showBodyError = showBodyError,
-                    onDraftBodyChange = {
-                        if (!isBodyLocked) {
-                            updateDraft { copy(draftBody = it, bodyDirty = true) }
-                        }
-                    },
-                    selectedPreset = selectedPreset,
-                    effectiveEpochMillis = effectiveEpochMillis,
-                    isPastTimeError = !isFutureTime || showPastTimeError,
-                    availableSims = availableSims,
-                    selectedSubId = selectedSubId,
-                    onSelectSim = { nextSubId ->
-                        updateDraft { copy(selectedSubId = nextSubId, simSelectionChanged = true) }
-                    },
-                    selectedRecurrenceRule = selectedRecurrenceRule,
-                    onSelectRecurrenceRule = { nextRule ->
-                        updateDraft {
-                            if (nextRule == null) {
-                                copy(
-                                    selectedRecurrenceRule = null,
-                                    recurrenceSelectionChanged = true,
-                                    selectedRecurrenceEndEpochMillis = null,
-                                    selectedRecurrenceMaxOccurrences = null,
-                                    recurrenceEndRulesChanged = true,
-                                )
-                            } else {
-                                copy(
-                                    selectedRecurrenceRule = nextRule,
-                                    recurrenceSelectionChanged = true,
-                                )
-                            }
-                        }
-                    },
-                    selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
-                    selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
-                    onSelectRecurrenceEndEpochMillis = { nextEnd ->
-                        updateDraft {
-                            copy(selectedRecurrenceEndEpochMillis = nextEnd, recurrenceEndRulesChanged = true)
-                        }
-                    },
-                    onSelectRecurrenceMaxOccurrences = { nextMax ->
-                        updateDraft {
-                            copy(selectedRecurrenceMaxOccurrences = nextMax, recurrenceEndRulesChanged = true)
-                        }
-                    },
-                    onSelectPreset = { preset ->
-                        updateDraft {
+                },
+                selectedPreset = selectedPreset,
+                effectiveEpochMillis = effectiveEpochMillis,
+                isPastTimeError = !isFutureTime || showPastTimeError,
+                availableSims = availableSims,
+                selectedSubId = selectedSubId,
+                onSelectSim = { nextSubId ->
+                    updateDraft { copy(selectedSubId = nextSubId, simSelectionChanged = true) }
+                },
+                selectedRecurrenceRule = selectedRecurrenceRule,
+                onSelectRecurrenceRule = { nextRule ->
+                    updateDraft {
+                        if (nextRule == null) {
                             copy(
-                                selectedPreset = preset,
-                                customEpochMillis = null,
-                                showPastTimeError = false,
+                                selectedRecurrenceRule = null,
+                                recurrenceSelectionChanged = true,
+                                selectedRecurrenceEndEpochMillis = null,
+                                selectedRecurrenceMaxOccurrences = null,
+                                recurrenceEndRulesChanged = true,
+                            )
+                        } else {
+                            copy(
+                                selectedRecurrenceRule = nextRule,
+                                recurrenceSelectionChanged = true,
                             )
                         }
-                    },
-                    onAdjustTime = { deltaDays, deltaMinutes ->
+                    }
+                },
+                selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                onSelectRecurrenceEndEpochMillis = { nextEnd ->
+                    updateDraft {
+                        copy(selectedRecurrenceEndEpochMillis = nextEnd, recurrenceEndRulesChanged = true)
+                    }
+                },
+                onSelectRecurrenceMaxOccurrences = { nextMax ->
+                    updateDraft {
+                        copy(selectedRecurrenceMaxOccurrences = nextMax, recurrenceEndRulesChanged = true)
+                    }
+                },
+                isOptionsExpanded = isOptionsExpanded,
+                onToggleOptionsExpanded = {
+                    updateDraft { copy(isOptionsExpanded = !isOptionsExpanded) }
+                },
+                onSelectPreset = { preset ->
+                    if (preset == ReschedulePreset.CUSTOM) {
                         val liveNow = clockMillis()
                         val base =
                             resolveRescheduleEpochMillis(
@@ -594,112 +598,137 @@ fun ScheduledMessageActionSheet(
                                 customEpochMillis = customEpochMillis,
                                 nowEpochMillis = liveNow,
                             )
-                        val adjusted =
-                            ScheduleSendTimeCalculator.adjustCustomEpochMillis(
-                                baseEpochMillis = base,
-                                deltaDays = deltaDays,
-                                deltaMinutes = deltaMinutes,
-                            )
                         updateDraft {
                             copy(
                                 selectedPreset = ReschedulePreset.CUSTOM,
-                                customEpochMillis = adjusted,
-                                showPastTimeError = adjusted <= liveNow,
+                                customEpochMillis = base,
+                                showPastTimeError = base <= liveNow,
                             )
                         }
-                    },
-                    onOpenDatePicker = { updateDraft { copy(showDatePicker = true) } },
-                    onOpenTimePicker = { updateDraft { copy(showTimePicker = true) } },
-                    onBack = {
-                        val exitTarget =
-                            if (openDirectlyInEditMode && !isCloneMode) {
-                                PendingEditDiscardTarget.DISMISS_SHEET
-                            } else {
-                                PendingEditDiscardTarget.BACK_TO_ACTIONS
-                            }
-                        requestExitEdit(exitTarget)
-                    },
-                    onSave = {
-                        val liveNow = clockMillis()
-                        val updatedEpochMillis =
-                            resolveRescheduleEpochMillis(
-                                preset = selectedPreset,
-                                currentScheduledEpochMillis = target.scheduledForEpochMillis,
-                                customEpochMillis = customEpochMillis,
-                                nowEpochMillis = liveNow,
+                    } else {
+                        updateDraft {
+                            copy(
+                                selectedPreset = preset,
+                                customEpochMillis = null,
+                                showPastTimeError = false,
                             )
-                        if (updatedEpochMillis <= liveNow) {
-                            updateDraft { copy(submitAttempted = true, showPastTimeError = true) }
-                            return@ActionSheetEditContent
                         }
-                        val trimmed = draftBody.trim()
-                        if (!isBodyLocked && trimmed.isEmpty() && !hasMmsPayload) {
-                            updateDraft { copy(submitAttempted = true) }
-                            return@ActionSheetEditContent
-                        }
-                        val selectedSimLabel =
-                            selectedSubId?.let { id ->
-                                availableSims.firstOrNull { it.subscriptionId == id }?.chipLabel ?: target.simLabel
-                            }
-                        if (isCloneMode) {
-                            onDuplicate?.invoke(
-                                target.scheduleUuid,
-                                trimmed,
-                                updatedEpochMillis,
-                                selectedSubId,
-                                simSelectionChanged,
-                                selectedSimLabel,
-                                selectedRecurrenceRule,
-                                recurrenceSelectionChanged,
-                                selectedRecurrenceEndEpochMillis,
-                                selectedRecurrenceMaxOccurrences,
-                                recurrenceEndRulesChanged || recurrenceSelectionChanged,
-                            )
-                        } else if (onSaveEditWithRecurrenceEndRules != null) {
-                            onSaveEditWithRecurrenceEndRules(
-                                target.scheduleUuid,
-                                if (isBodyLocked) null else trimmed,
-                                updatedEpochMillis,
-                                selectedSubId,
-                                simSelectionChanged,
-                                selectedSimLabel,
-                                selectedRecurrenceRule,
-                                recurrenceSelectionChanged,
-                                selectedRecurrenceEndEpochMillis,
-                                selectedRecurrenceMaxOccurrences,
-                                recurrenceEndRulesChanged || recurrenceSelectionChanged,
-                            )
-                        } else if (onSaveEditWithRecurrence != null) {
-                            onSaveEditWithRecurrence(
-                                target.scheduleUuid,
-                                if (isBodyLocked) null else trimmed,
-                                updatedEpochMillis,
-                                selectedSubId,
-                                simSelectionChanged,
-                                selectedSimLabel,
-                                selectedRecurrenceRule,
-                                recurrenceSelectionChanged,
-                            )
-                        } else if (onSaveEditWithDetails != null) {
-                            onSaveEditWithDetails(
-                                target.scheduleUuid,
-                                if (isBodyLocked) null else trimmed,
-                                updatedEpochMillis,
-                                selectedSubId,
-                                simSelectionChanged,
-                                selectedSimLabel,
-                            )
+                    }
+                },
+                onAdjustTime = { deltaDays, deltaMinutes ->
+                    val liveNow = clockMillis()
+                    val base =
+                        resolveRescheduleEpochMillis(
+                            preset = selectedPreset,
+                            currentScheduledEpochMillis = target.scheduledForEpochMillis,
+                            customEpochMillis = customEpochMillis,
+                            nowEpochMillis = liveNow,
+                        )
+                    val adjusted =
+                        ScheduleSendTimeCalculator.adjustCustomEpochMillis(
+                            baseEpochMillis = base,
+                            deltaDays = deltaDays,
+                            deltaMinutes = deltaMinutes,
+                        )
+                    updateDraft {
+                        copy(
+                            selectedPreset = ReschedulePreset.CUSTOM,
+                            customEpochMillis = adjusted,
+                            showPastTimeError = adjusted <= liveNow,
+                        )
+                    }
+                },
+                onOpenDatePicker = { updateDraft { copy(showDatePicker = true) } },
+                onOpenTimePicker = { updateDraft { copy(showTimePicker = true) } },
+                onBack = {
+                    val exitTarget =
+                        if (openDirectlyInEditMode && !isCloneMode) {
+                            PendingEditDiscardTarget.DISMISS_SHEET
                         } else {
-                            onSaveEdit?.invoke(
-                                target.scheduleUuid,
-                                if (isBodyLocked) target.bodyText else trimmed,
-                                updatedEpochMillis,
-                            )
+                            PendingEditDiscardTarget.BACK_TO_ACTIONS
                         }
-                        onDismiss()
-                    },
-                )
-            }
+                    requestExitEdit(exitTarget)
+                },
+                onSave = {
+                    val liveNow = clockMillis()
+                    val updatedEpochMillis =
+                        resolveRescheduleEpochMillis(
+                            preset = selectedPreset,
+                            currentScheduledEpochMillis = target.scheduledForEpochMillis,
+                            customEpochMillis = customEpochMillis,
+                            nowEpochMillis = liveNow,
+                        )
+                    if (updatedEpochMillis <= liveNow) {
+                        updateDraft { copy(submitAttempted = true, showPastTimeError = true) }
+                        return@ActionSheetEditContent
+                    }
+                    val trimmed = draftBody.trim()
+                    if (!isBodyLocked && trimmed.isEmpty() && !hasMmsPayload) {
+                        updateDraft { copy(submitAttempted = true) }
+                        return@ActionSheetEditContent
+                    }
+                    val selectedSimLabel =
+                        selectedSubId?.let { id ->
+                            availableSims.firstOrNull { it.subscriptionId == id }?.chipLabel ?: target.simLabel
+                        }
+                    if (isCloneMode) {
+                        onDuplicate?.invoke(
+                            target.scheduleUuid,
+                            trimmed,
+                            updatedEpochMillis,
+                            selectedSubId,
+                            simSelectionChanged,
+                            selectedSimLabel,
+                            selectedRecurrenceRule,
+                            recurrenceSelectionChanged,
+                            selectedRecurrenceEndEpochMillis,
+                            selectedRecurrenceMaxOccurrences,
+                            recurrenceEndRulesChanged || recurrenceSelectionChanged,
+                        )
+                    } else if (onSaveEditWithRecurrenceEndRules != null) {
+                        onSaveEditWithRecurrenceEndRules(
+                            target.scheduleUuid,
+                            if (isBodyLocked) null else trimmed,
+                            updatedEpochMillis,
+                            selectedSubId,
+                            simSelectionChanged,
+                            selectedSimLabel,
+                            selectedRecurrenceRule,
+                            recurrenceSelectionChanged,
+                            selectedRecurrenceEndEpochMillis,
+                            selectedRecurrenceMaxOccurrences,
+                            recurrenceEndRulesChanged || recurrenceSelectionChanged,
+                        )
+                    } else if (onSaveEditWithRecurrence != null) {
+                        onSaveEditWithRecurrence(
+                            target.scheduleUuid,
+                            if (isBodyLocked) null else trimmed,
+                            updatedEpochMillis,
+                            selectedSubId,
+                            simSelectionChanged,
+                            selectedSimLabel,
+                            selectedRecurrenceRule,
+                            recurrenceSelectionChanged,
+                        )
+                    } else if (onSaveEditWithDetails != null) {
+                        onSaveEditWithDetails(
+                            target.scheduleUuid,
+                            if (isBodyLocked) null else trimmed,
+                            updatedEpochMillis,
+                            selectedSubId,
+                            simSelectionChanged,
+                            selectedSimLabel,
+                        )
+                    } else {
+                        onSaveEdit?.invoke(
+                            target.scheduleUuid,
+                            if (isBodyLocked) target.bodyText else trimmed,
+                            updatedEpochMillis,
+                        )
+                    }
+                    onDismiss()
+                },
+            )
         }
     }
 
@@ -837,8 +866,14 @@ fun ScheduledMessageActionSheet(
     }
 }
 
+internal enum class ActionSheetRowTone {
+    Primary,
+    Secondary,
+    Destructive,
+}
+
 @Composable
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 private fun ActionSheetMainContent(
     target: ScheduledMessageActionSheetTarget,
     onSendNowClick: (() -> Unit)?,
@@ -847,11 +882,21 @@ private fun ActionSheetMainContent(
     onEditClick: (() -> Unit)?,
     onDuplicateClick: (() -> Unit)?,
     onCancelClick: (() -> Unit)?,
-    onDismiss: () -> Unit,
 ) {
+    val hasPrimaryActions =
+        if (target.isSentHistory) {
+            onDuplicateClick != null
+        } else {
+            onSendNowClick != null
+        }
+    val hasManagementActions =
+        !target.isSentHistory &&
+            (onEditClick != null || onTogglePauseClick != null || onSkipNextClick != null || onDuplicateClick != null)
+    val hasDestructiveActions = !target.isSentHistory && onCancelClick != null
+
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -883,37 +928,72 @@ private fun ActionSheetMainContent(
             ActionSheetMmsSummary(target = target)
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (target.isSentHistory) {
-                if (onDuplicateClick != null) {
+        if (hasPrimaryActions) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(ScheduledMessageActionSheetTestTags.PRIMARY_ACTIONS_SECTION),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!target.isSentHistory) {
+                    Text(
+                        text = stringResource(R.string.scheduler_sheet_section_delivery),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 4.dp)
+                                .semantics { heading() },
+                    )
+                }
+                if (target.isSentHistory && onDuplicateClick != null) {
                     ActionSheetRowCard(
                         title = stringResource(R.string.scheduler_sheet_schedule_again_title),
                         subtitle = stringResource(R.string.scheduler_sheet_schedule_again_subtitle),
                         icon = Icons.Outlined.Schedule,
                         testTag = ScheduledMessageActionSheetTestTags.SCHEDULE_AGAIN_ROW,
-                        isDestructive = false,
+                        tone = ActionSheetRowTone.Primary,
                         onClick = onDuplicateClick,
                     )
-                }
-            } else {
-                if (onSendNowClick != null) {
+                } else if (onSendNowClick != null) {
                     ActionSheetRowCard(
                         title = stringResource(R.string.scheduler_sheet_send_now_title),
                         subtitle = stringResource(R.string.scheduler_sheet_send_now_subtitle),
                         icon = Icons.AutoMirrored.Outlined.Send,
                         testTag = ScheduledMessageActionSheetTestTags.SEND_NOW_ROW,
-                        isDestructive = false,
+                        tone = ActionSheetRowTone.Primary,
                         onClick = onSendNowClick,
                     )
                 }
-                if (onSkipNextClick != null) {
+            }
+        }
+
+        if (hasManagementActions) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(ScheduledMessageActionSheetTestTags.MANAGEMENT_ACTIONS_SECTION),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.scheduler_sheet_section_manage),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .padding(horizontal = 4.dp)
+                            .semantics { heading() },
+                )
+                if (onEditClick != null) {
                     ActionSheetRowCard(
-                        title = stringResource(R.string.scheduler_sheet_skip_next_title),
-                        subtitle = stringResource(R.string.scheduler_sheet_skip_next_subtitle),
-                        icon = Icons.Outlined.SkipNext,
-                        testTag = ScheduledMessageActionSheetTestTags.SKIP_NEXT_ROW,
-                        isDestructive = false,
-                        onClick = onSkipNextClick,
+                        title = stringResource(R.string.scheduler_sheet_edit_title),
+                        subtitle = stringResource(R.string.scheduler_sheet_edit_subtitle),
+                        icon = Icons.Outlined.Edit,
+                        testTag = ScheduledMessageActionSheetTestTags.EDIT_ROW,
+                        tone = ActionSheetRowTone.Secondary,
+                        onClick = onEditClick,
                     )
                 }
                 if (onTogglePauseClick != null) {
@@ -941,18 +1021,18 @@ private fun ActionSheetMainContent(
                                 Icons.Outlined.PauseCircleOutline
                             },
                         testTag = ScheduledMessageActionSheetTestTags.PAUSE_RESUME_ROW,
-                        isDestructive = false,
+                        tone = ActionSheetRowTone.Secondary,
                         onClick = onTogglePauseClick,
                     )
                 }
-                if (onEditClick != null) {
+                if (onSkipNextClick != null) {
                     ActionSheetRowCard(
-                        title = stringResource(R.string.scheduler_sheet_edit_title),
-                        subtitle = stringResource(R.string.scheduler_sheet_edit_subtitle),
-                        icon = Icons.Outlined.Edit,
-                        testTag = ScheduledMessageActionSheetTestTags.EDIT_ROW,
-                        isDestructive = false,
-                        onClick = onEditClick,
+                        title = stringResource(R.string.scheduler_sheet_skip_next_title),
+                        subtitle = stringResource(R.string.scheduler_sheet_skip_next_subtitle),
+                        icon = Icons.Outlined.SkipNext,
+                        testTag = ScheduledMessageActionSheetTestTags.SKIP_NEXT_ROW,
+                        tone = ActionSheetRowTone.Secondary,
+                        onClick = onSkipNextClick,
                     )
                 }
                 if (onDuplicateClick != null) {
@@ -961,108 +1041,33 @@ private fun ActionSheetMainContent(
                         subtitle = stringResource(R.string.scheduler_sheet_duplicate_subtitle),
                         icon = Icons.Outlined.ContentCopy,
                         testTag = ScheduledMessageActionSheetTestTags.DUPLICATE_ROW,
-                        isDestructive = false,
+                        tone = ActionSheetRowTone.Secondary,
                         onClick = onDuplicateClick,
                     )
                 }
-                if (onCancelClick != null) {
-                    ActionSheetRowCard(
-                        title = stringResource(R.string.scheduler_sheet_cancel_title),
-                        subtitle = stringResource(R.string.scheduler_sheet_cancel_subtitle),
-                        icon = Icons.Outlined.DeleteOutline,
-                        testTag = ScheduledMessageActionSheetTestTags.CANCEL_ROW,
-                        isDestructive = true,
-                        onClick = onCancelClick,
-                    )
-                }
             }
         }
 
-        val dismissLabel = stringResource(R.string.scheduler_sheet_dismiss)
-        TextButton(
-            onClick = onDismiss,
-            shape = CircleShape,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.DISMISS_BUTTON)
-                    .semantics {
-                        contentDescription = dismissLabel
-                    },
-        ) {
-            Text(
-                text = dismissLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ActionSheetRowCard(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    testTag: String,
-    isDestructive: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val rowCd = stringResource(R.string.scheduler_content_description_pair_format, title, subtitle)
-    val containerColor =
-        if (isDestructive) {
-            colors.errorContainer.copy(alpha = 0.45f)
-        } else {
-            colors.secondaryContainer.copy(alpha = 0.50f)
-        }
-    val borderColor = if (isDestructive) extendedColors.destructiveControlBorder else extendedColors.controlBorder
-    val accentColor = if (isDestructive) colors.error else colors.primary
-    val subtitleColor = if (isDestructive) colors.onErrorContainer else colors.onSurfaceVariant
-
-    PrivateSmsInteractiveRowSurface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .testTag(testTag)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = rowCd
-                },
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accentColor,
+        if (hasDestructiveActions && onCancelClick != null) {
+            if (hasPrimaryActions || hasManagementActions) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.testTag(ScheduledMessageActionSheetTestTags.DESTRUCTIVE_DIVIDER),
+                )
+            }
+            Column(
                 modifier =
                     Modifier
-                        .padding(top = 2.dp)
-                        .size(22.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = accentColor,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = subtitleColor,
+                        .fillMaxWidth()
+                        .testTag(ScheduledMessageActionSheetTestTags.DESTRUCTIVE_ACTIONS_SECTION),
+            ) {
+                ActionSheetRowCard(
+                    title = stringResource(R.string.scheduler_sheet_cancel_title),
+                    subtitle = stringResource(R.string.scheduler_sheet_cancel_subtitle),
+                    icon = Icons.Outlined.DeleteOutline,
+                    testTag = ScheduledMessageActionSheetTestTags.CANCEL_ROW,
+                    tone = ActionSheetRowTone.Destructive,
+                    onClick = onCancelClick,
                 )
             }
         }
@@ -1070,7 +1075,7 @@ private fun ActionSheetRowCard(
 }
 
 @Composable
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 private fun ActionSheetEditContent(
     target: ScheduledMessageActionSheetTarget,
     isCloneMode: Boolean,
@@ -1093,6 +1098,8 @@ private fun ActionSheetEditContent(
     selectedRecurrenceMaxOccurrences: Int?,
     onSelectRecurrenceEndEpochMillis: (Long?) -> Unit,
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit,
+    isOptionsExpanded: Boolean,
+    onToggleOptionsExpanded: () -> Unit,
     onSelectPreset: (ReschedulePreset) -> Unit,
     onAdjustTime: (deltaDays: Long, deltaMinutes: Long) -> Unit,
     onOpenDatePicker: () -> Unit,
@@ -1110,186 +1117,243 @@ private fun ActionSheetEditContent(
             else -> R.string.scheduler_sheet_edit_header
         }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = stringResource(headerTitleRes),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = target.recipientTitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            ActionSheetMmsSummary(target = target)
-        }
-
-        if (showMissingMmsAttachmentsWarning) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(ScheduledMessageActionSheetTestTags.CLONE_MMS_ATTACHMENT_WARNING),
-            ) {
-                Text(
-                    text = stringResource(R.string.scheduler_sheet_clone_mms_attachments_unavailable),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
-        }
-
-        if (isBodyLocked) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(ScheduledMessageActionSheetTestTags.BODY_LOCKED_BANNER),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.scheduler_sheet_edit_partial_warning,
-                                target.sentPartCount,
-                            ),
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    Text(
-                        text = stringResource(R.string.scheduler_edit_body_locked_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-            }
-        }
-
-        val bodyErrorMessage =
-            if (showBodyError) {
-                stringResource(R.string.scheduler_sheet_edit_body_required_error)
-            } else {
-                null
-            }
-        PrivateSmsLabeledTextField(
-            value = draftBody,
-            onValueChange = onDraftBodyChange,
-            label = stringResource(R.string.scheduler_sheet_edit_body_label),
-            enabled = !isBodyLocked,
-            readOnly = isBodyLocked,
-            errorMessage = bodyErrorMessage,
-            errorTestTag = ScheduledMessageActionSheetTestTags.EDIT_BODY_ERROR,
-            minLines = 2,
-            maxLines = 4,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD),
-        )
-
-        if (availableSims.isNotEmpty()) {
-            SimSelectorSection(
-                availableSims = availableSims,
-                selectedSubId = selectedSubId,
-                onSelectSim = onSelectSim,
-            )
-        }
-
-        Text(
-            text = stringResource(R.string.scheduler_sheet_edit_reschedule_label),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        ReschedulePresetAndMinuteControls(
-            selectedPreset = selectedPreset,
-            showKeepCurrentPreset = showKeepCurrentPreset,
-            formattedPreview = formattedPreview,
-            isPastTimeError = isPastTimeError,
-            onSelectPreset = onSelectPreset,
-            onAdjustTime = onAdjustTime,
-            onOpenDatePicker = onOpenDatePicker,
-            onOpenTimePicker = onOpenTimePicker,
-        )
-
-        RecurrenceSelectorSection(
-            selectedRecurrenceRule = selectedRecurrenceRule,
-            onSelectRecurrenceRule = onSelectRecurrenceRule,
-        )
-
-        if (ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule) != ScheduleSendRecurrenceOption.NEVER) {
-            ScheduleSendRecurrenceEndSelector(
-                recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
-                recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
-                onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
-                onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
-                referenceEpochMillis = effectiveEpochMillis,
-            )
-        }
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val secondaryActionLabel =
-                stringResource(
-                    if (openDirectlyInEditMode) {
-                        R.string.scheduler_sheet_edit_cancel_cta
-                    } else {
-                        R.string.scheduler_sheet_edit_back_cta
-                    },
-                )
-            OutlinedButton(
-                onClick = onBack,
-                shape = CircleShape,
-                border = BorderStroke(1.dp, extendedColors.controlBorder),
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON),
-            ) {
-                Text(text = secondaryActionLabel)
-            }
-            PrivateSmsPrimaryButton(
-                onClick = onSave,
-                enabled = !isPastTimeError,
-                shape = CircleShape,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON),
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text =
-                        stringResource(
-                            if (isCloneMode) {
-                                R.string.scheduler_sheet_duplicate_save_cta
-                            } else {
-                                R.string.scheduler_sheet_edit_save_cta
-                            },
-                        ),
+                    text = stringResource(headerTitleRes),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
                 )
+                Text(
+                    text = target.recipientTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ActionSheetMmsSummary(target = target)
+            }
+
+            if (showMissingMmsAttachmentsWarning) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(ScheduledMessageActionSheetTestTags.CLONE_MMS_ATTACHMENT_WARNING),
+                ) {
+                    Text(
+                        text = stringResource(R.string.scheduler_sheet_clone_mms_attachments_unavailable),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            if (isBodyLocked) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(ScheduledMessageActionSheetTestTags.BODY_LOCKED_BANNER),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.scheduler_sheet_edit_partial_warning,
+                                    target.sentPartCount,
+                                ),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            text = stringResource(R.string.scheduler_edit_body_locked_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+
+            val bodyErrorMessage =
+                if (showBodyError) {
+                    stringResource(R.string.scheduler_sheet_edit_body_required_error)
+                } else {
+                    null
+                }
+            PrivateSmsLabeledTextField(
+                value = draftBody,
+                onValueChange = onDraftBodyChange,
+                label = stringResource(R.string.scheduler_sheet_edit_body_label),
+                enabled = !isBodyLocked,
+                readOnly = isBodyLocked,
+                errorMessage = bodyErrorMessage,
+                errorTestTag = ScheduledMessageActionSheetTestTags.EDIT_BODY_ERROR,
+                minLines = 2,
+                maxLines = 4,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD),
+            )
+
+            Text(
+                text = stringResource(R.string.scheduler_sheet_edit_reschedule_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            ReschedulePresetAndMinuteControls(
+                selectedPreset = selectedPreset,
+                showKeepCurrentPreset = showKeepCurrentPreset,
+                onSelectPreset = onSelectPreset,
+                onAdjustTime = onAdjustTime,
+                onOpenDatePicker = onOpenDatePicker,
+                onOpenTimePicker = onOpenTimePicker,
+            )
+
+            SchedulerOptionsDisclosureSection(
+                expanded = isOptionsExpanded,
+                onToggleExpanded = onToggleOptionsExpanded,
+                availableSims = availableSims,
+                selectedSubId = selectedSubId,
+                fallbackSimLabel = target.simLabel,
+                selectedRecurrenceRule = selectedRecurrenceRule,
+                selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
+                onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
+                effectiveEpochMillis = effectiveEpochMillis,
+                simSelectorContent = {
+                    SimSelectorSection(
+                        availableSims = availableSims,
+                        selectedSubId = selectedSubId,
+                        onSelectSim = onSelectSim,
+                    )
+                },
+                recurrenceSelectorContent = {
+                    RecurrenceSelectorSection(
+                        selectedRecurrenceRule = selectedRecurrenceRule,
+                        onSelectRecurrenceRule = onSelectRecurrenceRule,
+                    )
+                },
+                baseRepeatLabel = recurrenceOptionLabel(ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule)),
+            )
+        }
+
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .testTag(ScheduledMessageActionSheetTestTags.EDIT_STICKY_FOOTER),
+        ) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AccessibleInlineStatusText(
+                    text = stringResource(R.string.scheduler_sheet_edit_time_preview_format, formattedPreview),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag(ScheduledMessageActionSheetTestTags.TIME_PREVIEW),
+                )
+
+                if (isPastTimeError) {
+                    Text(
+                        text = stringResource(R.string.scheduler_edit_future_time_error),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Assertive }
+                                .testTag(ScheduledMessageActionSheetTestTags.PAST_TIME_ERROR),
+                    )
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val secondaryActionLabel =
+                        stringResource(
+                            if (openDirectlyInEditMode) {
+                                R.string.scheduler_sheet_edit_cancel_cta
+                            } else {
+                                R.string.scheduler_sheet_edit_back_cta
+                            },
+                        )
+                    OutlinedButton(
+                        onClick = onBack,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, extendedColors.controlBorder),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON),
+                    ) {
+                        Text(text = secondaryActionLabel)
+                    }
+                    PrivateSmsPrimaryButton(
+                        onClick = onSave,
+                        enabled = !isPastTimeError,
+                        shape = CircleShape,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON),
+                    ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    if (isCloneMode) {
+                                        R.string.scheduler_sheet_duplicate_save_cta
+                                    } else {
+                                        R.string.scheduler_sheet_edit_save_cta
+                                    },
+                                ),
+                        )
+                    }
+                }
             }
         }
     }
 }
+
+@Composable
+private fun recurrenceOptionLabel(option: ScheduleSendRecurrenceOption): String =
+    when (option) {
+        ScheduleSendRecurrenceOption.NEVER -> stringResource(R.string.scheduler_sheet_edit_repeat_never)
+        ScheduleSendRecurrenceOption.DAILY -> stringResource(R.string.scheduler_sheet_edit_repeat_daily)
+        ScheduleSendRecurrenceOption.WEEKLY -> stringResource(R.string.scheduler_sheet_edit_repeat_weekly)
+        ScheduleSendRecurrenceOption.MONTHLY -> stringResource(R.string.scheduler_sheet_edit_repeat_monthly)
+        ScheduleSendRecurrenceOption.YEARLY -> stringResource(R.string.scheduler_sheet_edit_repeat_yearly)
+    }
 
 @Composable
 private fun ActionSheetMmsSummary(target: ScheduledMessageActionSheetTarget) {
@@ -1413,8 +1477,6 @@ private fun SimSelectorSection(
 private fun ReschedulePresetAndMinuteControls(
     selectedPreset: ReschedulePreset,
     showKeepCurrentPreset: Boolean,
-    formattedPreview: String,
-    isPastTimeError: Boolean,
     onSelectPreset: (ReschedulePreset) -> Unit,
     onAdjustTime: (deltaDays: Long, deltaMinutes: Long) -> Unit,
     onOpenDatePicker: () -> Unit,
@@ -1464,31 +1526,20 @@ private fun ReschedulePresetAndMinuteControls(
             label = stringResource(R.string.scheduler_sheet_edit_preset_tomorrow_format, tomorrowMorningTime),
             testTag = ScheduledMessageActionSheetTestTags.PRESET_TOMORROW,
         )
+        SchedulerOptionFilterChip(
+            selected = selectedPreset == ReschedulePreset.CUSTOM,
+            onClick = { onSelectPreset(ReschedulePreset.CUSTOM) },
+            label = stringResource(R.string.scheduler_sheet_edit_preset_custom),
+            testTag = ScheduledMessageActionSheetTestTags.PRESET_CUSTOM,
+        )
     }
 
-    DateTimeDeltaAdjusterControls(
-        onOpenDatePicker = onOpenDatePicker,
-        onOpenTimePicker = onOpenTimePicker,
-        onAdjustDelta = onAdjustTime,
-        testTags = SchedulerDateTimeDeltaAdjusterTestTags,
-    )
-
-    AccessibleInlineStatusText(
-        text = stringResource(R.string.scheduler_sheet_edit_time_preview_format, formattedPreview),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.testTag(ScheduledMessageActionSheetTestTags.TIME_PREVIEW),
-    )
-
-    if (isPastTimeError) {
-        Text(
-            text = stringResource(R.string.scheduler_edit_future_time_error),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier =
-                Modifier
-                    .semantics { liveRegion = LiveRegionMode.Assertive }
-                    .testTag(ScheduledMessageActionSheetTestTags.PAST_TIME_ERROR),
+    if (selectedPreset == ReschedulePreset.CUSTOM) {
+        DateTimeDeltaAdjusterControls(
+            onOpenDatePicker = onOpenDatePicker,
+            onOpenTimePicker = onOpenTimePicker,
+            onAdjustDelta = onAdjustTime,
+            testTags = SchedulerDateTimeDeltaAdjusterTestTags,
         )
     }
 }

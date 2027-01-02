@@ -364,7 +364,9 @@ class WaveN278RecurringSchedulerControlsUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("scheduled_edit_$uuid").performScrollTo().performClick()
+        composeRule.onNodeWithTag("scheduled_queue_card_$uuid").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW).performClick()
         composeRule.waitForIdle()
 
         composeRule
@@ -381,7 +383,6 @@ class WaveN278RecurringSchedulerControlsUiTest {
 
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON)
-            .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
 
