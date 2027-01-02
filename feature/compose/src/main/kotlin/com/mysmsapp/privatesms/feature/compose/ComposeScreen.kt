@@ -5585,6 +5585,8 @@ fun ComposeScreen(
             bottomBar = {
                 val scheduleSendLabel = stringResource(R.string.compose_schedule_send_cta)
                 val showScheduleButton = uiState.canSchedule || uiState.isEditingScheduledSms
+                val hasQuickReplyStripContent =
+                    uiState.quickReplyTemplates.isNotEmpty() || canManageQuickReplies
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth(),
@@ -5600,60 +5602,97 @@ fun ComposeScreen(
                             thickness = 1.dp,
                             color = LocalPrivateSmsExtendedColors.current.cardBorder,
                         )
-                        BoxWithConstraints(
+                        Column(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            val stackActions = showScheduleButton && maxWidth < 200.dp
-                            val scheduleIconButton: @Composable () -> Unit = {
-                                OutlinedIconButton(
-                                    onClick = onScheduleClick,
-                                    enabled = uiState.canSchedule,
-                                    modifier =
-                                        Modifier
-                                            .size(48.dp)
-                                            .testTag(ComposeTestTags.SCHEDULE_BUTTON)
-                                            .semantics { contentDescription = scheduleSendLabel },
-                                    shape = CircleShape,
-                                    border = IconButtonDefaults.outlinedIconButtonBorder(enabled = uiState.canSchedule),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Schedule,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
+                            if (showQuickReplyStrip && !uiState.isSendCountdownActive && hasQuickReplyStripContent) {
+                                QuickReplyTemplateStrip(
+                                    templates = uiState.quickReplyTemplates,
+                                    onSelectTemplate = handleInsertTemplate,
+                                    stripTestTag = ComposeTestTags.QUICK_REPLY_STRIP,
+                                    chipTestTag = ComposeTestTags::quickReplyChip,
+                                    onManageTemplates =
+                                        if (canManageQuickReplies) {
+                                            { showQuickReplyManagerSheet = true }
+                                        } else {
+                                            null
+                                        },
+                                    manageChipTestTag = ComposeTestTags.QUICK_REPLY_MANAGE_CHIP,
+                                    maxTemplatesHeight = 144.dp,
+                                )
                             }
-                            if (stackActions) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    scheduleIconButton()
-                                    ComposeSendActionButton(
-                                        uiState = uiState,
-                                        onSendClick = onSendClick,
-                                        onScheduleLongPress = onScheduleClick,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (showScheduleButton) {
-                                        scheduleIconButton()
+
+                            ComposeControlsAndCounterRow(
+                                uiState = uiState,
+                                onSelectSim = onSelectSim,
+                                onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                                onAttachClick = onAttachClick,
+                                onAttachVisualMediaClick = onAttachVisualMediaClick,
+                                onAttachContactClick = onAttachContactClick,
+                                onInsertContactTextClick = onInsertContactTextClick,
+                                onAttachDocumentClick = onAttachDocumentClick,
+                                showQuickReplyTemplates = showQuickReplyStrip,
+                                onToggleQuickReplyTemplates = { showQuickReplyStrip = !showQuickReplyStrip },
+                                canManageQuickReplies = canManageQuickReplies,
+                                onToggleSimpleCharacters = onToggleSimpleCharacters,
+                            )
+
+                            BoxWithConstraints(
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                val stackActions = showScheduleButton && maxWidth < 200.dp
+                                val scheduleIconButton: @Composable () -> Unit = {
+                                    OutlinedIconButton(
+                                        onClick = onScheduleClick,
+                                        enabled = uiState.canSchedule,
+                                        modifier =
+                                            Modifier
+                                                .size(48.dp)
+                                                .testTag(ComposeTestTags.SCHEDULE_BUTTON)
+                                                .semantics { contentDescription = scheduleSendLabel },
+                                        shape = CircleShape,
+                                        border = IconButtonDefaults.outlinedIconButtonBorder(enabled = uiState.canSchedule),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Schedule,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
                                     }
-                                    ComposeSendActionButton(
-                                        uiState = uiState,
-                                        onSendClick = onSendClick,
-                                        onScheduleLongPress = onScheduleClick,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                }
+                                if (stackActions) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        scheduleIconButton()
+                                        ComposeSendActionButton(
+                                            uiState = uiState,
+                                            onSendClick = onSendClick,
+                                            onScheduleLongPress = onScheduleClick,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (showScheduleButton) {
+                                            scheduleIconButton()
+                                        }
+                                        ComposeSendActionButton(
+                                            uiState = uiState,
+                                            onSendClick = onSendClick,
+                                            onScheduleLongPress = onScheduleClick,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -5916,24 +5955,6 @@ fun ComposeScreen(
                         if (uiState.isSendCountdownActive) null else onToggleSignatureEnabled,
                 )
 
-                val hasQuickReplyStripContent =
-                    uiState.quickReplyTemplates.isNotEmpty() || canManageQuickReplies
-                if (showQuickReplyStrip && !uiState.isSendCountdownActive && hasQuickReplyStripContent) {
-                    QuickReplyTemplateStrip(
-                        templates = uiState.quickReplyTemplates,
-                        onSelectTemplate = handleInsertTemplate,
-                        stripTestTag = ComposeTestTags.QUICK_REPLY_STRIP,
-                        chipTestTag = ComposeTestTags::quickReplyChip,
-                        onManageTemplates =
-                            if (canManageQuickReplies) {
-                                { showQuickReplyManagerSheet = true }
-                            } else {
-                                null
-                            },
-                        manageChipTestTag = ComposeTestTags.QUICK_REPLY_MANAGE_CHIP,
-                    )
-                }
-
                 val canPreviewAndEditAttachments = !uiState.isEditingScheduledSms && !uiState.isSendCountdownActive
                 if (uiState.scheduledMmsAttachments.isNotEmpty()) {
                     ComposeReadOnlyAttachments.Strip(
@@ -5995,21 +6016,6 @@ fun ComposeScreen(
                     uiState = uiState,
                     onSelectMode = onSelectMultiRecipientSendMode,
                     onSaveListClick = onOpenSaveListDialog,
-                )
-
-                ComposeControlsAndCounterRow(
-                    uiState = uiState,
-                    onSelectSim = onSelectSim,
-                    onRequestSimPermissionRationale = onRequestSimPermissionRationale,
-                    onAttachClick = onAttachClick,
-                    onAttachVisualMediaClick = onAttachVisualMediaClick,
-                    onAttachContactClick = onAttachContactClick,
-                    onInsertContactTextClick = onInsertContactTextClick,
-                    onAttachDocumentClick = onAttachDocumentClick,
-                    showQuickReplyTemplates = showQuickReplyStrip,
-                    onToggleQuickReplyTemplates = { showQuickReplyStrip = !showQuickReplyStrip },
-                    canManageQuickReplies = canManageQuickReplies,
-                    onToggleSimpleCharacters = onToggleSimpleCharacters,
                 )
 
                 if (uiState.isLongSmsAutoMms) {

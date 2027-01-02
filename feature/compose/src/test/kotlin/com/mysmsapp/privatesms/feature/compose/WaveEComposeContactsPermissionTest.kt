@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -151,8 +152,16 @@ class WaveEComposeContactsPermissionTest {
         }
 
         composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_PERMISSION_CARD).assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_ALLOW_BUTTON).assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_OPEN_SETTINGS_BUTTON).assertIsDisplayed().performClick()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CONTACTS_ALLOW_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CONTACTS_OPEN_SETTINGS_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
 
         assertTrue(allowClicked)
         assertTrue(settingsClicked)

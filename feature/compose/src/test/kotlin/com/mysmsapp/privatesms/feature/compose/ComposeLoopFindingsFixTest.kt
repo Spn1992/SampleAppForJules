@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -90,12 +91,15 @@ class ComposeLoopFindingsFixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ComposeTestTags.recipientChip(0)).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.BODY_INPUT).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.ATTACHMENT_ERROR_BANNER).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.VOICE_TYPING_HINT_BANNER).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_HIDDEN_ROW).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.STATUS_BANNER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SIM_CHIP).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER).assertIsDisplayed()
         composeRule
             .onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON)
             .assertIsDisplayed()
@@ -168,11 +172,11 @@ class ComposeLoopFindingsFixTest {
 
         state = ComposeUiState(body = "H")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertIsDisplayed()
 
         state = ComposeUiState(subject = "Agenda")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertIsDisplayed()
 
         state =
             ComposeUiState(
@@ -187,7 +191,7 @@ class ComposeLoopFindingsFixTest {
                     ),
             )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertIsDisplayed()
 
         state =
             ComposeUiState(
@@ -200,7 +204,102 @@ class ComposeLoopFindingsFixTest {
                 multiRecipientSendMode = MultiRecipientSendMode.GROUP_MMS,
             )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertIsDisplayed()
+    }
+
+    @Test
+    fun composeScreen_dockedBottomBarShowsControlsAndCounterAboveActionsWithoutScrolling() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState =
+                        ComposeUiState(
+                            recipients = "+15551234567",
+                            body = "Hello there",
+                            quickReplyTemplates = listOf("On my way", "Call you back"),
+                        ),
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSendClick = {},
+                    onBackClick = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val simBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.SIM_CHIP)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        val attachBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.ATTACH_BUTTON)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        val quickReplyToggleBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.QUICK_REPLY_TOGGLE_BUTTON)
+                .assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER).assertIsDisplayed()
+        val scheduleBounds =
+            composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val sendBounds =
+            composeRule.onNodeWithTag(ComposeTestTags.SEND_BUTTON).assertIsDisplayed().getUnclippedBoundsInRoot()
+
+        assertTrue(simBounds.bottom <= scheduleBounds.top + 1.dp)
+        assertTrue(attachBounds.bottom <= sendBounds.top + 1.dp)
+        assertTrue(quickReplyToggleBounds.bottom <= sendBounds.top + 1.dp)
+    }
+
+    @Test
+    fun composeScreen_dockedBottomBarExpandsQuickReplyStripAboveControlsAndOpensAttachMenu() {
+        var state by mutableStateOf(
+            ComposeUiState(
+                recipients = "+15551234567",
+                body = "Hello there",
+                quickReplyTemplates = listOf("On my way", "Call you back"),
+            ),
+        )
+        var visualMediaClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = state,
+                    onRecipientsChanged = {},
+                    onBodyChanged = { next -> state = state.copy(body = next) },
+                    onSendClick = {},
+                    onBackClick = {},
+                    onAttachVisualMediaClick = { visualMediaClicks++ },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_TOGGLE_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        val stripBounds =
+            composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_STRIP).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val attachBounds =
+            composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(stripBounds.bottom <= attachBounds.top + 1.dp)
+
+        composeRule.onNodeWithTag(ComposeTestTags.quickReplyChip(0)).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(state.body.contains("On my way"))
+
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_MENU_MEDIA).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, visualMediaClicks)
     }
 
     @Test
