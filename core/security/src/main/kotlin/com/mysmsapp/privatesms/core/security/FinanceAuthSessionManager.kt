@@ -87,6 +87,7 @@ class FinanceAuthSessionManager(
         unlockCurrentSession: Boolean = false,
     ) {
         sessionCore.mutateDomainAndEnqueueWrite {
+            enforceExpiredTimeoutsLocked()
             val requiresAuthorization = !enabled || unlockCurrentSession
             if (requiresAuthorization) {
                 val unauthenticatedSetupAllowed =
@@ -101,14 +102,17 @@ class FinanceAuthSessionManager(
             if (enabled && unlockCurrentSession) {
                 lastActivityMillis = clockMillis()
             }
+            val shouldUnlock = !enabled || unlockCurrentSession
             if (!sessionCore.isHydratedOnceLocked) {
                 financeLockMutatedBeforeHydration = true
-                sessionUnlockedBeforeHydration = true
+                if (shouldUnlock) {
+                    sessionUnlockedBeforeHydration = true
+                }
             }
             if (!enabled || !unlockCurrentSession) {
                 clearExternalPickerGraceLocked()
             }
-            _isFinanceUnlocked.value = !enabled || unlockCurrentSession
+            _isFinanceUnlocked.value = shouldUnlock
         }
     }
 
@@ -117,6 +121,7 @@ class FinanceAuthSessionManager(
             pin = pin,
             domainLabel = "Finance PIN",
             requireAuthorizedLocked = {
+                enforceExpiredTimeoutsLocked()
                 val lockNotEnforcingPin = !persistedFinanceLockEnabled || !sessionCore.hasPinMaterialLocked
                 val unauthenticatedSetupAllowed =
                     sessionCore.isHydratedOnceLocked &&
@@ -184,18 +189,22 @@ class FinanceAuthSessionManager(
 
     fun checkAutoLockOnTimeout() {
         sessionCore.withStateLock {
-            val now = clockMillis()
-            val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
-            if (enforceExpiredGraceLocked(now, lockActive)) {
-                return@withStateLock
-            }
-            if (_isFinanceUnlocked.value &&
-                lockActive &&
-                now - lastActivityMillis >= inactivityTimeoutMillis
-            ) {
-                clearExternalPickerGraceLocked()
-                _isFinanceUnlocked.value = false
-            }
+            enforceExpiredTimeoutsLocked()
+        }
+    }
+
+    private fun enforceExpiredTimeoutsLocked() {
+        val now = clockMillis()
+        val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
+        if (enforceExpiredGraceLocked(now, lockActive)) {
+            return
+        }
+        if (_isFinanceUnlocked.value &&
+            lockActive &&
+            now - lastActivityMillis >= inactivityTimeoutMillis
+        ) {
+            clearExternalPickerGraceLocked()
+            _isFinanceUnlocked.value = false
         }
     }
 

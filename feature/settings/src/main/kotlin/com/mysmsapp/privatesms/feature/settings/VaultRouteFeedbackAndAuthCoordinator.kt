@@ -339,6 +339,9 @@ internal class VaultRouteAuthCoordinator(
     }
 
     fun setDecoyPinSheetVisible(visible: Boolean) {
+        if (visible) {
+            authSessionManager.checkVaultAutoLockOnTimeout()
+        }
         pinSheetGeneration += 1L
         showDecoyPinSheet = visible && authSessionManager.isUnlocked.value
         if (showDecoyPinSheet) {
@@ -367,6 +370,7 @@ internal class VaultRouteAuthCoordinator(
     }
 
     fun configureDecoyPin(pin: CharArray) {
+        authSessionManager.checkVaultAutoLockOnTimeout()
         if (isVerifyingPin || !authSessionManager.isUnlocked.value) {
             SecretMemory.zeroize(pin)
             if (!authSessionManager.isUnlocked.value) {

@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.core.security
 
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -7,6 +9,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.security.GeneralSecurityException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -133,6 +140,97 @@ class WaveN1336BiometricPolicyEnforcementTest {
                 pbkdf2Iterations = 10_000,
             )
         assertTrue(reloaded.isBiometricUnlockEnabled.value)
+    }
+
+    @Test
+    fun `setBiometricUnlockEnabled(true) fails closed before hydration and preserves persisted disabled policy`() {
+        val backingStore = InMemoryVaultPinStore()
+        createLockedDisabledBiometricSession(pinStore = backingStore)
+        val persistedDisabledRecord = backingStore.read()
+        assertFalse(persistedDisabledRecord.biometricUnlockEnabled)
+
+        val readStarted = CountDownLatch(1)
+        val allowRead = CountDownLatch(1)
+        val delayedStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+
+                override fun read(): VaultPinRecord {
+                    readStarted.countDown()
+                    allowRead.await(5, TimeUnit.SECONDS)
+                    return persistedDisabledRecord
+                }
+
+                override fun write(record: VaultPinRecord) = backingStore.write(record)
+
+                override fun clear() = backingStore.clear()
+            }
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val session =
+                VaultAuthSessionManager(
+                    pinStore = delayedStore,
+                    pbkdf2Iterations = 10_000,
+                    ioDispatcher = executor.asCoroutineDispatcher(),
+                )
+            assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+            assertFalse(session.isAuthStateHydrated.value)
+
+            assertThrows(IllegalStateException::class.java) {
+                session.setBiometricUnlockEnabled(true)
+            }
+
+            allowRead.countDown()
+            runBlocking { session.awaitHydration() }
+            assertTrue(session.isAuthStateHydrated.value)
+            assertFalse(session.isBiometricUnlockEnabled.value)
+        } finally {
+            allowRead.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `setBiometricUnlockEnabled(true) fails closed on storage read error and expired Vault inactivity`() {
+        val failingStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+
+                override fun read(): VaultPinRecord = throw GeneralSecurityException("Simulated read failure")
+
+                override fun write(record: VaultPinRecord) = Unit
+
+                override fun clear() = Unit
+            }
+        val failingSession = VaultAuthSessionManager(pinStore = failingStore, pbkdf2Iterations = 10_000)
+        assertTrue(failingSession.hasPinStorageReadError.value)
+        assertThrows(IllegalStateException::class.java) {
+            failingSession.setBiometricUnlockEnabled(true)
+        }
+
+        var nowMillis = 300_000L
+        val session =
+            createLockedDisabledBiometricSession(
+                clockMillis = { nowMillis },
+            )
+        assertTrue(session.unlockVaultWithPin("123456".toCharArray()))
+        assertTrue(session.isUnlocked.value)
+
+        val lockCallbacks = AtomicInteger(0)
+        val listener: () -> Unit = { lockCallbacks.incrementAndGet() }
+        VaultAuthSessionManager.registerLockListener(listener)
+        try {
+            nowMillis += VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+            assertThrows(IllegalStateException::class.java) {
+                session.setBiometricUnlockEnabled(true)
+            }
+            assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+            assertFalse(session.isBiometricUnlockEnabled.value)
+            assertEquals(1, lockCallbacks.get())
+        } finally {
+            VaultAuthSessionManager.unregisterLockListener(listener)
+        }
     }
 }
 

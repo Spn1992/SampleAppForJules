@@ -568,6 +568,66 @@ class FinancePinStoreAndAuthSessionTest {
         assertEquals(0, session.failedAttempts.value)
         assertFalse(session.isThrottled(now))
     }
+
+    @Test
+    fun `expired Finance inactivity and external picker grace deadlines block lock and PIN mutators`() {
+        var now = 50_000_000L
+        val session = FinanceAuthSessionManager(clockMillis = { now }, inactivityTimeoutMillis = 60_000L, pbkdf2Iterations = 10_000)
+        session.configureFinancePin("123456".toCharArray())
+        session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+        assertTrue(session.isFinanceUnlocked.value)
+
+        // Expire inactivity without calling checkAutoLockOnTimeout()
+        now += 60_000L
+        assertThrows(IllegalStateException::class.java) { session.setFinanceLockEnabled(enabled = false) }
+        assertFalse(session.isFinanceUnlocked.value)
+        assertTrue(session.isFinanceLockEnabled.value)
+
+        // Re-unlock, arm external picker grace, background, and let grace expire
+        assertTrue(session.unlockWithPin("123456".toCharArray()))
+        assertTrue(session.armExternalPickerGraceWindow(graceMillis = 10_000L))
+        assertFalse(session.lockSessionOnBackground())
+        now += 10_000L
+        assertThrows(IllegalStateException::class.java) {
+            session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+        }
+        assertFalse(session.isFinanceUnlocked.value)
+        assertThrows(IllegalStateException::class.java) { session.configureFinancePin("654321".toCharArray()) }
+        assertTrue(session.verifyPinWithoutChangingSessionLock("123456".toCharArray()))
+    }
+
+    @Test
+    fun `pre-hydration setFinanceLockEnabled with unlockCurrentSession false keeps session locked after hydration`() {
+        val readStarted = CountDownLatch(1)
+        val allowRead = CountDownLatch(1)
+        val store =
+            ThreadRecordingDelayedFinancePinStore(
+                delayMillis = 0L,
+                readStartedLatch = readStarted,
+                allowReadLatch = allowRead,
+            )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val session =
+                FinanceAuthSessionManager(
+                    pinStore = store,
+                    pbkdf2Iterations = 10_000,
+                    ioDispatcher = executor.asCoroutineDispatcher(),
+                )
+            assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+            assertFalse(session.isAuthStateHydrated.value)
+            session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+            assertTrue(session.isFinanceLockEnabled.value)
+            assertFalse(session.isFinanceUnlocked.value)
+            allowRead.countDown()
+            runBlocking { session.awaitHydration() }
+            assertTrue(session.isFinanceLockEnabled.value)
+            assertFalse(session.isFinanceUnlocked.value)
+        } finally {
+            allowRead.countDown()
+            executor.shutdownNow()
+        }
+    }
 }
 
 private class ThreadRecordingDelayedFinancePinStore(
