@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.model.MAX_SAVED_FILTER_PRESETS
 import com.mysmsapp.privatesms.core.model.PassbookSavedFilterPresetWireRecord
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.normalizeSavedFilterPresetName
 import java.util.Locale
 import java.util.UUID
@@ -23,6 +24,7 @@ data class PassbookSavedFilterPreset(
     val selectedCategoryKey: PassbookCategoryKey? = null,
     val selectedCurrencyCode: String? = null,
     val selectedTag: String? = null,
+    val selectedPaymentRail: PaymentRail? = null,
     val minAmountPaise: Long? = null,
     val maxAmountPaise: Long? = null,
     val createdAtEpochMillis: Long = 0L,
@@ -37,6 +39,7 @@ data class PassbookSavedFilterPreset(
                 selectedCategoryKey != null ||
                 selectedCurrencyCode != null ||
                 selectedTag != null ||
+                selectedPaymentRail != null ||
                 minAmountPaise != null ||
                 maxAmountPaise != null
 
@@ -48,6 +51,7 @@ data class PassbookSavedFilterPreset(
             selectedCategoryKey == state.selectedCategoryKey &&
             selectedCurrencyCode == state.selectedCurrencyCode &&
             selectedTag == state.selectedTag &&
+            selectedPaymentRail == state.selectedPaymentRail &&
             minAmountPaise == state.minAmountPaise &&
             maxAmountPaise == state.maxAmountPaise
 
@@ -67,6 +71,7 @@ data class PassbookSavedFilterPreset(
                     ?.removePrefix("#")
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() },
+            selectedPaymentRail = selectedPaymentRail?.name,
             minAmountPaise = minAmountPaise,
             maxAmountPaise = maxAmountPaise,
             createdAtEpochMillis = createdAtEpochMillis,
@@ -108,6 +113,11 @@ internal fun PassbookSavedFilterPresetWireRecord.toDomainModel(): PassbookSavedF
         PassbookReconciliationFilter.entries.firstOrNull { it.name == reconciliationFilter }
             ?: PassbookReconciliationFilter.ALL
     val categoryKey = PassbookCategoryKey.fromPersistedOrNull(selectedCategoryKey)
+    val paymentRail =
+        selectedPaymentRail
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { raw -> PaymentRail.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
     val preset =
         PassbookSavedFilterPreset(
             id = id.trim(),
@@ -124,6 +134,7 @@ internal fun PassbookSavedFilterPresetWireRecord.toDomainModel(): PassbookSavedF
                     ?.removePrefix("#")
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() },
+            selectedPaymentRail = paymentRail,
             minAmountPaise = minAmountPaise,
             maxAmountPaise = maxAmountPaise,
             createdAtEpochMillis = createdAtEpochMillis,
@@ -140,6 +151,7 @@ internal fun PassbookUiState.hasSaveableFilterFacets(): Boolean =
         selectedCategoryKey != null ||
         selectedCurrencyCode != null ||
         selectedTag != null ||
+        selectedPaymentRail != null ||
         minAmountPaise != null ||
         maxAmountPaise != null
 

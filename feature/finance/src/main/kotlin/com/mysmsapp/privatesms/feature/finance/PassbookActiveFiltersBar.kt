@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -43,6 +44,7 @@ object PassbookActiveFiltersTestTags {
     const val RECONCILIATION_CHIP = "active_filter_chip_reconciliation"
     const val CURRENCY_CHIP = "active_filter_chip_currency"
     const val TAG_CHIP = "active_filter_chip_tag"
+    const val PAYMENT_RAIL_CHIP = "active_filter_chip_payment_rail"
     const val AMOUNT_CHIP = "active_filter_chip_amount"
     const val DATE_RANGE_CHIP = "active_filter_chip_date_range"
     const val CALENDAR_DAY_CHIP = "active_filter_chip_calendar_day"
@@ -67,6 +69,7 @@ internal fun ActiveFiltersSummaryRow(
     selectedCurrencyCode: String? = null,
     availableCurrencyCodes: List<String> = emptyList(),
     selectedTag: String? = null,
+    selectedPaymentRail: PaymentRail? = null,
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
     periodScope: PassbookPeriodScope,
@@ -82,6 +85,7 @@ internal fun ActiveFiltersSummaryRow(
     onClearReconciliationFilter: () -> Unit = {},
     onClearCurrencyFilter: () -> Unit = {},
     onClearTagFilter: () -> Unit = {},
+    onClearPaymentRailFilter: () -> Unit = {},
     onClearAmountFilter: () -> Unit,
     onClearDateRangeFilter: () -> Unit,
     onClearCalendarDateFilter: () -> Unit = {},
@@ -194,6 +198,16 @@ internal fun ActiveFiltersSummaryRow(
                 contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, chipLabel),
                 testTag = PassbookActiveFiltersTestTags.TAG_CHIP,
                 onClick = onClearTagFilter,
+            )
+        }
+        if (selectedPaymentRail != null) {
+            val railLabel = stringResource(selectedPaymentRail.labelResId)
+            val chipLabel = stringResource(R.string.passbook_active_filter_payment_rail, railLabel)
+            ActiveFilterDismissChip(
+                label = chipLabel,
+                contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, chipLabel),
+                testTag = PassbookActiveFiltersTestTags.PAYMENT_RAIL_CHIP,
+                onClick = onClearPaymentRailFilter,
             )
         }
         if (minAmountPaise != null || maxAmountPaise != null) {

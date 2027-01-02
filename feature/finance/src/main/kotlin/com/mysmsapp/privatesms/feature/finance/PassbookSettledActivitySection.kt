@@ -93,6 +93,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import java.time.LocalDate
 import java.time.YearMonth
@@ -116,6 +117,7 @@ internal enum class PassbookListContentType {
     CATEGORY_SPEND_BREAKDOWN,
     TOP_MERCHANTS_CARD,
     TAG_SPEND_BREAKDOWN,
+    PAYMENT_RAIL_SPEND_BREAKDOWN,
     SPEND_TRENDS_CARD,
     CASHFLOW_TREND_CARD,
     IOU_LEDGER_CARD,
@@ -214,6 +216,8 @@ internal fun LazyListScope.settledActivityItems(
         ),
     availableTags: List<String> = emptyList(),
     selectedTag: String? = null,
+    availablePaymentRails: List<PaymentRail> = emptyList(),
+    selectedPaymentRail: PaymentRail? = null,
     selectedCategory: PassbookExpenseCategory? = null,
     selectedCategoryKey: PassbookCategoryKey? = selectedCategory?.let(PassbookCategoryKey::of),
     selectedMerchantKey: String? = null,
@@ -245,6 +249,8 @@ internal fun LazyListScope.settledActivityItems(
     onClearCurrencyFilter: () -> Unit = {},
     onToggleTagFilter: (String) -> Unit = {},
     onClearTagFilter: () -> Unit = {},
+    onTogglePaymentRailFilter: (PaymentRail) -> Unit = {},
+    onClearPaymentRailFilter: () -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
     onClearMerchantFilter: () -> Unit = {},
@@ -357,6 +363,7 @@ internal fun LazyListScope.settledActivityItems(
                 reconciliationFilter = reconciliationFilter,
                 selectedCurrencyCode = selectedCurrencyCode,
                 selectedTag = selectedTag,
+                selectedPaymentRail = selectedPaymentRail,
                 selectedCategoryKey = selectedCategoryKey,
                 minAmountPaise = minAmountPaise,
                 maxAmountPaise = maxAmountPaise,
@@ -390,6 +397,8 @@ internal fun LazyListScope.settledActivityItems(
             selectedCurrencyCode = selectedCurrencyCode,
             availableTags = availableTags,
             selectedTag = selectedTag,
+            availablePaymentRails = availablePaymentRails,
+            selectedPaymentRail = selectedPaymentRail,
             selectedCategoryKey = selectedCategoryKey,
             customCategories = customCategories,
             minAmountPaise = minAmountPaise,
@@ -402,6 +411,7 @@ internal fun LazyListScope.settledActivityItems(
             onSelectActivitySortOrder = onSelectActivitySortOrder,
             onToggleCurrencyFilter = onToggleCurrencyFilter,
             onToggleTagFilter = onToggleTagFilter,
+            onTogglePaymentRailFilter = onTogglePaymentRailFilter,
             onToggleCategoryKeyFilter = toggleCategoryKey,
             onOpenAmountFilterClick = onOpenAmountFilterClick,
             onClearAllFilters = clearAllWithSortReset,
@@ -430,6 +440,7 @@ internal fun LazyListScope.settledActivityItems(
                         selectedCurrencyCode = selectedCurrencyCode,
                         availableCurrencyCodes = availableCurrencyCodes,
                         selectedTag = selectedTag,
+                        selectedPaymentRail = selectedPaymentRail,
                         minAmountPaise = minAmountPaise,
                         maxAmountPaise = maxAmountPaise,
                         periodScope = periodScope,
@@ -445,6 +456,7 @@ internal fun LazyListScope.settledActivityItems(
                         onClearReconciliationFilter = { onSelectReconciliationFilter(PassbookReconciliationFilter.ALL) },
                         onClearCurrencyFilter = onClearCurrencyFilter,
                         onClearTagFilter = onClearTagFilter,
+                        onClearPaymentRailFilter = onClearPaymentRailFilter,
                         onClearAmountFilter = onClearAmountFilter,
                         onClearDateRangeFilter = onClearDateRangeFilter,
                         onClearCalendarDateFilter = { onClearCalendarDate?.invoke() },
@@ -700,6 +712,7 @@ private fun computeFallbackActiveFilterCount(
     reconciliationFilter: PassbookReconciliationFilter,
     selectedCurrencyCode: String?,
     selectedTag: String?,
+    selectedPaymentRail: PaymentRail? = null,
     selectedCategoryKey: PassbookCategoryKey?,
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
@@ -710,6 +723,7 @@ private fun computeFallbackActiveFilterCount(
         (if (reconciliationFilter != PassbookReconciliationFilter.ALL) 1 else 0) +
         (if (selectedCurrencyCode != null) 1 else 0) +
         (if (selectedTag != null) 1 else 0) +
+        (if (selectedPaymentRail != null) 1 else 0) +
         (if (selectedCategoryKey != null) 1 else 0) +
         (if (minAmountPaise != null || maxAmountPaise != null) 1 else 0) +
         (if (hasAdditionalFilters) 1 else 0)
@@ -796,6 +810,8 @@ internal fun PassbookActivityFiltersBar(
         activitySortOrder.isAmountSort && availableCurrencyCodes.size > 1 && selectedCurrencyCode == null,
     availableTags: List<String>,
     selectedTag: String?,
+    availablePaymentRails: List<PaymentRail> = emptyList(),
+    selectedPaymentRail: PaymentRail? = null,
     selectedCategoryKey: PassbookCategoryKey?,
     customCategories: List<PassbookCustomCategory>,
     minAmountPaise: Long?,
@@ -808,6 +824,7 @@ internal fun PassbookActivityFiltersBar(
             reconciliationFilter = reconciliationFilter,
             selectedCurrencyCode = selectedCurrencyCode,
             selectedTag = selectedTag,
+            selectedPaymentRail = selectedPaymentRail,
             selectedCategoryKey = selectedCategoryKey,
             minAmountPaise = minAmountPaise,
             maxAmountPaise = maxAmountPaise,
@@ -818,6 +835,7 @@ internal fun PassbookActivityFiltersBar(
     onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit,
     onToggleCurrencyFilter: (String) -> Unit,
     onToggleTagFilter: (String) -> Unit,
+    onTogglePaymentRailFilter: (PaymentRail) -> Unit = {},
     onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
     onOpenAmountFilterClick: (() -> Unit)?,
     onClearAllFilters: () -> Unit = {},
@@ -913,6 +931,8 @@ internal fun PassbookActivityFiltersBar(
             showMultiCurrencySortNote = showMultiCurrencySortNote,
             availableTags = availableTags,
             selectedTag = selectedTag,
+            availablePaymentRails = availablePaymentRails,
+            selectedPaymentRail = selectedPaymentRail,
             selectedCategoryKey = selectedCategoryKey,
             customCategories = customCategories,
             minAmountPaise = minAmountPaise,
@@ -924,6 +944,7 @@ internal fun PassbookActivityFiltersBar(
             onSelectActivitySortOrder = onSelectActivitySortOrder,
             onToggleCurrencyFilter = onToggleCurrencyFilter,
             onToggleTagFilter = onToggleTagFilter,
+            onTogglePaymentRailFilter = onTogglePaymentRailFilter,
             onToggleCategoryKeyFilter = onToggleCategoryKeyFilter,
             onOpenAmountFilterClick = onOpenAmountFilterClick,
             onClearAll = {
@@ -994,6 +1015,8 @@ internal fun PassbookActivityFilterSheet(
         activitySortOrder.isAmountSort && availableCurrencyCodes.size > 1 && selectedCurrencyCode == null,
     availableTags: List<String>,
     selectedTag: String?,
+    availablePaymentRails: List<PaymentRail> = emptyList(),
+    selectedPaymentRail: PaymentRail? = null,
     selectedCategoryKey: PassbookCategoryKey?,
     customCategories: List<PassbookCustomCategory>,
     minAmountPaise: Long?,
@@ -1005,6 +1028,7 @@ internal fun PassbookActivityFilterSheet(
     onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit,
     onToggleCurrencyFilter: (String) -> Unit,
     onToggleTagFilter: (String) -> Unit,
+    onTogglePaymentRailFilter: (PaymentRail) -> Unit = {},
     onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
     onOpenAmountFilterClick: (() -> Unit)?,
     onClearAll: () -> Unit,
@@ -1042,6 +1066,13 @@ internal fun PassbookActivityFilterSheet(
                 onToggleCategoryKeyFilter = onToggleCategoryKeyFilter,
                 onOpenAmountFilterClick = onOpenAmountFilterClick,
             )
+            if (availablePaymentRails.isNotEmpty()) {
+                PassbookFilterSheetPaymentRailsSection(
+                    availablePaymentRails = availablePaymentRails,
+                    selectedPaymentRail = selectedPaymentRail,
+                    onTogglePaymentRailFilter = onTogglePaymentRailFilter,
+                )
+            }
             if (availableTags.isNotEmpty()) {
                 PassbookFilterSheetTagsSection(
                     availableTags = availableTags,
@@ -1406,6 +1437,46 @@ private fun PassbookFilterSheetTagsSection(
                             .semantics {
                                 contentDescription = chipCd
                             }.testTag("passbook_tag_filter_${tag.lowercase(Locale.ROOT)}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassbookFilterSheetPaymentRailsSection(
+    availablePaymentRails: List<PaymentRail>,
+    selectedPaymentRail: PaymentRail?,
+    onTogglePaymentRailFilter: (PaymentRail) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_filters_section_payment_rail),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsChipFlowRow(
+            modifier = Modifier.testTag("passbook_payment_rail_filter_row"),
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+        ) {
+            availablePaymentRails.forEach { rail ->
+                val isSelected = selectedPaymentRail == rail
+                val railLabel = stringResource(rail.labelResId)
+                val chipCd = stringResource(R.string.passbook_payment_rail_filter_chip_cd, railLabel)
+                PrivateSmsFilterChip(
+                    selected = isSelected,
+                    onClick = { onTogglePaymentRailFilter(rail) },
+                    label = { Text(railLabel) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = chipCd
+                            }.testTag("passbook_payment_rail_filter_${rail.name}"),
                 )
             }
         }

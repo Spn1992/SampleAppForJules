@@ -100,4 +100,38 @@ class PassbookSavedFilterPresetJsonCodecTest {
         assertTrue(PassbookLocalMetadataJsonCodec.decodeSavedFilterPresets("{broken").isEmpty())
         assertNull(PassbookLocalMetadataJsonCodec.decodeSavedFilterPresets("[]").firstOrNull())
     }
+
+    @Test
+    fun encodeAndDecode_roundTripsPaymentRailAndStaysBackwardCompatibleWithLegacyJson() {
+        val records =
+            listOf(
+                PassbookSavedFilterPresetWireRecord(
+                    id = "preset_rail",
+                    name = "RuPay UPI",
+                    selectedPaymentRail = " rupay_credit_upi ",
+                    createdAtEpochMillis = 500L,
+                ),
+                PassbookSavedFilterPresetWireRecord(
+                    id = "preset_invalid_rail_only",
+                    name = "Invalid Rail Only",
+                    selectedPaymentRail = "CRYPTO_RAIL",
+                    createdAtEpochMillis = 600L,
+                ),
+            )
+
+        val encoded = PassbookLocalMetadataJsonCodec.encodeSavedFilterPresets(records)
+        val decoded = PassbookLocalMetadataJsonCodec.decodeSavedFilterPresets(encoded)
+
+        assertEquals(1, decoded.size)
+        assertEquals("preset_rail", decoded.single().id)
+        assertEquals(PaymentRail.RUPAY_CREDIT_UPI.name, decoded.single().selectedPaymentRail)
+
+        val legacyJson =
+            """[{"id":"legacy_1","name":"Legacy Dining","selectedCategoryKey":"FOOD","createdAtEpochMillis":100}]"""
+        val legacyDecoded = PassbookLocalMetadataJsonCodec.decodeSavedFilterPresets(legacyJson)
+        assertEquals(1, legacyDecoded.size)
+        assertEquals("legacy_1", legacyDecoded.single().id)
+        assertEquals("FOOD", legacyDecoded.single().selectedCategoryKey)
+        assertNull(legacyDecoded.single().selectedPaymentRail)
+    }
 }

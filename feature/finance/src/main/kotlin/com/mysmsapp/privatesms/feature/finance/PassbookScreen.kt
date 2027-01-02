@@ -166,6 +166,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
@@ -269,6 +270,7 @@ fun PassbookScreen(
     onUnlinkRefund: ((String, String) -> Unit)? = null,
     onToggleCurrencyFilter: ((String) -> Unit)? = null,
     onToggleTagFilter: ((String) -> Unit)? = null,
+    onTogglePaymentRailFilter: ((PaymentRail) -> Unit)? = null,
     onSetBudgetAlertNotificationsEnabled: ((Boolean) -> Unit)? = null,
     onSetFinancialMonthStartDay: ((Int) -> Unit)? = null,
     onSetRecurringCommitmentLifecycleState: ((String, PassbookCommitmentLifecycleState) -> Unit)? = null,
@@ -1348,6 +1350,9 @@ fun PassbookScreen(
             onToggleTagFilter?.invoke(trimmed)
         }
     }
+    val effectiveOnTogglePaymentRailFilter: (PaymentRail) -> Unit = { rail ->
+        onTogglePaymentRailFilter?.invoke(rail)
+    }
     val effectiveOnToggleMerchantFilter: (String, String?) -> Unit = { merchantKey, merchantLabel ->
         onToggleMerchantFilter?.invoke(merchantKey, merchantLabel)
     }
@@ -2083,6 +2088,8 @@ fun PassbookScreen(
                                 activePrecomputedAnalytics?.topMerchantSpends ?: effectiveState.topMerchantSpends
                             val overviewTagBreakdown =
                                 activePrecomputedAnalytics?.tagSpendBreakdown ?: effectiveState.tagSpendBreakdown
+                            val overviewPaymentRailBreakdown =
+                                activePrecomputedAnalytics?.paymentRailSpendBreakdown ?: effectiveState.paymentRailSpendBreakdown
                             val overviewSpendTrend =
                                 activePrecomputedAnalytics?.spendTrendComparison ?: effectiveState.spendTrendComparison
                             val overviewCashflowTrend =
@@ -2094,6 +2101,7 @@ fun PassbookScreen(
                                     categorySpendBreakdown = overviewCategoryBreakdown,
                                     topMerchantSpends = overviewTopMerchants,
                                     tagSpendBreakdown = overviewTagBreakdown,
+                                    paymentRailSpendBreakdown = overviewPaymentRailBreakdown,
                                     spendTrendComparison = overviewSpendTrend,
                                     cashflowTrendSummary = overviewCashflowTrend,
                                     forwardCashflowSummary = overviewForwardCashflow,
@@ -2257,6 +2265,21 @@ fun PassbookScreen(
                                                         .padding(top = 12.dp),
                                             )
                                         },
+                                        paymentRailSpendBreakdown = {
+                                            PassbookPaymentRailSpendBreakdownCard(
+                                                items = overviewPaymentRailBreakdown,
+                                                hideBalances = hideBalances,
+                                                selectedPaymentRail = effectiveState.selectedPaymentRail,
+                                                onSelectPaymentRail = { item ->
+                                                    effectiveOnTogglePaymentRailFilter(item.paymentRail)
+                                                    navigateToActivityTab()
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
                                         spendTrendsCard = {
                                             PassbookSpendTrendsCard(
                                                 trend = overviewSpendTrend,
@@ -2371,6 +2394,8 @@ fun PassbookScreen(
                                 selectedCurrencyCode = effectiveState.selectedCurrencyCode,
                                 availableTags = effectiveState.availableTags,
                                 selectedTag = effectiveState.selectedTag,
+                                availablePaymentRails = effectiveState.availablePaymentRails,
+                                selectedPaymentRail = effectiveState.selectedPaymentRail,
                                 selectedCategory = state.selectedCategory,
                                 selectedCategoryKey = state.effectiveSelectedCategoryKey,
                                 selectedMerchantKey = effectiveState.selectedMerchantKey,
@@ -2407,6 +2432,10 @@ fun PassbookScreen(
                                 onToggleTagFilter = effectiveOnToggleTagFilter,
                                 onClearTagFilter = {
                                     effectiveState.selectedTag?.let(effectiveOnToggleTagFilter)
+                                },
+                                onTogglePaymentRailFilter = effectiveOnTogglePaymentRailFilter,
+                                onClearPaymentRailFilter = {
+                                    effectiveState.selectedPaymentRail?.let(effectiveOnTogglePaymentRailFilter)
                                 },
                                 onToggleCategoryFilter = onToggleCategoryFilter,
                                 onToggleCategoryKeyFilter = effectiveOnToggleCategoryKeyFilter,

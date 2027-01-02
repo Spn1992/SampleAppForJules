@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import java.time.YearMonth
 import java.util.Locale
 import kotlin.math.abs
@@ -73,6 +74,8 @@ object PassbookAnalyticsTestTags {
     const val TOP_MERCHANTS_EMPTY = "passbook_top_merchants_empty"
     const val TAG_BREAKDOWN_CARD = "passbook_tag_breakdown_card"
     const val TAG_BREAKDOWN_EMPTY = "passbook_tag_breakdown_empty"
+    const val PAYMENT_RAIL_BREAKDOWN_CARD = "passbook_payment_rail_breakdown_card"
+    const val PAYMENT_RAIL_BREAKDOWN_EMPTY = "passbook_payment_rail_breakdown_empty"
     const val SPEND_TRENDS_CARD = "passbook_spend_trends_card"
     const val SPEND_TRENDS_EMPTY = "passbook_spend_trends_empty"
     const val SPEND_TRENDS_DELTA = "passbook_spend_trends_delta"
@@ -115,6 +118,8 @@ object PassbookAnalyticsTestTags {
 
     fun tagRow(tagKey: String): String = "passbook_breakdown_tag_${tagKey.trim().lowercase(Locale.ROOT)}"
 
+    fun paymentRailRow(paymentRail: PaymentRail): String = "passbook_breakdown_payment_rail_${paymentRail.name}"
+
     fun trendMonthRow(yearMonth: String): String = "passbook_trend_month_$yearMonth"
 
     fun cashflowMonthRow(yearMonth: String): String = "passbook_cashflow_month_$yearMonth"
@@ -145,6 +150,7 @@ internal data class PassbookOverviewAnalyticsData(
     val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem> = emptyList(),
     val topMerchantSpends: List<PassbookTopMerchantSpendItem> = emptyList(),
     val tagSpendBreakdown: List<PassbookTagSpendBreakdownItem> = emptyList(),
+    val paymentRailSpendBreakdown: List<PassbookPaymentRailSpendBreakdownItem> = emptyList(),
     val spendTrendComparison: PassbookSpendTrendComparison = PassbookSpendTrendComparison(),
     val cashflowTrendSummary: PassbookCashflowTrendSummary = PassbookCashflowTrendSummary(),
     val forwardCashflowSummary: PassbookForwardCashflowSummary = PassbookForwardCashflowSummary.EMPTY,
@@ -154,7 +160,8 @@ internal data class PassbookOverviewAnalyticsData(
             val hasBreakdownData =
                 categorySpendBreakdown.isNotEmpty() ||
                     topMerchantSpends.isNotEmpty() ||
-                    tagSpendBreakdown.isNotEmpty()
+                    tagSpendBreakdown.isNotEmpty() ||
+                    paymentRailSpendBreakdown.isNotEmpty()
             val hasTrendData =
                 spendTrendComparison.points.isNotEmpty() ||
                     !cashflowTrendSummary.isEmpty ||
@@ -878,6 +885,91 @@ private fun TagBreakdownRow(
         hideBalances = hideBalances,
         isSelected = isSelected,
         testTag = PassbookAnalyticsTestTags.tagRow(item.tagKey),
+        contentDescription = rowCd,
+        onClick = onClick,
+    )
+}
+
+@Composable
+internal fun PassbookPaymentRailSpendBreakdownCard(
+    items: List<PassbookPaymentRailSpendBreakdownItem>,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier,
+    selectedPaymentRail: PaymentRail? = null,
+    onSelectPaymentRail: ((PassbookPaymentRailSpendBreakdownItem) -> Unit)? = null,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookAnalyticsTestTags.PAYMENT_RAIL_BREAKDOWN_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_insights_payment_rails_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (items.isEmpty()) {
+                AccessibleInlineStatusText(
+                    text = stringResource(R.string.passbook_insights_payment_rails_empty),
+                    modifier = Modifier.testTag(PassbookAnalyticsTestTags.PAYMENT_RAIL_BREAKDOWN_EMPTY),
+                )
+            } else {
+                items.forEach { item ->
+                    PaymentRailBreakdownRow(
+                        item = item,
+                        hideBalances = hideBalances,
+                        isSelected = selectedPaymentRail == item.paymentRail,
+                        onClick = onSelectPaymentRail?.let { callback -> { callback(item) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaymentRailBreakdownRow(
+    item: PassbookPaymentRailSpendBreakdownItem,
+    hideBalances: Boolean,
+    isSelected: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val railLabel = stringResource(item.paymentRail.labelResId)
+    val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
+    val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
+    val rowCd =
+        if (hideBalances) {
+            stringResource(
+                R.string.passbook_insights_payment_rail_row_masked_cd,
+                railLabel,
+                amountDisplay.spokenText,
+                item.transactionCount,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_insights_payment_rail_row_cd,
+                railLabel,
+                amountDisplay.spokenText,
+                item.sharePercent,
+                item.transactionCount,
+            )
+        }
+    AnalyticsBreakdownRow(
+        title = "$railLabel · $countText",
+        valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
+        progress = item.shareFraction.coerceIn(0f, 1f),
+        accentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+        hideBalances = hideBalances,
+        isSelected = isSelected,
+        testTag = PassbookAnalyticsTestTags.paymentRailRow(item.paymentRail),
         contentDescription = rowCd,
         onClick = onClick,
     )
