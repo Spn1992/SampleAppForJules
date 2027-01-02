@@ -104,7 +104,7 @@ class DeviceBackupPreEstimator(
                 estimatedTotalArchiveBytes = totalBytes,
                 availableStorageBytes = availableBytes,
                 isLowStorageWarning = availableBytes != null && availableBytes < thresholdBytes,
-                isScopeFiltered = !scopeFilter.isUnfiltered,
+                isScopeFiltered = scopeFilter.hasDateOrThreadScope,
             )
         }
 

@@ -349,7 +349,7 @@ private suspend fun writeScopedVaultedThreads(
             !scopeFilter.hasDateBounds ||
                 vaultedThread.threadId in exportedVaultThreadIds ||
                 (vaultedThread.lockedAtMillis > 0L && scopeFilter.matchesTimestamp(vaultedThread.lockedAtMillis))
-        if (scopeFilter.isUnfiltered || (threadAllowed && dateAllowed)) {
+        if (scopeFilter.isDatasetScopeUnfiltered || (threadAllowed && dateAllowed)) {
             ndjsonWriter.writeRecord(NdjsonArchiveRecord.VaultedThread(vaultedThread))
         }
     }
@@ -368,7 +368,7 @@ private suspend fun writeScopedSuppressionTombstones(
             tombstone.originalMessageMetaId <= 0L &&
                 !scopeFilter.hasThreadFilter &&
                 scopeFilter.matchesTimestamp(tombstone.createdAtMillis)
-        if (scopeFilter.isUnfiltered || matchesExportedMeta || matchesFallbackDate) {
+        if (scopeFilter.isDatasetScopeUnfiltered || matchesExportedMeta || matchesFallbackDate) {
             ndjsonWriter.writeRecord(NdjsonArchiveRecord.SuppressionTombstone(tombstone))
         }
     }

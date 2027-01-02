@@ -814,7 +814,7 @@ class BackupOrchestrator
                                     }
                                     val scheduledMmsOpener = dataSource as? ScheduledMmsAttachmentStreamProvider
                                     dataSource.pendingScheduledSms().collect { scheduledSms ->
-                                        if (!scopeFilter.isUnfiltered) {
+                                        if (scopeFilter.hasDateOrThreadScope) {
                                             val matchesThread =
                                                 !scopeFilter.hasThreadFilter ||
                                                     scheduledSms.conversationId in scopeFilter.includedThreadIds
@@ -839,7 +839,7 @@ class BackupOrchestrator
                                     }
                                     for (savedOffer in savedOfferBookmarks) {
                                         val parsed = CanonicalMessageIdCodec.parse(savedOffer.sourceSmsId)
-                                        if (!scopeFilter.isUnfiltered &&
+                                        if (scopeFilter.hasDateOrThreadScope &&
                                             !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
                                         ) {
                                             continue
@@ -860,7 +860,9 @@ class BackupOrchestrator
                                                     protocol = resolvedProtocol,
                                                 )
                                             }
-                                        if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enriched.sourceMessageFingerprint)) {
+                                        if (scopeFilter.hasDateOrThreadScope &&
+                                            !isCanonicalFingerprint(enriched.sourceMessageFingerprint)
+                                        ) {
                                             continue
                                         }
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.SavedOfferBookmark(enriched))
@@ -895,7 +897,7 @@ class BackupOrchestrator
                                                     else -> null to null
                                                 }
                                             val lifecycle = reminderLifecycleById[reminder.id]
-                                            if (!scopeFilter.isUnfiltered) {
+                                            if (scopeFilter.hasDateOrThreadScope) {
                                                 val keepReminder =
                                                     when {
                                                         srcId != null ->
@@ -1025,7 +1027,7 @@ class BackupOrchestrator
                                             ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCategoryOverride(enriched))
                                         }
                                         dataSource.passbookMonthlyBudgets().collect { monthlyBudget ->
-                                            if (!scopeFilter.isUnfiltered) {
+                                            if (scopeFilter.hasDateOrThreadScope) {
                                                 val isRecurringBudget =
                                                     monthlyBudget.yearMonth.trim() == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
                                                 val matchesMonth =
@@ -1555,7 +1557,7 @@ class BackupOrchestrator
         ) {
             for (record in records) {
                 val parsed = CanonicalMessageIdCodec.parse(messageId(record))
-                if (!scopeFilter.isUnfiltered &&
+                if (scopeFilter.hasDateOrThreadScope &&
                     !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
                 ) {
                     continue
@@ -1573,7 +1575,7 @@ class BackupOrchestrator
                             )
                         withEnrichment(record, resolvedFingerprint, resolvedProtocol)
                     }
-                if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(messageFingerprint(enriched))) {
+                if (scopeFilter.hasDateOrThreadScope && !isCanonicalFingerprint(messageFingerprint(enriched))) {
                     continue
                 }
                 ndjsonWriter.writeRecord(wrapRecord(enriched))
@@ -2007,7 +2009,7 @@ private object PassbookManualRecurringBackupExporter {
         scopeFilter: BackupScopeFilter,
     ) {
         if (scopeFilter.hasThreadFilter) return
-        if (scopeFilter.isUnfiltered) {
+        if (scopeFilter.isDatasetScopeUnfiltered) {
             dataSource.passbookManualRecurringTemplates().collect { template ->
                 currentCoroutineContext().ensureActive()
                 ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringTemplate(template))
@@ -2115,7 +2117,7 @@ private suspend fun writePassbookNetWorthAndCsvRecords(
         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualAccount(manualAccount))
     }
     dataSource.passbookNetWorthSnapshots().collect { snapshot ->
-        if (!scopeFilter.isUnfiltered &&
+        if (scopeFilter.hasDateOrThreadScope &&
             !scopeFilter.matchesYearMonth(
                 yearMonth = snapshot.monthKey,
                 fallbackUpdatedAtEpochMs = snapshot.capturedAtEpochMillis,
@@ -2193,7 +2195,7 @@ private suspend fun writePassbookCsvImportRecords(
     ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
     scopeFilter: BackupScopeFilter,
 ) {
-    if (scopeFilter.isUnfiltered) {
+    if (scopeFilter.isDatasetScopeUnfiltered) {
         dataSource.passbookCsvImportBatches().collect { batch ->
             currentCoroutineContext().ensureActive()
             ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportBatch(batch))

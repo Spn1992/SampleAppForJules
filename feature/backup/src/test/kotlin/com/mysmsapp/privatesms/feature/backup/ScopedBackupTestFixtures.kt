@@ -40,6 +40,8 @@ internal data class ScopedBackupDatasetFixture(
     val passbookCategoryOverrides: List<PassbookCategoryOverrideBackupRecord>,
     val passbookTransactionAnnotations: List<PassbookTransactionAnnotationBackupRecord>,
     val passbookRefundLinks: List<PassbookRefundLinkBackupRecord>,
+    val passbookMergedDuplicateLinks: List<PassbookMergedDuplicateLinkBackupRecord> = emptyList(),
+    val passbookDismissedDuplicatePairs: List<PassbookDismissedDuplicatePairBackupRecord> = emptyList(),
     val passbookSmartReminders: List<PassbookSmartReminderBackupRecord>,
     val passbookManualCashExpenses: List<PassbookManualCashExpenseBackupRecord>,
     val passbookMonthlyBudgets: List<PassbookMonthlyBudgetBackupRecord>,
@@ -476,6 +478,12 @@ internal class FixtureBackupConfigRepository(
                 fixture.passbookTransactionAnnotations.asFlow()
 
             override fun passbookRefundLinks(): Flow<PassbookRefundLinkBackupRecord> = fixture.passbookRefundLinks.asFlow()
+
+            override fun passbookMergedDuplicateLinks(): Flow<PassbookMergedDuplicateLinkBackupRecord> =
+                fixture.passbookMergedDuplicateLinks.asFlow()
+
+            override fun passbookDismissedDuplicatePairs(): Flow<PassbookDismissedDuplicatePairBackupRecord> =
+                fixture.passbookDismissedDuplicatePairs.asFlow()
 
             override fun passbookSmartReminders(): Flow<PassbookSmartReminderBackupRecord> = fixture.passbookSmartReminders.asFlow()
 

@@ -101,7 +101,7 @@ internal fun matchesScopedThreadMetadata(
     scopeFilter: BackupScopeFilter,
     exportedThreadIds: Set<Long>,
 ): Boolean {
-    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.isDatasetScopeUnfiltered) return true
     if (scopeFilter.hasThreadFilter) {
         if (threadId == null || threadId !in scopeFilter.includedThreadIds) return false
     }
@@ -122,7 +122,7 @@ internal fun matchesScopedStandaloneRecord(
     timestampEpochMs: Long,
     scopeFilter: BackupScopeFilter,
 ): Boolean {
-    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.isDatasetScopeUnfiltered) return true
     if (scopeFilter.hasThreadFilter) return false
     return scopeFilter.matchesTimestamp(timestampEpochMs)
 }
@@ -134,7 +134,7 @@ internal fun shouldExportFinanceRecord(
     exportedSmsProviderIds: Set<Long>,
     exportedMmsProviderIds: Set<Long>,
 ): Boolean {
-    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.isDatasetScopeUnfiltered) return true
     val parsedSource = CanonicalMessageIdCodec.parse(finance.sourceMessageFingerprint)
     val parsedTxnId = CanonicalMessageIdCodec.parseTransactionId(finance.id)
     val isTelephonyBacked = parsedTxnId != null || parsedSource != null || !finance.protocol.isNullOrBlank()
@@ -156,7 +156,7 @@ internal fun shouldExportTransactionScopedPassbookRecord(
     exportedSmsProviderIds: Set<Long>,
     exportedMmsProviderIds: Set<Long>,
 ): Boolean {
-    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.isDatasetScopeUnfiltered) return true
     val parsed = CanonicalMessageIdCodec.parseTransactionId(transactionId)
     val isTelephonyBacked = parsed != null || !protocol.isNullOrBlank()
     if (!isTelephonyBacked) {
@@ -173,7 +173,7 @@ internal fun shouldExportRefundLink(
     exportedSmsProviderIds: Set<Long>,
     exportedMmsProviderIds: Set<Long>,
 ): Boolean {
-    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.isDatasetScopeUnfiltered) return true
     val parsedRefund = CanonicalMessageIdCodec.parseTransactionId(refundLink.refundTransactionId)
     val parsedDebit = CanonicalMessageIdCodec.parseTransactionId(refundLink.debitTransactionId)
     val refundTelephony = parsedRefund != null || !refundLink.refundProtocol.isNullOrBlank()
@@ -203,7 +203,7 @@ internal fun shouldExportMergedDuplicateLink(
     exportedSmsProviderIds: Set<Long>,
     exportedMmsProviderIds: Set<Long>,
 ): Boolean {
-    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.isDatasetScopeUnfiltered) return true
     val parsedKept = CanonicalMessageIdCodec.parseTransactionId(mergedLink.keptTransactionId)
     val parsedDropped = CanonicalMessageIdCodec.parseTransactionId(mergedLink.droppedTransactionId)
     val keptTelephony = parsedKept != null || !mergedLink.keptProtocol.isNullOrBlank()
@@ -233,7 +233,7 @@ internal fun shouldExportDismissedDuplicatePair(
     exportedSmsProviderIds: Set<Long>,
     exportedMmsProviderIds: Set<Long>,
 ): Boolean {
-    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.isDatasetScopeUnfiltered) return true
     val parsedFirst = CanonicalMessageIdCodec.parseTransactionId(dismissedPair.firstTransactionId)
     val parsedSecond = CanonicalMessageIdCodec.parseTransactionId(dismissedPair.secondTransactionId)
     val firstTelephony = parsedFirst != null || !dismissedPair.firstProtocol.isNullOrBlank()
@@ -263,7 +263,7 @@ internal fun shouldExportSmartReminder(
     exportedSmsProviderIds: Set<Long>,
     exportedMmsProviderIds: Set<Long>,
 ): Boolean {
-    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.isDatasetScopeUnfiltered) return true
     val parsed =
         CanonicalMessageIdCodec.parse(reminder.sourceSmsId)
             ?: CanonicalMessageIdCodec.parseTransactionId(reminder.linkedTransactionId)
@@ -754,7 +754,7 @@ internal fun selectScopedSavingsGoalsAndContributions(
     contributions: List<PassbookSavingsGoalContributionBackupRecord>,
     scopeFilter: BackupScopeFilter,
 ): Pair<List<PassbookSavingsGoalBackupRecord>, List<PassbookSavingsGoalContributionBackupRecord>> {
-    if (scopeFilter.isUnfiltered) return goals to contributions
+    if (scopeFilter.isDatasetScopeUnfiltered) return goals to contributions
     if (scopeFilter.hasThreadFilter) return emptyList<PassbookSavingsGoalBackupRecord>() to emptyList()
     val goalIdsWithMatchingContribution = HashSet<String>()
     for (contribution in contributions) {
@@ -779,7 +779,7 @@ internal fun selectScopedIouEntriesAndSettlementLinks(
     links: List<PassbookIouSettlementLinkBackupRecord>,
     scopeFilter: BackupScopeFilter,
 ): Pair<List<PassbookIouEntryBackupRecord>, List<PassbookIouSettlementLinkBackupRecord>> {
-    if (scopeFilter.isUnfiltered) return entries to links
+    if (scopeFilter.isDatasetScopeUnfiltered) return entries to links
     if (scopeFilter.hasThreadFilter) return emptyList<PassbookIouEntryBackupRecord>() to emptyList()
     val iouIdsWithMatchingLink = HashSet<String>()
     for (link in links) {

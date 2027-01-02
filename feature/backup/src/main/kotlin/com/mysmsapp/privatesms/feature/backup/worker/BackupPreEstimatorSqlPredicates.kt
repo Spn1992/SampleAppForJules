@@ -65,7 +65,7 @@ internal object BackupPreEstimatorSqlPredicates {
         dateExpressionSql: String,
         threadIdColumn: String,
     ): TelephonyQueryPredicate {
-        if (scopeFilter.isUnfiltered) {
+        if (scopeFilter.isDatasetScopeUnfiltered) {
             return TelephonyQueryPredicate(selection = null, selectionArgs = null)
         }
         val clauses = ArrayList<String>(3)

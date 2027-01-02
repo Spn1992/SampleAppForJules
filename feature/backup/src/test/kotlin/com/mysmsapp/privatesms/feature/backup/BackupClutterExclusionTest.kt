@@ -33,7 +33,9 @@ import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimatorSqlPredicates
 import com.mysmsapp.privatesms.feature.backup.worker.BackupScopeFilter
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPreEstimator
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
@@ -49,6 +51,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -73,11 +76,15 @@ class BackupClutterExclusionTest {
         val ts = 1_760_000_000_000L
         val allOff = BackupScopeFilter()
         assertTrue(allOff.isUnfiltered)
+        assertTrue(allOff.isDatasetScopeUnfiltered)
+        assertFalse(allOff.hasDateOrThreadScope)
         assertTrue(allOff.matchesMessage(ts, 1L, SmsCategory.PROMOTIONS.name, listOf(MessageLabel.OTP.name)))
         assertTrue(allOff.matchesMessage(ts, 1L, SmsCategory.SPAM.name, emptyList()))
 
         val allOn = BackupScopeFilter(excludeOtp = true, excludePromotions = true, excludeSpam = true)
         assertFalse(allOn.isUnfiltered)
+        assertTrue(allOn.isDatasetScopeUnfiltered)
+        assertFalse(allOn.hasDateOrThreadScope)
         assertFalse(allOn.matchesMessage(ts, 1L, SmsCategory.TRANSACTIONS.name, listOf(MessageLabel.OTP.name)))
         assertFalse(allOn.matchesMessage(ts, 1L, SmsCategory.PROMOTIONS.name, emptyList()))
         assertFalse(allOn.matchesMessage(ts, 1L, SmsCategory.PROMOTIONS.displayName, emptyList()))
@@ -305,12 +312,179 @@ class BackupClutterExclusionTest {
                     )
                 // Keeps Personal (#1), Unclassified (#5), and Private Vault SMS (1 row) = 3 SMS
                 assertEquals(3, filtered.smsCount)
-                assertTrue(filtered.isScopeFiltered)
+                assertFalse(filtered.isScopeFiltered)
                 assertTrue(filtered.estimatedTotalArchiveBytes < full.estimatedTotalArchiveBytes)
+                assertStructuralScopeFlags(estimator, nowMs)
             } finally {
                 db.close()
             }
         }
+
+    @Test
+    fun `BackupPreEstimatorSqlPredicates returns unfiltered predicate when only clutter exclusions are active`() {
+        val clutterOnly = BackupScopeFilter(excludeOtp = true, excludePromotions = true, excludeSpam = true)
+        val smsPredicate = BackupPreEstimatorSqlPredicates.buildSmsPredicate(clutterOnly)
+        val mmsPredicate = BackupPreEstimatorSqlPredicates.buildMmsPredicate(clutterOnly)
+        assertNull(smsPredicate.selection)
+        assertNull(smsPredicate.selectionArgs)
+        assertNull(mmsPredicate.selection)
+        assertNull(mmsPredicate.selectionArgs)
+
+        val dateScoped = clutterOnly.copy(startEpochMs = 1_750_000_000_000L)
+        assertTrue(BackupPreEstimatorSqlPredicates.buildSmsPredicate(dateScoped).selection != null)
+        assertTrue(BackupPreEstimatorSqlPredicates.buildMmsPredicate(dateScoped).selection != null)
+    }
+
+    @Test
+    fun `All-Time clutter-excluded backup preserves deleted-SMS Passbook, vaulted-SMS reminders, metadata, and purged tombstones`() =
+        runTest {
+            val safDir = tempFolder.newFolder("saf_clutter_orphaned")
+            val treeUri = "content://test/clutter_orphaned"
+            val gateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(treeUri) }
+            val nowMs = ScopedBackupTestFixtures.NOW_MS
+            val fixture = buildOrphanedClutterDataset()
+            val configRepo =
+                FixtureBackupConfigRepository(
+                    fixture = fixture,
+                    safConfig =
+                        SafFolderConfig(
+                            treeUri = treeUri,
+                            displayPath = "Documents/ClutterOrphaned",
+                            providerType = SafProviderType.LOCAL_STORAGE,
+                            hasPersistedReadWritePermission = true,
+                        ),
+                    initialSelection = BackupContentSelection(excludeOtp = true, excludePromotions = true, excludeSpam = true),
+                )
+            val orchestrator =
+                BackupOrchestrator(
+                    configRepository = configRepo,
+                    safStorage = SafBackupStorage(gateway = gateway, logger = PrivacySafeLogger()),
+                    driveSyncClient = NoOpDriveSyncClient,
+                    logger = PrivacySafeLogger(),
+                    argon2Config =
+                        Argon2idConfig(
+                            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                            iterations = Argon2idConfig.MIN_ITERATIONS,
+                            parallelism = 1,
+                        ),
+                )
+
+            val report = orchestrator.runBackupNow(nowMs)
+            val records = readDecryptedRecords(gateway, treeUri, report.safResult.writtenEntry.name, configRepo.getPassphraseChars())
+            assertOrphanedClutterRecordsPreserved(records)
+        }
+}
+
+private suspend fun assertStructuralScopeFlags(
+    estimator: DeviceBackupPreEstimator,
+    nowMs: Long,
+) {
+    val dateAndClutterFiltered =
+        estimator.estimateBackup(
+            BackupContentSelection(
+                dateRangePreset = BackupDateRangePreset.LAST_30_DAYS,
+                excludeOtp = true,
+            ),
+            nowMs,
+        )
+    assertTrue(dateAndClutterFiltered.isScopeFiltered)
+
+    val threadAndClutterFiltered =
+        estimator.estimateBackup(
+            BackupContentSelection(
+                includedThreadIds = setOf(10L),
+                excludePromotions = true,
+            ),
+            nowMs,
+        )
+    assertTrue(threadAndClutterFiltered.isScopeFiltered)
+}
+
+private fun buildOrphanedClutterDataset(): ScopedBackupDatasetFixture {
+    val base = ScopedBackupTestFixtures.buildFullDataset()
+    val deletedSmsId = 888L
+    val purgedMetaId = 999L
+    return base.copy(
+        smsMessages = sampleClutterSmsRecords(ScopedBackupTestFixtures.NOW_MS),
+        threadBySmsId = (1L..7L).associateWith { 10L },
+        starredMessages =
+            listOf(
+                StarredMessageBackupRecord("sms:$deletedSmsId", starredAtEpochMillis = ScopedBackupTestFixtures.RECENT_MS),
+            ),
+        pinnedMessages =
+            listOf(
+                PinnedMessageBackupRecord(
+                    10L,
+                    "sms:$deletedSmsId",
+                    "Deleted",
+                    ScopedBackupTestFixtures.RECENT_MS,
+                    ScopedBackupTestFixtures.RECENT_MS,
+                ),
+            ),
+        singleMessageOverrides =
+            listOf(
+                SingleMessageOverrideBackupRecord("sms:$deletedSmsId", "Finance", updatedAtEpochMs = ScopedBackupTestFixtures.RECENT_MS),
+            ),
+        savedOfferBookmarks = base.savedOfferBookmarks.take(1).map { it.copy(sourceSmsId = "sms:$deletedSmsId") },
+        reminders = base.reminders.take(1),
+        reminderSourceMessageIds = mapOf(base.reminders.first().id to deletedSmsId),
+        financeTransactions =
+            base.financeTransactions.take(1).map {
+                it.copy(id = "txn_$deletedSmsId", sourceMessageFingerprint = "sms:$deletedSmsId")
+            },
+        passbookCategoryOverrides = base.passbookCategoryOverrides.take(1).map { it.copy(transactionId = "txn_$deletedSmsId") },
+        passbookRefundLinks =
+            base.passbookRefundLinks.take(1).map {
+                it.copy(refundTransactionId = "txn_$deletedSmsId", debitTransactionId = "txn_${deletedSmsId + 1}")
+            },
+        passbookMergedDuplicateLinks =
+            listOf(
+                PassbookMergedDuplicateLinkBackupRecord("txn_$deletedSmsId", "txn_${deletedSmsId + 1}", ScopedBackupTestFixtures.RECENT_MS),
+            ),
+        passbookDismissedDuplicatePairs =
+            listOf(
+                PassbookDismissedDuplicatePairBackupRecord("txn_$deletedSmsId", "txn_${deletedSmsId + 1}"),
+            ),
+        passbookSmartReminders =
+            base.passbookSmartReminders.take(1).map {
+                it.copy(sourceSmsId = "sms:$deletedSmsId", linkedTransactionId = "txn_$deletedSmsId")
+            },
+        vaultTrashSmsMessages = emptyList(),
+        suppressionTombstones = base.suppressionTombstones.take(1).map { it.copy(originalMessageMetaId = purgedMetaId) },
+    )
+}
+
+private fun assertOrphanedClutterRecordsPreserved(records: List<NdjsonArchiveRecord>) {
+    val exportedBodies = records.filterIsInstance<NdjsonArchiveRecord.Sms>().map { it.record.body }.toSet()
+    assertEquals(setOf("Personal text", "Bank debit", "Custom folder text", "Unclassified text"), exportedBodies)
+    assertEquals(listOf("txn_888"), records.filterIsInstance<NdjsonArchiveRecord.Finance>().map { it.record.id })
+    assertEquals(
+        listOf("txn_888"),
+        records.filterIsInstance<NdjsonArchiveRecord.PassbookCategoryOverride>().map { it.record.transactionId },
+    )
+    assertEquals(
+        listOf("txn_888"),
+        records.filterIsInstance<NdjsonArchiveRecord.PassbookRefundLink>().map { it.record.refundTransactionId },
+    )
+    assertEquals(
+        listOf("txn_888"),
+        records.filterIsInstance<NdjsonArchiveRecord.PassbookMergedDuplicateLink>().map {
+            it.record.keptTransactionId
+        },
+    )
+    assertEquals(
+        listOf("txn_888"),
+        records.filterIsInstance<NdjsonArchiveRecord.PassbookDismissedDuplicatePair>().map {
+            it.record.firstTransactionId
+        },
+    )
+    assertEquals(listOf("smart-recent"), records.filterIsInstance<NdjsonArchiveRecord.PassbookSmartReminder>().map { it.record.reminderId })
+    assertEquals(listOf("rem-msg-recent"), records.filterIsInstance<NdjsonArchiveRecord.Reminder>().map { it.record.id })
+    assertEquals(listOf("sms:888"), records.filterIsInstance<NdjsonArchiveRecord.StarredMessage>().map { it.record.messageId })
+    assertEquals(listOf("sms:888"), records.filterIsInstance<NdjsonArchiveRecord.PinnedMessage>().map { it.record.messageId })
+    assertEquals(listOf("sms:888"), records.filterIsInstance<NdjsonArchiveRecord.SingleMessageOverride>().map { it.record.messageId })
+    assertEquals(listOf("offer-recent"), records.filterIsInstance<NdjsonArchiveRecord.SavedOfferBookmark>().map { it.record.offerId })
+    assertEquals(listOf(999L), records.filterIsInstance<NdjsonArchiveRecord.SuppressionTombstone>().map { it.record.originalMessageMetaId })
 }
 
 private fun sampleClutterSmsRecords(nowMs: Long): List<SmsMessageRecord> =

@@ -392,9 +392,91 @@ class ScopedBackupFinanceAndMetadataFilterTest {
                     "Empty conversation-scoped estimate should not inflate finance/reminder bytes",
                     threadScopedEmpty.estimatedTotalArchiveBytes < unfiltered.estimatedTotalArchiveBytes,
                 )
+
+                val clutterOnly =
+                    estimator.estimateBackup(
+                        BackupContentSelection(excludeOtp = true, excludePromotions = true, excludeSpam = true),
+                        nowMs,
+                    )
+                assertFalse(clutterOnly.isScopeFiltered)
+
+                val clutterWithDate =
+                    estimator.estimateBackup(
+                        BackupContentSelection(
+                            dateRangePreset = BackupDateRangePreset.LAST_30_DAYS,
+                            excludeOtp = true,
+                            excludePromotions = true,
+                        ),
+                        nowMs,
+                    )
+                assertTrue(clutterWithDate.isScopeFiltered)
             } finally {
                 database.close()
             }
+        }
+
+    @Test
+    fun `All-Time backup with clutter exclusions preserves full Passbook, metadata, reminders, and purged tombstones`() =
+        runBlocking {
+            val base = ScopedBackupTestFixtures.buildFullDataset()
+            val fixture =
+                base.copy(
+                    // Simulate source SMS 103 deleted and vault meta 502 purged from trash
+                    smsMessages = base.smsMessages.filterNot { it.providerMessageId == 103L },
+                    vaultTrashSmsMessages = base.vaultTrashSmsMessages.filterNot { it.originalMessageMetaId == 502L },
+                )
+            val records =
+                runBackupAndReadRecords(
+                    fixture = fixture,
+                    selection = BackupContentSelection(excludeOtp = true, excludePromotions = true, excludeSpam = true),
+                )
+
+            assertEquals(3, records.count { it is NdjsonArchiveRecord.Sms })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.StarredMessage })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.PinnedMessage })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.SingleMessageOverride })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.SavedOfferBookmark })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.PendingScheduledSms })
+            assertEquals(4, records.count { it is NdjsonArchiveRecord.Reminder })
+            assertEquals(4, records.count { it is NdjsonArchiveRecord.Finance })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.PassbookTransactionOverride })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.PassbookCategoryOverride })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.PassbookTransactionAnnotation })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.PassbookRefundLink })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.PassbookSmartReminder })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.PassbookMonthlyBudget })
+            assertEquals(2, records.count { it is NdjsonArchiveRecord.VaultedThread })
+            assertEquals(
+                setOf(501L, 502L),
+                records
+                    .filterIsInstance<NdjsonArchiveRecord.SuppressionTombstone>()
+                    .map {
+                        it.record.originalMessageMetaId
+                    }.toSet(),
+            )
+        }
+
+    @Test
+    fun `date-scoped backup with clutter exclusions still enforces date isolation on non-telephony datasets`() =
+        runBlocking {
+            val fixture = ScopedBackupTestFixtures.buildFullDataset()
+            val records =
+                runBackupAndReadRecords(
+                    fixture = fixture,
+                    selection =
+                        BackupContentSelection(
+                            includeMmsAttachments = true,
+                            includeReminders = true,
+                            includeFinance = true,
+                            dateRangePreset = BackupDateRangePreset.LAST_30_DAYS,
+                            excludeOtp = true,
+                            excludePromotions = true,
+                            excludeSpam = true,
+                        ),
+                )
+
+            assertDateRangeMetadataAndVaultRecords(records)
+            assertDateRangeFinanceAndReminderRecords(records)
         }
 
     private suspend fun runBackupAndReadRecords(
