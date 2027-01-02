@@ -2,10 +2,11 @@
 set -euo pipefail
 
 # Validates repository shell hooks, CI scripts, and GitHub YAML files for syntax
-# errors (fail-closed):
-#   - POSIX sh + bash syntax check on .githooks/pre-commit
-#   - bash syntax check on scripts/ci/*.sh
+# and static semantic errors (fail-closed):
+#   - POSIX sh + bash syntax check and shellcheck --shell=sh on .githooks/pre-commit
+#   - bash syntax check and shellcheck --shell=bash on scripts/ci/*.sh
 #   - YAML parse validation on .github/**/*.yml and .github/**/*.yaml
+#   - actionlint workflow semantic/expression/shellcheck linting on .github/workflows/*.{yml,yaml}
 #
 # Usage:
 #   ./scripts/ci/verify_ci_syntax.sh [repo-root]
@@ -17,6 +18,19 @@ Usage:
   $0 [repo-root]
   $0 --self-test
 EOF
+}
+
+require_linter() {
+  local tool="$1"
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "ERROR: Required linter '${tool}' is not installed or not on PATH." >&2
+    if [[ "$tool" == "actionlint" ]]; then
+      echo "Install SHA-256-verified actionlint via: ./scripts/ci/install_security_scanners.sh /usr/local/bin --only actionlint" >&2
+    elif [[ "$tool" == "shellcheck" ]]; then
+      echo "Install shellcheck via your package manager (e.g. 'sudo apt-get install shellcheck' or 'brew install shellcheck')." >&2
+    fi
+    return 1
+  fi
 }
 
 validate_yaml_file() {
@@ -36,6 +50,10 @@ verify_syntax_in_root() {
   local pre_commit_hook="${root_dir}/.githooks/pre-commit"
   local ci_scripts_dir="${root_dir}/scripts/ci"
   local github_dir="${root_dir}/.github"
+  local workflows_dir="${github_dir}/workflows"
+
+  require_linter "shellcheck" || return 1
+  require_linter "actionlint" || return 1
 
   if [[ ! -f "$pre_commit_hook" ]]; then
     echo "ERROR: Missing git hook '${pre_commit_hook}'." >&2
@@ -44,6 +62,7 @@ verify_syntax_in_root() {
 
   sh -n "$pre_commit_hook" || return 1
   bash -n "$pre_commit_hook" || return 1
+  shellcheck --shell=sh "$pre_commit_hook" || return 1
 
   if [[ ! -d "$ci_scripts_dir" ]]; then
     echo "ERROR: Missing CI scripts directory '${ci_scripts_dir}'." >&2
@@ -63,6 +82,7 @@ verify_syntax_in_root() {
   local file
   for file in "${sh_files[@]}"; do
     bash -n "$file" || return 1
+    shellcheck --shell=bash "$file" || return 1
   done
 
   if [[ ! -d "$github_dir" ]]; then
@@ -84,7 +104,24 @@ verify_syntax_in_root() {
     validate_yaml_file "$file" || return 1
   done
 
-  echo "Verified syntax for 1 git hook, ${#sh_files[@]} CI shell script(s), and ${#yaml_files[@]} GitHub YAML file(s)."
+  if [[ ! -d "$workflows_dir" ]]; then
+    echo "ERROR: Missing GitHub workflows directory '${workflows_dir}'." >&2
+    return 1
+  fi
+
+  local workflow_files=()
+  while IFS= read -r -d '' file; do
+    workflow_files+=("$file")
+  done < <(find "$workflows_dir" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 | sort -z)
+
+  if [[ "${#workflow_files[@]}" -eq 0 ]]; then
+    echo "ERROR: No workflow files found under '${workflows_dir}'." >&2
+    return 1
+  fi
+
+  actionlint "${workflow_files[@]}" || return 1
+
+  echo "Verified syntax and static lint (shellcheck + actionlint) for 1 git hook, ${#sh_files[@]} CI shell script(s), ${#yaml_files[@]} GitHub YAML file(s), and ${#workflow_files[@]} workflow(s)."
 }
 
 run_self_test() {
@@ -130,6 +167,40 @@ EOF
   fi
   rm -f "${tmp_root}/.github/workflows/broken.yml"
 
+  # Invalid GitHub Actions expression must fail actionlint
+  cat > "${tmp_root}/.github/workflows/invalid_expr.yml" <<'EOF'
+name: InvalidExpr
+on: [push]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ needs.missing_job.outputs.value }}"
+EOF
+  if verify_syntax_in_root "$tmp_root" >/dev/null 2>&1; then
+    echo "SELF-TEST FAILED: expected invalid workflow expression to fail actionlint" >&2
+    return 1
+  fi
+  rm -f "${tmp_root}/.github/workflows/invalid_expr.yml"
+
+  # Workflow embedded SC2155 masked return code must fail actionlint + shellcheck
+  cat > "${tmp_root}/.github/workflows/masked_rc.yml" <<'EOF'
+name: MaskedRc
+on: [push]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          export SOURCE_DATE_EPOCH="$(date +%s)"
+          echo "$SOURCE_DATE_EPOCH"
+EOF
+  if verify_syntax_in_root "$tmp_root" >/dev/null 2>&1; then
+    echo "SELF-TEST FAILED: expected workflow SC2155 masked return code to fail actionlint" >&2
+    return 1
+  fi
+  rm -f "${tmp_root}/.github/workflows/masked_rc.yml"
+
   # Broken bash script must fail
   cat > "${tmp_root}/scripts/ci/broken.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -141,6 +212,31 @@ EOF
     return 1
   fi
   rm -f "${tmp_root}/scripts/ci/broken.sh"
+
+  # Semantic shell error (SC2155) in bash script must fail shellcheck
+  cat > "${tmp_root}/scripts/ci/semantic_error.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+export FOO="$(echo bar)"
+echo "$FOO"
+EOF
+  if verify_syntax_in_root "$tmp_root" >/dev/null 2>&1; then
+    echo "SELF-TEST FAILED: expected SC2155 semantic shell error in bash script to fail shellcheck" >&2
+    return 1
+  fi
+  rm -f "${tmp_root}/scripts/ci/semantic_error.sh"
+
+  # Semantic shell error (SC2155) in POSIX pre-commit hook must fail shellcheck
+  cat > "${tmp_root}/.githooks/pre-commit" <<'EOF'
+#!/usr/bin/env sh
+set -eu
+export FOO="$(echo bar)"
+echo "$FOO"
+EOF
+  if verify_syntax_in_root "$tmp_root" >/dev/null 2>&1; then
+    echo "SELF-TEST FAILED: expected SC2155 semantic shell error in pre-commit hook to fail shellcheck" >&2
+    return 1
+  fi
 
   # Broken POSIX hook must fail
   cat > "${tmp_root}/.githooks/pre-commit" <<'EOF'

@@ -383,6 +383,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertFalse(jobsSection.contains("  build-and-verify:\n"), "release.yml must replace monolithic build-and-verify")
 
         val verifyQuick = extractWorkflowJobBlock(jobsSection, "verify-quick-and-version")
+        val verifyIsolation = extractWorkflowJobBlock(jobsSection, "verify-isolation-gates")
         val verifyUnitTests = extractWorkflowJobBlock(jobsSection, "verify-unit-tests")
         val verifyRoborazziTests = extractWorkflowJobBlock(jobsSection, "verify-roborazzi-tests")
         val verifyAndroidLint = extractWorkflowJobBlock(jobsSection, "verify-android-lint")
@@ -392,6 +393,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
         mapOf(
             "verify-quick-and-version" to verifyQuick,
+            "verify-isolation-gates" to verifyIsolation,
             "verify-unit-tests" to verifyUnitTests,
             "verify-roborazzi-tests" to verifyRoborazziTests,
             "verify-android-lint" to verifyAndroidLint,
@@ -406,6 +408,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verifyQuick.contains("gitleaks") && verifyQuick.contains("./scripts/ci/verify_restricted_onboarding.sh --self-test"))
         assertTrue(verifyQuick.contains("./scripts/ci/verify_action_pins.sh"))
         assertTrue(verifyQuick.contains("./scripts/ci/verify_action_pins.sh --self-test"))
+        assertReleaseIsolationJobConfig(verifyIsolation)
         assertTrue(verifyUnitTests.contains("./.github/actions/setup-android-gradle"))
         assertTrue(verifyUnitTests.contains("SKIP_ROBORAZZI: \"true\""))
         assertTrue(verifyUnitTests.contains("./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2"))
@@ -424,6 +427,22 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertFalse(release.contains("actions/setup-java"), "release.yml must reuse ./.github/actions/setup-android-gradle")
         assertFalse(release.contains("android-actions/setup-android"), "release.yml must reuse ./.github/actions/setup-android-gradle")
         assertFalse(release.contains("./gradlew"), "release.yml must delegate Gradle invocations to verify_gradle_gates.sh")
+    }
+
+    private fun assertReleaseIsolationJobConfig(jobBody: String) {
+        assertTrue(jobBody.contains("timeout-minutes: 35"), "release.yml verify-isolation-gates must set timeout-minutes: 35")
+        assertTrue(jobBody.contains("persist-credentials: false"), "release.yml verify-isolation-gates must disable credential persistence")
+        assertTrue(
+            jobBody.contains("./.github/actions/setup-android-gradle"),
+            "release.yml verify-isolation-gates must reuse setup-android-gradle",
+        )
+        assertTrue(jobBody.contains("BUILD_TRACK: isolation"), "release.yml verify-isolation-gates must set BUILD_TRACK: isolation")
+        assertTrue(
+            jobBody.contains("./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2"),
+            "release.yml verify-isolation-gates must run verify_gradle_gates.sh --stage build --max-workers=2",
+        )
+        assertFalse(jobBody.contains("environment:"), "release.yml verify-isolation-gates must remain unprivileged without environment:")
+        assertFalse(jobBody.contains("cache-read-only:"), "release.yml verify-isolation-gates must remain read-only on Gradle cache")
     }
 
     private fun assertReleaseAndroidLintJobConfig(
@@ -447,6 +466,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val signNeeds = signAndPackage.substringAfter("needs:").substringBefore("runs-on:")
         listOf(
             "verify-quick-and-version",
+            "verify-isolation-gates",
             "verify-unit-tests",
             "verify-roborazzi-tests",
             "verify-android-lint",
@@ -472,8 +492,12 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "sign-and-package must reuse ./.github/actions/setup-android-gradle",
         )
         assertTrue(
-            signAndPackage.contains("./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2"),
-            "sign-and-package must run verify_gradle_gates.sh --stage release-build",
+            signAndPackage.contains("./scripts/ci/verify_gradle_gates.sh --stage release-assemble --max-workers=2"),
+            "sign-and-package must run verify_gradle_gates.sh --stage release-assemble --max-workers=2",
+        )
+        assertFalse(
+            signAndPackage.contains("--stage release-build"),
+            "sign-and-package must not repeat isolation checks via --stage release-build",
         )
         assertTrue(signAndPackage.contains("trap "), "Assembly step must register a bash trap for keystore cleanup")
         assertTrue(signAndPackage.contains("if: always()"), "sign-and-package must include an if: always() cleanup step")
@@ -491,6 +515,10 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(signAndPackage.contains("name: release-sboms"))
         assertTrue(signAndPackage.contains("name: release-bundle"))
 
+        assertPublishReleaseWiring(publishRelease)
+    }
+
+    private fun assertPublishReleaseWiring(publishRelease: String) {
         val publishNeeds = publishRelease.substringAfter("needs:").substringBefore("runs-on:")
         assertTrue(publishNeeds.contains("verify-quick-and-version"))
         assertTrue(publishNeeds.contains("sign-and-package"))
@@ -744,9 +772,9 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
     @Test
     fun `CI and release workflows install verified security scanners without raw curl downloads`() {
-        val rawCurlScannerRegex = Regex("""\bcurl\b[\s\S]{0,200}(gitleaks|osv-scanner)""", RegexOption.IGNORE_CASE)
+        val rawCurlScannerRegex = Regex("""\bcurl\b[\s\S]{0,200}(gitleaks|osv-scanner|actionlint)""", RegexOption.IGNORE_CASE)
         val directScannerUrlRegex =
-            Regex("""github\.com/(gitleaks/gitleaks|google/osv-scanner)/releases/""", RegexOption.IGNORE_CASE)
+            Regex("""github\.com/(gitleaks/gitleaks|google/osv-scanner|rhysd/actionlint)/releases/""", RegexOption.IGNORE_CASE)
 
         listOf(".github/workflows/ci.yml", ".github/workflows/release.yml").forEach { path ->
             val workflow = File(repoRoot, path).readText()
@@ -775,7 +803,9 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val releaseJobs = File(repoRoot, ".github/workflows/release.yml").readText().substringAfter("\njobs:\n")
         val verifyQuick = extractWorkflowJobBlock(releaseJobs, "verify-quick-and-version")
         val verifyStaticAndSbom = extractWorkflowJobBlock(releaseJobs, "verify-static-and-sbom")
+        assertTrue(quickChecks.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\" --only actionlint"))
         assertTrue(verifyQuick.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\""))
+        assertTrue(verifyQuick.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\" --only actionlint"))
         assertTrue(verifyQuick.contains("./scripts/ci/install_security_scanners.sh --self-test"))
         assertTrue(verifyStaticAndSbom.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\""))
         assertTrue(verifyStaticAndSbom.contains("\"\$RUNNER_TEMP/security-bin/osv-scanner\""))

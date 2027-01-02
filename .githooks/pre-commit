@@ -93,6 +93,61 @@ validate_staged_json() {
   fi
 }
 
+require_shellcheck() {
+  if ! command -v shellcheck >/dev/null 2>&1; then
+    cat >&2 <<'EOF'
+[pre-commit] ERROR: 'shellcheck' is not installed or not on PATH.
+Shell linting cannot be bypassed for staged shell scripts or git hooks. Install shellcheck:
+
+  Linux (Debian/Ubuntu):
+    sudo apt-get install shellcheck
+
+  macOS (Homebrew):
+    brew install shellcheck
+
+  Other platforms:
+    https://github.com/koalaman/shellcheck#installing
+EOF
+    return 1
+  fi
+}
+
+require_actionlint() {
+  if ! command -v actionlint >/dev/null 2>&1; then
+    cat >&2 <<'EOF'
+[pre-commit] ERROR: 'actionlint' is not installed or not on PATH.
+Workflow linting cannot be bypassed for staged GitHub Actions workflows. Install actionlint:
+
+  Linux (x86_64, SHA-256 verified):
+    ./scripts/ci/install_security_scanners.sh /usr/local/bin --only actionlint
+    # Or pass another writable directory on PATH (for example: "$HOME/.local/bin")
+
+  macOS (Homebrew):
+    brew install actionlint
+
+  Other platforms:
+    https://github.com/rhysd/actionlint/releases
+EOF
+    return 1
+  fi
+}
+
+validate_staged_workflow() {
+  file_path="$1"
+  require_actionlint || return 1
+  staged_workflow_path="${HOOK_TMP_DIR}/staged-workflows/${file_path}"
+  mkdir -p "$(dirname "$staged_workflow_path")"
+  if ! git show ":${file_path}" > "$staged_workflow_path"; then
+    echo "[pre-commit] ERROR: Unable to read staged workflow '${file_path}'." >&2
+    return 1
+  fi
+
+  if ! actionlint "$staged_workflow_path"; then
+    echo "[pre-commit] ERROR: actionlint check failed for staged workflow '${file_path}'." >&2
+    return 1
+  fi
+}
+
 validate_staged_bash() {
   file_path="$1"
   tmp_sh="$(mktemp "${HOOK_TMP_DIR}/bash.XXXXXX")"
@@ -103,6 +158,12 @@ validate_staged_bash() {
 
   if ! bash -n "$tmp_sh"; then
     echo "[pre-commit] ERROR: bash syntax check failed for staged script '${file_path}'." >&2
+    return 1
+  fi
+
+  require_shellcheck || return 1
+  if ! shellcheck --shell=bash "$tmp_sh"; then
+    echo "[pre-commit] ERROR: shellcheck failed for staged script '${file_path}'." >&2
     return 1
   fi
 }
@@ -117,6 +178,12 @@ validate_staged_posix_sh() {
 
   if ! sh -n "$tmp_sh" || ! bash -n "$tmp_sh"; then
     echo "[pre-commit] ERROR: shell syntax check failed for staged hook '${file_path}'." >&2
+    return 1
+  fi
+
+  require_shellcheck || return 1
+  if ! shellcheck --shell=sh "$tmp_sh"; then
+    echo "[pre-commit] ERROR: shellcheck failed for staged hook '${file_path}'." >&2
     return 1
   fi
 }
@@ -196,6 +263,11 @@ verify_staged_branch_protection() {
 if [ -n "$STAGED_EXISTING" ]; then
   printf '%s\n' "$STAGED_EXISTING" | while IFS= read -r file; do
     case "$file" in
+      .github/workflows/*.yml|.github/workflows/*.yaml)
+        echo "[pre-commit] Validating YAML syntax and workflow semantics (actionlint): ${file}"
+        validate_staged_yaml "$file"
+        validate_staged_workflow "$file"
+        ;;
       .github/*.yml|.github/*.yaml)
         echo "[pre-commit] Validating YAML syntax: ${file}"
         validate_staged_yaml "$file"
@@ -205,7 +277,7 @@ if [ -n "$STAGED_EXISTING" ]; then
         validate_staged_json "$file"
         ;;
       scripts/*.sh)
-        echo "[pre-commit] Validating shell script syntax (bash -n): ${file}"
+        echo "[pre-commit] Validating shell script syntax and semantics (bash -n / shellcheck): ${file}"
         validate_staged_bash "$file"
         if [ "$file" = "scripts/ci/verify_action_pins.sh" ] || \
            [ "$file" = "scripts/ci/verify_branch_protection.sh" ] || \
@@ -218,7 +290,7 @@ if [ -n "$STAGED_EXISTING" ]; then
         fi
         ;;
       .githooks/pre-commit)
-        echo "[pre-commit] Validating hook syntax (sh -n / bash -n): ${file}"
+        echo "[pre-commit] Validating hook syntax and semantics (sh -n / bash -n / shellcheck): ${file}"
         validate_staged_posix_sh "$file"
         ;;
     esac

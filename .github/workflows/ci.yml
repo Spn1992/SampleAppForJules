@@ -31,19 +31,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Cache verified security scanner (gitleaks)
+      - name: Cache verified security scanners (gitleaks, actionlint)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/security-scanner-cache
-          key: security-scanners-gitleaks-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install_security_scanners.sh') }}
+          key: security-scanners-quick-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install_security_scanners.sh') }}
 
-      - name: Install verified security scanners and run secrets scan (gitleaks)
+      - name: Install verified security scanners (gitleaks, actionlint) and run secrets scan
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SECURITY_SCANNER_CACHE_DIR: ${{ runner.temp }}/security-scanner-cache
         run: |
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only gitleaks
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only actionlint
+          echo "$RUNNER_TEMP/security-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
 
       - name: Self-test CI security scanner installer script
@@ -529,7 +531,8 @@ jobs:
         env:
           STATIC_TRACK: quality-and-sbom
         run: |
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
 
       - name: Verify standardRelease license report and runtime CVE scan (osv-scanner)
