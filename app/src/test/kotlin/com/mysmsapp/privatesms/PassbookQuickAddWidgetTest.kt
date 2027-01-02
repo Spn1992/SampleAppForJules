@@ -305,6 +305,7 @@ class PassbookQuickAddWidgetTest {
 
             assertEquals(
                 PassbookQuickAddWidgetState.Content(
+                    totalSpendPaise = 70_000L,
                     monthCashSpendPaise = 70_000L,
                     monthCashEntryCount = 2,
                 ),
@@ -443,7 +444,7 @@ class PassbookQuickAddWidgetTest {
                     occurredAtEpochMillis = nowEpochMs,
                 )
             assertEquals(
-                PassbookQuickAddWidgetState.CashWalletHidden,
+                PassbookQuickAddWidgetState.AllAccountsHidden,
                 buildPassbookQuickAddContentState(
                     manualCashExpenses = listOf(sampleExpense),
                     nowEpochMs = nowEpochMs,
@@ -452,7 +453,7 @@ class PassbookQuickAddWidgetTest {
                 ),
             )
             assertEquals(
-                PassbookQuickAddWidgetState.CashWalletHidden,
+                PassbookQuickAddWidgetState.AllAccountsHidden,
                 buildPassbookQuickAddContentState(
                     manualCashExpenses = emptyList(),
                     nowEpochMs = nowEpochMs,
@@ -478,7 +479,7 @@ class PassbookQuickAddWidgetTest {
 
             metadataStore.setAccountHidden(MANUAL_CASH_ACCOUNT_ID, hidden = true)
             val hiddenState = loadPassbookQuickAddWidgetState(true, deps)
-            assertEquals(PassbookQuickAddWidgetState.CashWalletHidden, hiddenState)
+            assertEquals(PassbookQuickAddWidgetState.AllAccountsHidden, hiddenState)
 
             val inflated =
                 PassbookQuickAddWidgetRenderer
@@ -486,8 +487,8 @@ class PassbookQuickAddWidgetTest {
                     .apply(context, FrameLayout(context))
             assertRedactedWidgetView(
                 inflated = inflated,
-                expectedTitle = context.getString(R.string.widget_passbook_cash_wallet_hidden_title),
-                expectedSubtitle = context.getString(R.string.widget_passbook_cash_wallet_hidden_subtitle),
+                expectedTitle = context.getString(R.string.widget_passbook_all_accounts_hidden_title),
+                expectedSubtitle = context.getString(R.string.widget_passbook_all_accounts_hidden_subtitle),
             )
             assertTrue(inflated.findViewById<View>(R.id.widget_passbook_root).hasOnClickListeners())
             assertTrue(inflated.findViewById<View>(R.id.widget_passbook_redacted_container).hasOnClickListeners())
@@ -575,29 +576,23 @@ class PassbookQuickAddWidgetTest {
             runCurrent()
             assertEquals(0, refreshCount.get())
 
-            // Hiding an unrelated bank account must NOT trigger refresh
+            // Hiding a bank account triggers debounced refresh because unified widget tracks all accounts
             hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234")
             advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
             runCurrent()
-            assertEquals(0, refreshCount.get())
+            assertEquals(1, refreshCount.get())
 
-            // Hiding Cash Wallet must trigger debounced refresh
+            // Hiding Cash Wallet also triggers debounced refresh
             hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234", MANUAL_CASH_ACCOUNT_ID)
             advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
             runCurrent()
-            assertEquals(1, refreshCount.get())
-
-            // Hiding another unrelated account while Cash Wallet remains hidden must NOT trigger refresh
-            hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234", "card_icici_5678", MANUAL_CASH_ACCOUNT_ID)
-            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
-            runCurrent()
-            assertEquals(1, refreshCount.get())
-
-            // Unhiding Cash Wallet must trigger debounced refresh
-            hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234", "card_icici_5678")
-            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
-            runCurrent()
             assertEquals(2, refreshCount.get())
+
+            // Unhiding Cash Wallet triggers debounced refresh
+            hiddenAccountIdsFlow.value = setOf("bank_hdfc_1234")
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals(3, refreshCount.get())
 
             job.cancel()
         }
@@ -770,9 +765,13 @@ class PassbookQuickAddWidgetTest {
                         ),
                 )
 
-            // Total = 20_000 + 83_500 + 185_000 = 288_500 paise (3 converted entries, 1 unconverted)
+            // Unified total = 500_000 (visible bank manual entry) + 20_000 + 83_500 + 185_000 = 788_500 paise
+            // (1 non-cash entry, 3 converted cash entries, 1 unconverted)
             assertEquals(
                 PassbookQuickAddWidgetState.Content(
+                    totalSpendPaise = 788_500L,
+                    smsSpendPaise = 500_000L,
+                    smsEntryCount = 1,
                     monthCashSpendPaise = 288_500L,
                     monthCashEntryCount = 3,
                     unconvertedForeignEntryCount = 1,
@@ -787,7 +786,7 @@ class PassbookQuickAddWidgetTest {
             val expectedSubtitle =
                 context.getString(
                     R.string.widget_passbook_entries_with_unconverted,
-                    context.resources.getQuantityString(R.plurals.widget_passbook_cash_entries_count, 3, 3),
+                    context.getString(R.string.widget_passbook_mixed_entries_count, 1, 3),
                     context.resources.getQuantityString(R.plurals.widget_passbook_unconverted_entries_short, 1, 1),
                 )
             assertEquals(
@@ -815,6 +814,7 @@ class PassbookQuickAddWidgetTest {
             )
         assertEquals(
             PassbookQuickAddWidgetState.Content(
+                totalSpendPaise = 0L,
                 monthCashSpendPaise = 0L,
                 monthCashEntryCount = 0,
                 unconvertedForeignEntryCount = 1,
@@ -973,6 +973,7 @@ class PassbookQuickAddWidgetTest {
 
             assertEquals(
                 PassbookQuickAddWidgetState.Content(
+                    totalSpendPaise = 145_000L,
                     monthCashSpendPaise = 145_000L,
                     monthCashEntryCount = 4,
                     unconvertedForeignEntryCount = 1,
@@ -1071,6 +1072,7 @@ class PassbookQuickAddWidgetTest {
     fun summaryViewsWrapUpToTwoLinesHideDuplicateTalkBackLabelAndBindRootClickTarget() {
         val contentState =
             PassbookQuickAddWidgetState.Content(
+                totalSpendPaise = 123_450L,
                 monthCashSpendPaise = 123_450L,
                 monthCashEntryCount = 4,
             )
@@ -1099,7 +1101,7 @@ class PassbookQuickAddWidgetTest {
 
         val expectedFormatted = InrCurrencyFormatter.formatRupeesFromPaise(123_450L)
         assertEquals(
-            context.getString(R.string.widget_passbook_month_cash_spend_cd, expectedFormatted),
+            context.getString(R.string.widget_passbook_month_spend_cd, expectedFormatted),
             spendAmount.contentDescription?.toString(),
         )
 

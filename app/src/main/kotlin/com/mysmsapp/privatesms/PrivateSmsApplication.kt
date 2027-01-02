@@ -12,6 +12,7 @@ import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.database.ActiveBillReminderSummary
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
@@ -35,6 +36,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
 import com.mysmsapp.privatesms.feature.blocking.BlockingRepository
 import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
+import com.mysmsapp.privatesms.feature.finance.PassbookBudgetStore
 import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryStore
 import com.mysmsapp.privatesms.feature.finance.PassbookLocalMetadataStore
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -130,6 +132,12 @@ class PrivateSmsApplication :
 
     @Inject
     lateinit var passbookCustomCategoryStore: Lazy<PassbookCustomCategoryStore>
+
+    @Inject
+    lateinit var offlinePassbookRepository: Lazy<OfflinePassbookRepository>
+
+    @Inject
+    lateinit var passbookBudgetStore: Lazy<PassbookBudgetStore>
 
     override val workManagerConfiguration: Configuration
         get() {
@@ -427,6 +435,30 @@ class PrivateSmsApplication :
                     merchantPatternRulesFlow = customCategoryStore?.merchantPatternRules ?: flowOf(emptyList()),
                     exactMerchantRuleActionsFlow = customCategoryStore?.exactMerchantRuleActions ?: flowOf(emptyMap()),
                     hiddenAccountIdsFlow = metadataStore.hiddenAccountIds,
+                    debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                    onRefresh = {
+                        PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    },
+                )
+            }
+
+            override suspend fun collectPassbookSmsTransactions() {
+                if (!::offlinePassbookRepository.isInitialized) return
+                collectPassbookSmsTransactionsWidgetRefreshes(
+                    transactionsFlow = offlinePassbookRepository.get().observeTransactions(),
+                    debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                    onRefresh = {
+                        PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    },
+                )
+            }
+
+            override suspend fun collectPassbookBudgets() {
+                if (!::passbookBudgetStore.isInitialized) return
+                val budgetStore = passbookBudgetStore.get()
+                collectPassbookBudgetsWidgetRefreshes(
+                    budgetsFlow = budgetStore.budgets,
+                    warningThresholdsFlow = budgetStore.warningThresholdsByScope,
                     debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
                     onRefresh = {
                         PassbookQuickAddWidgetProvider.requestRefresh(this@PrivateSmsApplication)

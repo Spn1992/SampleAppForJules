@@ -30,6 +30,10 @@ internal interface WidgetObserverCollectors {
     suspend fun collectHideBalances()
 
     suspend fun collectPassbookManualCash()
+
+    suspend fun collectPassbookSmsTransactions()
+
+    suspend fun collectPassbookBudgets()
 }
 
 /**
@@ -67,6 +71,8 @@ internal class WidgetObserverCoordinator(
     private val financeLockJob = AtomicReference<Job?>(null)
     private val hideBalancesJob = AtomicReference<Job?>(null)
     private val passbookManualCashJob = AtomicReference<Job?>(null)
+    private val passbookSmsTransactionsJob = AtomicReference<Job?>(null)
+    private val passbookBudgetsJob = AtomicReference<Job?>(null)
 
     fun syncObserversForActiveWidgetsAsync(): Job =
         scope.launch(syncDispatcher) {
@@ -153,6 +159,8 @@ internal class WidgetObserverCoordinator(
             financeLockJob,
             hideBalancesJob,
             passbookManualCashJob,
+            passbookSmsTransactionsJob,
+            passbookBudgetsJob,
         ).count { it.get()?.isActive == true }
 
     fun isObserverActiveForTesting(slotName: String): Boolean =
@@ -164,6 +172,8 @@ internal class WidgetObserverCoordinator(
             "financeLock" -> financeLockJob.get()?.isActive == true
             "hideBalances" -> hideBalancesJob.get()?.isActive == true
             "passbookManualCash" -> passbookManualCashJob.get()?.isActive == true
+            "passbookSmsTransactions" -> passbookSmsTransactionsJob.get()?.isActive == true
+            "passbookBudgets" -> passbookBudgetsJob.get()?.isActive == true
             else -> false
         }
 
@@ -179,6 +189,8 @@ internal class WidgetObserverCoordinator(
         reconcileJob(financeLockJob, upcomingBillsActive || passbookQuickAddActive, collectors::collectFinanceLock)
         reconcileJob(hideBalancesJob, upcomingBillsActive || passbookQuickAddActive, collectors::collectHideBalances)
         reconcileJob(passbookManualCashJob, passbookQuickAddActive, collectors::collectPassbookManualCash)
+        reconcileJob(passbookSmsTransactionsJob, passbookQuickAddActive, collectors::collectPassbookSmsTransactions)
+        reconcileJob(passbookBudgetsJob, passbookQuickAddActive, collectors::collectPassbookBudgets)
     }
 
     private fun reconcileJob(
