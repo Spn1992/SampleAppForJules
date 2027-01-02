@@ -11,4 +11,7 @@
     <color name="widget_overdue_badge_bg">#FFDAD6</color>
     <color name="widget_overdue_badge_fg">#410002</color>
     <color name="widget_overdue_text">#93000A</color>
+    <color name="widget_progress_track">#D8E0DF</color>
+    <color name="widget_warning_accent">#B25E09</color>
+    <color name="widget_warning_text">#8A4700</color>
 </resources>

@@ -88,7 +88,7 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Empty cash state -->
+    <!-- Empty state (no visible SMS debits or cash entries in active cycle) -->
     <LinearLayout
         android:id="@+id/widget_passbook_empty_container"
         android:layout_width="match_parent"
@@ -121,7 +121,7 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Unlocked current-month cash spend summary -->
+    <!-- Unlocked current-cycle unified spend and overall budget summary -->
     <LinearLayout
         android:id="@+id/widget_passbook_content_container"
         android:layout_width="match_parent"
@@ -140,7 +140,7 @@
             android:ellipsize="end"
             android:importantForAccessibility="no"
             android:maxLines="2"
-            android:text="@string/widget_passbook_month_cash_spend_label"
+            android:text="@string/widget_passbook_month_spend_label"
             android:textColor="@color/widget_secondary_text"
             android:textSize="12sp" />
 
@@ -154,6 +154,56 @@
             android:textColor="@color/widget_primary_text"
             android:textSize="18sp"
             android:textStyle="bold" />
+
+        <ProgressBar
+            android:id="@+id/widget_passbook_budget_progress_normal"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="6dp"
+            android:importantForAccessibility="no"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_budget_progress_normal"
+            android:visibility="gone" />
+
+        <ProgressBar
+            android:id="@+id/widget_passbook_budget_progress_warning"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="6dp"
+            android:importantForAccessibility="no"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_budget_progress_warning"
+            android:visibility="gone" />
+
+        <ProgressBar
+            android:id="@+id/widget_passbook_budget_progress_exceeded"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="6dp"
+            android:importantForAccessibility="no"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_budget_progress_exceeded"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/widget_passbook_budget_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/widget_secondary_text"
+            android:textSize="12sp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/widget_passbook_entry_count"

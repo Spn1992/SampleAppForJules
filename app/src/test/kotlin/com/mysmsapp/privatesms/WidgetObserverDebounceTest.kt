@@ -519,21 +519,25 @@ class WidgetObserverDebounceTest {
             runCurrent()
             assertEquals(0, coordinator.activeObserverCountForTesting())
 
-            // Enable Passbook Quick Add -> starts previewPrivacy, financeLock, hideBalances, passbookManualCash
+            // Enable Passbook Quick Add -> starts previewPrivacy, financeLock, hideBalances, passbookManualCash, passbookSmsTransactions, passbookBudgets
             coordinator.onWidgetEnabled(PassbookQuickAddWidgetProvider::class.java)
             runCurrent()
             assertTrue(coordinator.isObserverActiveForTesting("previewPrivacy"))
             assertTrue(coordinator.isObserverActiveForTesting("financeLock"))
             assertTrue(coordinator.isObserverActiveForTesting("hideBalances"))
             assertTrue(coordinator.isObserverActiveForTesting("passbookManualCash"))
+            assertTrue(coordinator.isObserverActiveForTesting("passbookSmsTransactions"))
+            assertTrue(coordinator.isObserverActiveForTesting("passbookBudgets"))
             assertFalse(coordinator.isObserverActiveForTesting("inboxThreads"))
             assertFalse(coordinator.isObserverActiveForTesting("upcomingBills"))
-            assertEquals(4, coordinator.activeObserverCountForTesting())
+            assertEquals(6, coordinator.activeObserverCountForTesting())
 
-            // Disable Passbook Quick Add -> cancels all observers including previewPrivacy
+            // Disable Passbook Quick Add -> cancels all observers including previewPrivacy, SMS transactions, and budgets
             coordinator.onWidgetDisabled(PassbookQuickAddWidgetProvider::class.java)
             runCurrent()
             assertFalse(coordinator.isObserverActiveForTesting("previewPrivacy"))
+            assertFalse(coordinator.isObserverActiveForTesting("passbookSmsTransactions"))
+            assertFalse(coordinator.isObserverActiveForTesting("passbookBudgets"))
             assertEquals(0, coordinator.activeObserverCountForTesting())
         }
 
@@ -606,6 +610,16 @@ class WidgetObserverDebounceTest {
 
             override suspend fun collectPassbookManualCash() {
                 counter("passbookManualCash").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectPassbookSmsTransactions() {
+                counter("passbookSmsTransactions").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectPassbookBudgets() {
+                counter("passbookBudgets").incrementAndGet()
                 awaitCancellation()
             }
         }

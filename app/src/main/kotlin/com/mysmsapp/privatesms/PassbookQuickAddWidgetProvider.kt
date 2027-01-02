@@ -3,6 +3,10 @@ package com.mysmsapp.privatesms
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetDao
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -17,7 +21,7 @@ import kotlinx.coroutines.Job
 
 /**
  * Zero-dependency `RemoteViews` Home Screen App Widget providing one-tap "Add Cash" entry into
- * Passbook alongside a current-month manual cash spend summary.
+ * Passbook alongside a current-cycle unified SMS + cash spend and overall monthly budget summary.
  *
  * Strictly redacts all financial figures whenever Direct Boot is locked, Whole-App Lock or
  * Finance Lock is enabled, auth state is unhydrated, PIN storage read fails, or
@@ -82,6 +86,10 @@ class PassbookQuickAddWidgetProvider : AppWidgetProvider() {
                     previewPreferencesStore = entryPoint.notificationPreviewPreferencesStore(),
                     passbookLocalMetadataStore = entryPoint.passbookLocalMetadataStore(),
                     passbookCustomCategoryStore = entryPoint.passbookCustomCategoryStore(),
+                    offlinePassbookRepository = entryPoint.offlinePassbookRepository(),
+                    passbookMonthlyBudgetDao = entryPoint.passbookMonthlyBudgetDao(),
+                    passbookCategoryOverrideDao = entryPoint.passbookCategoryOverrideDao(),
+                    appMetadataDao = entryPoint.appMetadataDao(),
                 ),
         )
     }
@@ -129,4 +137,12 @@ interface PassbookQuickAddWidgetEntryPoint {
     fun passbookLocalMetadataStore(): PassbookLocalMetadataStore
 
     fun passbookCustomCategoryStore(): PassbookCustomCategoryStore
+
+    fun offlinePassbookRepository(): OfflinePassbookRepository
+
+    fun passbookMonthlyBudgetDao(): PassbookMonthlyBudgetDao
+
+    fun passbookCategoryOverrideDao(): PassbookCategoryOverrideDao
+
+    fun appMetadataDao(): AppMetadataDao
 }

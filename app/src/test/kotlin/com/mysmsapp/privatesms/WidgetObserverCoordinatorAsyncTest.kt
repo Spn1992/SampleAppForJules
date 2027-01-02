@@ -297,6 +297,16 @@ class WidgetObserverCoordinatorAsyncTest {
                 counter("passbookManualCash").incrementAndGet()
                 awaitCancellation()
             }
+
+            override suspend fun collectPassbookSmsTransactions() {
+                counter("passbookSmsTransactions").incrementAndGet()
+                awaitCancellation()
+            }
+
+            override suspend fun collectPassbookBudgets() {
+                counter("passbookBudgets").incrementAndGet()
+                awaitCancellation()
+            }
         }
     }
 }
