@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.ThreadReplyDraftMetadataKeys
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
@@ -246,7 +247,8 @@ class MmsStagedFilePruneWorker(
         const val KEY_RECONCILED_COUNT: String = "reconciled_count"
         const val KEY_PRUNED_DRAFT_ATTACHMENTS_COUNT: String = "pruned_draft_attachments_count"
         const val DEFAULT_INITIAL_DELAY_MINUTES: Long = 35L
-        private const val REPLY_DRAFT_ATTACHMENTS_KEY_PREFIX: String = "reply_draft_attachments:"
+        private const val REPLY_DRAFT_ATTACHMENTS_KEY_PREFIX: String =
+            ThreadReplyDraftMetadataKeys.REPLY_ATTACHMENTS_DRAFT_KEY_PREFIX
         private const val COMPOSE_DRAFT_ATTACHMENTS_KEY: String = "compose_draft_attachments_v1"
 
         @Volatile

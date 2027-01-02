@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.compose
 
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
@@ -31,6 +32,19 @@ internal class ComposeDraftStorage(
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
 ) {
     private var lastPersistedSingleRecipient: String? = null
+    private var lastPersistedProviderBody: String? = null
+
+    internal fun lastMirroredProviderDraft(targetAddress: String): String? {
+        val persistedRecipient = lastPersistedSingleRecipient ?: return null
+        val persistedBody = lastPersistedProviderBody ?: return null
+        val normalizedPersisted = SenderAddressNormalizer.DEFAULT.normalize(persistedRecipient)
+        val normalizedTarget = SenderAddressNormalizer.DEFAULT.normalize(targetAddress)
+        return if (normalizedPersisted.isNotEmpty() && normalizedPersisted == normalizedTarget) {
+            persistedBody
+        } else {
+            null
+        }
+    }
 
     suspend fun restore(): RestoredComposeDraft? {
         val dao = appMetadataDao ?: return null
@@ -92,6 +106,7 @@ internal class ComposeDraftStorage(
             if (!hasContent) {
                 clearInternal(lastPersistedSingleRecipient, roleHeld)
                 lastPersistedSingleRecipient = null
+                lastPersistedProviderBody = null
             } else {
                 upsertMetadataDraft(recipients, body, attachments, sanitizedSubject)
                 syncProviderDraft(roleHeld, parsedRecipients, body, trimmedBody)
@@ -112,6 +127,41 @@ internal class ComposeDraftStorage(
                 clearInternal(lastPersistedSingleRecipient, roleHeld)
             }
             lastPersistedSingleRecipient = null
+            lastPersistedProviderBody = null
+        }
+    }
+
+    /**
+     * Clears compose-only draft metadata keys after handing off draft state to an existing
+     * conversation thread. Preserves all staged attachment files referenced by
+     * [retainedAttachmentUris] and never clears the target thread's provider draft.
+     */
+    suspend fun clearMetadataOnlyForHandoff(
+        retainedAttachmentUris: Set<String>,
+        inMemoryAttachments: List<DraftMmsAttachment> = emptyList(),
+    ) {
+        withContext(ioDispatcher) {
+            val store = draftMmsAttachmentStore
+            if (store != null) {
+                val existingAttachments =
+                    runCatching { appMetadataDao?.getByKey(KEY_ATTACHMENTS)?.metadataValue }
+                        .getOrNull()
+                        .orEmpty()
+                        .let(::decodeAttachments)
+                val orphaned =
+                    (existingAttachments + inMemoryAttachments)
+                        .distinctBy { it.uri }
+                        .filterNot { it.uri in retainedAttachmentUris }
+                if (orphaned.isNotEmpty()) {
+                    store.deleteStagedAttachments(orphaned)
+                }
+            }
+            runCatching { appMetadataDao?.deleteByKey(KEY_RECIPIENTS) }
+            runCatching { appMetadataDao?.deleteByKey(KEY_BODY) }
+            runCatching { appMetadataDao?.deleteByKey(KEY_ATTACHMENTS) }
+            runCatching { appMetadataDao?.deleteByKey(KEY_SUBJECT) }
+            lastPersistedSingleRecipient = null
+            lastPersistedProviderBody = null
         }
     }
 
@@ -220,10 +270,12 @@ internal class ComposeDraftStorage(
                 repo.saveDraft(threadId = -1L, address = singleRecipient, body = body)
             }
             lastPersistedSingleRecipient = singleRecipient
+            lastPersistedProviderBody = body
         } else {
             val previousRecipient = lastPersistedSingleRecipient ?: return
             runCatching { repo.clearDraft(threadId = -1L, fallbackAddress = previousRecipient) }
             lastPersistedSingleRecipient = null
+            lastPersistedProviderBody = null
         }
     }
 

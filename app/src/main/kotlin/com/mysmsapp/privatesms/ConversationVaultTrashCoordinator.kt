@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ThreadReplyDraftMetadataKeys
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -364,12 +365,7 @@ private suspend fun deleteStagedDraftFilesForMetadataKeys(
     }
 }
 
-private val REPLY_DRAFT_METADATA_PREFIXES =
-    listOf(
-        "reply_draft:",
-        "reply_draft_subject:",
-        "reply_draft_attachments:",
-    )
+private val REPLY_DRAFT_METADATA_PREFIXES = ThreadReplyDraftMetadataKeys.ALL_REPLY_DRAFT_KEY_PREFIXES
 
 internal fun buildReplyDraftMetadataKeys(conversations: Collection<Pair<Long?, String?>>): List<String> {
     val keys = LinkedHashSet<String>()
