@@ -34,7 +34,6 @@
     <string name="scheduler_top_bar_title">Scheduled Messages</string>
     <string name="scheduler_nav_back_cd">Back</string>
     <string name="scheduler_fab_label">Schedule message</string>
-    <string name="scheduler_status_dismiss">Dismiss</string>
     <string name="scheduler_section_needs_attention_format">Needs attention (%1$d)</string>
     <string name="scheduler_section_scheduled_format">Scheduled (%1$d)</string>
     <string name="scheduler_section_sent_format">Sent (%1$d)</string>
