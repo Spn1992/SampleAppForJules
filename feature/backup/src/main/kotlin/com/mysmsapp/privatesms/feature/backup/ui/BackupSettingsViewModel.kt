@@ -1210,13 +1210,7 @@ class BackupSettingsViewModel
                 }
         }
 
-        private fun isFinanceLockLocked(): Boolean {
-            val finance = financeAuthSessionManager ?: return false
-            finance.checkAutoLockOnTimeout()
-            return !finance.isAuthStateHydrated.value ||
-                finance.hasPinStorageReadError.value ||
-                (finance.isFinanceLockEnabled.value && !finance.isFinanceUnlocked.value)
-        }
+        private fun isFinanceLockLocked(): Boolean = financeAuthSessionManager?.isCurrentlyLocked() ?: false
 
         private fun reportDriveDeleteAuthRequired(archive: DriveRemoteArchive) {
             val authError =

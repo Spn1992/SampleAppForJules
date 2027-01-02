@@ -207,6 +207,54 @@ class WaveN1061SettingsParserTesterFinanceLockTest {
             assertFalse(viewModel.uiState.value.isFinanceLockedForParserTester)
         }
 
+    @Test
+    fun `expired Finance session reports locked and blocks parser tester load without timer tick`() =
+        runTest(testDispatcher) {
+            var nowMillis = 200_000_000L
+            val timeoutMillis = FinanceAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+            val financeManager =
+                FinanceAuthSessionManager(
+                    pinStore = InMemoryFinancePinStore(),
+                    clockMillis = { nowMillis },
+                    inactivityTimeoutMillis = timeoutMillis,
+                    pbkdf2Iterations = 10_000,
+                )
+            financeManager.awaitHydration()
+            financeManager.configureFinancePin("654321".toCharArray())
+            financeManager.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            financeManager.flushPendingPersistence()
+
+            var snapshotCalls = 0
+            val passbookRepository =
+                OfflinePassbookRepository(
+                    createSnapshotPassbookDao {
+                        snapshotCalls += 1
+                        listOf(sampleSmsMeta(smsId = "sms-expired", sender = "VM-HDFCBK-S", body = "Rs 999 debited"))
+                    },
+                )
+            val viewModel =
+                createViewModel(
+                    financeAuthSessionManager = financeManager,
+                    passbookRepository = passbookRepository,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.isFinanceLockedForParserTester)
+
+            // Expire session without invoking checkAutoLockOnTimeout() or any UI timer.
+            nowMillis += timeoutMillis
+            viewModel.onLoadSmsParserTesterData()
+            advanceUntilIdle()
+
+            assertTrue(viewModel.uiState.value.isFinanceLockedForParserTester)
+            assertTrue(
+                viewModel.uiState.value.recentLocalSmsForParserTester
+                    .isEmpty(),
+            )
+            assertEquals(0, snapshotCalls)
+            assertFalse(financeManager.isFinanceUnlocked.value)
+        }
+
     private fun createViewModel(
         financeAuthSessionManager: FinanceAuthSessionManager? = null,
         passbookRepository: OfflinePassbookRepository? = null,

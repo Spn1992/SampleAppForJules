@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
@@ -89,19 +90,30 @@ class FinancePassbookSectionLockTest {
                 configureFinancePin("2468".toCharArray())
                 setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
             }
+        val vaultAuth = VaultAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+        val securityStore = InMemoryAppSecurityPreferencesStore(initialWholeAppFlagSecureEnabled = false)
         val viewModel = PassbookViewModel(financeAuthSessionManager = financeAuth)
         var showFinanceSection by mutableStateOf(true)
 
         composeRule.setContent {
             MySmsTheme {
-                if (showFinanceSection) {
-                    FinancePassbookSection(
-                        activity = composeRule.activity,
-                        financeAuthSessionManager = financeAuth,
-                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
-                        onOpenSourceSms = {},
-                        passbookViewModel = viewModel,
-                    )
+                AppLockSecurityGateHost(
+                    authSessionManager = vaultAuth,
+                    financeAuthSessionManager = financeAuth,
+                    securityPreferencesStore = securityStore,
+                    biometricAuthenticator = fakeBiometricAuthenticator(),
+                    appName = "PrivateSMS",
+                    presentation = AppLockGatePresentation.OVERLAY,
+                ) {
+                    if (showFinanceSection) {
+                        FinancePassbookSection(
+                            activity = composeRule.activity,
+                            financeAuthSessionManager = financeAuth,
+                            vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                            onOpenSourceSms = {},
+                            passbookViewModel = viewModel,
+                        )
+                    }
                 }
             }
         }

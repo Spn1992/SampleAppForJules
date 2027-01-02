@@ -4575,11 +4575,7 @@ class SettingsViewModel private constructor(
             backupHealthProvider?.readBackupHealth()
         }.getOrNull() ?: BackupHealthSnapshot()
 
-    private fun isFinanceLockedForParserTester(): Boolean {
-        val manager = financeAuthSessionManager ?: return false
-        val lockEnabled = manager.isFinanceLockEnabled.value || manager.hasPinStorageReadError.value
-        return !manager.isAuthStateHydrated.value || (lockEnabled && !manager.isFinanceUnlocked.value)
-    }
+    private fun isFinanceLockedForParserTester(): Boolean = financeAuthSessionManager?.isCurrentlyLocked() ?: false
 
     fun onLoadSmsParserTesterData() {
         parserTesterLoadJob?.cancel()
