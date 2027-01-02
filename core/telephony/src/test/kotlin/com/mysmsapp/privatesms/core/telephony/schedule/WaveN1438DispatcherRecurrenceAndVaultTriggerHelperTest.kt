@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
@@ -47,6 +48,7 @@ class WaveN1438DispatcherRecurrenceAndVaultTriggerHelperTest {
     private lateinit var dbFile: File
     private lateinit var database: PrivateSmsDatabase
     private lateinit var directBootIndexStore: DirectBootTriggerIndexStore
+    private lateinit var vaultAuth: VaultAuthSessionManager
     private lateinit var dispatcher: ScheduledSmsRadioDispatcher
 
     @Before
@@ -75,7 +77,8 @@ class WaveN1438DispatcherRecurrenceAndVaultTriggerHelperTest {
                     },
             )
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
-        dispatcher = TestFixtures.buildDispatcher(context, database, directBootIndexStore)
+        vaultAuth = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        dispatcher = TestFixtures.buildDispatcher(context, database, directBootIndexStore, vaultAuth)
     }
 
     @After
@@ -251,6 +254,7 @@ class WaveN1438DispatcherRecurrenceAndVaultTriggerHelperTest {
             database.vaultTrashDao().upsertVaultedThread(
                 VaultedThreadEntity(threadId = 43L, normalizedAddressKey = "+15550100124", lockedAtMillis = now),
             )
+            vaultAuth.unlockVaultWithBiometricSuccess()
 
             dispatcher.scheduleMessage(
                 scheduleUuid = uuid,
@@ -281,6 +285,7 @@ class WaveN1438DispatcherRecurrenceAndVaultTriggerHelperTest {
             context: Context,
             database: PrivateSmsDatabase,
             directBootIndexStore: DirectBootTriggerIndexStore,
+            vaultAuthSessionManager: VaultAuthSessionManager,
         ): ScheduledSmsRadioDispatcher {
             val exactAlarmCapability =
                 object : ExactAlarmCapability {
@@ -303,6 +308,7 @@ class WaveN1438DispatcherRecurrenceAndVaultTriggerHelperTest {
                     coordinatorProvider = Provider { coordinator },
                     ioDispatcher = Dispatchers.Unconfined,
                     vaultTrashDaoProvider = Provider { database.vaultTrashDao() },
+                    vaultAuthSessionManager = vaultAuthSessionManager,
                 )
             coordinator =
                 DirectBootScheduleCoordinator(
