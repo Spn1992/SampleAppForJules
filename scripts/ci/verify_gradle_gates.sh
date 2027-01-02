@@ -9,7 +9,7 @@ set -euo pipefail
 # gradle/verification-metadata.xml.
 #
 # Usage:
-#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|lint-standard|lint-offline|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 #
 # Examples:
 #   ./scripts/ci/verify_gradle_gates.sh
@@ -26,6 +26,8 @@ set -euo pipefail
 #   ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage static --static-track lint --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage static --static-track lint-standard --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage static --static-track lint-offline --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage static --static-track quality-and-sbom --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --dry-run
 
@@ -47,7 +49,7 @@ GRADLE_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track isolation|debug|standard-release|offline-release] [--static-track lint|lint-standard|lint-offline|quality-and-sbom] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 
 Stages:
   build          Run architecture, dependency, bytecode, manifest, and network isolation
@@ -67,10 +69,12 @@ Stages:
                  passed). When --shard / UNIT_TEST_SHARD is set, runs only that shard's module
                  test tasks (and `:build-logic:convention:check` only on `app-standard`).
   roborazzi      Verify committed Roborazzi golden screenshots only (scoped with -ProborazziOnly=true).
-  static         Run release Android Lint (lintRelease and lintStandardRelease in --pr mode;
-                 all 3 lint tasks otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM
-                 generation. When --static-track / STATIC_TRACK is set, runs only that scoped
-                 static track (lint or quality-and-sbom) for parallel CI/release jobs.
+  static         Run release Android Lint (:app:lintStandardRelease in --pr mode;
+                 :app:lintStandardRelease and :app:lintOfflineRelease otherwise, with
+                 checkDependencies = true covering all 25 active modules), Detekt, Spotless,
+                 Licensee, and CycloneDX SBOM generation. When --static-track / STATIC_TRACK
+                 is set, runs only that scoped static track (lint, lint-standard, lint-offline,
+                 or quality-and-sbom) for parallel CI/release jobs.
   all            Run build, test, and static stages in order (default).
 
 Options:
@@ -80,7 +84,8 @@ Options:
                     offline-release.
   --static-track TRACK
                     Run only the named static track during --stage static (can also be set
-                    via STATIC_TRACK). Valid tracks: lint, quality-and-sbom.
+                    via STATIC_TRACK). Valid tracks: lint, lint-standard, lint-offline,
+                    quality-and-sbom.
   --pr              Enable pull_request CI optimizations (auto-enabled when
                     GITHUB_EVENT_NAME=pull_request).
   --full            Force full verification even if GITHUB_EVENT_NAME=pull_request.
@@ -91,7 +96,7 @@ Options:
                     app-offline-and-features, backup-standard-debug,
                     backup-standard-release, backup-offline-debug,
                     backup-offline-release, settings-standard, settings-offline,
-                    finance-and-design, telephony-and-messaging.
+                    finance-and-design, telephony, inbox.
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.
@@ -126,7 +131,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --static-track)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --static-track (expected lint or quality-and-sbom)" >&2
+        echo "Missing value for --static-track (expected lint, lint-standard, lint-offline, or quality-and-sbom)" >&2
         exit 2
       fi
       STATIC_TRACK="$2"
@@ -150,7 +155,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --shard)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --shard (expected app-standard, app-offline-and-features, backup-standard-debug, backup-standard-release, backup-offline-debug, backup-offline-release, settings-standard, settings-offline, finance-and-design, or telephony-and-messaging)" >&2
+        echo "Missing value for --shard (expected app-standard, app-offline-and-features, backup-standard-debug, backup-standard-release, backup-offline-debug, backup-offline-release, settings-standard, settings-offline, finance-and-design, telephony, or inbox)" >&2
         exit 2
       fi
       UNIT_TEST_SHARD="$2"
@@ -290,8 +295,9 @@ PR_UNIT_TEST_TASKS=(
 # Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
 # Heavy modules (:app and :feature:settings split across standard/offline flavor shards,
 # :feature:backup split across single-variant flavor/build-type shards, :feature:finance,
-# :core:telephony) are isolated on distinct runners; :build-logic:convention:check runs only on
-# app-standard.
+# :core:telephony, :feature:inbox) are isolated on distinct runners, and :core:database runs on
+# backup-standard-release (off PR-active :feature:backup debug shards); :build-logic:convention:check
+# runs only on app-standard.
 UNIT_TEST_SHARD_NAMES=(
   app-standard
   app-offline-and-features
@@ -302,7 +308,8 @@ UNIT_TEST_SHARD_NAMES=(
   settings-standard
   settings-offline
   finance-and-design
-  telephony-and-messaging
+  telephony
+  inbox
 )
 
 UNIT_TEST_SHARD_APP_STANDARD_MODULES=(
@@ -323,15 +330,14 @@ UNIT_TEST_SHARD_APP_OFFLINE_AND_FEATURES_MODULES=(
 UNIT_TEST_SHARD_BACKUP_STANDARD_DEBUG_MODULES=(
   :feature:backup
   :feature:reminders
-  :core:database
 )
 
 UNIT_TEST_SHARD_BACKUP_STANDARD_RELEASE_MODULES=(
   :feature:backup
+  :core:database
   :intelligence:extractors
   :intelligence:rules
   :intelligence:scam
-  :feature:scheduler
 )
 
 UNIT_TEST_SHARD_BACKUP_OFFLINE_DEBUG_MODULES=(
@@ -342,6 +348,7 @@ UNIT_TEST_SHARD_BACKUP_OFFLINE_DEBUG_MODULES=(
 UNIT_TEST_SHARD_BACKUP_OFFLINE_RELEASE_MODULES=(
   :feature:backup
   :core:security
+  :feature:scheduler
 )
 
 UNIT_TEST_SHARD_SETTINGS_STANDARD_MODULES=(
@@ -360,8 +367,11 @@ UNIT_TEST_SHARD_FINANCE_AND_DESIGN_MODULES=(
   :feature:compose
 )
 
-UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
+UNIT_TEST_SHARD_TELEPHONY_MODULES=(
   :core:telephony
+)
+
+UNIT_TEST_SHARD_INBOX_MODULES=(
   :feature:inbox
 )
 
@@ -411,8 +421,11 @@ resolve_shard_unit_test_tasks() {
     finance-and-design)
       modules=("${UNIT_TEST_SHARD_FINANCE_AND_DESIGN_MODULES[@]}")
       ;;
-    telephony-and-messaging)
-      modules=("${UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES[@]}")
+    telephony)
+      modules=("${UNIT_TEST_SHARD_TELEPHONY_MODULES[@]}")
+      ;;
+    inbox)
+      modules=("${UNIT_TEST_SHARD_INBOX_MODULES[@]}")
       ;;
     *)
       echo "Invalid --shard / UNIT_TEST_SHARD '$shard' (expected one of: ${UNIT_TEST_SHARD_NAMES[*]})" >&2
@@ -561,13 +574,11 @@ run_test_stage() {
 run_static_lint_tasks() {
   if [[ "$PR_MODE" == "true" ]]; then
     run_gradle \
-      lintRelease \
-      lintStandardRelease
+      :app:lintStandardRelease
   else
     run_gradle \
-      lintRelease \
-      lintStandardRelease \
-      lintOfflineRelease
+      :app:lintStandardRelease \
+      :app:lintOfflineRelease
   fi
 }
 
@@ -602,6 +613,14 @@ run_static_track_stage() {
     lint)
       run_static_lint_tasks
       ;;
+    lint-standard)
+      run_gradle \
+        :app:lintStandardRelease
+      ;;
+    lint-offline)
+      run_gradle \
+        :app:lintOfflineRelease
+      ;;
     quality-and-sbom)
       run_static_quality_and_sbom_phases \
         detekt \
@@ -609,7 +628,7 @@ run_static_track_stage() {
         spotlessCheck
       ;;
     *)
-      echo "Invalid --static-track / STATIC_TRACK '$track' (expected lint or quality-and-sbom)" >&2
+      echo "Invalid --static-track / STATIC_TRACK '$track' (expected lint, lint-standard, lint-offline, or quality-and-sbom)" >&2
       exit 2
       ;;
   esac
@@ -624,17 +643,15 @@ run_static_stage() {
   local -a code_quality_tasks
   if [[ "$PR_MODE" == "true" ]]; then
     code_quality_tasks=(
-      lintRelease
-      lintStandardRelease
+      :app:lintStandardRelease
       detekt
       verifyDetektBaseline
       spotlessCheck
     )
   else
     code_quality_tasks=(
-      lintRelease
-      lintStandardRelease
-      lintOfflineRelease
+      :app:lintStandardRelease
+      :app:lintOfflineRelease
       detekt
       verifyDetektBaseline
       spotlessCheck
