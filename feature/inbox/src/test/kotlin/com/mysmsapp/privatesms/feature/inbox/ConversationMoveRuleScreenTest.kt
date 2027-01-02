@@ -312,10 +312,18 @@ class ConversationMoveRuleScreenTest {
                 hasAnyAncestor(hasTestTag("phishing_warning_banner")) and
                     SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
             ).assertIsDisplayed()
-        composeRule.onNodeWithText("Promotions").assertIsDisplayed()
-
         val phishingPng = File("src/test/screenshots/phishing_banner_conversation.png")
         saveRootScreenshot(phishingPng)
+
+        composeRule.onNodeWithTag("sms_bubble_p-phish-1").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("bubble_inline_metadata_p-phish-1")) and
+                    androidx.compose.ui.test
+                        .hasText("Promotions", substring = true),
+            ).assertIsDisplayed()
     }
 
     @Test

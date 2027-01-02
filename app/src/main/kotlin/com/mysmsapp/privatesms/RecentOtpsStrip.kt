@@ -65,6 +65,8 @@ import kotlinx.coroutines.delay
 const val RECENT_OTP_WINDOW_MILLIS: Long = 10L * 60L * 1000L
 const val DEFAULT_EXPIRED_OTP_GRACE_MILLIS: Long = 5L * 60L * 1000L
 internal const val RECENT_OTP_REFRESH_INTERVAL_MS: Long = 30_000L
+internal val MAX_SUPPORTED_OTP_EXPIRY_WINDOW_MILLIS: Long =
+    (SUPPORTED_OTP_EXPIRY_MINUTES.maxOrNull() ?: DEFAULT_OTP_EXPIRY_MINUTES).toLong() * 60_000L
 
 object RecentOtpsTestTags {
     const val STRIP = "inbox_recent_otps_strip"
@@ -103,6 +105,109 @@ data class RecentOtpItem(
     val messageId: String? = null,
 )
 
+@Immutable
+internal data class RecentOtpCandidate(
+    val threadKey: String,
+    val senderTitle: String,
+    val code: String,
+    val dedupeKey: String,
+    val receivedEpochMs: Long,
+    val isUnread: Boolean,
+    val threadId: Long,
+    val senderAddress: String,
+    val messageId: String?,
+    val isFutureAtAnchor: Boolean,
+)
+
+/**
+ * Stage 1: Scans [threads] once when the thread list or retention bounds change, extracting
+ * OTP codes at most once per eligible non-archived thread and returning newest-first candidates
+ * bounded by [anchorEpochMs] - [maxRetentionMillis].
+ */
+internal fun extractRecentOtpCandidates(
+    threads: List<InboxThreadSummary>,
+    anchorEpochMs: Long,
+    maxRetentionMillis: Long,
+    otpCodeExtractor: (String) -> String? = OtpCodeExtractor::extractOtpCode,
+): List<RecentOtpCandidate> {
+    val effectiveRetentionMs = maxRetentionMillis.coerceAtLeast(0L)
+    val minTimestampEpochMs = anchorEpochMs - effectiveRetentionMs
+    val seenNonFutureKeys = mutableSetOf<String>()
+    return threads
+        .asSequence()
+        .filter { !it.isArchived && it.timestampEpochMs >= minTimestampEpochMs }
+        .sortedByDescending { it.timestampEpochMs }
+        .mapNotNull { thread ->
+            val code = otpCodeExtractor(thread.snippet) ?: return@mapNotNull null
+            val dedupeKey = "${thread.displayTitle.lowercase()}:$code"
+            val isFutureAtAnchor = thread.timestampEpochMs > anchorEpochMs
+            if (!isFutureAtAnchor && !seenNonFutureKeys.add(dedupeKey)) {
+                return@mapNotNull null
+            }
+            RecentOtpCandidate(
+                threadKey = thread.threadKey,
+                senderTitle = thread.displayTitle,
+                code = code,
+                dedupeKey = dedupeKey,
+                receivedEpochMs = thread.timestampEpochMs,
+                isUnread = thread.unreadCount > 0,
+                threadId = thread.threadId,
+                senderAddress = thread.senderAddress,
+                messageId = thread.latestMessageId,
+                isFutureAtAnchor = isFutureAtAnchor,
+            )
+        }.toList()
+}
+
+/**
+ * Stage 2: Projects pre-extracted newest-first [candidates] against [nowEpochMs],
+ * [windowMillis], and [expiredGraceMillis] in a single linear pass, partitioning active
+ * OTPs before muted expired OTPs without re-scanning threads or re-running regex extraction.
+ */
+internal fun projectRecentOtpItems(
+    candidates: List<RecentOtpCandidate>,
+    nowEpochMs: Long,
+    windowMillis: Long = RECENT_OTP_WINDOW_MILLIS,
+    expiredGraceMillis: Long = 0L,
+): List<RecentOtpItem> {
+    if (candidates.isEmpty()) return emptyList()
+    val effectiveWindowMs = windowMillis.coerceAtLeast(0L)
+    val effectiveGraceMs = expiredGraceMillis.coerceAtLeast(0L)
+    val maxRetentionMs = effectiveWindowMs + effectiveGraceMs
+    val hasFutureCandidates = candidates.any { it.isFutureAtAnchor }
+    val seenKeys = if (hasFutureCandidates) mutableSetOf<String>() else null
+    val activeItems = mutableListOf<RecentOtpItem>()
+    val expiredItems = mutableListOf<RecentOtpItem>()
+    for (candidate in candidates) {
+        val ageMs = nowEpochMs - candidate.receivedEpochMs
+        if (ageMs !in 0L..maxRetentionMs) continue
+        if (seenKeys != null && !seenKeys.add(candidate.dedupeKey)) continue
+        val isExpired = ageMs > effectiveWindowMs
+        val item =
+            RecentOtpItem(
+                threadKey = candidate.threadKey,
+                senderTitle = candidate.senderTitle,
+                code = candidate.code,
+                receivedEpochMs = candidate.receivedEpochMs,
+                isExpired = isExpired,
+                isUnread = candidate.isUnread,
+                threadId = candidate.threadId,
+                senderAddress = candidate.senderAddress,
+                messageId = candidate.messageId,
+            )
+        if (isExpired) {
+            expiredItems.add(item)
+        } else {
+            activeItems.add(item)
+        }
+    }
+    return if (expiredItems.isEmpty()) {
+        activeItems
+    } else {
+        activeItems + expiredItems
+    }
+}
+
 /**
  * Derives deduplicated OTP cards in memory from active [InboxThreadSummary] entries
  * received within [windowMillis] (active) and optionally within an additional
@@ -117,45 +222,18 @@ fun deriveRecentOtpItems(
 ): List<RecentOtpItem> {
     val effectiveWindowMs = windowMillis.coerceAtLeast(0L)
     val effectiveGraceMs = expiredGraceMillis.coerceAtLeast(0L)
-    val maxRetentionMs = effectiveWindowMs + effectiveGraceMs
-    val seenKeys = mutableSetOf<String>()
-    return threads
-        .asSequence()
-        .filter { !it.isArchived }
-        .filter { thread ->
-            val ageMs = nowEpochMs - thread.timestampEpochMs
-            ageMs in 0L..maxRetentionMs
-        }.sortedByDescending { it.timestampEpochMs }
-        .mapNotNull { thread ->
-            val code =
-                if (thread.isOtp || OtpCodeExtractor.isOtpMessage(thread.snippet)) {
-                    OtpCodeExtractor.extractOtpCode(thread.snippet)
-                } else {
-                    null
-                }
-            if (code == null) {
-                null
-            } else {
-                val dedupeKey = "${thread.displayTitle.lowercase()}:$code"
-                if (seenKeys.add(dedupeKey)) {
-                    val ageMs = nowEpochMs - thread.timestampEpochMs
-                    RecentOtpItem(
-                        threadKey = thread.threadKey,
-                        senderTitle = thread.displayTitle,
-                        code = code,
-                        receivedEpochMs = thread.timestampEpochMs,
-                        isExpired = ageMs > effectiveWindowMs,
-                        isUnread = thread.unreadCount > 0,
-                        threadId = thread.threadId,
-                        senderAddress = thread.senderAddress,
-                        messageId = thread.latestMessageId,
-                    )
-                } else {
-                    null
-                }
-            }
-        }.sortedWith(compareBy<RecentOtpItem> { it.isExpired }.thenByDescending { it.receivedEpochMs })
-        .toList()
+    val candidates =
+        extractRecentOtpCandidates(
+            threads = threads,
+            anchorEpochMs = nowEpochMs,
+            maxRetentionMillis = effectiveWindowMs + effectiveGraceMs,
+        )
+    return projectRecentOtpItems(
+        candidates = candidates,
+        nowEpochMs = nowEpochMs,
+        windowMillis = effectiveWindowMs,
+        expiredGraceMillis = effectiveGraceMs,
+    )
 }
 
 @Composable
@@ -172,8 +250,8 @@ private fun formatOtpAgeLabel(
 
 /**
  * Self-contained Recent OTPs section that scopes the 30-second age refresh ticker locally
- * so parent inbox composables do not recompose on timer ticks, and derives active + muted expired
- * OTP cards once per `(threads, nowEpochMs, expiryMinutes)` update.
+ * so parent inbox composables do not recompose on timer ticks, extracts OTP candidates once
+ * per `(threads, retentionBounds)` update, and projects expiry state in O(K) per timer tick.
  */
 @Composable
 internal fun RecentOtpsSection(
@@ -190,14 +268,25 @@ internal fun RecentOtpsSection(
 ) {
     val normalizedExpiryMinutes = remember(expiryMinutes) { normalizeOtpExpiryMinutes(expiryMinutes) }
     val expiryWindowMillis = normalizedExpiryMinutes.toLong() * 60_000L
+    val effectiveGraceMillis = expiredGraceMillis.coerceAtLeast(0L)
+    val candidateRetentionMillis = MAX_SUPPORTED_OTP_EXPIRY_WINDOW_MILLIS + effectiveGraceMillis
+    val initialNowEpochMs = remember(threads, candidateRetentionMillis) { nowEpochMsProvider() }
     var nowEpochMs by remember(threads, nowEpochMsProvider) { mutableLongStateOf(nowEpochMsProvider()) }
-    val items =
-        remember(threads, nowEpochMs, expiryWindowMillis, expiredGraceMillis) {
-            deriveRecentOtpItems(
+    val candidates =
+        remember(threads, initialNowEpochMs, candidateRetentionMillis) {
+            extractRecentOtpCandidates(
                 threads = threads,
+                anchorEpochMs = initialNowEpochMs,
+                maxRetentionMillis = candidateRetentionMillis,
+            )
+        }
+    val items =
+        remember(candidates, nowEpochMs, expiryWindowMillis, effectiveGraceMillis) {
+            projectRecentOtpItems(
+                candidates = candidates,
                 nowEpochMs = nowEpochMs,
                 windowMillis = expiryWindowMillis,
-                expiredGraceMillis = expiredGraceMillis,
+                expiredGraceMillis = effectiveGraceMillis,
             )
         }
     val hasVisibleOtps = items.isNotEmpty()

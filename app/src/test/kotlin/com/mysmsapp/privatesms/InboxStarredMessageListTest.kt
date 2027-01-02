@@ -178,7 +178,7 @@ class InboxStarredMessageListTest {
             composeRule.onNodeWithText("HDFC Bank").assertIsDisplayed()
             composeRule.onNodeWithText("2 photos").assertDoesNotExist()
 
-            composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+            composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("HDFC Bank").assertIsDisplayed()
             composeRule.onNodeWithText("Gate code for Saturday is 4829#").assertDoesNotExist()
@@ -1458,10 +1458,10 @@ private fun verifyStarredMultiSelectDismissalAndMutualExclusion(composeRule: Com
         // Filter chip change clears starred selection.
         composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:502")).performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // Leaving Starred tab clears starred selection.

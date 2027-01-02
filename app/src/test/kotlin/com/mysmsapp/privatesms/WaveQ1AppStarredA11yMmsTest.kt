@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -106,7 +107,7 @@ class WaveQ1AppStarredA11yMmsTest {
             composeRule.onNodeWithText("Zomato Deals").assertDoesNotExist()
 
             // Toggling Unread chip keeps only unread starred thread ("HDFC Bank").
-            composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+            composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("HDFC Bank").assertIsDisplayed()
             composeRule.onNodeWithText("Aarav Sharma").assertDoesNotExist()
@@ -559,7 +560,7 @@ class WaveQ1AppStarredA11yMmsTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("HDFC Bank").assertIsDisplayed()
-            composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).assertIsDisplayed()
+            composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().assertIsDisplayed()
 
             saveActivityScreenshot(scenario, outputPath)
             assertTrue("Expected screenshot at $outputPath", File(outputPath).exists())

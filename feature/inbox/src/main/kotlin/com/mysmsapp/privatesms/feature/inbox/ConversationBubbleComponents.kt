@@ -218,7 +218,6 @@ internal fun IncomingMmsDownloadStatusCard(
 @Composable
 internal fun IncomingBubbleFooter(
     item: EvaluatedSmsMessage,
-    isHighlighted: Boolean,
     isStarred: Boolean,
     isOtpMessage: Boolean,
     extractedOtpCode: String?,
@@ -249,18 +248,20 @@ internal fun IncomingBubbleFooter(
         }
     val hasTrailingMeta = item.sms.formattedTime.isNotBlank() || isStarred || incomingSimColors != null
 
+    val hasOtpCopyChip = isOtpMessage && extractedOtpCode != null
+
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement =
-            if (isHighlighted && !isOtpMessage) {
-                Arrangement.End
-            } else {
+            if (hasOtpCopyChip) {
                 Arrangement.SpaceBetween
+            } else {
+                Arrangement.End
             },
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        if (isOtpMessage && extractedOtpCode != null) {
+        if (hasOtpCopyChip) {
             IncomingOtpCopyChip(
                 messageId = item.sms.messageId,
                 otpCode = extractedOtpCode,
@@ -268,20 +269,6 @@ internal fun IncomingBubbleFooter(
                 onClick = { onCopyOtpClick(extractedOtpCode) },
                 modifier = if (hasTrailingMeta) Modifier.padding(end = 12.dp) else Modifier,
             )
-        } else if (!isHighlighted) {
-            Surface(
-                color = colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                shape = CircleShape,
-                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                modifier = if (hasTrailingMeta) Modifier.padding(end = 12.dp) else Modifier,
-            ) {
-                Text(
-                    text = item.decision.category.displayName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
         }
 
         FlowRow(

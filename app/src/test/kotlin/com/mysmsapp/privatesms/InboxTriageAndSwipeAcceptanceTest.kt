@@ -180,15 +180,15 @@ class InboxTriageAndSwipeAcceptanceTest {
         captureActivityScreenshot("/tmp/inbox_triage_unread_pinned.png")
 
         // Unread filter chip composes with active tab: All Messages has 3 unread threads (101, 102, 104)
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Unread (3)").assertIsDisplayed()
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:101")).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:103")).assertDoesNotExist()
 
         // Turn off Unread filter and switch to Promotions -> archived thread 104 must NOT appear
-        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performScrollTo().performClick()
         composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.PROMOTIONS)).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:104")).assertDoesNotExist()

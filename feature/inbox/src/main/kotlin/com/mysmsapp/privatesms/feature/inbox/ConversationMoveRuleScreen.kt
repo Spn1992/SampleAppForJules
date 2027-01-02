@@ -7909,8 +7909,16 @@ private fun BubbleInlineMetadataRow(
         entry.outboundMeta?.simLabel?.takeIf { it.isNotBlank() }
             ?: entry.mmsMeta?.simLabel?.takeIf { it.isNotBlank() }
             ?: entry.incomingSimLabel?.takeIf { it.isNotBlank() }
+    val categoryLabel =
+        if (!isOutbound) {
+            entry.item.decision.category.displayName
+                .takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
     val metadataSegments =
         buildList {
+            categoryLabel?.let(::add)
             fullTimestamp?.let(::add)
             deliveryStatusLabel?.let(::add)
             simLabel?.let(::add)
@@ -8058,7 +8066,6 @@ private fun IncomingSmsBubble(
         footer = {
             IncomingBubbleFooter(
                 item = item,
-                isHighlighted = isHighlighted,
                 isStarred = isStarred,
                 isOtpMessage = isOtpMessage,
                 extractedOtpCode = extractedOtpCode,

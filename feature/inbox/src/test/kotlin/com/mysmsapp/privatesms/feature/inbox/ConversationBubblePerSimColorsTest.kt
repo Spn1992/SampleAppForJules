@@ -221,7 +221,6 @@ class ConversationBubblePerSimColorsTest {
                     Column(modifier = Modifier.width(288.dp).padding(12.dp)) {
                         IncomingBubbleFooter(
                             item = dualSimMessage,
-                            isHighlighted = false,
                             isStarred = false,
                             isOtpMessage = false,
                             extractedOtpCode = null,
@@ -234,7 +233,6 @@ class ConversationBubblePerSimColorsTest {
                         )
                         IncomingBubbleFooter(
                             item = singleSimMessage,
-                            isHighlighted = false,
                             isStarred = false,
                             isOtpMessage = false,
                             extractedOtpCode = null,
@@ -251,6 +249,9 @@ class ConversationBubblePerSimColorsTest {
         composeRule.onNodeWithTag("incoming_sim_indicator_in-dual-1").assertIsDisplayed()
         composeRule.onNodeWithText("SIM 2").assertIsDisplayed()
         composeRule.onNodeWithTag("incoming_sim_indicator_in-single-1").assertDoesNotExist()
+        composeRule.onNodeWithText(SmsCategory.PERSONAL.displayName).assertDoesNotExist()
+        composeRule.onNodeWithText("10:12 AM").assertIsDisplayed()
+        composeRule.onNodeWithText("10:13 AM").assertIsDisplayed()
     }
 
     @Test

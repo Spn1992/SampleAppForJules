@@ -135,37 +135,31 @@ class InboxHeaderSelectAllAndVaultConfirmTest {
                 .fetchSemanticsNode()
                 .boundsInRoot.right
         val titleNode = composeRule.onNodeWithTag(InboxTestTags.TOP_BAR_TITLE).assertIsDisplayed().fetchSemanticsNode()
-        val markAllReadNode =
-            composeRule
-                .onNodeWithTag(InboxTestTags.MARK_ALL_READ_BUTTON)
-                .assertIsDisplayed()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
-                .fetchSemanticsNode()
-        val moreMenuNode =
-            composeRule
-                .onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON)
-                .assertIsDisplayed()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
-                .fetchSemanticsNode()
-        val offlineBadgeNode =
-            composeRule.onNodeWithTag(UnlockGuideTestTags.OFFLINE_BADGE).assertIsDisplayed().fetchSemanticsNode()
+        val markAllReadNode = assert48dpTopBarNode(InboxTestTags.MARK_ALL_READ_BUTTON)
+        val sortButtonNode = assert48dpTopBarNode(InboxTestTags.SORT_FILTER_CHIP)
+        val moreMenuNode = assert48dpTopBarNode(InboxTestTags.MORE_MENU_BUTTON)
+        composeRule.onNodeWithTag(UnlockGuideTestTags.OFFLINE_BADGE).assertDoesNotExist()
 
-        assertTrue(
-            "Expected Mark all read and More menu on the same row",
-            abs(markAllReadNode.boundsInRoot.center.y - moreMenuNode.boundsInRoot.center.y) <= 4f,
-        )
+        listOf(markAllReadNode, sortButtonNode).forEach { actionNode ->
+            assertTrue(
+                "Expected top-bar action and More menu on the same row",
+                abs(actionNode.boundsInRoot.center.y - moreMenuNode.boundsInRoot.center.y) <= 4f,
+            )
+        }
         assertTrue(
             "Expected title and More menu on the same row",
             abs(titleNode.boundsInRoot.center.y - moreMenuNode.boundsInRoot.center.y) <= 12f,
         )
         assertTrue("Expected More menu within root bounds", moreMenuNode.boundsInRoot.right <= rootRight + 1f)
-        assertTrue(
-            "Expected OfflinePrivateBadge below title row",
-            offlineBadgeNode.boundsInRoot.top >= titleNode.boundsInRoot.bottom - 2f,
-        )
     }
+
+    private fun assert48dpTopBarNode(tag: String) =
+        composeRule
+            .onNodeWithTag(tag)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode()
 
     @Test
     fun overflowMenu_onPromotionsTab_exposesAllConsolidatedDestinationsWith48dpTargets() {

@@ -100,6 +100,7 @@ class WaveR5AppUxPolishA11yL10nTest {
             composeRule.waitForIdle()
 
             val unreadChip = composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP)
+            unreadChip.performScrollTo()
             unreadChip.assertHeightIsAtLeast(48.dp)
             unreadChip.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
             unreadChip.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))

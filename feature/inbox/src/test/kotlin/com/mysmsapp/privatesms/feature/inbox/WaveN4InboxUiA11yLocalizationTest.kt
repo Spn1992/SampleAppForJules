@@ -16,6 +16,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -93,7 +96,6 @@ class WaveN4InboxUiA11yLocalizationTest {
                     Box(modifier = Modifier.width(260.dp)) {
                         IncomingBubbleFooter(
                             item = otpMessage,
-                            isHighlighted = false,
                             isStarred = true,
                             isOtpMessage = true,
                             extractedOtpCode = "482910",
@@ -112,6 +114,126 @@ class WaveN4InboxUiA11yLocalizationTest {
         composeRule.onNodeWithTag("incoming_sim_indicator_otp-1").assertIsDisplayed()
         composeRule.onNodeWithTag("starred_indicator_otp-1").assertIsDisplayed()
         composeRule.onNodeWithText("10:42 AM").assertIsDisplayed()
+    }
+
+    @Test
+    fun incomingBubbleFooter_nonOtpOmitsCategoryPillAndWrapsAt200PercentScale() {
+        val message =
+            sampleEvaluatedMessage(
+                id = "non-otp-1",
+                body = "Thanks!",
+                formattedTime = "10:45 AM",
+                category = SmsCategory.TRANSACTIONS,
+            )
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(260.dp)) {
+                        IncomingBubbleFooter(
+                            item = message,
+                            isStarred = true,
+                            isOtpMessage = false,
+                            extractedOtpCode = null,
+                            otpCopied = false,
+                            metaColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            onCopyOtpClick = {},
+                            simLabel = "SIM 2",
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(SmsCategory.TRANSACTIONS.displayName).assertDoesNotExist()
+        composeRule.onNodeWithTag("incoming_sim_indicator_non-otp-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("starred_indicator_non-otp-1").assertIsDisplayed()
+        composeRule.onNodeWithText("10:45 AM").assertIsDisplayed()
+    }
+
+    @Test
+    fun bubbleInlineMetadataRow_revealsCategoryOnTapForIncomingAndOmitsForOutbound() {
+        val state = dualSimInlineMetadataState()
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = state, onSelectMessage = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Category pill is not shown inside the incoming bubble before tapping.
+        composeRule.onNodeWithTag("bubble_inline_metadata_in-cat-1").assertDoesNotExist()
+        composeRule.onNodeWithText(SmsCategory.TRANSACTIONS.displayName, substring = true).assertDoesNotExist()
+
+        // Tapping incoming bubble reveals category in BubbleInlineMetadataRow.
+        composeRule.onNodeWithTag("sms_bubble_in-cat-1").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        val inIncomingMeta = hasAnyAncestor(hasTestTag("bubble_inline_metadata_in-cat-1"))
+        composeRule.onNode(hasText(SmsCategory.TRANSACTIONS.displayName, substring = true) and inIncomingMeta).assertIsDisplayed()
+        composeRule.onNode(hasText("SIM 1", substring = true) and inIncomingMeta).assertIsDisplayed()
+
+        // Tapping outbound bubble shows inline metadata without category.
+        composeRule.onNodeWithTag("outbound_sms_bubble_out-cat-1").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        val inOutboundMeta = hasAnyAncestor(hasTestTag("bubble_inline_metadata_out-cat-1"))
+        composeRule.onNode(hasText("SIM 1", substring = true) and inOutboundMeta).assertIsDisplayed()
+        composeRule.onNode(hasText(SmsCategory.TRANSACTIONS.displayName, substring = true) and inOutboundMeta).assertDoesNotExist()
+    }
+
+    private fun dualSimInlineMetadataState(): ConversationMoveUiState {
+        val incoming =
+            sampleEvaluatedMessage(
+                id = "in-cat-1",
+                body = "Debited Rs 500",
+                formattedTime = "10:50 AM",
+                category = SmsCategory.TRANSACTIONS,
+            )
+        val outbound =
+            sampleEvaluatedMessage(
+                id = "out-cat-1",
+                body = "Noted",
+                formattedTime = "10:51 AM",
+                category = SmsCategory.TRANSACTIONS,
+            )
+        return ConversationMoveUiState(
+            threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+            messages = listOf(incoming, outbound),
+            selectedMessageId = null,
+            activeSheetMode = ActiveSheetMode.NONE,
+            availableSims =
+                listOf(
+                    com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                        subscriptionId = 1,
+                        simSlotIndex = 0,
+                        carrierName = "Airtel",
+                        displayName = "SIM 1",
+                        isDefaultSms = true,
+                    ),
+                    com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                        subscriptionId = 2,
+                        simSlotIndex = 1,
+                        carrierName = "Jio",
+                        displayName = "SIM 2",
+                        isDefaultSms = false,
+                    ),
+                ),
+            messageSimLabelByMessageId = mapOf("in-cat-1" to "SIM 1"),
+            outboundMetaByMessageId =
+                mapOf(
+                    "out-cat-1" to
+                        OutboundMessageMeta(
+                            providerUri = "content://sms/51",
+                            status = OutboundMessageStatus.SENT,
+                            simLabel = "SIM 1",
+                            subscriptionId = 1,
+                        ),
+                ),
+        )
     }
 
     @Test
@@ -318,6 +440,7 @@ class WaveN4InboxUiA11yLocalizationTest {
         id: String,
         body: String,
         formattedTime: String = "09:15 AM",
+        category: SmsCategory = SmsCategory.PERSONAL,
     ): EvaluatedSmsMessage {
         val header = TraiHeaderParser.parse("+919876543210")
         return EvaluatedSmsMessage(
@@ -332,7 +455,7 @@ class WaveN4InboxUiA11yLocalizationTest {
             decision =
                 ClassificationDecision(
                     messageId = id,
-                    category = SmsCategory.PERSONAL,
+                    category = category,
                     customFolderName = null,
                     labels = emptySet(),
                     transactionScore = 0.0,
