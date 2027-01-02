@@ -1282,12 +1282,12 @@ class ScopedInboxRepository(
     ) {
         val boundedDao = database.boundedMessageQueryDao()
         val passbookDao = database.passbookDao()
-        for (ruleIdChunk in winningRuleIds.toList().chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
+        for (winningRuleId in winningRuleIds) {
             var afterMessageId = ""
             while (true) {
                 val idPage =
-                    boundedDao.getAuditMessageIdsByWinningRuleIdsPage(
-                        winningRuleIds = ruleIdChunk,
+                    boundedDao.getAuditMessageIdsByWinningRuleIdPage(
+                        winningRuleId = winningRuleId,
                         afterMessageId = afterMessageId,
                         limit = REMATERIALIZATION_BATCH_SIZE,
                     )
@@ -1348,12 +1348,12 @@ class ScopedInboxRepository(
         state: RematerializationState,
     ) {
         val boundedDao = database.boundedMessageQueryDao()
-        for (addressChunk in candidateAddresses.chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
+        for (senderAddress in candidateAddresses) {
             var afterSmsId = ""
             while (true) {
                 val rows =
-                    boundedDao.getPassbookSmsBySenderAddressesPage(
-                        senderAddresses = addressChunk,
+                    boundedDao.getPassbookSmsBySenderAddressPage(
+                        senderAddress = senderAddress,
                         afterSmsId = afterSmsId,
                         limit = REMATERIALIZATION_BATCH_SIZE,
                     )
@@ -1377,12 +1377,12 @@ class ScopedInboxRepository(
         state: RematerializationState,
     ) {
         val boundedDao = database.boundedMessageQueryDao()
-        for (addressChunk in candidateAddresses.chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
+        for (normalizedAddress in candidateAddresses) {
             var afterMetaId = 0L
             while (true) {
                 val rows =
-                    boundedDao.getProviderBackedSmsByNormalizedAddressesPage(
-                        normalizedAddresses = addressChunk,
+                    boundedDao.getProviderBackedSmsByNormalizedAddressPage(
+                        normalizedAddress = normalizedAddress,
                         afterMessageMetaId = afterMetaId,
                         limit = REMATERIALIZATION_BATCH_SIZE,
                     )

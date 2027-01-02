@@ -5,6 +5,9 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
+import com.mysmsapp.privatesms.core.database.FtsSearchPageCursor
+import com.mysmsapp.privatesms.core.database.FtsSearchQuerySpec
+import com.mysmsapp.privatesms.core.database.FtsSearchSqlBuilder
 import com.mysmsapp.privatesms.core.database.GroupedCandidateScanCursor
 import com.mysmsapp.privatesms.core.database.GroupedFilterQuerySpec
 import com.mysmsapp.privatesms.core.database.GroupedFilterSearchSqlBuilder
@@ -2043,6 +2046,7 @@ class MessageSearchRepository private constructor(
         val fallbackSubIds: List<Int>,
         val hasExcludedVaultAddresses: Boolean,
         val excludedVaultAddresses: List<String>,
+        val excludeVaultedRows: Boolean = true,
         val attachmentsOnly: Boolean,
         val imagesOnly: Boolean,
         val unreadOnly: Boolean,
@@ -2079,6 +2083,7 @@ class MessageSearchRepository private constructor(
             fallbackSubIds = matchingFallbackSubIds.ifEmpty { BoundedMessageQueryDao.EMPTY_SUB_ID_SENTINEL },
             hasExcludedVaultAddresses = sqlExcludedVaultAddresses.isNotEmpty(),
             excludedVaultAddresses = sqlExcludedVaultAddresses.ifEmpty { BoundedMessageQueryDao.EMPTY_VAULT_ADDRESS_SENTINEL },
+            excludeVaultedRows = !vaultSnapshot.isEmpty,
             attachmentsOnly =
                 normalizedFilters.attachmentsOnly ||
                     normalizedFilters.mediaFilter == SearchMediaFilter.ATTACHMENTS ||
@@ -2511,13 +2516,7 @@ class MessageSearchRepository private constructor(
     ): List<ProviderBackedSearchRow> {
         val isAsc = sortOrder == SearchSortOrder.OLDEST_FIRST
         return if (ftsMatchExpression != null) {
-            val query =
-                if (isAsc) {
-                    boundedDao::searchProviderBackedThreadsFtsWithBodyAsc
-                } else {
-                    boundedDao::searchProviderBackedThreadsFtsWithBodyDesc
-                }
-            invokeThreadsBatchFtsWithBodyQuery(query, threadIds, ftsMatchExpression, params, limit)
+            invokeThreadsBatchFtsWithBodyQuery(boundedDao, isAsc, threadIds, ftsMatchExpression, params, limit)
         } else {
             val query =
                 if (isAsc) {
@@ -2529,6 +2528,38 @@ class MessageSearchRepository private constructor(
         }
     }
 
+    private fun buildFtsSearchQuerySpec(
+        ftsQuery: String,
+        params: BoundedSqlFilterParams,
+    ): FtsSearchQuerySpec =
+        FtsSearchQuerySpec(
+            ftsQuery = ftsQuery,
+            minTimestampMillis = params.minTimestampMillis,
+            maxTimestampMillis = params.maxTimestampMillis,
+            simSlot = params.simSlot,
+            hasFallbackSubIds = params.hasFallbackSubIds,
+            fallbackSubIds = params.fallbackSubIds,
+            excludeVaultedRows = params.excludeVaultedRows,
+            excludedVaultAddresses =
+                if (params.hasExcludedVaultAddresses) {
+                    params.excludedVaultAddresses
+                } else {
+                    emptyList()
+                },
+            attachmentsOnly = params.attachmentsOnly,
+            imagesOnly = params.imagesOnly,
+            unreadOnly = params.unreadOnly,
+            contactFilterPattern = params.contactFilterPattern,
+            isOutbound = params.isOutbound,
+            amountOnly = params.amountOnly,
+            linksOnly = params.linksOnly,
+            category = params.category,
+            customFolderName = params.customFolderName,
+            starredOnly = params.starredOnly,
+            archiveFilterMode = params.archiveFilterMode,
+            archivedThreadIds = params.archivedThreadIds,
+        )
+
     private suspend fun invokeFtsMetadataQuery(
         boundedDao: BoundedMessageQueryDao,
         isAsc: Boolean,
@@ -2537,63 +2568,17 @@ class MessageSearchRepository private constructor(
         cursor: BoundedPageCursor,
     ): List<MessageMetaEntity> {
         val query =
-            if (isAsc) {
-                boundedDao::searchProviderBackedFtsPageAsc
-            } else {
-                boundedDao::searchProviderBackedFtsPage
-            }
-        return query(
-            ftsQuery,
-            params.minTimestampMillis,
-            params.maxTimestampMillis,
-            params.simSlot,
-            params.hasFallbackSubIds,
-            params.fallbackSubIds,
-            params.hasExcludedVaultAddresses,
-            params.excludedVaultAddresses,
-            params.attachmentsOnly,
-            params.imagesOnly,
-            params.unreadOnly,
-            params.contactFilterPattern,
-            params.isOutbound,
-            params.category,
-            params.customFolderName,
-            params.starredOnly,
-            params.archiveFilterMode,
-            params.archivedThreadIds,
-            cursor.timestamp,
-            cursor.id,
-            cursor.limit,
-        )
-    }
-
-    private fun interface FtsWithBodyPageQuery<R> {
-        @Suppress("LongParameterList")
-        suspend operator fun invoke(
-            ftsQuery: String,
-            minTimestampMillis: Long?,
-            maxTimestampMillis: Long?,
-            simSlot: Int?,
-            hasFallbackSubIds: Boolean,
-            fallbackSubIds: List<Int>,
-            hasExcludedVaultAddresses: Boolean,
-            excludedVaultAddresses: List<String>,
-            attachmentsOnly: Boolean,
-            imagesOnly: Boolean,
-            unreadOnly: Boolean,
-            contactFilterPattern: String?,
-            isOutbound: Boolean?,
-            amountOnly: Boolean,
-            linksOnly: Boolean,
-            category: String?,
-            customFolderName: String?,
-            starredOnly: Boolean,
-            archiveFilterMode: Int,
-            archivedThreadIds: List<Long>,
-            cursorTimestampMillis: Long?,
-            cursorId: Long,
-            limit: Int,
-        ): List<R>
+            FtsSearchSqlBuilder.buildMetadataPageQuery(
+                spec = buildFtsSearchQuerySpec(ftsQuery, params),
+                cursor =
+                    FtsSearchPageCursor(
+                        isAsc = isAsc,
+                        cursorTimestampMillis = cursor.timestamp,
+                        cursorId = cursor.id,
+                        limit = cursor.limit,
+                    ),
+            )
+        return boundedDao.searchProviderBackedFtsMetadataRaw(query)
     }
 
     private fun interface OutboundWithBodyPageQuery {
@@ -2652,34 +2637,6 @@ class MessageSearchRepository private constructor(
         ): List<ProviderBackedSearchRow>
     }
 
-    private fun interface ThreadFtsWithBodyPageQuery {
-        @Suppress("LongParameterList")
-        suspend operator fun invoke(
-            threadId: Long,
-            ftsQuery: String,
-            minTimestampMillis: Long?,
-            maxTimestampMillis: Long?,
-            simSlot: Int?,
-            hasFallbackSubIds: Boolean,
-            fallbackSubIds: List<Int>,
-            hasExcludedVaultAddresses: Boolean,
-            excludedVaultAddresses: List<String>,
-            attachmentsOnly: Boolean,
-            imagesOnly: Boolean,
-            unreadOnly: Boolean,
-            contactFilterPattern: String?,
-            isOutbound: Boolean?,
-            amountOnly: Boolean,
-            linksOnly: Boolean,
-            category: String?,
-            customFolderName: String?,
-            starredOnly: Boolean,
-            cursorTimestampMillis: Long?,
-            cursorMessageMetaId: Long,
-            limit: Int,
-        ): List<ProviderBackedSearchRow>
-    }
-
     private suspend fun invokeFtsWithBodyQuery(
         boundedDao: BoundedMessageQueryDao,
         isAsc: Boolean,
@@ -2688,36 +2645,17 @@ class MessageSearchRepository private constructor(
         cursor: BoundedPageCursor,
     ): List<ProviderBackedSearchRow> {
         val query =
-            if (isAsc) {
-                FtsWithBodyPageQuery(boundedDao::searchProviderBackedFtsWithBodyPageAsc)
-            } else {
-                FtsWithBodyPageQuery(boundedDao::searchProviderBackedFtsWithBodyPage)
-            }
-        return query(
-            ftsQuery,
-            params.minTimestampMillis,
-            params.maxTimestampMillis,
-            params.simSlot,
-            params.hasFallbackSubIds,
-            params.fallbackSubIds,
-            params.hasExcludedVaultAddresses,
-            params.excludedVaultAddresses,
-            params.attachmentsOnly,
-            params.imagesOnly,
-            params.unreadOnly,
-            params.contactFilterPattern,
-            params.isOutbound,
-            params.amountOnly,
-            params.linksOnly,
-            params.category,
-            params.customFolderName,
-            params.starredOnly,
-            params.archiveFilterMode,
-            params.archivedThreadIds,
-            cursor.timestamp,
-            cursor.id,
-            cursor.limit,
-        )
+            FtsSearchSqlBuilder.buildWithBodyPageQuery(
+                spec = buildFtsSearchQuerySpec(ftsQuery, params),
+                cursor =
+                    FtsSearchPageCursor(
+                        isAsc = isAsc,
+                        cursorTimestampMillis = cursor.timestamp,
+                        cursorId = cursor.id,
+                        limit = cursor.limit,
+                    ),
+            )
+        return boundedDao.searchProviderBackedFtsWithBodyRaw(query)
     }
 
     private suspend fun invokeFtsGroupedQuery(
@@ -2728,36 +2666,17 @@ class MessageSearchRepository private constructor(
         cursor: BoundedPageCursor,
     ): List<ProviderBackedConversationSearchRow> {
         val query =
-            if (isAsc) {
-                FtsWithBodyPageQuery(boundedDao::searchProviderBackedFtsGroupedPageAsc)
-            } else {
-                FtsWithBodyPageQuery(boundedDao::searchProviderBackedFtsGroupedPageDesc)
-            }
-        return query(
-            ftsQuery,
-            params.minTimestampMillis,
-            params.maxTimestampMillis,
-            params.simSlot,
-            params.hasFallbackSubIds,
-            params.fallbackSubIds,
-            params.hasExcludedVaultAddresses,
-            params.excludedVaultAddresses,
-            params.attachmentsOnly,
-            params.imagesOnly,
-            params.unreadOnly,
-            params.contactFilterPattern,
-            params.isOutbound,
-            params.amountOnly,
-            params.linksOnly,
-            params.category,
-            params.customFolderName,
-            params.starredOnly,
-            params.archiveFilterMode,
-            params.archivedThreadIds,
-            cursor.timestamp,
-            cursor.id,
-            cursor.limit,
-        )
+            FtsSearchSqlBuilder.buildGroupedPageQuery(
+                spec = buildFtsSearchQuerySpec(ftsQuery, params),
+                cursor =
+                    FtsSearchPageCursor(
+                        isAsc = isAsc,
+                        cursorTimestampMillis = cursor.timestamp,
+                        cursorId = cursor.id,
+                        limit = cursor.limit,
+                    ),
+            )
+        return boundedDao.searchProviderBackedFtsGroupedRaw(query)
     }
 
     private suspend fun invokeOutboundMetadataQuery(
@@ -2981,35 +2900,18 @@ class MessageSearchRepository private constructor(
         limit: Int,
     ): List<ProviderBackedSearchRow> {
         val query =
-            if (isAsc) {
-                ThreadFtsWithBodyPageQuery(boundedDao::searchProviderBackedThreadFtsWithBodyPageAsc)
-            } else {
-                ThreadFtsWithBodyPageQuery(boundedDao::searchProviderBackedThreadFtsWithBodyPageDesc)
-            }
-        return query(
-            threadId,
-            ftsQuery,
-            params.minTimestampMillis,
-            params.maxTimestampMillis,
-            params.simSlot,
-            params.hasFallbackSubIds,
-            params.fallbackSubIds,
-            params.hasExcludedVaultAddresses,
-            params.excludedVaultAddresses,
-            params.attachmentsOnly,
-            params.imagesOnly,
-            params.unreadOnly,
-            params.contactFilterPattern,
-            params.isOutbound,
-            params.amountOnly,
-            params.linksOnly,
-            params.category,
-            params.customFolderName,
-            params.starredOnly,
-            cursorTimestamp,
-            cursorMetaId,
-            limit,
-        )
+            FtsSearchSqlBuilder.buildThreadWithBodyPageQuery(
+                threadId = threadId,
+                spec = buildFtsSearchQuerySpec(ftsQuery, params),
+                cursor =
+                    FtsSearchPageCursor(
+                        isAsc = isAsc,
+                        cursorTimestampMillis = cursorTimestamp,
+                        cursorId = cursorMetaId,
+                        limit = limit,
+                    ),
+            )
+        return boundedDao.searchProviderBackedThreadFtsWithBodyRaw(query)
     }
 
     private suspend fun invokeThreadFilteredWithBodyQuery(
@@ -3045,34 +2947,22 @@ class MessageSearchRepository private constructor(
         )
 
     private suspend fun invokeThreadsBatchFtsWithBodyQuery(
-        query: ThreadsBatchFtsWithBodyQuery,
+        boundedDao: BoundedMessageQueryDao,
+        isAsc: Boolean,
         threadIds: List<Long>,
         ftsQuery: String,
         params: BoundedSqlFilterParams,
         limit: Int,
-    ): List<ProviderBackedSearchRow> =
-        query(
-            threadIds,
-            ftsQuery,
-            params.minTimestampMillis,
-            params.maxTimestampMillis,
-            params.simSlot,
-            params.hasFallbackSubIds,
-            params.fallbackSubIds,
-            params.hasExcludedVaultAddresses,
-            params.excludedVaultAddresses,
-            params.attachmentsOnly,
-            params.imagesOnly,
-            params.unreadOnly,
-            params.contactFilterPattern,
-            params.isOutbound,
-            params.amountOnly,
-            params.linksOnly,
-            params.category,
-            params.customFolderName,
-            params.starredOnly,
-            limit,
-        )
+    ): List<ProviderBackedSearchRow> {
+        val query =
+            FtsSearchSqlBuilder.buildThreadsBatchWithBodyQuery(
+                threadIds = threadIds,
+                spec = buildFtsSearchQuerySpec(ftsQuery, params),
+                isAsc = isAsc,
+                limit = limit,
+            )
+        return boundedDao.searchProviderBackedThreadsFtsWithBodyRaw(query)
+    }
 
     private suspend fun invokeThreadsBatchFilteredWithBodyQuery(
         query: ThreadsBatchFilteredWithBodyQuery,
@@ -4901,30 +4791,6 @@ private typealias ThreadFilteredWithBodyPageQuery =
         Boolean,
         Long?,
         Long,
-        Int,
-    ) -> List<ProviderBackedSearchRow>
-
-private typealias ThreadsBatchFtsWithBodyQuery =
-    suspend (
-        List<Long>,
-        String,
-        Long?,
-        Long?,
-        Int?,
-        Boolean,
-        List<Int>,
-        Boolean,
-        List<String>,
-        Boolean,
-        Boolean,
-        Boolean,
-        String?,
-        Boolean?,
-        Boolean,
-        Boolean,
-        String?,
-        String?,
-        Boolean,
         Int,
     ) -> List<ProviderBackedSearchRow>
 

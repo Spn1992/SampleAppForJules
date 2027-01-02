@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.search
 import android.content.Context
 import android.os.Build
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
@@ -497,6 +498,11 @@ class BoundedSearchOutboundAndFolderFastPathTest {
             auditFolderPageCalls = 0
             providerIdsMetaCalls = 0
             providerIdsBodyCalls = 0
+        }
+
+        override suspend fun searchProviderBackedFtsMetadataRaw(query: SupportSQLiteQuery): List<MessageMetaEntity> {
+            ftsMetaCalls++
+            return delegate.searchProviderBackedFtsMetadataRaw(query)
         }
 
         override suspend fun searchProviderBackedFtsPage(

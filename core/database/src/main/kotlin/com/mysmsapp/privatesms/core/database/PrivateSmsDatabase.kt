@@ -4156,6 +4156,29 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v79 -> v80 (Wave N1425): Non-destructive idempotent schema migration adding composite keyset
+     * indexes `index_sms_message_meta_senderAddress_smsId` on `sms_message_meta(senderAddress, smsId)`
+     * and `index_message_meta_storage_state_protocol_normalized_address_message_meta_id` on
+     * `message_meta(storage_state, protocol, normalized_address, message_meta_id)` so per-key rule
+     * rematerialization pagination performs index-ordered seeks without temporary B-tree sorting.
+     */
+    val MIGRATION_79_80: Migration =
+        object : Migration(79, 80) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_sms_message_meta_senderAddress_smsId` " +
+                        "ON `sms_message_meta` (`senderAddress`, `smsId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_message_meta_storage_state_protocol_normalized_address_message_meta_id` " +
+                        "ON `message_meta` (`storage_state`, `protocol`, `normalized_address`, `message_meta_id`)",
+                )
+            }
+        }
+
     private fun readTableColumns(
         db: SupportSQLiteDatabase,
         tableName: String,
@@ -4275,6 +4298,7 @@ object DatabaseMigrations {
             MIGRATION_76_77,
             MIGRATION_77_78,
             MIGRATION_78_79,
+            MIGRATION_79_80,
         )
 }
 
@@ -4335,7 +4359,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 79,
+    version = 80,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

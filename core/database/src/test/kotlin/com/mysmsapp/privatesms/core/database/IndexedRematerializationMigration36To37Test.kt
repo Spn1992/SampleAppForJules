@@ -124,9 +124,12 @@ class IndexedRematerializationMigration36To37Test {
                         .replace(":afterMessageMetaId", "0")
                         .replace(":limit", "200"),
                 )
+            val providerKeysetIndexName =
+                "index_message_meta_storage_state_protocol_normalized_address_message_meta_id"
             assertTrue(
-                "Provider-backed sender query must use $MESSAGE_META_INDEX_NAME:\n$providerSenderPlan",
-                providerSenderPlan.contains(MESSAGE_META_INDEX_NAME, ignoreCase = true),
+                "Provider-backed sender query must use $MESSAGE_META_INDEX_NAME or $providerKeysetIndexName:\n$providerSenderPlan",
+                providerSenderPlan.contains(MESSAGE_META_INDEX_NAME, ignoreCase = true) ||
+                    providerSenderPlan.contains(providerKeysetIndexName, ignoreCase = true),
             )
             assertFalse(
                 "Provider-backed sender query must not full-scan message_meta:\n$providerSenderPlan",
@@ -177,9 +180,11 @@ class IndexedRematerializationMigration36To37Test {
                         .replace(":afterSmsId", "''")
                         .replace(":limit", "200"),
                 )
+            val passbookKeysetIndexName = "index_sms_message_meta_senderAddress_smsId"
             assertTrue(
-                "Passbook sender query must use $PASSBOOK_SENDER_INDEX_NAME:\n$passbookSenderPlan",
-                passbookSenderPlan.contains(PASSBOOK_SENDER_INDEX_NAME, ignoreCase = true),
+                "Passbook sender query must use $PASSBOOK_SENDER_INDEX_NAME or $passbookKeysetIndexName:\n$passbookSenderPlan",
+                passbookSenderPlan.contains(PASSBOOK_SENDER_INDEX_NAME, ignoreCase = true) ||
+                    passbookSenderPlan.contains(passbookKeysetIndexName, ignoreCase = true),
             )
             assertFalse(
                 "Passbook sender query must not scan sms_message_meta:\n$passbookSenderPlan",
