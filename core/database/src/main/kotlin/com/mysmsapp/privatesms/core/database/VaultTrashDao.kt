@@ -344,6 +344,115 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     @Query(
         """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND thread_id = :threadId
+            LIMIT 1
+        )
+        """,
+    )
+    suspend fun existsTrashedThreadById(threadId: Long): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND normalized_address = :normalizedAddress
+            LIMIT 1
+        )
+        """,
+    )
+    suspend fun existsTrashedByNormalizedAddress(normalizedAddress: String): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND normalized_address IN (:normalizedAddresses)
+            LIMIT 1
+        )
+        """,
+    )
+    suspend fun existsTrashedByNormalizedAddressesChunk(normalizedAddresses: List<String>): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND thread_id = :threadId
+            UNION ALL
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND normalized_address = :normalizedAddress
+        )
+        """,
+    )
+    suspend fun existsTrashedByThreadIdOrNormalizedAddress(
+        threadId: Long,
+        normalizedAddress: String,
+    ): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND thread_id = :threadId
+            UNION ALL
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND normalized_address IN (:normalizedAddresses)
+        )
+        """,
+    )
+    suspend fun existsTrashedByThreadIdOrNormalizedAddressesChunk(
+        threadId: Long,
+        normalizedAddresses: List<String>,
+    ): Boolean
+
+    @Suppress("ReturnCount")
+    suspend fun isThreadOrNormalizedAddressesTrashed(
+        threadId: Long?,
+        normalizedAddresses: Collection<String>,
+    ): Boolean {
+        val validThreadId = threadId?.takeIf { it > 0L }
+        val distinctAddresses =
+            normalizedAddresses
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
+        if (validThreadId == null && distinctAddresses.isEmpty()) return false
+        if (distinctAddresses.isEmpty()) return existsTrashedThreadById(validThreadId!!)
+        if (distinctAddresses.size == 1) {
+            return if (validThreadId != null) {
+                existsTrashedByThreadIdOrNormalizedAddress(validThreadId, distinctAddresses[0])
+            } else {
+                existsTrashedByNormalizedAddress(distinctAddresses[0])
+            }
+        }
+        if (distinctAddresses.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+            return if (validThreadId != null) {
+                existsTrashedByThreadIdOrNormalizedAddressesChunk(validThreadId, distinctAddresses)
+            } else {
+                existsTrashedByNormalizedAddressesChunk(distinctAddresses)
+            }
+        }
+        if (validThreadId != null && existsTrashedThreadById(validThreadId)) {
+            return true
+        }
+        return distinctAddresses.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).any { chunk ->
+            existsTrashedByNormalizedAddressesChunk(chunk)
+        }
+    }
+
+    @Query(
+        """
         SELECT DISTINCT thread_id FROM message_meta
         WHERE thread_id IN (:threadIds)
           AND storage_state = :state

@@ -516,7 +516,7 @@ class ConversationShortcutManagerTest {
                     lastSyncedSignature = AtomicReference(null),
                     contactsResolverProvider = { fakeContacts },
                 )
-                assertEquals(1, batchCalls.get())
+                assertEquals(2, batchCalls.get())
                 val published = ShortcutManagerCompat.getDynamicShortcuts(context)
                 assertEquals(listOf("Alice"), published.map { it.shortLabel.toString() })
             } finally {

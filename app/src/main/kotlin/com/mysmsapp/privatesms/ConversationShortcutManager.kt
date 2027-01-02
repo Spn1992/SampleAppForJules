@@ -35,6 +35,37 @@ internal enum class PinConversationShortcutResult {
     INELIGIBLE,
 }
 
+internal data class ShortcutSuppressionPolicy(
+    val isAuthStateHydrated: Boolean,
+    val isAppLockEnabled: Boolean,
+    val hasPinStorageReadError: Boolean = false,
+    val isDisguisedLauncherAliasActive: Boolean = false,
+    val isDecoyVaultActive: Boolean = false,
+) {
+    val isSuppressed: Boolean
+        get() =
+            !isAuthStateHydrated ||
+                isAppLockEnabled ||
+                hasPinStorageReadError ||
+                isDisguisedLauncherAliasActive ||
+                isDecoyVaultActive
+}
+
+private fun areShortcutsSuppressed(
+    isAppLockEnabled: Boolean,
+    isAuthStateHydrated: Boolean,
+    hasPinStorageReadError: Boolean,
+    isDisguisedLauncherAliasActive: Boolean = false,
+    isDecoyVaultActive: Boolean = false,
+): Boolean =
+    ShortcutSuppressionPolicy(
+        isAuthStateHydrated = isAuthStateHydrated,
+        isAppLockEnabled = isAppLockEnabled,
+        hasPinStorageReadError = hasPinStorageReadError,
+        isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
+        isDecoyVaultActive = isDecoyVaultActive,
+    ).isSuppressed
+
 /**
  * Manages Android dynamic and pinned launcher conversation shortcuts via [ShortcutManagerCompat]
  * without any new permissions or dependencies.
@@ -44,6 +75,9 @@ internal enum class PinConversationShortcutResult {
  * are never leaked on the home screen or launcher.
  */
 internal object ConversationShortcutManager {
+    private val sha256DigestThreadLocal: ThreadLocal<MessageDigest> =
+        ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
+
     fun shortcutIdForConversation(
         threadId: Long,
         senderAddress: String,
@@ -57,26 +91,14 @@ internal object ConversationShortcutManager {
                 val key = normalized.ifEmpty { fallback }
                 if (key.isEmpty()) return null else "sender:$key"
             }
-        val digest =
-            MessageDigest
-                .getInstance("SHA-256")
-                .digest(canonicalKey.toByteArray(Charsets.UTF_8))
+        val messageDigest = sha256DigestThreadLocal.get() ?: MessageDigest.getInstance("SHA-256")
+        messageDigest.reset()
+        val digest = messageDigest.digest(canonicalKey.toByteArray(Charsets.UTF_8))
         val hex = digest.toHexString(startIndex = 0, endIndex = SHORTCUT_HASH_HEX_LENGTH / 2)
         return "$LAUNCHER_CONVERSATION_SHORTCUT_PREFIX$hex"
     }
 
-    private fun areShortcutsSuppressed(
-        isAppLockEnabled: Boolean,
-        isAuthStateHydrated: Boolean,
-        hasPinStorageReadError: Boolean,
-        isDisguisedLauncherAliasActive: Boolean = false,
-        isDecoyVaultActive: Boolean = false,
-    ): Boolean =
-        !isAuthStateHydrated ||
-            isAppLockEnabled ||
-            hasPinStorageReadError ||
-            isDisguisedLauncherAliasActive ||
-            isDecoyVaultActive
+    fun areShortcutsSuppressed(policy: ShortcutSuppressionPolicy): Boolean = policy.isSuppressed
 
     @Suppress("LongParameterList")
     fun selectCandidates(
@@ -91,6 +113,7 @@ internal object ConversationShortcutManager {
         maxCount: Int = MAX_DYNAMIC_CONVERSATION_SHORTCUTS,
         isDisguisedLauncherAliasActive: Boolean = false,
         isDecoyVaultActive: Boolean = false,
+        trashedNormalizedAddresses: Set<String> = emptySet(),
     ): List<ConversationShortcutCandidate> {
         val suppressed =
             areShortcutsSuppressed(
@@ -109,19 +132,21 @@ internal object ConversationShortcutManager {
             .filter { !it.isArchived }
             .filter { it.senderAddress.isNotBlank() }
             .filter { thread ->
-                isEligibleForShortcut(
+                isCheaplyEligibleForShortcut(
                     thread = thread,
                     vaultedThreadIds = vaultedThreadIds,
                     vaultedNormalizedAddresses = vaultedNormalizedAddresses,
                     trashedThreadIds = trashedThreadIds,
-                    isBlocked = isBlocked,
+                    trashedNormalizedAddresses = trashedNormalizedAddresses,
                 )
             }.sortedWith(
                 compareByDescending<InboxThreadSummary> { it.isPinned }
                     .thenByDescending { it.timestampEpochMs },
             ).mapNotNull { thread ->
                 val shortcutId = shortcutIdForConversation(thread.threadId, thread.senderAddress) ?: return@mapNotNull null
-                if (!seenIds.add(shortcutId)) return@mapNotNull null
+                if (shortcutId in seenIds) return@mapNotNull null
+                if (isBlocked(thread)) return@mapNotNull null
+                seenIds.add(shortcutId)
                 val title = thread.displayTitle.trim().ifBlank { thread.senderAddress.trim() }
                 ConversationShortcutCandidate(
                     shortcutId = shortcutId,
@@ -214,8 +239,19 @@ internal object ConversationShortcutManager {
         vaultedNormalizedAddresses: Set<String> = emptySet(),
         trashedThreadIds: Set<Long> = emptySet(),
         isBlocked: Boolean = false,
+        trashedNormalizedAddresses: Set<String> = emptySet(),
+        isDisguisedLauncherAliasActive: Boolean = false,
+        isDecoyVaultActive: Boolean = false,
     ): PinConversationShortcutResult {
-        if (areShortcutsSuppressed(isAppLockEnabled, isAuthStateHydrated, hasPinStorageReadError)) {
+        val suppressed =
+            areShortcutsSuppressed(
+                isAppLockEnabled = isAppLockEnabled,
+                isAuthStateHydrated = isAuthStateHydrated,
+                hasPinStorageReadError = hasPinStorageReadError,
+                isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
+                isDecoyVaultActive = isDecoyVaultActive,
+            )
+        if (suppressed) {
             return PinConversationShortcutResult.SUPPRESSED
         }
         val trimmedSender = senderAddress.trim()
@@ -225,7 +261,10 @@ internal object ConversationShortcutManager {
                 trimmedSender.isEmpty() ||
                 isBlocked ||
                 (threadId > 0L && (threadId in vaultedThreadIds || threadId in trashedThreadIds)) ||
-                (normalizedSender.isNotEmpty() && normalizedSender in vaultedNormalizedAddresses)
+                (
+                    normalizedSender.isNotEmpty() &&
+                        (normalizedSender in vaultedNormalizedAddresses || normalizedSender in trashedNormalizedAddresses)
+                )
         if (isThreadIneligible) {
             return PinConversationShortcutResult.INELIGIBLE
         }
@@ -357,18 +396,23 @@ internal object ConversationShortcutManager {
     }
 }
 
-private fun isEligibleForShortcut(
+private fun isCheaplyEligibleForShortcut(
     thread: InboxThreadSummary,
     vaultedThreadIds: Set<Long>,
     vaultedNormalizedAddresses: Set<String>,
     trashedThreadIds: Set<Long>,
-    isBlocked: (InboxThreadSummary) -> Boolean,
+    trashedNormalizedAddresses: Set<String>,
 ): Boolean {
     if (thread.threadId > 0L && thread.threadId in vaultedThreadIds) return false
     if (thread.threadId > 0L && thread.threadId in trashedThreadIds) return false
     val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(thread.senderAddress)
-    if (normalizedSender.isNotEmpty() && normalizedSender in vaultedNormalizedAddresses) return false
-    return !isBlocked(thread)
+    if (
+        normalizedSender.isNotEmpty() &&
+        (normalizedSender in vaultedNormalizedAddresses || normalizedSender in trashedNormalizedAddresses)
+    ) {
+        return false
+    }
+    return true
 }
 
 private fun buildShortcutInfo(

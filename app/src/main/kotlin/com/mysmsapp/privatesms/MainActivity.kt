@@ -2278,13 +2278,21 @@ class MainActivity : FragmentActivity() {
                                         visibleDisplayThreads,
                                         isAppLockRequired,
                                         isAuthStateHydrated,
+                                        securityState.hasPinStorageReadError,
                                         activeLauncherIconPreset,
                                         vaultSessionMode,
                                     ) {
                                         val isDisguisedAlias = activeLauncherIconPreset != LauncherIconPreset.DEFAULT
                                         val isDecoyVaultActive = vaultSessionMode == VaultSessionMode.UNLOCKED_DECOY
-                                        val isPrivacyModeActive = isDisguisedAlias || isDecoyVaultActive
-                                        if (isAuthStateHydrated && !isAppLockRequired && !isPrivacyModeActive) {
+                                        val suppressionPolicy =
+                                            ShortcutSuppressionPolicy(
+                                                isAuthStateHydrated = isAuthStateHydrated,
+                                                isAppLockEnabled = isAppLockRequired,
+                                                hasPinStorageReadError = securityState.hasPinStorageReadError,
+                                                isDisguisedLauncherAliasActive = isDisguisedAlias,
+                                                isDecoyVaultActive = isDecoyVaultActive,
+                                            )
+                                        if (!suppressionPolicy.isSuppressed) {
                                             delay(LAUNCHER_SHORTCUT_SYNC_DEBOUNCE_MS)
                                         }
                                         withContext(Dispatchers.IO) {
@@ -2292,6 +2300,7 @@ class MainActivity : FragmentActivity() {
                                                 threads = visibleDisplayThreads,
                                                 isAppLockEnabled = isAppLockRequired,
                                                 isAuthStateHydrated = isAuthStateHydrated,
+                                                hasPinStorageReadError = securityState.hasPinStorageReadError,
                                                 isDisguisedLauncherAliasActive = isDisguisedAlias,
                                                 isDecoyVaultActive = isDecoyVaultActive,
                                             )
@@ -3420,19 +3429,38 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    val isDisguisedAliasForPin = activeLauncherIconPreset != LauncherIconPreset.DEFAULT
+                                    val isDecoyVaultActiveForPin = vaultSessionMode == VaultSessionMode.UNLOCKED_DECOY
+                                    val pinSuppressionPolicy =
+                                        ShortcutSuppressionPolicy(
+                                            isAuthStateHydrated = isAuthStateHydrated,
+                                            isAppLockEnabled = isAppLockRequired,
+                                            hasPinStorageReadError = securityState.hasPinStorageReadError,
+                                            isDisguisedLauncherAliasActive = isDisguisedAliasForPin,
+                                            isDecoyVaultActive = isDecoyVaultActiveForPin,
+                                        )
                                     val isPinShortcutActionAvailable =
                                         remember(
-                                            isAuthStateHydrated,
-                                            isAppLockRequired,
+                                            pinSuppressionPolicy,
                                             conversationState.isVaultOwnedThread,
                                             senderAddress,
                                         ) {
-                                            isAuthStateHydrated &&
-                                                !isAppLockRequired &&
-                                                !conversationState.isVaultOwnedThread &&
-                                                senderAddress.isNotBlank() &&
-                                                ConversationShortcutManager.canRequestPinShortcut(this@MainActivity)
+                                            isPinShortcutActionAvailable(
+                                                policy = pinSuppressionPolicy,
+                                                isVaultOwnedThread = conversationState.isVaultOwnedThread,
+                                                senderAddress = senderAddress,
+                                                canRequestPinShortcut =
+                                                    ConversationShortcutManager.canRequestPinShortcut(this@MainActivity),
+                                            )
                                         }
+                                    val isMmsConversationForPin =
+                                        conversationState.isGroupMmsThread || conversationState.mmsMetaByMessageId.isNotEmpty()
+                                    val latestConversationMessageBodyForPin =
+                                        conversationState.messages
+                                            .lastOrNull()
+                                            ?.sms
+                                            ?.body
+                                            .orEmpty()
 
                                     val conversationCallbacks =
                                         remember(
@@ -3441,6 +3469,9 @@ class MainActivity : FragmentActivity() {
                                             otpClipboardAutoClearSeconds,
                                             navController,
                                             isPinShortcutActionAvailable,
+                                            pinSuppressionPolicy,
+                                            isMmsConversationForPin,
+                                            latestConversationMessageBodyForPin,
                                             conversationState.headerDisplayTitle,
                                             conversationState.isVaultOwnedThread,
                                         ) {
@@ -3530,8 +3561,8 @@ class MainActivity : FragmentActivity() {
                                                                             conversationState.headerDisplayTitle.ifBlank {
                                                                                 senderAddress
                                                                             },
-                                                                        isAppLockEnabled = isAppLockRequired,
-                                                                        isAuthStateHydrated = isAuthStateHydrated,
+                                                                        isAppLockEnabled = pinSuppressionPolicy.isAppLockEnabled,
+                                                                        isAuthStateHydrated = pinSuppressionPolicy.isAuthStateHydrated,
                                                                         isVaultOwnedThread = conversationState.isVaultOwnedThread,
                                                                         vaultTrashDaoProvider = {
                                                                             privateSmsDatabase.get().vaultTrashDao()
@@ -3542,6 +3573,24 @@ class MainActivity : FragmentActivity() {
                                                                                 privateSmsDatabase.get().vaultTrashDao(),
                                                                                 privateSmsDatabase.get().appMetadataDao(),
                                                                             )
+                                                                        },
+                                                                        hasPinStorageReadError =
+                                                                            pinSuppressionPolicy.hasPinStorageReadError,
+                                                                        isDisguisedLauncherAliasActive =
+                                                                            pinSuppressionPolicy.isDisguisedLauncherAliasActive,
+                                                                        isDecoyVaultActive = pinSuppressionPolicy.isDecoyVaultActive,
+                                                                        isMmsThread = isMmsConversationForPin,
+                                                                        messageBody = latestConversationMessageBodyForPin,
+                                                                        contactsResolverProvider = { contactsResolver },
+                                                                        threadParticipantsLoader = { targetThreadId ->
+                                                                            telephonyThreadRepository
+                                                                                .get()
+                                                                                .loadThreadParticipants(targetThreadId)
+                                                                        },
+                                                                        selfNumbersProvider = {
+                                                                            activeSimProvider.get().getActiveSims().mapNotNull { slot ->
+                                                                                slot.phoneNumber?.trim()?.takeIf(String::isNotEmpty)
+                                                                            }
                                                                         },
                                                                     )
                                                                 conversationViewModel.showActionFeedback(feedback)
@@ -4529,10 +4578,12 @@ class MainActivity : FragmentActivity() {
         clearNotificationDestinationIntentExtras(target)
     }
 
+    @Suppress("LongParameterList")
     private suspend fun syncLauncherShortcutsAndWidget(
         threads: List<InboxThreadSummary>,
         isAppLockEnabled: Boolean,
         isAuthStateHydrated: Boolean,
+        hasPinStorageReadError: Boolean = false,
         isDisguisedLauncherAliasActive: Boolean = false,
         isDecoyVaultActive: Boolean = false,
     ) {
@@ -4548,9 +4599,18 @@ class MainActivity : FragmentActivity() {
                 val db = privateSmsDatabase.get()
                 VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
             },
+            hasPinStorageReadError = hasPinStorageReadError,
             isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
             isDecoyVaultActive = isDecoyVaultActive,
             contactsResolverProvider = { contactsResolver },
+            threadParticipantsBatchLoader = { threadIds ->
+                telephonyThreadRepository.get().loadThreadParticipantsBatch(threadIds)
+            },
+            selfNumbersProvider = {
+                activeSimProvider.get().getActiveSims().mapNotNull { slot ->
+                    slot.phoneNumber?.trim()?.takeIf(String::isNotEmpty)
+                }
+            },
         )
     }
 
@@ -4617,6 +4677,23 @@ internal data class ShortcutFilterInputs(
         return runCatchingNonCancellation { contactsResolver.resolveSavedContactStatus(uniqueSenders) }
             .getOrDefault(emptyMap())
     }
+
+    fun createLazySavedContactLookup(): (String) -> Boolean {
+        if (!blockSnapshot.hasBodyRules) return { false }
+        val cache = HashMap<String, Boolean>()
+        return { address ->
+            val trimmed = address.trim()
+            if (trimmed.isEmpty()) {
+                false
+            } else {
+                cache.getOrPut(trimmed) {
+                    runCatchingNonCancellation {
+                        contactsResolver.resolveSavedContactStatus(listOf(trimmed))[trimmed] == true
+                    }.getOrDefault(false)
+                }
+            }
+        }
+    }
 }
 
 internal suspend fun loadShortcutFilterInputs(
@@ -4677,6 +4754,132 @@ private fun buildLauncherShortcutSyncSignature(
         revokedSenderAddresses = revokedSenderAddresses,
     )
 
+internal fun isPinShortcutActionAvailable(
+    policy: ShortcutSuppressionPolicy,
+    isVaultOwnedThread: Boolean,
+    senderAddress: String,
+    canRequestPinShortcut: Boolean,
+): Boolean =
+    !ConversationShortcutManager.areShortcutsSuppressed(policy) &&
+        !isVaultOwnedThread &&
+        senderAddress.isNotBlank() &&
+        canRequestPinShortcut
+
+private data class ShortcutMmsParticipantFilterResult(
+    val participantsByThreadId: Map<Long, List<String>>,
+    val disqualifiedThreadIds: MutableSet<Long>,
+)
+
+private fun isCandidateMmsThreadForParticipantCheck(
+    thread: InboxThreadSummary,
+    inputs: ShortcutFilterInputs,
+): Boolean {
+    if (!thread.isMms || thread.threadId <= 0L) return false
+    if (thread.isArchived || thread.senderAddress.isBlank()) return false
+    if (thread.threadId in inputs.vaultedIds || thread.threadId in inputs.trashedIds) {
+        return false
+    }
+    val normalized = SenderAddressNormalizer.DEFAULT.normalize(thread.senderAddress)
+    return normalized.isEmpty() || (normalized !in inputs.vaultedAddresses && normalized !in inputs.trashedAddresses)
+}
+
+private fun isShortcutMmsParticipantDisqualified(
+    participant: String,
+    inputs: ShortcutFilterInputs,
+): Boolean {
+    if (participant.isEmpty()) return true
+    val normalized = SenderAddressNormalizer.DEFAULT.normalize(participant)
+    val isVaultedOrTrashed =
+        normalized.isNotEmpty() &&
+            (normalized in inputs.vaultedAddresses || normalized in inputs.trashedAddresses)
+    return isVaultedOrTrashed || inputs.matcher.isBlocked(inputs.blockSnapshot, participant)
+}
+
+private suspend fun loadShortcutMmsParticipantFilterResult(
+    threads: List<InboxThreadSummary>,
+    inputs: ShortcutFilterInputs,
+    threadParticipantsBatchLoader: (suspend (Collection<Long>) -> Map<Long, List<String>>)?,
+    selfNumbersProvider: (() -> Collection<String>)?,
+): ShortcutMmsParticipantFilterResult {
+    val disqualifiedThreadIds = LinkedHashSet<Long>()
+    val candidateIds =
+        threads
+            .asSequence()
+            .filter { isCandidateMmsThreadForParticipantCheck(it, inputs) }
+            .map { it.threadId }
+            .distinct()
+            .toList()
+    if (candidateIds.isEmpty()) {
+        return ShortcutMmsParticipantFilterResult(emptyMap(), disqualifiedThreadIds)
+    }
+    val rawParticipantsByThread =
+        threadParticipantsBatchLoader?.let { loader ->
+            runCatchingNonCancellation { loader(candidateIds) }.getOrNull()
+        }
+    if (rawParticipantsByThread == null) {
+        disqualifiedThreadIds.addAll(candidateIds)
+        return ShortcutMmsParticipantFilterResult(emptyMap(), disqualifiedThreadIds)
+    }
+    val selfNumbers =
+        runCatchingNonCancellation {
+            selfNumbersProvider?.invoke().orEmpty()
+        }.getOrDefault(emptyList())
+    val eligibleParticipantsByThread = HashMap<Long, List<String>>(candidateIds.size)
+    for (threadId in candidateIds) {
+        val rawParticipants = rawParticipantsByThread[threadId].orEmpty()
+        val trimmedParticipants =
+            ActiveSimProvider
+                .filterOutSelfNumbers(rawParticipants, selfNumbers)
+                .map { it.trim() }
+        if (trimmedParticipants.isEmpty() || trimmedParticipants.any { isShortcutMmsParticipantDisqualified(it, inputs) }) {
+            disqualifiedThreadIds.add(threadId)
+        } else {
+            eligibleParticipantsByThread[threadId] = trimmedParticipants
+        }
+    }
+    return ShortcutMmsParticipantFilterResult(
+        participantsByThreadId = eligibleParticipantsByThread,
+        disqualifiedThreadIds = disqualifiedThreadIds,
+    )
+}
+
+private fun isShortcutThreadBlocked(
+    thread: InboxThreadSummary,
+    inputs: ShortcutFilterInputs,
+    mmsFilterResult: ShortcutMmsParticipantFilterResult,
+    isSavedContact: (String) -> Boolean,
+): Boolean {
+    val senderBlocked =
+        inputs.matcher.isBlocked(
+            snapshot = inputs.blockSnapshot,
+            senderAddress = thread.senderAddress,
+            messageBody = thread.snippet,
+            isSavedContact = isSavedContact(thread.senderAddress),
+        )
+    if (senderBlocked) {
+        if (thread.isMms && thread.threadId > 0L) {
+            mmsFilterResult.disqualifiedThreadIds.add(thread.threadId)
+        }
+        return true
+    }
+    if (!thread.isMms || thread.threadId <= 0L) return false
+    val participants = mmsFilterResult.participantsByThreadId[thread.threadId]
+    val memberBlocked =
+        participants.isNullOrEmpty() ||
+            participants.any { participant ->
+                inputs.matcher.isBlocked(
+                    snapshot = inputs.blockSnapshot,
+                    senderAddress = participant,
+                    messageBody = thread.snippet,
+                    isSavedContact = isSavedContact(participant),
+                )
+            }
+    if (memberBlocked) {
+        mmsFilterResult.disqualifiedThreadIds.add(thread.threadId)
+    }
+    return memberBlocked
+}
+
 @Suppress("LongParameterList", "ReturnCount")
 internal suspend fun syncLauncherShortcuts(
     context: Context,
@@ -4708,14 +4911,24 @@ internal suspend fun syncLauncherShortcuts(
     isDisguisedLauncherAliasActive: Boolean = false,
     isDecoyVaultActive: Boolean = false,
     contactsResolverProvider: (() -> ContactsResolver)? = null,
+    hasPinStorageReadError: Boolean = false,
+    threadParticipantsBatchLoader: (suspend (Collection<Long>) -> Map<Long, List<String>>)? = null,
+    selfNumbersProvider: (() -> Collection<String>)? = null,
 ): Boolean {
     fun failClosed(): Boolean {
         lastSyncedSignature.set(null)
         onClearAllShortcuts(context)
         return false
     }
-    val isPrivacySuppressed = isDisguisedLauncherAliasActive || isDecoyVaultActive
-    if (!isAuthStateHydrated || isAppLockEnabled || isPrivacySuppressed) {
+    val suppressionPolicy =
+        ShortcutSuppressionPolicy(
+            isAuthStateHydrated = isAuthStateHydrated,
+            isAppLockEnabled = isAppLockEnabled,
+            hasPinStorageReadError = hasPinStorageReadError,
+            isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
+            isDecoyVaultActive = isDecoyVaultActive,
+        )
+    if (ConversationShortcutManager.areShortcutsSuppressed(suppressionPolicy)) {
         return failClosed()
     }
     val inputs =
@@ -4725,26 +4938,26 @@ internal suspend fun syncLauncherShortcuts(
             vaultMembershipResolverProvider = vaultMembershipResolverProvider,
             contactsResolverProvider = contactsResolverProvider,
         ) ?: return failClosed()
-    val savedStatusBySender = inputs.resolveSavedContactsForBodyRules(threads.map { it.senderAddress })
+    val mmsFilterResult =
+        loadShortcutMmsParticipantFilterResult(
+            threads = threads,
+            inputs = inputs,
+            threadParticipantsBatchLoader = threadParticipantsBatchLoader,
+            selfNumbersProvider = selfNumbersProvider,
+        )
+    val isSavedContact = inputs.createLazySavedContactLookup()
     val candidates =
         ConversationShortcutManager.selectCandidates(
             threads = threads,
             isAppLockEnabled = false,
             isAuthStateHydrated = true,
-            vaultedThreadIds = inputs.vaultedIds,
+            vaultedThreadIds = inputs.vaultedIds + mmsFilterResult.disqualifiedThreadIds,
             vaultedNormalizedAddresses = inputs.vaultedAddresses,
             trashedThreadIds = inputs.trashedIds,
-            isBlocked = { thread ->
-                val trimmedSender = thread.senderAddress.trim()
-                inputs.matcher.isBlocked(
-                    snapshot = inputs.blockSnapshot,
-                    senderAddress = thread.senderAddress,
-                    messageBody = thread.snippet,
-                    isSavedContact = savedStatusBySender[trimmedSender] == true,
-                )
-            },
+            trashedNormalizedAddresses = inputs.trashedAddresses,
+            isBlocked = { thread -> isShortcutThreadBlocked(thread, inputs, mmsFilterResult, isSavedContact) },
         )
-    val revokedThreadIds = inputs.vaultedIds + inputs.trashedIds
+    val revokedThreadIds = inputs.vaultedIds + inputs.trashedIds + mmsFilterResult.disqualifiedThreadIds
     val revokedSenderAddresses = inputs.vaultedAddresses + inputs.trashedAddresses
     val nextSignature = buildLauncherShortcutSyncSignature(candidates, revokedThreadIds, revokedSenderAddresses)
     if (lastSyncedSignature.get() == nextSignature) return false
@@ -4754,6 +4967,87 @@ internal suspend fun syncLauncherShortcuts(
     }
     return synced
 }
+
+private data class MmsPinParticipantCheckRequest(
+    val threadId: Long,
+    val messageBody: String,
+    val threadParticipantsLoader: (suspend (Long) -> List<String>)?,
+    val selfNumbersProvider: (() -> Collection<String>)?,
+)
+
+@Suppress("ReturnCount")
+private suspend fun areMmsParticipantsEligibleForPin(
+    request: MmsPinParticipantCheckRequest,
+    inputs: ShortcutFilterInputs,
+    isSavedContact: (String) -> Boolean,
+): Boolean {
+    val loader = request.threadParticipantsLoader ?: return false
+    val rawParticipants =
+        runCatchingNonCancellation {
+            loader(request.threadId)
+        }.getOrNull() ?: return false
+    val selfNumbers =
+        runCatchingNonCancellation {
+            request.selfNumbersProvider?.invoke().orEmpty()
+        }.getOrDefault(emptyList())
+    val filteredParticipants = ActiveSimProvider.filterOutSelfNumbers(rawParticipants, selfNumbers)
+    if (filteredParticipants.isEmpty()) return false
+    return filteredParticipants.all { participant ->
+        val trimmed = participant.trim()
+        if (trimmed.isEmpty()) return@all false
+        val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
+        if (
+            normalized.isNotEmpty() &&
+            (normalized in inputs.vaultedAddresses || normalized in inputs.trashedAddresses)
+        ) {
+            return@all false
+        }
+        !inputs.matcher.isBlocked(
+            snapshot = inputs.blockSnapshot,
+            senderAddress = trimmed,
+            messageBody = request.messageBody,
+            isSavedContact = isSavedContact(trimmed),
+        )
+    }
+}
+
+private suspend fun isPinConversationBlocked(
+    senderAddress: String,
+    isMmsThread: Boolean,
+    mmsRequest: MmsPinParticipantCheckRequest,
+    inputs: ShortcutFilterInputs,
+): Boolean {
+    val isSavedContact = inputs.createLazySavedContactLookup()
+    val senderBlocked =
+        inputs.matcher.isBlocked(
+            snapshot = inputs.blockSnapshot,
+            senderAddress = senderAddress,
+            messageBody = mmsRequest.messageBody,
+            isSavedContact = isSavedContact(senderAddress),
+        )
+    if (senderBlocked) return true
+    if (!isMmsThread || mmsRequest.threadId <= 0L) return false
+    return withContext(Dispatchers.IO) {
+        !areMmsParticipantsEligibleForPin(
+            request = mmsRequest,
+            inputs = inputs,
+            isSavedContact = isSavedContact,
+        )
+    }
+}
+
+private fun pinShortcutFeedbackMessage(
+    context: Context,
+    result: PinConversationShortcutResult,
+): String =
+    when (result) {
+        PinConversationShortcutResult.PINNED -> context.getString(R.string.conversation_shortcut_pinned_feedback)
+        PinConversationShortcutResult.UNSUPPORTED_LAUNCHER ->
+            context.getString(R.string.conversation_shortcut_unsupported_feedback)
+        PinConversationShortcutResult.SUPPRESSED,
+        PinConversationShortcutResult.INELIGIBLE,
+        -> context.getString(R.string.conversation_shortcut_ineligible_feedback)
+    }
 
 @Suppress("LongParameterList")
 internal suspend fun requestPinConversationShortcutWithFeedback(
@@ -4767,48 +5061,70 @@ internal suspend fun requestPinConversationShortcutWithFeedback(
     vaultTrashDaoProvider: () -> VaultTrashDao,
     blockRuleMatcherProvider: () -> BlockRuleMatcher,
     vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
+    hasPinStorageReadError: Boolean = false,
+    isDisguisedLauncherAliasActive: Boolean = false,
+    isDecoyVaultActive: Boolean = false,
+    isMmsThread: Boolean = false,
+    messageBody: String = "",
+    contactsResolverProvider: (() -> ContactsResolver)? = null,
+    threadParticipantsLoader: (suspend (Long) -> List<String>)? = null,
+    selfNumbersProvider: (() -> Collection<String>)? = null,
 ): String {
-    val result =
-        if (!isAuthStateHydrated || isAppLockEnabled) {
-            PinConversationShortcutResult.SUPPRESSED
-        } else if (isVaultOwnedThread || senderAddress.isBlank()) {
-            PinConversationShortcutResult.INELIGIBLE
-        } else {
-            val inputs =
-                withContext(Dispatchers.IO) {
-                    loadShortcutFilterInputs(
-                        vaultTrashDaoProvider = vaultTrashDaoProvider,
-                        blockRuleMatcherProvider = blockRuleMatcherProvider,
-                        vaultMembershipResolverProvider = vaultMembershipResolverProvider,
-                    )
-                }
-            if (inputs == null) {
-                PinConversationShortcutResult.INELIGIBLE
-            } else {
-                val blocked = inputs.matcher.isBlocked(inputs.blockSnapshot, senderAddress)
-                ConversationShortcutManager.requestPinConversationShortcut(
-                    context = context,
-                    threadId = threadId,
-                    senderAddress = senderAddress,
-                    displayTitle = displayTitle,
-                    isAppLockEnabled = false,
-                    isAuthStateHydrated = true,
-                    isVaultOwnedThread = false,
-                    vaultedThreadIds = inputs.vaultedIds,
-                    vaultedNormalizedAddresses = inputs.vaultedAddresses,
-                    trashedThreadIds = inputs.trashedIds,
-                    isBlocked = blocked,
-                )
-            }
-        }
-    return when (result) {
-        PinConversationShortcutResult.PINNED -> context.getString(R.string.conversation_shortcut_pinned_feedback)
-        PinConversationShortcutResult.UNSUPPORTED_LAUNCHER ->
-            context.getString(R.string.conversation_shortcut_unsupported_feedback)
-        PinConversationShortcutResult.SUPPRESSED,
-        PinConversationShortcutResult.INELIGIBLE,
-        -> context.getString(R.string.conversation_shortcut_ineligible_feedback)
+    val suppressionPolicy =
+        ShortcutSuppressionPolicy(
+            isAuthStateHydrated = isAuthStateHydrated,
+            isAppLockEnabled = isAppLockEnabled,
+            hasPinStorageReadError = hasPinStorageReadError,
+            isDisguisedLauncherAliasActive = isDisguisedLauncherAliasActive,
+            isDecoyVaultActive = isDecoyVaultActive,
+        )
+    if (ConversationShortcutManager.areShortcutsSuppressed(suppressionPolicy)) {
+        return pinShortcutFeedbackMessage(context, PinConversationShortcutResult.SUPPRESSED)
     }
+    if (isVaultOwnedThread || senderAddress.isBlank()) {
+        return pinShortcutFeedbackMessage(context, PinConversationShortcutResult.INELIGIBLE)
+    }
+    val inputs =
+        withContext(Dispatchers.IO) {
+            loadShortcutFilterInputs(
+                vaultTrashDaoProvider = vaultTrashDaoProvider,
+                blockRuleMatcherProvider = blockRuleMatcherProvider,
+                vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+                contactsResolverProvider = contactsResolverProvider,
+            )
+        } ?: return pinShortcutFeedbackMessage(context, PinConversationShortcutResult.INELIGIBLE)
+    val blocked =
+        isPinConversationBlocked(
+            senderAddress = senderAddress,
+            isMmsThread = isMmsThread,
+            mmsRequest =
+                MmsPinParticipantCheckRequest(
+                    threadId = threadId,
+                    messageBody = messageBody,
+                    threadParticipantsLoader = threadParticipantsLoader,
+                    selfNumbersProvider = selfNumbersProvider,
+                ),
+            inputs = inputs,
+        )
+    val result =
+        ConversationShortcutManager.requestPinConversationShortcut(
+            context = context,
+            threadId = threadId,
+            senderAddress = senderAddress,
+            displayTitle = displayTitle,
+            isAppLockEnabled = suppressionPolicy.isAppLockEnabled,
+            isAuthStateHydrated = suppressionPolicy.isAuthStateHydrated,
+            hasPinStorageReadError = suppressionPolicy.hasPinStorageReadError,
+            isVaultOwnedThread = false,
+            vaultedThreadIds = inputs.vaultedIds,
+            vaultedNormalizedAddresses = inputs.vaultedAddresses,
+            trashedThreadIds = inputs.trashedIds,
+            isBlocked = blocked,
+            trashedNormalizedAddresses = inputs.trashedAddresses,
+            isDisguisedLauncherAliasActive = suppressionPolicy.isDisguisedLauncherAliasActive,
+            isDecoyVaultActive = suppressionPolicy.isDecoyVaultActive,
+        )
+    return pinShortcutFeedbackMessage(context, result)
 }
 
 internal data class RawComposeIntentSnapshot(
