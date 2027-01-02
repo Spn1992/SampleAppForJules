@@ -485,6 +485,7 @@ class PassbookDerivedCache {
         val manualCategories: Map<String, PassbookExpenseCategory>,
         val merchantCategoryRules: Map<String, PassbookCategoryKey>,
         val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+        val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
         val customCategories: List<PassbookCustomCategory>,
         val transactionAnnotations: Map<String, TransactionAnnotation>,
         val refundLinks: List<RefundLink>,
@@ -1664,7 +1665,7 @@ class PassbookDerivedCache {
                 recurringBills = recurringItems,
                 cardBillDueByAccountId = state.cardBillDueByAccountId,
                 selectedAccount = state.selectedAccount,
-                annotations = state.transactionAnnotations,
+                annotations = effectiveAnnotationsForAnalytics(state),
                 refundTotalsByDebitId = refundTotals,
                 excludedIncomeSmsIds = key.excludedIncomeSmsIds,
                 linkedRefundCreditIds = linkedRefundCredits,
@@ -2476,6 +2477,7 @@ class PassbookDerivedCache {
             manualCategories = state.manualCashCategories,
             merchantCategoryRules = state.merchantCategoryRules,
             merchantPatternRules = state.merchantPatternRules,
+            exactMerchantRuleActions = state.exactMerchantRuleActions,
             customCategories = state.customCategories,
             transactionAnnotations = state.transactionAnnotations,
             refundLinks = state.refundLinks,
@@ -2554,6 +2556,12 @@ class PassbookDerivedCache {
             } else {
                 state.summary
             }
+        val ruleIndex =
+            compiledMerchantRuleIndex(
+                merchantCategoryRules = state.merchantCategoryRules,
+                merchantPatternRules = state.merchantPatternRules,
+                exactMerchantRuleActions = state.exactMerchantRuleActions,
+            )
         val allRecurringSummary =
             PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
                 summary = forecastSummary,
@@ -2571,6 +2579,7 @@ class PassbookDerivedCache {
                 referenceTimeMillis = state.referenceTimeMillis,
                 customCategories = state.customCategories,
                 offlineFxRates = state.offlineFxRates,
+                compiledRuleIndex = ruleIndex,
             )
         return PassbookForwardCashflowCalculator.computeForecast(
             PassbookForwardCashflowInput(
@@ -2588,6 +2597,7 @@ class PassbookDerivedCache {
                 processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
                 offlineFxRates = state.offlineFxRates,
                 transactionAnnotations = state.transactionAnnotations,
+                compiledRuleIndex = ruleIndex,
             ),
         )
     }
@@ -2724,6 +2734,12 @@ class PassbookDerivedCache {
             } else {
                 SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY
             }
+        val ruleIndex =
+            compiledMerchantRuleIndex(
+                merchantCategoryRules = state.merchantCategoryRules,
+                merchantPatternRules = state.merchantPatternRules,
+                exactMerchantRuleActions = state.exactMerchantRuleActions,
+            )
         val computed =
             PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
                 summary = state.summary,
@@ -2741,6 +2757,7 @@ class PassbookDerivedCache {
                 referenceTimeMillis = state.referenceTimeMillis,
                 customCategories = state.customCategories,
                 offlineFxRates = state.offlineFxRates,
+                compiledRuleIndex = ruleIndex,
             )
         cachedRecurringBillsSummary = RecurringBillsResult(key = key, summary = computed)
         return computed

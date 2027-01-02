@@ -1009,6 +1009,7 @@ object PassbookAnalyticsCalculator {
         referenceTimeMillis: Long = System.currentTimeMillis(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
         offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+        compiledRuleIndex: CompiledMerchantRuleIndex = CompiledMerchantRuleIndex.EMPTY,
     ): PassbookRecurringBillsSummary =
         PassbookRecurringCommitmentsEngine.computeSummary(
             summary = summary,
@@ -1026,6 +1027,7 @@ object PassbookAnalyticsCalculator {
             referenceTimeMillis = referenceTimeMillis,
             customCategories = customCategories,
             offlineFxRates = offlineFxRates,
+            compiledRuleIndex = compiledRuleIndex,
         )
 }
 
