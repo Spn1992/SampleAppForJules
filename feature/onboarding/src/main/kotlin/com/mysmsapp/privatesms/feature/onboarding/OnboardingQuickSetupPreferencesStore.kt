@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.onboarding
 
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import kotlinx.coroutines.flow.Flow
@@ -14,12 +15,14 @@ import kotlinx.coroutines.flow.update
  *
  * All defaults are strictly safe and offline-only:
  * - [otpRetentionWindow] defaults strictly to [OtpRetentionWindow.OFF].
+ * - [promotionsRetentionWindow] defaults strictly to [FolderRetentionWindow.OFF].
  * - [defaultInboxTab] defaults to [InboxFilterTab.ALL_MESSAGES].
  */
 data class OnboardingQuickSetupPreferences(
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     val otpRetentionWindow: OtpRetentionWindow = OtpRetentionWindow.OFF,
+    val promotionsRetentionWindow: FolderRetentionWindow = FolderRetentionWindow.OFF,
     val hideNotificationPreviews: Boolean = false,
     val wholeAppFlagSecureEnabled: Boolean = false,
     val hidePassbookBalances: Boolean = false,
@@ -39,6 +42,8 @@ interface OnboardingQuickSetupPreferencesStore {
     suspend fun setDefaultInboxTab(tab: InboxFilterTab)
 
     suspend fun setOtpRetentionWindow(window: OtpRetentionWindow)
+
+    suspend fun setPromotionsRetentionWindow(window: FolderRetentionWindow)
 
     suspend fun setHideNotificationPreviews(enabled: Boolean)
 
@@ -69,6 +74,10 @@ class InMemoryOnboardingQuickSetupPreferencesStore(
 
     override suspend fun setOtpRetentionWindow(window: OtpRetentionWindow) {
         _preferences.update { it.copy(otpRetentionWindow = window) }
+    }
+
+    override suspend fun setPromotionsRetentionWindow(window: FolderRetentionWindow) {
+        _preferences.update { it.copy(promotionsRetentionWindow = window) }
     }
 
     override suspend fun setHideNotificationPreviews(enabled: Boolean) {

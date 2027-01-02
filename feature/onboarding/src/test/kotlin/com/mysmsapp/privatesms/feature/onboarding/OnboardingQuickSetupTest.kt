@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -30,6 +31,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -383,6 +385,89 @@ class OnboardingQuickSetupTest {
         composeRule.onNodeWithText("Skip for now").assertIsDisplayed()
     }
 
+    @Test
+    fun `promotions retention defaults OFF, saves on finish, and rolls back on skip`() =
+        runTest {
+            val skipStore = RecordingQuickSetupPreferencesStore()
+            val skipVm = createViewModel(quickSetupStore = skipStore)
+            assertEquals(FolderRetentionWindow.OFF, skipVm.uiState.value.quickSetup.promotionsRetentionWindow)
+
+            skipVm.onSelectPromotionsRetentionWindow(FolderRetentionWindow.DAYS_30)
+            assertTrue(skipVm.uiState.value.hasUnsavedQuickSetupChanges)
+            assertEquals(0, skipStore.writeCount)
+
+            skipVm.onSkipQuickSetupClicked()
+            assertEquals(0, skipStore.writeCount)
+            assertEquals(FolderRetentionWindow.OFF, skipStore.currentPreferences.promotionsRetentionWindow)
+            assertEquals(FolderRetentionWindow.OFF, skipVm.uiState.value.quickSetup.promotionsRetentionWindow)
+
+            val saveStore = RecordingQuickSetupPreferencesStore()
+            val saveVm = createViewModel(quickSetupStore = saveStore)
+            saveVm.onSelectPromotionsRetentionWindow(FolderRetentionWindow.DAYS_30)
+            saveVm.onFinishQuickSetupClicked()
+            assertEquals(1, saveStore.writeCount)
+            assertEquals(FolderRetentionWindow.DAYS_30, saveStore.currentPreferences.promotionsRetentionWindow)
+            assertFalse(saveVm.uiState.value.hasUnsavedQuickSetupChanges)
+        }
+
+    @Test
+    fun `promotions retention card renders below OTP card with TalkBack group semantics and reflow`() {
+        val stateHolder =
+            mutableStateOf(
+                OnboardingUiState(
+                    step = OnboardingStep.QUICK_SETUP,
+                    installSource = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2),
+                    isSmsRoleHeld = true,
+                ),
+            )
+        setQuickSetupContent(
+            uiStateProvider = { stateHolder.value },
+            onUpdateState = { stateHolder.value = it },
+            onFinish = {},
+            onSkip = {},
+            onBack = {},
+        )
+
+        val promoCardBounds =
+            composeRule
+                .onNodeWithTag(OnboardingTestTags.QUICK_SETUP_PROMOTIONS_RETENTION_CARD)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+        val otpCardTop = composeRule.onNodeWithTag(OnboardingTestTags.QUICK_SETUP_OTP_RETENTION_CARD).getUnclippedBoundsInRoot().top
+        assertTrue("Promotions card must appear below OTP card", promoCardBounds.top > otpCardTop)
+        composeRule
+            .onNodeWithContentDescription("Promotions auto-delete window options")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+
+        val offOption = composeRule.onNodeWithTag(OnboardingTestTags.quickSetupPromotionsRetentionOption(FolderRetentionWindow.OFF))
+        offOption
+            .performScrollTo()
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+
+        FolderRetentionWindow.entries.forEach { window ->
+            val bounds =
+                composeRule
+                    .onNodeWithTag(OnboardingTestTags.quickSetupPromotionsRetentionOption(window))
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .getUnclippedBoundsInRoot()
+            assertTrue("Option $window must stay within card width", bounds.right <= promoCardBounds.right)
+        }
+
+        composeRule
+            .onNodeWithTag(OnboardingTestTags.quickSetupPromotionsRetentionOption(FolderRetentionWindow.DAYS_30))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(OnboardingTestTags.quickSetupPromotionsRetentionOption(FolderRetentionWindow.DAYS_30))
+            .assertIsSelected()
+        composeRule.onNodeWithText("Save and finish").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip without saving").assertIsDisplayed()
+    }
+
     private fun toggleAndAssertSwitch(tag: String) {
         composeRule
             .onNodeWithTag(tag)
@@ -421,6 +506,11 @@ class OnboardingQuickSetupTest {
                     onSelectOtpRetentionWindow = {
                         onUpdateState(
                             uiState.copy(quickSetup = uiState.quickSetup.copy(otpRetentionWindow = it)),
+                        )
+                    },
+                    onSelectPromotionsRetentionWindow = {
+                        onUpdateState(
+                            uiState.copy(quickSetup = uiState.quickSetup.copy(promotionsRetentionWindow = it)),
                         )
                     },
                     onToggleHideNotificationPreviews = {
@@ -482,6 +572,11 @@ class OnboardingQuickSetupTest {
         override suspend fun setOtpRetentionWindow(window: OtpRetentionWindow) {
             writeCount++
             state.value = state.value.copy(otpRetentionWindow = window)
+        }
+
+        override suspend fun setPromotionsRetentionWindow(window: FolderRetentionWindow) {
+            writeCount++
+            state.value = state.value.copy(promotionsRetentionWindow = window)
         }
 
         override suspend fun setHideNotificationPreviews(enabled: Boolean) {

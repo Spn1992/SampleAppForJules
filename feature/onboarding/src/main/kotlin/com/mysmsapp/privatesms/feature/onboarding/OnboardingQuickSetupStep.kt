@@ -35,6 +35,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 
@@ -54,6 +55,7 @@ internal data class QuickSetupCallbacks(
     val onSelectThemePreference: (ThemePreference) -> Unit = {},
     val onSelectDefaultInboxTab: (InboxFilterTab) -> Unit = {},
     val onSelectOtpRetentionWindow: (OtpRetentionWindow) -> Unit = {},
+    val onSelectPromotionsRetentionWindow: (FolderRetentionWindow) -> Unit = {},
     val onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
     val onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
     val onToggleHidePassbookBalances: (Boolean) -> Unit = {},
@@ -133,6 +135,18 @@ internal fun QuickSetupStepScreen(
                 optionTestTag = { OnboardingTestTags.quickSetupOtpRetentionOption(it) },
                 onSelectOption = callbacks.onSelectOtpRetentionWindow,
                 cardTestTag = OnboardingTestTags.QUICK_SETUP_OTP_RETENTION_CARD,
+            )
+
+            QuickSetupChoiceCard(
+                title = stringResource(R.string.onboarding_quick_setup_promotions_title),
+                subtitle = stringResource(R.string.onboarding_quick_setup_promotions_subtitle),
+                groupContentDescription = stringResource(R.string.onboarding_quick_setup_promotions_group_cd),
+                options = FolderRetentionWindow.entries,
+                selectedOption = prefs.promotionsRetentionWindow,
+                optionLabel = { it.localizedLabel() },
+                optionTestTag = { OnboardingTestTags.quickSetupPromotionsRetentionOption(it) },
+                onSelectOption = callbacks.onSelectPromotionsRetentionWindow,
+                cardTestTag = OnboardingTestTags.QUICK_SETUP_PROMOTIONS_RETENTION_CARD,
             )
 
             QuickSetupSectionCard(

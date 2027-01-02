@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
@@ -597,6 +598,12 @@ class OnboardingViewModel private constructor(
         }
     }
 
+    fun onSelectPromotionsRetentionWindow(window: FolderRetentionWindow) {
+        _uiState.update { current ->
+            current.copy(quickSetup = current.quickSetup.copy(promotionsRetentionWindow = window))
+        }
+    }
+
     fun onToggleHideNotificationPreviews(enabled: Boolean) {
         _uiState.update { current ->
             current.copy(quickSetup = current.quickSetup.copy(hideNotificationPreviews = enabled))
@@ -842,6 +849,9 @@ private suspend fun OnboardingQuickSetupPreferencesStore.persistChanges(
     }
     if (updated.otpRetentionWindow != baseline.otpRetentionWindow) {
         setOtpRetentionWindow(updated.otpRetentionWindow)
+    }
+    if (updated.promotionsRetentionWindow != baseline.promotionsRetentionWindow) {
+        setPromotionsRetentionWindow(updated.promotionsRetentionWindow)
     }
     if (updated.hideNotificationPreviews != baseline.hideNotificationPreviews) {
         setHideNotificationPreviews(updated.hideNotificationPreviews)
