@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,7 @@ import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingReport
 import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingState
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreSelectionMessageEstimate
 
 internal const val RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG = "restore_preview_protected_vault_notice"
 internal const val RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG = "restore_preview_unlock_vault_btn"
@@ -83,7 +85,10 @@ internal fun RestorePreviewBottomSheet(
     onDismissVaultAuthError: (() -> Unit)? = null,
     onDismissViewerError: (() -> Unit)? = null,
 ) {
-    val preview = pending.preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
+    val preview =
+        remember(pending.preview, isVaultUnlocked) {
+            pending.preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
+        }
     val selection = pending.selection
     var showConversationPicker by rememberSaveable { mutableStateOf(false) }
     var showDateRangeDialog by rememberSaveable { mutableStateOf(false) }
@@ -210,6 +215,7 @@ internal fun RestorePreviewBottomSheet(
         onDismissDateRangeDialog = { showDateRangeDialog = false },
         onSelectionChange = onSelectionChange,
         isVaultUnlocked = isVaultUnlocked,
+        isPreviewAlreadyGated = true,
     )
 }
 
@@ -291,6 +297,7 @@ private fun RestorePreviewOptionalSections(
             onOpenDateRangePicker = onOpenDateRangePicker,
             onClearFilters = onClearFilters,
             isVaultUnlocked = isVaultUnlocked,
+            isPreviewAlreadyGated = true,
         )
     }
 
@@ -319,34 +326,36 @@ private fun RestorePreviewDatasetToggles(
     isRestoring: Boolean,
     onSelectionChange: (RestoreContentSelection) -> Unit,
 ) {
+    val smsEstimate =
+        remember(
+            preview,
+            selection.includeSms,
+            selection.selectedConversationKeys,
+            selection.dateRangeStartEpochMs,
+            selection.dateRangeEndEpochMs,
+        ) {
+            if (preview.totalMessageCount > 0 && preview.hasDuplicateClassification) {
+                if (selection.hasMessageFilter) {
+                    preview.estimateSelectedMessageCounts(selection, includeProtected = true)
+                } else {
+                    RestoreSelectionMessageEstimate(
+                        totalMessageCount = preview.totalMessageCount,
+                        newMessageCount = preview.newMessageCount,
+                        duplicateMessageCount = preview.duplicateMessageCount,
+                    )
+                }
+            } else {
+                null
+            }
+        }
     val smsSubtitleOverride =
-        if (preview.totalMessageCount > 0 && preview.hasDuplicateClassification) {
-            val effectiveTotal =
-                if (selection.hasMessageFilter) {
-                    preview.estimatedSelectedMessageCount(selection, includeProtected = true)
-                } else {
-                    preview.totalMessageCount
-                }
-            val effectiveNew =
-                if (selection.hasMessageFilter) {
-                    preview.estimatedSelectedNewMessageCount(selection, includeProtected = true)
-                } else {
-                    preview.newMessageCount
-                }
-            val effectiveDuplicates =
-                if (selection.hasMessageFilter) {
-                    preview.estimatedSelectedDuplicateMessageCount(selection, includeProtected = true)
-                } else {
-                    preview.duplicateMessageCount
-                }
+        smsEstimate?.let { estimate ->
             stringResource(
                 R.string.backup_restore_preview_sms_breakdown,
-                effectiveTotal,
-                effectiveNew,
-                effectiveDuplicates,
+                estimate.totalMessageCount,
+                estimate.newMessageCount,
+                estimate.duplicateMessageCount,
             )
-        } else {
-            null
         }
     RestorePreviewDatasetToggleRow(
         title = stringResource(R.string.backup_restore_preview_sms_title),

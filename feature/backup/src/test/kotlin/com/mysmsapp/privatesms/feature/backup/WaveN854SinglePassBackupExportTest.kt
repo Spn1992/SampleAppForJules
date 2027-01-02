@@ -154,7 +154,7 @@ class WaveN854SinglePassBackupExportTest {
         }
 
     @Test
-    fun `finance backup collects financeTransactions once with identical records and fingerprints`() =
+    fun `finance backup streams financeTransactions in bounded passes with identical records and fingerprints`() =
         runBlocking {
             val account = WaveN854TestHarness.sampleAccount(NOW_MS)
             val txn =
@@ -187,14 +187,18 @@ class WaveN854SinglePassBackupExportTest {
                     nowMs = NOW_MS,
                 ) { countingSource }
 
-            assertEquals("financeTransactions() should be collected once", 1, financeCollections.get())
+            assertEquals(
+                "financeTransactions() should be streamed in two bounded passes without buffering in RAM",
+                2,
+                financeCollections.get(),
+            )
             val emittedFinance = records.filterIsInstance<NdjsonArchiveRecord.Finance>().single()
             assertEquals("txn_101", emittedFinance.record.id)
             assertEquals(MessageDeduplicator.messageFingerprint(smsRecord), emittedFinance.sourceMessageFingerprint)
         }
 
     @Test
-    fun `StreamingDeviceBackupDataSource caches financeTransactions per session and clears on close`() =
+    fun `StreamingDeviceBackupDataSource streams paginated financeTransactions without unbounded session caching`() =
         runBlocking {
             val account = WaveN854TestHarness.sampleAccount(NOW_MS)
             val txn =
@@ -226,14 +230,17 @@ class WaveN854SinglePassBackupExportTest {
             val firstPass = deviceSource.financeTransactions().toList()
             val secondPass = deviceSource.financeTransactions().toList()
             assertEquals(firstPass, secondPass)
-            assertEquals(1, executedSqlQueries.count { it.contains("financial_accounts", ignoreCase = true) })
-            assertEquals(1, executedSqlQueries.count { it.contains("financial_transactions", ignoreCase = true) })
+            assertEquals(2, executedSqlQueries.count { it.contains("financial_accounts", ignoreCase = true) })
+            val financeQueriesAfterTwoPasses =
+                executedSqlQueries.filter { it.contains("financial_transactions", ignoreCase = true) }
+            assertEquals(2, financeQueriesAfterTwoPasses.size)
+            assertTrue(financeQueriesAfterTwoPasses.all { it.contains("LIMIT", ignoreCase = true) })
 
             deviceSource.close()
             val afterClosePass = deviceSource.financeTransactions().toList()
             assertEquals(firstPass, afterClosePass)
-            assertEquals(2, executedSqlQueries.count { it.contains("financial_accounts", ignoreCase = true) })
-            assertEquals(2, executedSqlQueries.count { it.contains("financial_transactions", ignoreCase = true) })
+            assertEquals(3, executedSqlQueries.count { it.contains("financial_accounts", ignoreCase = true) })
+            assertEquals(3, executedSqlQueries.count { it.contains("financial_transactions", ignoreCase = true) })
             deviceSource.close()
         }
 
@@ -305,7 +312,7 @@ class WaveN854SinglePassBackupExportTest {
                 ) { dataset }
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
 
-            assertEquals(1, financeCollections.get())
+            assertEquals(2, financeCollections.get())
             assertEquals(1, recurringCollections.get())
             assertEquals(1, csvCollections.get())
             assertEquals(1_000, records.count { it is NdjsonArchiveRecord.Sms })
