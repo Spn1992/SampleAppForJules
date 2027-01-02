@@ -704,6 +704,21 @@ interface BoundedMessageQueryDao {
     @RawQuery
     suspend fun countProviderBackedGroupedMatchesRaw(query: SupportSQLiteQuery): List<ProviderBackedThreadMatchCount>
 
+    @RawQuery
+    suspend fun searchProviderBackedFtsMetadataRaw(query: SupportSQLiteQuery): List<MessageMetaEntity>
+
+    @RawQuery
+    suspend fun searchProviderBackedFtsWithBodyRaw(query: SupportSQLiteQuery): List<ProviderBackedSearchRow>
+
+    @RawQuery
+    suspend fun searchProviderBackedFtsGroupedRaw(query: SupportSQLiteQuery): List<ProviderBackedConversationSearchRow>
+
+    @RawQuery
+    suspend fun searchProviderBackedThreadFtsWithBodyRaw(query: SupportSQLiteQuery): List<ProviderBackedSearchRow>
+
+    @RawQuery
+    suspend fun searchProviderBackedThreadsFtsWithBodyRaw(query: SupportSQLiteQuery): List<ProviderBackedSearchRow>
+
     @Query(SEARCH_PROVIDER_BACKED_THREAD_FTS_WITH_BODY_PAGE_DESC_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedThreadFtsWithBodyPageDesc(
@@ -1193,6 +1208,13 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<String>
 
+    @Query(GET_AUDIT_MESSAGE_IDS_BY_WINNING_RULE_ID_PAGE_SQL)
+    suspend fun getAuditMessageIdsByWinningRuleIdPage(
+        winningRuleId: String,
+        afterMessageId: String = "",
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<String>
+
     @Query(GET_AUDIT_MESSAGE_IDS_BY_CUSTOM_FOLDER_NAME_PAGE_SQL)
     suspend fun getAuditMessageIdsByCustomFolderNamePage(
         customFolderName: String,
@@ -1207,9 +1229,23 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<SmsMessageMetaEntity>
 
+    @Query(GET_PASSBOOK_SMS_BY_SENDER_ADDRESS_PAGE_SQL)
+    suspend fun getPassbookSmsBySenderAddressPage(
+        senderAddress: String,
+        afterSmsId: String = "",
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<SmsMessageMetaEntity>
+
     @Query(GET_PROVIDER_BACKED_SMS_BY_NORMALIZED_ADDRESSES_PAGE_SQL)
     suspend fun getProviderBackedSmsByNormalizedAddressesPage(
         normalizedAddresses: List<String>,
+        afterMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Query(GET_PROVIDER_BACKED_SMS_BY_NORMALIZED_ADDRESS_PAGE_SQL)
+    suspend fun getProviderBackedSmsByNormalizedAddressPage(
+        normalizedAddress: String,
         afterMessageMetaId: Long = 0L,
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<ProviderBackedSearchRow>
@@ -2047,6 +2083,16 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         LIMIT :limit
         """
 
+        internal const val GET_AUDIT_MESSAGE_IDS_BY_WINNING_RULE_ID_PAGE_SQL =
+            """
+        SELECT messageId
+        FROM classification_audit_records
+        WHERE winningRuleId = :winningRuleId
+          AND messageId > :afterMessageId
+        ORDER BY messageId ASC
+        LIMIT :limit
+        """
+
         internal const val GET_AUDIT_MESSAGE_IDS_BY_CUSTOM_FOLDER_NAME_PAGE_SQL =
             """
         SELECT messageId
@@ -2067,6 +2113,16 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         LIMIT :limit
         """
 
+        internal const val GET_PASSBOOK_SMS_BY_SENDER_ADDRESS_PAGE_SQL =
+            """
+        SELECT *
+        FROM sms_message_meta
+        WHERE senderAddress = :senderAddress
+          AND smsId > :afterSmsId
+        ORDER BY smsId ASC
+        LIMIT :limit
+        """
+
         internal const val GET_PROVIDER_BACKED_SMS_BY_NORMALIZED_ADDRESSES_PAGE_SQL =
             """
         SELECT m.*, fts.searchable_body AS searchable_body
@@ -2079,6 +2135,23 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
           AND +m.message_meta_id > :afterMessageMetaId
         ORDER BY +m.message_meta_id ASC
         LIMIT :limit
+        """
+
+        internal const val GET_PROVIDER_BACKED_SMS_BY_NORMALIZED_ADDRESS_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM (
+            SELECT *
+            FROM message_meta
+            WHERE storage_state = 'PROVIDER_BACKED'
+              AND protocol = 'SMS'
+              AND normalized_address = :normalizedAddress
+              AND message_meta_id > :afterMessageMetaId
+              AND provider_message_id IS NOT NULL
+            ORDER BY message_meta_id ASC
+            LIMIT :limit
+        ) AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         """
 
         internal const val GET_PASSBOOK_SMS_MATCHING_BODY_PAGE_SQL =
@@ -2097,15 +2170,15 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         FROM message_search_fts AS fts
         CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
         WHERE fts.searchable_body MATCH :ftsQuery
+          AND fts.rowid > :afterMessageMetaId
           AND m.storage_state = 'PROVIDER_BACKED'
           AND m.protocol = 'SMS'
           AND m.provider_message_id IS NOT NULL
-          AND m.message_meta_id > :afterMessageMetaId
           AND NOT EXISTS (
               SELECT 1 FROM sms_message_meta AS s
               WHERE s.smsId = 'sms:' || m.provider_message_id
           )
-        ORDER BY m.message_meta_id ASC
+        ORDER BY fts.rowid ASC
         LIMIT :limit
         """
 

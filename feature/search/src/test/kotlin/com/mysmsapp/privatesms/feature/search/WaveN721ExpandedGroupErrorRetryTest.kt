@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -112,6 +113,25 @@ class WaveN721ExpandedGroupErrorRetryTest {
         var failOnceForThreads = mutableSetOf<Long>()
         var pendingGate: CompletableDeferred<Unit>? = null
         var throwAfterGate: Boolean = false
+
+        override suspend fun searchProviderBackedThreadFtsWithBodyRaw(query: SupportSQLiteQuery): List<ProviderBackedSearchRow> {
+            val (threadId, cursorTimestampMillis, cursorMessageMetaId) = extractThreadCursorArgs(query)
+            calls += ThreadQueryCall(threadId, cursorTimestampMillis, cursorMessageMetaId)
+            pendingGate?.await()
+            if (throwAfterGate) {
+                throw IOException("Simulated delayed thread expansion error")
+            }
+            if (cursorTimestampMillis == null && failOnceForThreads.remove(threadId)) {
+                throw IOException("Simulated initial thread expansion error for $threadId")
+            }
+            if (threadId in failingThreadIds) {
+                throw IOException("Simulated persistent thread expansion error for $threadId")
+            }
+            if (cursorTimestampMillis != null && failNextPaginationThreadIds.remove(threadId)) {
+                throw IOException("Simulated pagination error for $threadId")
+            }
+            return delegate.searchProviderBackedThreadFtsWithBodyRaw(query)
+        }
 
         @Suppress("LongParameterList")
         override suspend fun searchProviderBackedThreadFtsWithBodyPageDesc(

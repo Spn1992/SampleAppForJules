@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.search
 import android.content.Context
 import android.net.Uri
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
@@ -583,6 +584,17 @@ class BatchedGroupedReconciliationTest {
         var singleThreadCalls = 0
         var batchedThreadCalls = 0
         val queriedBatchedThreadIds = mutableListOf<Long>()
+
+        override suspend fun searchProviderBackedThreadFtsWithBodyRaw(query: SupportSQLiteQuery): List<ProviderBackedSearchRow> {
+            singleThreadCalls++
+            return delegate.searchProviderBackedThreadFtsWithBodyRaw(query)
+        }
+
+        override suspend fun searchProviderBackedThreadsFtsWithBodyRaw(query: SupportSQLiteQuery): List<ProviderBackedSearchRow> {
+            batchedThreadCalls++
+            queriedBatchedThreadIds += extractBatchedThreadIds(query)
+            return delegate.searchProviderBackedThreadsFtsWithBodyRaw(query)
+        }
 
         override suspend fun searchProviderBackedThreadFtsWithBodyPageDesc(
             threadId: Long,

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.search
 import android.content.Context
 import android.os.Build
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
@@ -271,6 +272,16 @@ class BoundedMessageSearchRepositoryTest {
             val delegateDao = db.boundedMessageQueryDao()
             val recordingDao =
                 object : BoundedMessageQueryDao by delegateDao {
+                    override suspend fun searchProviderBackedFtsMetadataRaw(query: SupportSQLiteQuery): List<MessageMetaEntity> {
+                        recordedFtsCalls += extractSimFilterTriple(query)
+                        return delegateDao.searchProviderBackedFtsMetadataRaw(query)
+                    }
+
+                    override suspend fun searchProviderBackedFtsWithBodyRaw(query: SupportSQLiteQuery): List<ProviderBackedSearchRow> {
+                        recordedFtsCalls += extractSimFilterTriple(query)
+                        return delegateDao.searchProviderBackedFtsWithBodyRaw(query)
+                    }
+
                     override suspend fun searchProviderBackedFtsPage(
                         ftsQuery: String,
                         minTimestampMillis: Long?,
@@ -767,6 +778,16 @@ class BoundedMessageSearchRepositoryTest {
             val delegateDao = db.boundedMessageQueryDao()
             val countingDao =
                 object : BoundedMessageQueryDao by delegateDao {
+                    override suspend fun searchProviderBackedFtsMetadataRaw(query: SupportSQLiteQuery): List<MessageMetaEntity> {
+                        ftsMetaCalls++
+                        return delegateDao.searchProviderBackedFtsMetadataRaw(query)
+                    }
+
+                    override suspend fun searchProviderBackedFtsWithBodyRaw(query: SupportSQLiteQuery): List<ProviderBackedSearchRow> {
+                        ftsBodyCalls++
+                        return delegateDao.searchProviderBackedFtsWithBodyRaw(query)
+                    }
+
                     override suspend fun searchProviderBackedFtsPage(
                         ftsQuery: String,
                         minTimestampMillis: Long?,
