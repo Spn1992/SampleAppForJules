@@ -5,7 +5,6 @@ import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.feature.finance.CashWalletAnnotationSpendSignature
 import com.mysmsapp.privatesms.feature.finance.CashWalletCycleRefreshSignature
-import com.mysmsapp.privatesms.feature.finance.CashWalletManualExpenseSignature
 import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
 import com.mysmsapp.privatesms.feature.finance.OfflineFxRate
 import com.mysmsapp.privatesms.feature.finance.PassbookBudgetConfig
@@ -18,7 +17,6 @@ import com.mysmsapp.privatesms.feature.finance.PassbookRefundMatchRanker
 import com.mysmsapp.privatesms.feature.finance.RefundLink
 import com.mysmsapp.privatesms.feature.finance.TransactionAnnotation
 import com.mysmsapp.privatesms.feature.finance.projectCashWalletCycleRefreshSignature
-import com.mysmsapp.privatesms.feature.finance.projectCashWalletManualExpenseSignature
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -27,39 +25,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-
-internal typealias WidgetManualCashSignature = CashWalletManualExpenseSignature
-
-internal typealias WidgetPassbookQuickAddRefreshSignature = CashWalletCycleRefreshSignature
-
-internal fun projectWidgetManualCashSignature(expenses: List<ManualCashExpense>): List<WidgetManualCashSignature> =
-    projectCashWalletManualExpenseSignature(expenses)
-
-@Suppress("LongParameterList")
-internal fun projectWidgetPassbookQuickAddRefreshSignature(
-    expenses: List<ManualCashExpense>,
-    annotations: Map<String, TransactionAnnotation>,
-    offlineFxRates: Map<String, OfflineFxRate>,
-    financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
-    mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
-    refundLinks: List<RefundLink> = emptyList(),
-    merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
-    merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
-    exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
-    hiddenAccountIds: Set<String> = emptySet(),
-): WidgetPassbookQuickAddRefreshSignature =
-    projectCashWalletCycleRefreshSignature(
-        expenses = expenses,
-        annotations = annotations,
-        offlineFxRates = offlineFxRates,
-        financialMonthStartDay = financialMonthStartDay,
-        mergedDuplicateLinks = mergedDuplicateLinks,
-        refundLinks = refundLinks,
-        merchantCategoryRules = merchantCategoryRules,
-        merchantPatternRules = merchantPatternRules,
-        exactMerchantRuleActions = exactMerchantRuleActions,
-        hiddenAccountIds = hiddenAccountIds,
-    )
 
 private data class WidgetLocalRefreshInputs(
     val expenses: List<ManualCashExpense>,
