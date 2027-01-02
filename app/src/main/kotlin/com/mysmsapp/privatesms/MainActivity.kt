@@ -5976,6 +5976,10 @@ internal fun MainWorkspaceShell(
                         }
 
                     PrimarySectionTab.SEARCH -> {
+                        val inboxThreadsById =
+                            remember(threads) {
+                                threads.associateBy { it.threadId }
+                            }
                         if (visibleInboxMessagesFlow != null) {
                             val visibleMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
                                 initialValue = emptyList(),
@@ -6006,6 +6010,12 @@ internal fun MainWorkspaceShell(
                                     onOpenSearchConversation(sender, threadId, null)
                                 },
                                 onOpenConversationResult = onOpenSearchConversation,
+                                isSmsRoleHeld = isSmsRoleHeld,
+                                inboxThreadsById = inboxThreadsById,
+                                onToggleArchiveThreads = onToggleArchiveThreads,
+                                onToggleReadThreads = onToggleReadThreads,
+                                onMoveThreadsToTrash = onMoveThreadsToTrash,
+                                onToggleStarThreads = onToggleStarThreads,
                             )
                         } else {
                             val searchViewModel: OfflineSearchViewModel = hiltViewModel()
@@ -6022,6 +6032,12 @@ internal fun MainWorkspaceShell(
                             OfflineSearchRoute(
                                 onOpenConversation = onOpenSearchConversation,
                                 viewModel = searchViewModel,
+                                isSmsRoleHeld = isSmsRoleHeld,
+                                inboxThreadsById = inboxThreadsById,
+                                onToggleArchiveThreads = onToggleArchiveThreads,
+                                onToggleReadThreads = onToggleReadThreads,
+                                onMoveThreadsToTrash = onMoveThreadsToTrash,
+                                onToggleStarThreads = onToggleStarThreads,
                             )
                         }
                     }

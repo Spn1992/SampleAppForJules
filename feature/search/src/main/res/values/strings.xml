@@ -204,4 +204,41 @@
         <item quantity="one">Showing %1$d conversation so far</item>
         <item quantity="other">Showing %1$d conversations so far</item>
     </plurals>
+    <string name="offline_search_card_select_cd">Select %1$s</string>
+    <string name="offline_search_card_deselect_cd">Deselect %1$s</string>
+    <string name="offline_search_action_archive">Archive</string>
+    <string name="offline_search_action_unarchive">Unarchive</string>
+    <string name="offline_search_action_mark_read">Mark as read</string>
+    <string name="offline_search_action_mark_unread">Mark as unread</string>
+    <string name="offline_search_action_move_to_trash">Move to Recycle Bin</string>
+    <string name="offline_search_action_star">Star</string>
+    <string name="offline_search_action_unstar">Unstar</string>
+    <plurals name="offline_search_bulk_archived">
+        <item quantity="one">Archived %1$d conversation</item>
+        <item quantity="other">Archived %1$d conversations</item>
+    </plurals>
+    <plurals name="offline_search_bulk_unarchived">
+        <item quantity="one">Unarchived %1$d conversation</item>
+        <item quantity="other">Unarchived %1$d conversations</item>
+    </plurals>
+    <plurals name="offline_search_bulk_marked_read">
+        <item quantity="one">Marked %1$d conversation as read</item>
+        <item quantity="other">Marked %1$d conversations as read</item>
+    </plurals>
+    <plurals name="offline_search_bulk_marked_unread">
+        <item quantity="one">Marked %1$d conversation as unread</item>
+        <item quantity="other">Marked %1$d conversations as unread</item>
+    </plurals>
+    <plurals name="offline_search_bulk_moved_to_trash">
+        <item quantity="one">Moved %1$d conversation to Recycle Bin</item>
+        <item quantity="other">Moved %1$d conversations to Recycle Bin</item>
+    </plurals>
+    <plurals name="offline_search_bulk_starred">
+        <item quantity="one">Starred %1$d conversation</item>
+        <item quantity="other">Starred %1$d conversations</item>
+    </plurals>
+    <plurals name="offline_search_bulk_unstarred">
+        <item quantity="one">Unstarred %1$d conversation</item>
+        <item quantity="other">Unstarred %1$d conversations</item>
+    </plurals>
 </resources>

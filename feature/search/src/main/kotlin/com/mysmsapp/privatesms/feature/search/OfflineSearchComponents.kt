@@ -4,7 +4,9 @@ package com.mysmsapp.privatesms.feature.search
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -38,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -48,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -680,6 +685,12 @@ internal fun OfflineSearchResultsControlRow(
     }
 }
 
+internal data class SearchCardSelectionState(
+    val isSelected: Boolean = false,
+    val isSelectionMode: Boolean = false,
+    val onLongClick: (() -> Unit)? = null,
+)
+
 @Composable
 internal fun OfflineSearchConversationGroupCard(
     group: ConversationSearchGroup,
@@ -687,15 +698,32 @@ internal fun OfflineSearchConversationGroupCard(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onOpenThread: () -> Unit,
+    selectionState: SearchCardSelectionState = SearchCardSelectionState(),
+    onToggleSelect: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val item = group.representative
+    val effectiveOnClick: (() -> Unit)? =
+        if (selectionState.isSelectionMode && onToggleSelect != null) {
+            onToggleSelect
+        } else {
+            null
+        }
+    val effectiveSelectionState =
+        if (selectionState.onLongClick != null || onToggleSelect == null) {
+            selectionState
+        } else {
+            selectionState.copy(onLongClick = onToggleSelect)
+        }
 
     OfflineSearchCardShell(
         item = item,
         query = query,
         cardTestTag = "offline_search_group_${group.threadId}",
         addressTestTag = "offline_search_group_address_${group.threadId}",
+        onClick = effectiveOnClick,
+        selectionState = effectiveSelectionState,
+        hasInteractiveFooter = true,
         footer = { titleText ->
             val expandActionCd =
                 stringResource(
@@ -747,17 +775,19 @@ internal fun OfflineSearchConversationGroupCard(
                         testTag = "offline_search_group_archived_${group.threadId}",
                     )
                 }
-                TextButton(
-                    onClick = onOpenThread,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .accessibleLabelWithContext(
-                                visibleLabel = openThreadLabel,
-                                supplementalContext = titleText,
-                            ).testTag("offline_search_group_open_thread_${group.threadId}"),
-                ) {
-                    Text(openThreadLabel)
+                if (!effectiveSelectionState.isSelectionMode) {
+                    TextButton(
+                        onClick = onOpenThread,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .accessibleLabelWithContext(
+                                    visibleLabel = openThreadLabel,
+                                    supplementalContext = titleText,
+                                ).testTag("offline_search_group_open_thread_${group.threadId}"),
+                    ) {
+                        Text(openThreadLabel)
+                    }
                 }
                 IconButton(
                     onClick = onToggleExpand,
@@ -804,6 +834,7 @@ internal fun OfflineSearchExpandedGroupMatchItem(
     isArchived: Boolean,
     onClick: () -> Unit,
     containerTestTag: String? = null,
+    selectionState: SearchCardSelectionState = SearchCardSelectionState(),
 ) {
     OfflineSearchExpandedGroupRowContainer(containerTestTag = containerTestTag) {
         OfflineSearchResultCard(
@@ -812,6 +843,7 @@ internal fun OfflineSearchExpandedGroupMatchItem(
             category = category,
             isArchived = isArchived,
             onClick = onClick,
+            selectionState = selectionState,
         )
     }
 }
@@ -922,6 +954,7 @@ internal fun OfflineSearchResultCard(
     category: SmsCategory?,
     onClick: () -> Unit,
     isArchived: Boolean = false,
+    selectionState: SearchCardSelectionState = SearchCardSelectionState(),
 ) {
     val colors = MaterialTheme.colorScheme
     val hasBadges = item.simSlot != null || category != null || isArchived
@@ -931,6 +964,8 @@ internal fun OfflineSearchResultCard(
         cardTestTag = "offline_search_result_${item.messageMetaId}",
         addressTestTag = "offline_search_result_address_${item.messageMetaId}",
         onClick = onClick,
+        selectionState = selectionState,
+        hasInteractiveFooter = false,
         footer =
             if (hasBadges) {
                 { _ ->
@@ -975,15 +1010,44 @@ internal fun OfflineSearchResultCard(
 }
 
 @Composable
+private fun searchCardInteractionModifier(
+    titleText: String,
+    onClick: (() -> Unit)?,
+    selectionState: SearchCardSelectionState,
+): Modifier {
+    val onLongClick = selectionState.onLongClick
+    if (onClick == null && onLongClick == null) return Modifier
+    val isSelected = selectionState.isSelected
+    val actionLabelRes =
+        if (isSelected) R.string.offline_search_card_deselect_cd else R.string.offline_search_card_select_cd
+    val selectionClickLabel =
+        if (selectionState.isSelectionMode) stringResource(actionLabelRes, titleText) else null
+    val longClickLabel = onLongClick?.let { stringResource(actionLabelRes, titleText) }
+    return Modifier
+        .combinedClickable(
+            role = Role.Button,
+            onClickLabel = selectionClickLabel,
+            onLongClickLabel = longClickLabel,
+            onClick = onClick ?: {},
+            onLongClick = onLongClick,
+        ).semantics {
+            selected = isSelected
+        }
+}
+
+@Composable
 private fun OfflineSearchCardShell(
     item: MessageMetaRecord,
     query: String,
     cardTestTag: String,
     addressTestTag: String,
     onClick: (() -> Unit)? = null,
+    selectionState: SearchCardSelectionState = SearchCardSelectionState(),
+    hasInteractiveFooter: Boolean = false,
     footer: (@Composable (titleText: String) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     val locale = LocalLocale.current.platformLocale
     val titleText = item.displayTitle.ifBlank { item.address }
     val showAddressSubtitle =
@@ -1013,25 +1077,51 @@ private fun OfflineSearchCardShell(
         remember(item.timestampMillis, locale) {
             formatSearchTimestamp(item.timestampMillis, locale = locale)
         }
-    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     val stackHeader = LocalDensity.current.fontScale >= LARGE_FONT_SCALE_THRESHOLD
-    val cardModifier =
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .let { base ->
-                if (onClick != null) {
-                    base.clickable(role = Role.Button, onClick = onClick)
-                } else {
-                    base
-                }
-            }.testTag(cardTestTag)
+    val isSelected = selectionState.isSelected
+    val showSelectionIndicator = selectionState.isSelectionMode || isSelected
+    val containerColor =
+        if (isSelected) extendedColors.selectedSurface.container else colors.surfaceContainerLow
+    val borderStroke =
+        if (isSelected) {
+            BorderStroke(2.dp, colors.primary)
+        } else {
+            BorderStroke(1.dp, extendedColors.controlBorder)
+        }
+    val interactionModifier =
+        searchCardInteractionModifier(
+            titleText = titleText,
+            onClick = onClick,
+            selectionState = selectionState,
+        )
+    val surfaceModifier =
+        if (hasInteractiveFooter) {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .then(interactionModifier)
+                .testTag(cardTestTag)
+        }
+    val primaryContentModifier =
+        if (hasInteractiveFooter) {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .then(interactionModifier)
+                .testTag(cardTestTag)
+        } else {
+            Modifier.fillMaxWidth()
+        }
 
     Surface(
-        color = colors.surfaceContainerLow,
+        color = containerColor,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, controlBorder),
-        modifier = cardModifier,
+        border = borderStroke,
+        modifier = surfaceModifier,
     ) {
         Column(
             modifier =
@@ -1040,72 +1130,127 @@ private fun OfflineSearchCardShell(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                modifier = primaryContentModifier,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                if (stackHeader) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = highlightedTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = formattedTimestamp,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = highlightedTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = formattedTimestamp,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    }
+                if (showSelectionIndicator) {
+                    SearchCardSelectionIndicator(
+                        isSelected = isSelected,
+                        testTag = "${cardTestTag}_selection_indicator",
+                    )
                 }
-                if (showAddressSubtitle) {
-                    val relaxLineCaps = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (stackHeader) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = highlightedTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = formattedTimestamp,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = highlightedTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = formattedTimestamp,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+                        }
+                        if (showAddressSubtitle) {
+                            val relaxLineCaps = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
+                            Text(
+                                text = item.address,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag(addressTestTag),
+                            )
+                        }
+                    }
                     Text(
-                        text = item.address,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = highlightedPreview,
+                        style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
-                        maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag(addressTestTag),
                     )
                 }
             }
-            Text(
-                text = highlightedPreview,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
             footer?.invoke(titleText)
+        }
+    }
+}
+
+@Composable
+private fun SearchCardSelectionIndicator(
+    isSelected: Boolean,
+    testTag: String,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val selectedColors = extendedColors.prominentContainer
+    val circleModifier =
+        if (isSelected) {
+            Modifier
+                .padding(top = 2.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(selectedColors.container, CircleShape)
+                .testTag(testTag)
+        } else {
+            Modifier
+                .padding(top = 2.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .border(2.dp, extendedColors.controlBorder, CircleShape)
+                .testTag(testTag)
+        }
+    Box(
+        modifier = circleModifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = selectedColors.content,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }

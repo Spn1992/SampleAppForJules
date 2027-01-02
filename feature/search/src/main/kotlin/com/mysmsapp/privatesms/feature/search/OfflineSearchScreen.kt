@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms.feature.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -25,10 +27,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -55,6 +66,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -71,10 +83,14 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.collectLatest
 
@@ -109,6 +125,12 @@ fun OfflineSearchRoute(
     onOpenConversation: (String, Long, String?) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: OfflineSearchViewModel = hiltViewModel(),
+    isSmsRoleHeld: Boolean = true,
+    inboxThreadsById: Map<Long, InboxThreadSummary> = emptyMap(),
+    onToggleArchiveThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)? = null,
+    onToggleReadThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)? = null,
+    onMoveThreadsToTrash: ((List<InboxThreadSummary>) -> Unit)? = null,
+    onToggleStarThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -261,6 +283,16 @@ fun OfflineSearchRoute(
         onToggleConversationGroupExpanded = viewModel::toggleConversationGroupExpanded,
         onLoadMoreConversationGroupMatches = viewModel::loadMoreConversationGroupMatches,
         onRetryConversationGroupMatches = viewModel::retryConversationGroupMatches,
+        selectedThreadIds = state.selectedThreadIds,
+        onToggleThreadSelection = viewModel::toggleThreadSelection,
+        onSelectAllLoadedThreads = viewModel::selectAllLoadedThreads,
+        onClearSelection = viewModel::clearSelection,
+        isSmsRoleHeld = isSmsRoleHeld,
+        inboxThreadsById = inboxThreadsById,
+        onToggleArchiveThreads = onToggleArchiveThreads,
+        onToggleReadThreads = onToggleReadThreads,
+        onMoveThreadsToTrash = onMoveThreadsToTrash,
+        onToggleStarThreads = onToggleStarThreads,
         modifier = modifier,
     )
 }
@@ -341,6 +373,16 @@ fun OfflineSearchTab(
     onSetAmountRange: ((Double?, Double?) -> Unit)? = null,
     onSetAmountCurrency: ((String?) -> Unit)? = null,
     onClearAmountFilter: (() -> Unit)? = null,
+    selectedThreadIds: Set<Long>? = null,
+    onToggleThreadSelection: ((Long) -> Unit)? = null,
+    onSelectAllLoadedThreads: (() -> Unit)? = null,
+    onClearSelection: (() -> Unit)? = null,
+    isSmsRoleHeld: Boolean = true,
+    inboxThreadsById: Map<Long, InboxThreadSummary> = emptyMap(),
+    onToggleArchiveThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)? = null,
+    onToggleReadThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)? = null,
+    onMoveThreadsToTrash: ((List<InboxThreadSummary>) -> Unit)? = null,
+    onToggleStarThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)? = null,
 ) {
     val effectiveSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? =
         onSelectContactSuggestion
@@ -398,6 +440,63 @@ fun OfflineSearchTab(
     val isCurrentSearchAlreadySaved = matchingSavedSearch != null
     var showFiltersSheet by rememberSaveable { mutableStateOf(false) }
     var showSaveSearchDialog by rememberSaveable { mutableStateOf(false) }
+    var localSelectedThreadIds by remember { mutableStateOf(emptySet<Long>()) }
+    var lastBulkActionAnnouncement by remember { mutableStateOf("") }
+    val loadedThreadIds =
+        remember(filters.resultGrouping, conversationGroups, results) {
+            if (filters.resultGrouping == SearchResultGrouping.CONVERSATIONS) {
+                conversationGroups.mapTo(LinkedHashSet(conversationGroups.size)) { it.threadId }
+            } else {
+                results.mapTo(LinkedHashSet(results.size)) { it.threadId }
+            }
+        }
+    LaunchedEffect(query, filters, selectedThreadIds == null) {
+        if (selectedThreadIds == null && localSelectedThreadIds.isNotEmpty()) {
+            localSelectedThreadIds = emptySet()
+        }
+    }
+    val supportsBulkSelection =
+        onToggleThreadSelection != null ||
+            onToggleArchiveThreads != null ||
+            onToggleReadThreads != null ||
+            onMoveThreadsToTrash != null ||
+            onToggleStarThreads != null
+    val effectiveSelectedThreadIds = selectedThreadIds ?: localSelectedThreadIds
+    val isSelectionMode = effectiveSelectedThreadIds.isNotEmpty()
+    val effectiveOnToggleThreadSelection: ((Long) -> Unit)? =
+        if (!supportsBulkSelection) {
+            null
+        } else {
+            onToggleThreadSelection ?: { threadId ->
+                localSelectedThreadIds =
+                    if (threadId in localSelectedThreadIds) {
+                        localSelectedThreadIds - threadId
+                    } else {
+                        localSelectedThreadIds + threadId
+                    }
+            }
+        }
+    val effectiveOnClearSelection: () -> Unit =
+        onClearSelection ?: {
+            localSelectedThreadIds = emptySet()
+        }
+    val effectiveOnSelectAllLoadedThreads: () -> Unit =
+        onSelectAllLoadedThreads ?: {
+            if (loadedThreadIds.isNotEmpty()) {
+                val allSelected = loadedThreadIds.all { it in localSelectedThreadIds }
+                localSelectedThreadIds = if (allSelected) emptySet() else loadedThreadIds
+            }
+        }
+    val selectedThreads =
+        remember(effectiveSelectedThreadIds, conversationGroups, results, archivedMetaIds, inboxThreadsById) {
+            resolveSelectedInboxThreads(
+                selectedThreadIds = effectiveSelectedThreadIds,
+                conversationGroups = conversationGroups,
+                results = results,
+                archivedMetaIds = archivedMetaIds,
+                inboxThreadsById = inboxThreadsById,
+            )
+        }
 
     SearchFilterBackHandler(
         hasActiveQuery = query.isNotBlank(),
@@ -405,137 +504,178 @@ fun OfflineSearchTab(
         onClearQuery = onClearQuery,
         onClearFilters = { onClearFilters?.invoke() },
     )
+    BackHandler(enabled = isSelectionMode) {
+        effectiveOnClearSelection()
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .imePadding(),
         ) {
-            OfflineSearchHeader()
-
-            OfflineSearchInputField(
-                query = query,
-                isLoading = false,
-                onQueryChange = onQueryChange,
-                onClearQuery = onClearQuery,
-                onSubmitSearch = onSubmitSearch,
-            )
-
-            if (filterCallbacks.hasAnyFilterCallback || (showSearchResultsMode && onSaveCurrentSearch != null)) {
-                OfflineSearchCompactFilterBar(
-                    filters = filters,
-                    callbacks = filterCallbacks,
-                    onOpenFiltersSheet = { showFiltersSheet = true },
-                    canSaveCurrentSearch = showSearchResultsMode,
-                    isCurrentSearchSaved = isCurrentSearchAlreadySaved,
-                    onSaveCurrentSearch = onSaveCurrentSearch?.let { { showSaveSearchDialog = true } },
-                )
-            }
-
-            if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY && !isContactsPermissionGranted) {
-                ContactsPermissionGuidanceNote(
-                    isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
-                    onRequestContactsPermission = onRequestContactsPermission,
-                )
-            }
-
-            val isTypingUnfilteredQuery = query.isNotBlank() && filters.contactFilter.isBlank()
-            val hasSelectableLiveContacts =
-                matchingContactSuggestions.isNotEmpty() && effectiveSelectLiveContactSuggestion != null
-            val showPermissionDeniedLiveHint =
-                matchingContactSuggestionsScopeHint == ContactSuggestionScopeHint.CONTACTS_PERMISSION_DENIED
-            val hasLiveContactStripContent = hasSelectableLiveContacts || showPermissionDeniedLiveHint
-            if (resultsState != OfflineSearchResultsState.Error && isTypingUnfilteredQuery && hasLiveContactStripContent) {
-                LiveContactSuggestionsStrip(
-                    suggestions = if (hasSelectableLiveContacts) matchingContactSuggestions else emptyList(),
-                    onSelectContact = effectiveSelectLiveContactSuggestion ?: {},
-                    scopeHint = matchingContactSuggestionsScopeHint,
-                    isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
-                    onRequestContactsPermission = onRequestContactsPermission,
-                )
-            }
-
-            if (errorMessage != null && resultsState != OfflineSearchResultsState.Error) {
-                OfflineSearchErrorBanner(
-                    errorMessage = errorMessage,
-                    onRetry = onRetrySearch,
-                )
-            }
-
-            if (resultsState == OfflineSearchResultsState.Results && (onSetResultGrouping != null || onToggleSortOrder != null)) {
-                OfflineSearchResultsControlRow(
-                    resultGrouping = filters.resultGrouping,
-                    sortOrder = filters.sortOrder,
-                    onSetResultGrouping = onSetResultGrouping,
-                    onToggleSortOrder = onToggleSortOrder,
-                )
-            }
-
-            if (isLoading && resultsState == OfflineSearchResultsState.Results) {
-                AccessibleProgressIndicator(
-                    contentDescription = stringResource(R.string.offline_search_loading_cd),
-                    variant = AccessibleProgressIndicatorVariant.Linear,
+            if (lastBulkActionAnnouncement.isNotEmpty()) {
+                Box(
                     modifier =
                         Modifier
-                            .fillMaxWidth()
-                            .testTag("offline_search_refining_indicator"),
+                            .size(0.dp)
+                            .semantics {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = lastBulkActionAnnouncement
+                            }.testTag("offline_search_bulk_action_announcement"),
                 )
             }
+            if (isSelectionMode) {
+                OfflineSearchSelectionTopBar(
+                    selectedCount = effectiveSelectedThreadIds.size,
+                    selectedThreads = selectedThreads,
+                    loadedThreadIds = loadedThreadIds,
+                    selectedThreadIds = effectiveSelectedThreadIds,
+                    isSmsRoleHeld = isSmsRoleHeld,
+                    onCloseSelection = effectiveOnClearSelection,
+                    onSelectAll = effectiveOnSelectAllLoadedThreads,
+                    onToggleArchiveThreads = onToggleArchiveThreads,
+                    onToggleReadThreads = onToggleReadThreads,
+                    onMoveThreadsToTrash = onMoveThreadsToTrash,
+                    onToggleStarThreads = onToggleStarThreads,
+                    onBulkActionAnnouncement = { announcement -> lastBulkActionAnnouncement = announcement },
+                )
+            }
+            Column(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!isSelectionMode) {
+                    OfflineSearchHeader()
+                }
 
-            OfflineSearchBodyContent(
-                resultsState = resultsState,
-                results = results,
-                conversationGroups = conversationGroups,
-                expandedThreadIds = expandedThreadIds,
-                expandedThreadStates = expandedThreadStates,
-                query = query,
-                errorMessage = errorMessage,
-                onRetrySearch = onRetrySearch,
-                categoriesByMetaId = categoriesByMetaId,
-                archivedMetaIds = archivedMetaIds,
-                filters = filters,
-                availableCustomFolders = availableCustomFolders,
-                availableCustomFolderOptions = availableCustomFolderOptions,
-                filterCallbacks = filterCallbacks,
-                savedSearches = savedSearches,
-                onApplySavedSearch = onApplySavedSearch,
-                onDeleteSavedSearch = onDeleteSavedSearch,
-                recentQueries = recentQueries,
-                isSearchHistoryEnabled = isSearchHistoryEnabled,
-                onToggleSearchHistoryEnabled = onToggleSearchHistoryEnabled,
-                onSelectRecentQuery = onSelectRecentQuery,
-                onDeleteRecentQuery = onDeleteRecentQuery,
-                onClearAllRecentQueries = onClearAllRecentQueries,
-                suggestedContacts = suggestedContacts,
-                onSelectContactSuggestion = effectiveSelectContactSuggestion,
-                onClearFilters = onClearFilters,
-                hasMore = hasMore,
-                isLoadingMore = isLoadingMore,
-                onLoadMore = onLoadMore,
-                onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
-                onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
-                onRetryConversationGroupMatches = onRetryConversationGroupMatches,
-                onOpenGroupThread = { group ->
-                    if (onOpenConversationThread != null) {
-                        onOpenConversationThread(group.representative.address, group.threadId)
-                    } else {
-                        onOpenConversation(group.representative.address)
-                    }
-                },
-                onResultClick = { item ->
-                    dispatchOpenResult(
-                        item = item,
-                        onOpenConversation = onOpenConversation,
-                        onOpenConversationThread = onOpenConversationThread,
-                        onOpenConversationResult = onOpenConversationResult,
+                OfflineSearchInputField(
+                    query = query,
+                    isLoading = false,
+                    onQueryChange = onQueryChange,
+                    onClearQuery = onClearQuery,
+                    onSubmitSearch = onSubmitSearch,
+                )
+
+                if (filterCallbacks.hasAnyFilterCallback || (showSearchResultsMode && onSaveCurrentSearch != null)) {
+                    OfflineSearchCompactFilterBar(
+                        filters = filters,
+                        callbacks = filterCallbacks,
+                        onOpenFiltersSheet = { showFiltersSheet = true },
+                        canSaveCurrentSearch = showSearchResultsMode,
+                        isCurrentSearchSaved = isCurrentSearchAlreadySaved,
+                        onSaveCurrentSearch = onSaveCurrentSearch?.let { { showSaveSearchDialog = true } },
                     )
-                },
-                modifier = Modifier.weight(1f),
-            )
+                }
+
+                if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY && !isContactsPermissionGranted) {
+                    ContactsPermissionGuidanceNote(
+                        isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
+                        onRequestContactsPermission = onRequestContactsPermission,
+                    )
+                }
+
+                val isTypingUnfilteredQuery = query.isNotBlank() && filters.contactFilter.isBlank()
+                val hasSelectableLiveContacts =
+                    matchingContactSuggestions.isNotEmpty() && effectiveSelectLiveContactSuggestion != null
+                val showPermissionDeniedLiveHint =
+                    matchingContactSuggestionsScopeHint == ContactSuggestionScopeHint.CONTACTS_PERMISSION_DENIED
+                val hasLiveContactStripContent = hasSelectableLiveContacts || showPermissionDeniedLiveHint
+                if (resultsState != OfflineSearchResultsState.Error && isTypingUnfilteredQuery && hasLiveContactStripContent) {
+                    LiveContactSuggestionsStrip(
+                        suggestions = if (hasSelectableLiveContacts) matchingContactSuggestions else emptyList(),
+                        onSelectContact = effectiveSelectLiveContactSuggestion ?: {},
+                        scopeHint = matchingContactSuggestionsScopeHint,
+                        isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
+                        onRequestContactsPermission = onRequestContactsPermission,
+                    )
+                }
+
+                if (errorMessage != null && resultsState != OfflineSearchResultsState.Error) {
+                    OfflineSearchErrorBanner(
+                        errorMessage = errorMessage,
+                        onRetry = onRetrySearch,
+                    )
+                }
+
+                if (resultsState == OfflineSearchResultsState.Results && (onSetResultGrouping != null || onToggleSortOrder != null)) {
+                    OfflineSearchResultsControlRow(
+                        resultGrouping = filters.resultGrouping,
+                        sortOrder = filters.sortOrder,
+                        onSetResultGrouping = onSetResultGrouping,
+                        onToggleSortOrder = onToggleSortOrder,
+                    )
+                }
+
+                if (isLoading && resultsState == OfflineSearchResultsState.Results) {
+                    AccessibleProgressIndicator(
+                        contentDescription = stringResource(R.string.offline_search_loading_cd),
+                        variant = AccessibleProgressIndicatorVariant.Linear,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("offline_search_refining_indicator"),
+                    )
+                }
+
+                OfflineSearchBodyContent(
+                    resultsState = resultsState,
+                    results = results,
+                    conversationGroups = conversationGroups,
+                    expandedThreadIds = expandedThreadIds,
+                    expandedThreadStates = expandedThreadStates,
+                    query = query,
+                    errorMessage = errorMessage,
+                    onRetrySearch = onRetrySearch,
+                    categoriesByMetaId = categoriesByMetaId,
+                    archivedMetaIds = archivedMetaIds,
+                    filters = filters,
+                    availableCustomFolders = availableCustomFolders,
+                    availableCustomFolderOptions = availableCustomFolderOptions,
+                    filterCallbacks = filterCallbacks,
+                    savedSearches = savedSearches,
+                    onApplySavedSearch = onApplySavedSearch,
+                    onDeleteSavedSearch = onDeleteSavedSearch,
+                    recentQueries = recentQueries,
+                    isSearchHistoryEnabled = isSearchHistoryEnabled,
+                    onToggleSearchHistoryEnabled = onToggleSearchHistoryEnabled,
+                    onSelectRecentQuery = onSelectRecentQuery,
+                    onDeleteRecentQuery = onDeleteRecentQuery,
+                    onClearAllRecentQueries = onClearAllRecentQueries,
+                    suggestedContacts = suggestedContacts,
+                    onSelectContactSuggestion = effectiveSelectContactSuggestion,
+                    onClearFilters = onClearFilters,
+                    hasMore = hasMore,
+                    isLoadingMore = isLoadingMore,
+                    onLoadMore = onLoadMore,
+                    onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
+                    onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
+                    onRetryConversationGroupMatches = onRetryConversationGroupMatches,
+                    selectedThreadIds = effectiveSelectedThreadIds,
+                    onToggleThreadSelection = effectiveOnToggleThreadSelection,
+                    onOpenGroupThread = { group ->
+                        if (onOpenConversationThread != null) {
+                            onOpenConversationThread(group.representative.address, group.threadId)
+                        } else {
+                            onOpenConversation(group.representative.address)
+                        }
+                    },
+                    onResultClick = { item ->
+                        dispatchOpenResult(
+                            item = item,
+                            onOpenConversation = onOpenConversation,
+                            onOpenConversationThread = onOpenConversationThread,
+                            onOpenConversationResult = onOpenConversationResult,
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         if (snackbarHostState != null) {
@@ -683,6 +823,8 @@ private fun OfflineSearchBodyContent(
     onToggleConversationGroupExpanded: ((Long) -> Unit)?,
     onLoadMoreConversationGroupMatches: ((Long) -> Unit)?,
     onRetryConversationGroupMatches: ((Long) -> Unit)?,
+    selectedThreadIds: Set<Long>,
+    onToggleThreadSelection: ((Long) -> Unit)?,
     onOpenGroupThread: (ConversationSearchGroup) -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
@@ -752,6 +894,8 @@ private fun OfflineSearchBodyContent(
                 onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
                 onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
                 onRetryConversationGroupMatches = onRetryConversationGroupMatches,
+                selectedThreadIds = selectedThreadIds,
+                onToggleThreadSelection = onToggleThreadSelection,
                 onOpenGroupThread = onOpenGroupThread,
                 onResultClick = onResultClick,
                 modifier = modifier,
@@ -1065,11 +1209,14 @@ private fun OfflineSearchResultsList(
     onToggleConversationGroupExpanded: ((Long) -> Unit)?,
     onLoadMoreConversationGroupMatches: ((Long) -> Unit)?,
     onRetryConversationGroupMatches: ((Long) -> Unit)?,
+    selectedThreadIds: Set<Long>,
+    onToggleThreadSelection: ((Long) -> Unit)?,
     onOpenGroupThread: (ConversationSearchGroup) -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isConversationsMode = resultGrouping == SearchResultGrouping.CONVERSATIONS
+    val isSelectionMode = selectedThreadIds.isNotEmpty()
     val summaryCount = if (isConversationsMode) conversationGroups.size else results.size
     val matchSummaryRes =
         when {
@@ -1106,6 +1253,8 @@ private fun OfflineSearchResultsList(
                     expandedThreadIds = expandedThreadIds,
                     expandedThreadStates = expandedThreadStates,
                     query = query,
+                    selectedThreadIds = selectedThreadIds,
+                    onToggleThreadSelection = onToggleThreadSelection,
                     onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
                     onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
                     onRetryConversationGroupMatches = onRetryConversationGroupMatches,
@@ -1118,12 +1267,25 @@ private fun OfflineSearchResultsList(
                     key = { it.messageMetaId },
                     contentType = { OfflineSearchResultsContentType.RESULT_CARD },
                 ) { item ->
+                    val isItemSelected = item.threadId in selectedThreadIds
                     OfflineSearchResultCard(
                         item = item,
                         query = query,
                         category = categoriesByMetaId[item.messageMetaId],
                         isArchived = item.messageMetaId in archivedMetaIds,
-                        onClick = { onResultClick(item) },
+                        onClick = {
+                            if (isSelectionMode && onToggleThreadSelection != null) {
+                                onToggleThreadSelection(item.threadId)
+                            } else {
+                                onResultClick(item)
+                            }
+                        },
+                        selectionState =
+                            SearchCardSelectionState(
+                                isSelected = isItemSelected,
+                                isSelectionMode = isSelectionMode,
+                                onLongClick = onToggleThreadSelection?.let { toggle -> { toggle(item.threadId) } },
+                            ),
                     )
                 }
             }
@@ -1155,14 +1317,20 @@ private fun LazyListScope.conversationGroupItems(
     expandedThreadIds: Set<Long>,
     expandedThreadStates: Map<Long, ConversationGroupExpansionState>,
     query: String,
+    selectedThreadIds: Set<Long>,
+    onToggleThreadSelection: ((Long) -> Unit)?,
     onToggleConversationGroupExpanded: ((Long) -> Unit)?,
     onLoadMoreConversationGroupMatches: ((Long) -> Unit)?,
     onRetryConversationGroupMatches: ((Long) -> Unit)?,
     onOpenGroupThread: (ConversationSearchGroup) -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
 ) {
+    val isSelectionMode = selectedThreadIds.isNotEmpty()
     conversationGroups.forEach { group ->
         val isExpanded = group.threadId in expandedThreadIds
+        val isGroupSelected = group.threadId in selectedThreadIds
+        val toggleThisGroup: (() -> Unit)? =
+            onToggleThreadSelection?.let { toggle -> { toggle(group.threadId) } }
         item(
             key = "thread_${group.threadId}",
             contentType = OfflineSearchResultsContentType.CONVERSATION_GROUP_CARD,
@@ -1179,6 +1347,13 @@ private fun LazyListScope.conversationGroupItems(
                     }
                 },
                 onOpenThread = { onOpenGroupThread(group) },
+                selectionState =
+                    SearchCardSelectionState(
+                        isSelected = isGroupSelected,
+                        isSelectionMode = isSelectionMode,
+                        onLongClick = toggleThisGroup,
+                    ),
+                onToggleSelect = toggleThisGroup,
             )
         }
         if (isExpanded) {
@@ -1186,6 +1361,9 @@ private fun LazyListScope.conversationGroupItems(
                 group = group,
                 expansionState = expandedThreadStates[group.threadId],
                 query = query,
+                isSelected = isGroupSelected,
+                isSelectionMode = isSelectionMode,
+                onToggleThreadSelection = toggleThisGroup,
                 onResultClick = onResultClick,
                 onLoadMoreMatches =
                     onLoadMoreConversationGroupMatches?.let { loadMore ->
@@ -1205,6 +1383,9 @@ private fun LazyListScope.expandedConversationGroupItems(
     group: ConversationSearchGroup,
     expansionState: ConversationGroupExpansionState?,
     query: String,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onToggleThreadSelection: (() -> Unit)?,
     onResultClick: (MessageMetaRecord) -> Unit,
     onLoadMoreMatches: (() -> Unit)?,
     onRetryMatches: (() -> Unit)?,
@@ -1237,8 +1418,20 @@ private fun LazyListScope.expandedConversationGroupItems(
                 query = query,
                 category = expansionState.categoriesByMetaId[matchedMessage.messageMetaId],
                 isArchived = group.isArchived || matchedMessage.messageMetaId in expansionState.archivedMetaIds,
-                onClick = { onResultClick(matchedMessage) },
+                onClick = {
+                    if (isSelectionMode && onToggleThreadSelection != null) {
+                        onToggleThreadSelection()
+                    } else {
+                        onResultClick(matchedMessage)
+                    }
+                },
                 containerTestTag = if (index == 0 && !showInitialLoader) expandedContainerTag else null,
+                selectionState =
+                    SearchCardSelectionState(
+                        isSelected = isSelected,
+                        isSelectionMode = isSelectionMode,
+                        onLongClick = onToggleThreadSelection,
+                    ),
             )
         }
     }
@@ -1332,4 +1525,265 @@ private fun OfflineSearchLoadMoreButton(
             Text(stringResource(ctaRes))
         }
     }
+}
+
+@Composable
+private fun OfflineSearchSelectionTopBar(
+    selectedCount: Int,
+    selectedThreads: List<InboxThreadSummary>,
+    loadedThreadIds: Set<Long>,
+    selectedThreadIds: Set<Long>,
+    isSmsRoleHeld: Boolean,
+    onCloseSelection: () -> Unit,
+    onSelectAll: () -> Unit,
+    onToggleArchiveThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)?,
+    onToggleReadThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)?,
+    onMoveThreadsToTrash: ((List<InboxThreadSummary>) -> Unit)?,
+    onToggleStarThreads: ((List<InboxThreadSummary>, Boolean) -> Unit)?,
+    onBulkActionAnnouncement: (String) -> Unit,
+) {
+    val resources = LocalResources.current
+    val selectionContentColor = LocalPrivateSmsExtendedColors.current.prominentContainer.content
+    val selectionIconButtonColors =
+        IconButtonDefaults.iconButtonColors(
+            contentColor = selectionContentColor,
+            disabledContentColor = selectionContentColor.copy(alpha = 0.45f),
+        )
+    val allSelected = loadedThreadIds.isNotEmpty() && loadedThreadIds.all { it in selectedThreadIds }
+    val allArchived = selectedThreads.isNotEmpty() && selectedThreads.all { it.isArchived }
+    val anyUnread = selectedThreads.any { it.isUnread }
+    val allStarred = selectedThreads.isNotEmpty() && selectedThreads.all { it.isStarred }
+    val actionCount =
+        listOf(
+            onToggleArchiveThreads,
+            onToggleReadThreads,
+            onMoveThreadsToTrash,
+            onToggleStarThreads,
+        ).count { it != null }
+
+    PrivateSmsSelectionTopBar(
+        selectedCount = selectedCount,
+        onCloseSelection = onCloseSelection,
+        modifier = Modifier.testTag("offline_search_selection_top_bar"),
+        closeButtonModifier = Modifier.testTag("offline_search_selection_close"),
+        countTextModifier =
+            Modifier
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("offline_search_selection_count"),
+        onSelectAll = if (loadedThreadIds.isNotEmpty()) onSelectAll else null,
+        allSelected = allSelected,
+        selectAllButtonModifier = Modifier.testTag("offline_search_selection_select_all"),
+        actionCount = actionCount,
+    ) {
+        onToggleArchiveThreads?.let { toggleArchive ->
+            val archive = !allArchived
+            OfflineSearchSelectionToggleActionButton(
+                testTag = "offline_search_selection_archive",
+                isActiveState = allArchived,
+                activeIcon = Icons.Outlined.Unarchive,
+                inactiveIcon = Icons.Outlined.Archive,
+                activeCdRes = R.string.offline_search_action_unarchive,
+                inactiveCdRes = R.string.offline_search_action_archive,
+                activePluralsRes = R.plurals.offline_search_bulk_unarchived,
+                inactivePluralsRes = R.plurals.offline_search_bulk_archived,
+                colors = selectionIconButtonColors,
+                targets = selectedThreads,
+                resources = resources,
+                onCloseSelection = onCloseSelection,
+                onAction = { toggleArchive(it, archive) },
+                onBulkActionAnnouncement = onBulkActionAnnouncement,
+            )
+        }
+        onToggleReadThreads?.let { toggleRead ->
+            val markRead = anyUnread
+            OfflineSearchSelectionToggleActionButton(
+                testTag = "offline_search_selection_mark_read",
+                isActiveState = !anyUnread,
+                activeIcon = Icons.Outlined.MarkEmailUnread,
+                inactiveIcon = Icons.Outlined.MarkEmailRead,
+                activeCdRes = R.string.offline_search_action_mark_unread,
+                inactiveCdRes = R.string.offline_search_action_mark_read,
+                activePluralsRes = R.plurals.offline_search_bulk_marked_unread,
+                inactivePluralsRes = R.plurals.offline_search_bulk_marked_read,
+                colors = selectionIconButtonColors,
+                enabled = isSmsRoleHeld,
+                targets = selectedThreads,
+                resources = resources,
+                onCloseSelection = onCloseSelection,
+                onAction = { toggleRead(it, markRead) },
+                onBulkActionAnnouncement = onBulkActionAnnouncement,
+            )
+        }
+        onMoveThreadsToTrash?.let { moveToTrash ->
+            OfflineSearchSelectionActionButton(
+                testTag = "offline_search_selection_move_to_trash",
+                icon = Icons.Outlined.Delete,
+                contentDescription = stringResource(R.string.offline_search_action_move_to_trash),
+                colors = selectionIconButtonColors,
+                onClick = {
+                    val targets = selectedThreads
+                    dispatchBulkSearchAction(
+                        targets = targets,
+                        onCloseSelection = onCloseSelection,
+                        onAction = moveToTrash,
+                        announcement =
+                            resources.getQuantityString(
+                                R.plurals.offline_search_bulk_moved_to_trash,
+                                targets.size,
+                                targets.size,
+                            ),
+                        onBulkActionAnnouncement = onBulkActionAnnouncement,
+                    )
+                },
+            )
+        }
+        onToggleStarThreads?.let { toggleStar ->
+            val star = !allStarred
+            OfflineSearchSelectionToggleActionButton(
+                testTag = "offline_search_selection_star",
+                isActiveState = allStarred,
+                activeIcon = Icons.Outlined.StarOutline,
+                inactiveIcon = Icons.Filled.Star,
+                activeCdRes = R.string.offline_search_action_unstar,
+                inactiveCdRes = R.string.offline_search_action_star,
+                activePluralsRes = R.plurals.offline_search_bulk_unstarred,
+                inactivePluralsRes = R.plurals.offline_search_bulk_starred,
+                colors = selectionIconButtonColors,
+                targets = selectedThreads,
+                resources = resources,
+                onCloseSelection = onCloseSelection,
+                onAction = { toggleStar(it, star) },
+                onBulkActionAnnouncement = onBulkActionAnnouncement,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineSearchSelectionToggleActionButton(
+    testTag: String,
+    isActiveState: Boolean,
+    activeIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    inactiveIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    activeCdRes: Int,
+    inactiveCdRes: Int,
+    activePluralsRes: Int,
+    inactivePluralsRes: Int,
+    colors: androidx.compose.material3.IconButtonColors,
+    targets: List<InboxThreadSummary>,
+    resources: android.content.res.Resources,
+    onCloseSelection: () -> Unit,
+    onAction: (List<InboxThreadSummary>) -> Unit,
+    onBulkActionAnnouncement: (String) -> Unit,
+    enabled: Boolean = true,
+) {
+    val pluralsRes = if (isActiveState) activePluralsRes else inactivePluralsRes
+    OfflineSearchSelectionActionButton(
+        testTag = testTag,
+        icon = if (isActiveState) activeIcon else inactiveIcon,
+        contentDescription = stringResource(if (isActiveState) activeCdRes else inactiveCdRes),
+        colors = colors,
+        enabled = enabled,
+        onClick = {
+            dispatchBulkSearchAction(
+                targets = targets,
+                onCloseSelection = onCloseSelection,
+                onAction = onAction,
+                announcement = resources.getQuantityString(pluralsRes, targets.size, targets.size),
+                onBulkActionAnnouncement = onBulkActionAnnouncement,
+            )
+        },
+    )
+}
+
+@Composable
+private fun OfflineSearchSelectionActionButton(
+    testTag: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    colors: androidx.compose.material3.IconButtonColors,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    IconButton(
+        enabled = enabled,
+        onClick = onClick,
+        colors = colors,
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag(testTag),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+        )
+    }
+}
+
+private fun dispatchBulkSearchAction(
+    targets: List<InboxThreadSummary>,
+    onCloseSelection: () -> Unit,
+    onAction: (List<InboxThreadSummary>) -> Unit,
+    announcement: String,
+    onBulkActionAnnouncement: (String) -> Unit,
+) {
+    if (targets.isEmpty()) return
+    onCloseSelection()
+    onAction(targets)
+    onBulkActionAnnouncement(announcement)
+}
+
+internal fun resolveSelectedInboxThreads(
+    selectedThreadIds: Set<Long>,
+    conversationGroups: List<ConversationSearchGroup>,
+    results: List<MessageMetaRecord>,
+    archivedMetaIds: Set<Long>,
+    inboxThreadsById: Map<Long, InboxThreadSummary>,
+): List<InboxThreadSummary> {
+    if (selectedThreadIds.isEmpty()) return emptyList()
+    val groupsByThreadId = conversationGroups.associateBy { it.threadId }
+    val recordsByThreadId = results.groupBy { it.threadId }
+    return selectedThreadIds.mapNotNull { threadId ->
+        inboxThreadsById[threadId]
+            ?: buildFallbackInboxThreadSummary(
+                threadId = threadId,
+                group = groupsByThreadId[threadId],
+                records = recordsByThreadId[threadId].orEmpty(),
+                archivedMetaIds = archivedMetaIds,
+            )
+    }
+}
+
+private fun buildFallbackInboxThreadSummary(
+    threadId: Long,
+    group: ConversationSearchGroup?,
+    records: List<MessageMetaRecord>,
+    archivedMetaIds: Set<Long>,
+): InboxThreadSummary? {
+    val representative =
+        group?.representative
+            ?: records.maxByOrNull { it.timestampMillis }
+            ?: return null
+    val threadKey =
+        if (threadId > 0L) {
+            "thread:$threadId"
+        } else {
+            "sender:${representative.address.trim()}"
+        }
+    val hasUnread = !representative.isRead || records.any { !it.isRead }
+    val isArchived = group?.isArchived ?: records.any { it.messageMetaId in archivedMetaIds }
+    return InboxThreadSummary(
+        threadKey = threadKey,
+        threadId = threadId,
+        senderAddress = representative.address,
+        displayTitle = representative.displayTitle.ifBlank { representative.address },
+        avatarInitials = "",
+        snippet = representative.previewSummary,
+        isMms = representative.protocol == MessageProtocol.MMS,
+        timestampEpochMs = representative.timestampMillis,
+        formattedTimestamp = "",
+        unreadCount = if (hasUnread) 1 else 0,
+        isArchived = isArchived,
+    )
 }
