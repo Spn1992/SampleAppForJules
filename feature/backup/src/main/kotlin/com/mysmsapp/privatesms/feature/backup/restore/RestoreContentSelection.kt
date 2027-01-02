@@ -86,6 +86,16 @@ data class RestoreContentSelection(
 }
 
 /**
+ * Combined total/new/duplicate message count estimate for a [RestoreContentSelection] computed in a
+ * single pass over gated [RestoreConversationSummary] entries.
+ */
+data class RestoreSelectionMessageEstimate(
+    val totalMessageCount: Int,
+    val newMessageCount: Int,
+    val duplicateMessageCount: Int,
+)
+
+/**
  * Post-unlock summary of an authenticated `.psmsbak` archive or scanned SyncTech `.xml` file
  * computed during Pass 1 streaming scan.
  *
@@ -124,7 +134,12 @@ data class RestoreArchivePreview(
 
     fun visibleMessageCount(includeProtected: Boolean): Int {
         if (includeProtected) return totalMessageCount
-        val protectedInConversations = conversations.filter { it.isProtected }.sumOf { it.messageCount }
+        var protectedInConversations = 0
+        for (conversation in conversations) {
+            if (conversation.isProtected) {
+                protectedInConversations += conversation.messageCount
+            }
+        }
         val excludedCount =
             if (includesProtectedVault) {
                 maxOf(protectedVaultCount, protectedInConversations)
@@ -136,25 +151,42 @@ data class RestoreArchivePreview(
 
     fun withProtectedVaultGating(includeProtected: Boolean): RestoreArchivePreview {
         if (includeProtected) return this
-        val filteredConversations = visibleConversations(includeProtected = false)
-        val hasProtectedSummaries = filteredConversations.size != conversations.size
+        val filteredConversations = ArrayList<RestoreConversationSummary>(conversations.size)
+        var hasProtectedSummaries = false
+        var protectedInConversations = 0
+        var protectedNew = 0
+        var protectedDuplicate = 0
+        var effectiveEarliest: Long? = null
+        var effectiveLatest: Long? = null
+        for (conversation in conversations) {
+            if (conversation.isProtected) {
+                hasProtectedSummaries = true
+                protectedInConversations += conversation.messageCount
+                protectedNew += conversation.newMessageCount
+                protectedDuplicate += conversation.duplicateMessageCount
+            } else {
+                filteredConversations.add(conversation)
+                effectiveEarliest = minPositiveTimestamp(effectiveEarliest, conversation.earliestTimestampEpochMs)
+                effectiveLatest = maxPositiveTimestamp(effectiveLatest, conversation.latestTimestampEpochMs)
+            }
+        }
         if (!hasProtectedSummaries && !includesProtectedVault) return this
-        val targetTotal = visibleMessageCount(includeProtected = false)
+        val excludedCount =
+            if (includesProtectedVault) {
+                maxOf(protectedVaultCount, protectedInConversations)
+            } else {
+                protectedInConversations
+            }
+        val targetTotal = (totalMessageCount - excludedCount).coerceAtLeast(0)
         val removedMessages = (totalMessageCount - targetTotal).coerceAtLeast(0)
         val removedFromVault = minOf(vaultAndTrashCount, removedMessages)
         val remainingAfterVault = removedMessages - removedFromVault
         val removedFromSms = minOf(smsCount, remainingAfterVault)
         val removedFromMms = minOf(mmsCount, remainingAfterVault - removedFromSms)
         val remainingSmsCount = smsCount - removedFromSms
-        val protectedNew = conversations.filter { it.isProtected }.sumOf { it.newMessageCount }
-        val protectedDuplicate = conversations.filter { it.isProtected }.sumOf { it.duplicateMessageCount }
         val gatedNew = (newMessageCount - protectedNew).coerceIn(0, remainingSmsCount)
         val gatedDuplicate =
             (duplicateMessageCount - protectedDuplicate).coerceIn(0, (remainingSmsCount - gatedNew).coerceAtLeast(0))
-        val effectiveEarliest =
-            filteredConversations.mapNotNull { it.earliestTimestampEpochMs.takeIf { ts -> ts > 0L } }.minOrNull()
-        val effectiveLatest =
-            filteredConversations.mapNotNull { it.latestTimestampEpochMs.takeIf { ts -> ts > 0L } }.maxOrNull()
         return copy(
             smsCount = remainingSmsCount,
             mmsCount = mmsCount - removedFromMms,
@@ -179,19 +211,50 @@ data class RestoreArchivePreview(
             includeSettings = settingsCount > 0,
         )
 
-    private fun matchingConversations(
+    /**
+     * Dynamically estimates total, net-new, and duplicate message counts matching [selection] in a
+     * single pass over gated Pass 1 conversation summaries without allocating intermediate lists.
+     */
+    fun estimateSelectedMessageCounts(
         selection: RestoreContentSelection,
-        includeProtected: Boolean,
-    ): List<RestoreConversationSummary> {
-        val effectiveConversations = visibleConversations(includeProtected)
+        includeProtected: Boolean = true,
+    ): RestoreSelectionMessageEstimate {
+        if (!selection.includeSms) {
+            return RestoreSelectionMessageEstimate(
+                totalMessageCount = 0,
+                newMessageCount = 0,
+                duplicateMessageCount = 0,
+            )
+        }
+        val gated = withProtectedVaultGating(includeProtected)
+        val effectiveConversations = gated.conversations
+        if (!selection.hasMessageFilter || effectiveConversations.isEmpty()) {
+            return RestoreSelectionMessageEstimate(
+                totalMessageCount = gated.totalMessageCount,
+                newMessageCount = gated.newMessageCount,
+                duplicateMessageCount = gated.duplicateMessageCount,
+            )
+        }
         val startBound = selection.dateRangeStartEpochMs
         val endBound = selection.dateRangeEndEpochMs
-        return effectiveConversations.filter { conversation ->
+        var total = 0
+        var newCount = 0
+        var duplicateCount = 0
+        for (conversation in effectiveConversations) {
             val matchesConversation = selection.matchesConversation(conversation.conversationKey)
             val overlapsStart = startBound == null || conversation.latestTimestampEpochMs >= startBound
             val overlapsEnd = endBound == null || conversation.earliestTimestampEpochMs <= endBound
-            matchesConversation && overlapsStart && overlapsEnd
+            if (matchesConversation && overlapsStart && overlapsEnd) {
+                total += conversation.messageCount
+                newCount += conversation.newMessageCount
+                duplicateCount += conversation.duplicateMessageCount
+            }
         }
+        return RestoreSelectionMessageEstimate(
+            totalMessageCount = total,
+            newMessageCount = newCount,
+            duplicateMessageCount = duplicateCount,
+        )
     }
 
     /**
@@ -201,14 +264,7 @@ data class RestoreArchivePreview(
     fun estimatedSelectedMessageCount(
         selection: RestoreContentSelection,
         includeProtected: Boolean = true,
-    ): Int {
-        if (!selection.includeSms) return 0
-        val effectiveConversations = visibleConversations(includeProtected)
-        if (!selection.hasMessageFilter || effectiveConversations.isEmpty()) {
-            return visibleMessageCount(includeProtected)
-        }
-        return matchingConversations(selection, includeProtected).sumOf { it.messageCount }
-    }
+    ): Int = estimateSelectedMessageCounts(selection, includeProtected).totalMessageCount
 
     /**
      * Dynamically estimates the number of net-new SMS messages matching [selection] using bounded
@@ -217,15 +273,7 @@ data class RestoreArchivePreview(
     fun estimatedSelectedNewMessageCount(
         selection: RestoreContentSelection,
         includeProtected: Boolean = true,
-    ): Int {
-        if (!selection.includeSms) return 0
-        val gated = withProtectedVaultGating(includeProtected)
-        val effectiveConversations = gated.conversations
-        if (!selection.hasMessageFilter || effectiveConversations.isEmpty()) {
-            return gated.newMessageCount
-        }
-        return gated.matchingConversations(selection, includeProtected = true).sumOf { it.newMessageCount }
-    }
+    ): Int = estimateSelectedMessageCounts(selection, includeProtected).newMessageCount
 
     /**
      * Dynamically estimates the number of already-on-device duplicate SMS messages matching
@@ -234,13 +282,25 @@ data class RestoreArchivePreview(
     fun estimatedSelectedDuplicateMessageCount(
         selection: RestoreContentSelection,
         includeProtected: Boolean = true,
-    ): Int {
-        if (!selection.includeSms) return 0
-        val gated = withProtectedVaultGating(includeProtected)
-        val effectiveConversations = gated.conversations
-        if (!selection.hasMessageFilter || effectiveConversations.isEmpty()) {
-            return gated.duplicateMessageCount
-        }
-        return gated.matchingConversations(selection, includeProtected = true).sumOf { it.duplicateMessageCount }
-    }
+    ): Int = estimateSelectedMessageCounts(selection, includeProtected).duplicateMessageCount
 }
+
+private fun minPositiveTimestamp(
+    current: Long?,
+    candidate: Long,
+): Long? =
+    when {
+        candidate <= 0L -> current
+        current == null || candidate < current -> candidate
+        else -> current
+    }
+
+private fun maxPositiveTimestamp(
+    current: Long?,
+    candidate: Long,
+): Long? =
+    when {
+        candidate <= 0L -> current
+        current == null || candidate > current -> candidate
+        else -> current
+    }

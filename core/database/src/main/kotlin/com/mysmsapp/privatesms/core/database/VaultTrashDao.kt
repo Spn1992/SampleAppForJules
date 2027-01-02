@@ -563,7 +563,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT COUNT(*) FROM message_meta m
         INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'SMS'
+          AND +m.protocol = 'SMS'
           AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
           AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
         """,
@@ -578,7 +578,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT COUNT(*) FROM message_meta m
         INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'MMS'
+          AND +m.protocol = 'MMS'
           AND (
               :startEpochMs IS NULL
               OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) >= :startEpochMs
@@ -599,7 +599,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT COUNT(*) FROM message_meta m
         INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'SMS'
+          AND +m.protocol = 'SMS'
           AND (m.thread_id IN (:threadIds) OR e.original_thread_id IN (:threadIds))
           AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
           AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
@@ -616,7 +616,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT m.message_meta_id FROM message_meta m
         INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'SMS'
+          AND +m.protocol = 'SMS'
           AND (m.thread_id IN (:threadIds) OR e.original_thread_id IN (:threadIds))
           AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
           AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
@@ -650,7 +650,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT COUNT(*) FROM message_meta m
         INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'MMS'
+          AND +m.protocol = 'MMS'
           AND (m.thread_id IN (:threadIds) OR p.original_thread_id IN (:threadIds))
           AND (
               :startEpochMs IS NULL
@@ -673,7 +673,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT m.message_meta_id FROM message_meta m
         INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'MMS'
+          AND +m.protocol = 'MMS'
           AND (m.thread_id IN (:threadIds) OR p.original_thread_id IN (:threadIds))
           AND (
               :startEpochMs IS NULL
@@ -713,7 +713,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT m.* FROM message_meta m
         INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'SMS'
+          AND +m.protocol = 'SMS'
           AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
           AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
           AND m.message_meta_id > :afterMessageMetaId
@@ -733,7 +733,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT m.* FROM message_meta m
         INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'SMS'
+          AND +m.protocol = 'SMS'
           AND (m.thread_id IN (:threadIds) OR e.original_thread_id IN (:threadIds))
           AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
           AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
@@ -770,7 +770,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT m.* FROM message_meta m
         INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'MMS'
+          AND +m.protocol = 'MMS'
           AND (
               :startEpochMs IS NULL
               OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) >= :startEpochMs
@@ -796,7 +796,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT m.* FROM message_meta m
         INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
         WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND m.protocol = 'MMS'
+          AND +m.protocol = 'MMS'
           AND (m.thread_id IN (:threadIds) OR p.original_thread_id IN (:threadIds))
           AND (
               :startEpochMs IS NULL

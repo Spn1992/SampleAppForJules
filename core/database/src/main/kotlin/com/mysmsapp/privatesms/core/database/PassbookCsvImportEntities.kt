@@ -175,6 +175,21 @@ interface PassbookCsvImportDao {
     )
     suspend fun getAllBatchesSnapshot(): List<ImportedStatementBatchEntity>
 
+    @Query(
+        """
+        SELECT * FROM imported_statement_batches
+        WHERE imported_at_epoch_millis < :afterImportedAtEpochMillis
+           OR (imported_at_epoch_millis = :afterImportedAtEpochMillis AND batch_id < :afterBatchId)
+        ORDER BY imported_at_epoch_millis DESC, batch_id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getBatchesPageAfter(
+        afterImportedAtEpochMillis: Long,
+        afterBatchId: String,
+        limit: Int,
+    ): List<ImportedStatementBatchEntity>
+
     suspend fun getBatchesByIds(batchIds: List<String>): List<ImportedStatementBatchEntity> {
         if (batchIds.isEmpty()) return emptyList()
         val targets = batchIds.toSet()
@@ -235,6 +250,30 @@ interface PassbookCsvImportDao {
 
     @Query("SELECT * FROM imported_financial_transactions ORDER BY occurred_at_epoch_millis DESC, id DESC")
     suspend fun getAllTransactionsSnapshot(): List<ImportedFinancialTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM imported_financial_transactions
+        ORDER BY occurred_at_epoch_millis DESC, id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getTransactionsFirstPage(limit: Int): List<ImportedFinancialTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM imported_financial_transactions
+        WHERE occurred_at_epoch_millis < :afterOccurredAtEpochMillis
+           OR (occurred_at_epoch_millis = :afterOccurredAtEpochMillis AND id < :afterId)
+        ORDER BY occurred_at_epoch_millis DESC, id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getTransactionsPageAfter(
+        afterOccurredAtEpochMillis: Long,
+        afterId: String,
+        limit: Int,
+    ): List<ImportedFinancialTransactionEntity>
 
     @Query(
         "SELECT * FROM imported_financial_transactions " +

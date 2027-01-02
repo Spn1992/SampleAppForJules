@@ -45,11 +45,36 @@ internal fun RestorePreviewMessageFiltersSection(
     onOpenDateRangePicker: () -> Unit,
     onClearFilters: () -> Unit,
     isVaultUnlocked: Boolean = false,
+    isPreviewAlreadyGated: Boolean = false,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val locale = LocalLocale.current.platformLocale
-    val effectivePreview = preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
-    val estimatedCount = effectivePreview.estimatedSelectedMessageCount(selection, includeProtected = isVaultUnlocked)
+    val effectivePreview =
+        remember(preview, isVaultUnlocked, isPreviewAlreadyGated) {
+            if (isPreviewAlreadyGated) preview else preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
+        }
+    val visibleKeys =
+        remember(effectivePreview.conversations) {
+            effectivePreview.conversations.mapTo(HashSet(effectivePreview.conversations.size)) { it.conversationKey }
+        }
+    val selectedConversations =
+        remember(selection.selectedConversationKeys, visibleKeys) {
+            selection.selectedConversationKeys.count { it in visibleKeys }
+        }
+    val filteredEstimate =
+        remember(
+            effectivePreview,
+            selection.includeSms,
+            selection.selectedConversationKeys,
+            selection.dateRangeStartEpochMs,
+            selection.dateRangeEndEpochMs,
+        ) {
+            if (selection.hasMessageFilter) {
+                effectivePreview.estimateSelectedMessageCounts(selection, includeProtected = true)
+            } else {
+                null
+            }
+        }
 
     HorizontalDivider(
         modifier = Modifier.padding(vertical = 4.dp),
@@ -90,8 +115,6 @@ internal fun RestorePreviewMessageFiltersSection(
 
         if (effectivePreview.conversations.isNotEmpty()) {
             val totalConversations = effectivePreview.conversations.size
-            val visibleKeys = effectivePreview.conversations.map { it.conversationKey }.toSet()
-            val selectedConversations = selection.selectedConversationKeys.count { it in visibleKeys }
             val conversationSummary =
                 if (selectedConversations == 0) {
                     stringResource(R.string.backup_restore_preview_conversations_all, totalConversations)
@@ -144,52 +167,62 @@ internal fun RestorePreviewMessageFiltersSection(
             )
         }
 
-        if (selection.hasMessageFilter) {
-            val estimateText =
-                if (selection.hasDateRangeFilter) {
-                    stringResource(
-                        R.string.backup_restore_preview_filtered_count_up_to,
-                        estimatedCount,
-                        effectivePreview.totalMessageCount,
-                    )
-                } else {
-                    stringResource(
-                        R.string.backup_restore_preview_filtered_count,
-                        estimatedCount,
-                        effectivePreview.totalMessageCount,
-                    )
-                }
-            Text(
-                text = estimateText,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier =
-                    Modifier
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("restore_preview_filtered_count"),
+        if (filteredEstimate != null) {
+            RestorePreviewFilteredSummaryBlock(
+                filteredEstimate = filteredEstimate,
+                effectivePreview = effectivePreview,
+                hasDateRangeFilter = selection.hasDateRangeFilter,
             )
-            if (effectivePreview.hasDuplicateClassification) {
-                val estimatedNew =
-                    effectivePreview.estimatedSelectedNewMessageCount(selection, includeProtected = isVaultUnlocked)
-                val estimatedDuplicates =
-                    effectivePreview.estimatedSelectedDuplicateMessageCount(selection, includeProtected = isVaultUnlocked)
-                Text(
-                    text =
-                        stringResource(
-                            R.string.backup_restore_preview_filtered_breakdown,
-                            estimatedNew,
-                            estimatedDuplicates,
-                        ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("restore_preview_filtered_duplicate_breakdown"),
-                )
-            }
         }
+    }
+}
+
+@Composable
+private fun RestorePreviewFilteredSummaryBlock(
+    filteredEstimate: com.mysmsapp.privatesms.feature.backup.restore.RestoreSelectionMessageEstimate,
+    effectivePreview: RestoreArchivePreview,
+    hasDateRangeFilter: Boolean,
+) {
+    val estimatedCount = filteredEstimate.totalMessageCount
+    val estimateText =
+        if (hasDateRangeFilter) {
+            stringResource(
+                R.string.backup_restore_preview_filtered_count_up_to,
+                estimatedCount,
+                effectivePreview.totalMessageCount,
+            )
+        } else {
+            stringResource(
+                R.string.backup_restore_preview_filtered_count,
+                estimatedCount,
+                effectivePreview.totalMessageCount,
+            )
+        }
+    Text(
+        text = estimateText,
+        style = MaterialTheme.typography.bodySmall,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier =
+            Modifier
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("restore_preview_filtered_count"),
+    )
+    if (effectivePreview.hasDuplicateClassification) {
+        Text(
+            text =
+                stringResource(
+                    R.string.backup_restore_preview_filtered_breakdown,
+                    filteredEstimate.newMessageCount,
+                    filteredEstimate.duplicateMessageCount,
+                ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("restore_preview_filtered_duplicate_breakdown"),
+        )
     }
 }
 
@@ -203,8 +236,13 @@ internal fun RestorePreviewFilterOverlays(
     onDismissDateRangeDialog: () -> Unit,
     onSelectionChange: (RestoreContentSelection) -> Unit,
     isVaultUnlocked: Boolean = false,
+    isPreviewAlreadyGated: Boolean = false,
 ) {
-    val effectivePreview = preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
+    if (!showConversationPicker && !showDateRangeDialog) return
+    val effectivePreview =
+        remember(preview, isVaultUnlocked, isPreviewAlreadyGated) {
+            if (isPreviewAlreadyGated) preview else preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
+        }
     if (showConversationPicker) {
         RestoreConversationPickerSheet(
             conversations = effectivePreview.conversations,

@@ -73,6 +73,14 @@ interface PassbookReceiptAttachmentDao {
 
     suspend fun getAllSnapshot(): List<PassbookReceiptAttachmentEntity>
 
+    suspend fun getFirstPage(limit: Int): List<PassbookReceiptAttachmentEntity>
+
+    suspend fun getPageAfter(
+        afterCreatedAtEpochMillis: Long,
+        afterAttachmentId: String,
+        limit: Int,
+    ): List<PassbookReceiptAttachmentEntity>
+
     suspend fun countByTransactionId(transactionId: String): Int
 
     suspend fun totalPlaintextBytesByTransactionId(transactionId: String): Long
@@ -152,6 +160,30 @@ internal interface RoomPassbookReceiptAttachmentDao : PassbookReceiptAttachmentD
         """,
     )
     override suspend fun getAllSnapshot(): List<PassbookReceiptAttachmentEntity>
+
+    @Query(
+        """
+        SELECT * FROM passbook_receipt_attachments
+        ORDER BY created_at_epoch_millis ASC, attachment_id ASC
+        LIMIT :limit
+        """,
+    )
+    override suspend fun getFirstPage(limit: Int): List<PassbookReceiptAttachmentEntity>
+
+    @Query(
+        """
+        SELECT * FROM passbook_receipt_attachments
+        WHERE created_at_epoch_millis > :afterCreatedAtEpochMillis
+           OR (created_at_epoch_millis = :afterCreatedAtEpochMillis AND attachment_id > :afterAttachmentId)
+        ORDER BY created_at_epoch_millis ASC, attachment_id ASC
+        LIMIT :limit
+        """,
+    )
+    override suspend fun getPageAfter(
+        afterCreatedAtEpochMillis: Long,
+        afterAttachmentId: String,
+        limit: Int,
+    ): List<PassbookReceiptAttachmentEntity>
 
     @Query(
         """
