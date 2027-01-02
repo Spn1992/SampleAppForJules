@@ -247,9 +247,8 @@ class WaveAr7OffersFilteringAndBookmarksTest {
                 .map { it.offerId },
         )
 
-        // Expand secondary filters and verify Sort chip exposes Button role, >= 48dp touch target, and default label
-        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_TOGGLE).performClick()
-        composeRule.waitForIdle()
+        // Verify Sort chip is immediately visible without expanding Filters, exposes Button role and >= 48dp touch target
+        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
         composeRule
             .onNodeWithTag(OffersTestTags.SORT_CHIP)
             .assertIsDisplayed()
@@ -272,7 +271,7 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         }
         composeRule.onNodeWithTag(OffersTestTags.sortOptionRow(OfferSortOption.EXPIRING_SOONEST)).assertIsSelected()
 
-        // Select Newest received -> reorders grid offers and marks sort chip active
+        // Select Newest received -> reorders grid offers, marks sort chip active, and leaves Filters collapsed without badge
         composeRule.onNodeWithTag(OffersTestTags.sortOptionRow(OfferSortOption.NEWEST_RECEIVED)).performClick()
         waitUntilState { viewModel.uiState.value.selectedSort == OfferSortOption.NEWEST_RECEIVED }
         composeRule.waitForIdle()
@@ -281,6 +280,8 @@ class WaveAr7OffersFilteringAndBookmarksTest {
             viewModel.uiState.value.visibleOffers
                 .map { it.offerId },
         )
+        composeRule.onNodeWithTag(OffersTestTags.CATEGORY_FILTERS_ROW).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SECONDARY_FILTERS_BADGE, useUnmergedTree = true).assertDoesNotExist()
         composeRule
             .onNode(
                 hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(OffersTestTags.SORT_CHIP)),

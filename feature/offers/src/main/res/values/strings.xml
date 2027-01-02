@@ -24,8 +24,8 @@
     <string name="offers_filters_toggle_label">Filters</string>
     <string name="offers_filters_toggle_expanded_state">Expanded</string>
     <string name="offers_filters_toggle_collapsed_state">Collapsed</string>
-    <string name="offers_filters_toggle_expand_action">Show brand, category, and sort filters</string>
-    <string name="offers_filters_toggle_collapse_action">Hide brand, category, and sort filters</string>
+    <string name="offers_filters_toggle_expand_action">Show brand and category filters</string>
+    <string name="offers_filters_toggle_collapse_action">Hide brand and category filters</string>
     <plurals name="offers_filters_toggle_active_cd">
         <item quantity="one">Filters %1$d, active filter</item>
         <item quantity="other">Filters %1$d, active filters</item>

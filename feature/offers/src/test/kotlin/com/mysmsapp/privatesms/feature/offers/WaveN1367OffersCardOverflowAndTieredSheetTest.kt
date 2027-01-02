@@ -12,6 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -82,7 +85,11 @@ class WaveN1367OffersCardOverflowAndTieredSheetTest {
 
         val markBounds = composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-swiggy")).getUnclippedBoundsInRoot()
         val moreNode = composeRule.onNodeWithTag(OffersTestTags.moreActionsButton("offer-swiggy"))
-        moreNode.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        moreNode
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
         val moreBounds = moreNode.getUnclippedBoundsInRoot()
 
         assertTrue("Expected single-row footer without wrapping", abs(markBounds.top.value - moreBounds.top.value) < 24f)
@@ -92,15 +99,19 @@ class WaveN1367OffersCardOverflowAndTieredSheetTest {
 
         moreNode.performClick()
         composeRule.waitForIdle()
+        moreNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
         composeRule.onNodeWithTag(OffersTestTags.viewSmsButton("offer-swiggy")).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals("sms-offer-swiggy", openedSmsId)
+        moreNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
 
         moreNode.performClick()
         composeRule.waitForIdle()
+        moreNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
         composeRule.onNodeWithTag(OffersTestTags.shareButton("offer-swiggy")).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals("offer-swiggy", sharedOfferId)
+        moreNode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
 
         composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
     }

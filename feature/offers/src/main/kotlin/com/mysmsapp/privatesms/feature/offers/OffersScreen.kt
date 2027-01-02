@@ -130,6 +130,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -362,10 +363,7 @@ fun OffersScreen(
     var showBrandPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showSortPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showClearExpiredConfirmDialog by rememberSaveable { mutableStateOf(false) }
-    val hasActiveSecondaryFilters =
-        state.selectedBrand != null ||
-            state.selectedCategory != null ||
-            state.selectedSort != OfferSortOption.EXPIRING_SOONEST
+    val hasActiveSecondaryFilters = state.selectedBrand != null || state.selectedCategory != null
     var secondaryFiltersExpanded by rememberSaveable { mutableStateOf(hasActiveSecondaryFilters) }
 
     LaunchedEffect(hasActiveSecondaryFilters) {
@@ -2565,6 +2563,7 @@ private fun CouponGridCard(
                         modifier =
                             Modifier
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .disclosureState(expanded = moreMenuExpanded)
                                 .testTag(OffersTestTags.moreActionsButton(offer.offerId)),
                     ) {
                         Icon(
