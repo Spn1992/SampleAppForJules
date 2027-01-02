@@ -1439,6 +1439,7 @@ class LiveConversationViewModel(
             contactDisplayName = null,
             contactPhotoUri = null,
             contactLookupKey = null,
+            hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
             messages = emptyList(),
             outboundMetaByMessageId = emptyMap(),
             mmsMetaByMessageId = emptyMap(),
@@ -2835,6 +2836,7 @@ class LiveConversationViewModel(
                 contactDisplayName = resolvedContact?.displayName,
                 contactPhotoUri = resolvedContact?.photoThumbnailUri,
                 contactLookupKey = resolvedContact?.lookupKey,
+                hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
                 dateLabel = latestDateLabel,
                 messages = evaluated,
                 outboundMetaByMessageId = outboundMeta,
@@ -3362,6 +3364,7 @@ class LiveConversationViewModel(
                     contactDisplayName = contact.displayName,
                     contactPhotoUri = contact.photoThumbnailUri,
                     contactLookupKey = contact.lookupKey,
+                    hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
                 )
             }
         }
