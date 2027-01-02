@@ -33,8 +33,14 @@ data class BackupScopeFilter(
     val hasClutterExclusions: Boolean
         get() = excludeOtp || excludePromotions || excludeSpam
 
+    val hasDateOrThreadScope: Boolean
+        get() = startEpochMs != null || endEpochMs != null || includedThreadIds.isNotEmpty()
+
+    val isDatasetScopeUnfiltered: Boolean
+        get() = !hasDateOrThreadScope
+
     val isUnfiltered: Boolean
-        get() = startEpochMs == null && endEpochMs == null && includedThreadIds.isEmpty() && !hasClutterExclusions
+        get() = isDatasetScopeUnfiltered && !hasClutterExclusions
 
     fun withoutClutterExclusions(): BackupScopeFilter =
         if (!hasClutterExclusions) {
