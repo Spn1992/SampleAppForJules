@@ -21,7 +21,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultGuard
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
-import com.mysmsapp.privatesms.core.database.SmartReminderEntity
+import com.mysmsapp.privatesms.core.database.SmartReminderWithAccountProjection
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -244,6 +244,8 @@ class RemindersViewModel(
         val saveSuccessToken: Long = 0L,
         val errorReminderId: String? = null,
         @StringRes val errorMessageRes: Int? = null,
+        val confirmationReminderId: String? = null,
+        @StringRes val confirmationMessageRes: Int? = null,
         val settlementReminderId: String? = null,
         val settlementNextDueDate: String? = null,
     )
@@ -362,10 +364,10 @@ class RemindersViewModel(
                 }
         }
 
-    private val autoPayNoticesFlow: Flow<List<SmartReminderEntity>> =
+    private val autoPayNoticesFlow: Flow<List<SmartReminderWithAccountProjection>> =
         autoPayStreamRetryTrigger.flatMapLatest {
             passbookDao
-                .observeReminders()
+                .observeRemindersWithAccount()
                 .onEach { failedLoadStreamsFlow.update { it - LoadStream.AUTOPAY_NOTICES } }
                 .distinctUntilChanged()
                 .catch { throwable ->
@@ -460,11 +462,34 @@ class RemindersViewModel(
         combine(
             autoPayNoticesFlow,
             isFinanceLockedFlow,
-        ) { autoPayEntities, isFinanceLocked ->
+            passbookMergedDuplicateObserver
+                .observeDroppedDuplicateTransactionIds()
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    emit(emptySet())
+                },
+            passbookMergedDuplicateObserver
+                .observeHiddenAccountIds()
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    emit(emptySet())
+                },
+        ) { autoPayEntities, isFinanceLocked, droppedIds, hiddenAccountIds ->
             if (isFinanceLocked) {
                 emptyList()
             } else {
-                autoPayEntities.map { it.toDomain() }
+                autoPayEntities.mapNotNull { projection ->
+                    val entity = projection.reminder
+                    val accountId = projection.accountId
+                    if (
+                        entity.linkedTransactionId in droppedIds ||
+                        (accountId != null && accountId in hiddenAccountIds)
+                    ) {
+                        null
+                    } else {
+                        entity.toDomain()
+                    }
+                }
             }
         }.distinctUntilChanged()
             .flowOn(dispatcherProvider.io)
@@ -503,6 +528,7 @@ class RemindersViewModel(
 
     fun onBillPaymentLedgerDialogClosed() {
         activeBillPaymentLedgerReminderIdFlow.value = null
+        onClearBillPaymentFeedback()
     }
 
     private val activeBillPaymentLedgerContextFlow: Flow<BillPaymentRankingContext?> =
@@ -648,6 +674,8 @@ class RemindersViewModel(
                 billPaymentSaveSuccessToken = paymentLedgerState.saveSuccessToken,
                 billPaymentErrorReminderId = paymentLedgerState.errorReminderId,
                 billPaymentErrorMessageRes = paymentLedgerState.errorMessageRes,
+                billPaymentConfirmationReminderId = paymentLedgerState.confirmationReminderId,
+                billPaymentConfirmationMessageRes = paymentLedgerState.confirmationMessageRes,
                 billPaymentSettlementReminderId = paymentLedgerState.settlementReminderId,
                 billPaymentSettlementNextDueDate = paymentLedgerState.settlementNextDueDate,
             )
@@ -831,6 +859,8 @@ class RemindersViewModel(
                 savingReminderId = reminderId,
                 errorReminderId = null,
                 errorMessageRes = null,
+                confirmationReminderId = null,
+                confirmationMessageRes = null,
                 settlementReminderId = null,
                 settlementNextDueDate = null,
             )
@@ -874,25 +904,11 @@ class RemindersViewModel(
                 linkedTransactionId = linkedTransactionId,
             )
         if (outcome.duplicateLinkedTransaction) {
-            billPaymentLedgerStateFlow.update { current ->
-                current.copy(
-                    errorReminderId = reminderId,
-                    errorMessageRes = R.string.reminder_bill_payment_duplicate_transaction_error,
-                    settlementReminderId = null,
-                    settlementNextDueDate = null,
-                )
-            }
+            setBillPaymentLedgerError(reminderId, R.string.reminder_bill_payment_duplicate_transaction_error)
             return
         }
         if (outcome.unsupportedCurrency) {
-            billPaymentLedgerStateFlow.update { current ->
-                current.copy(
-                    errorReminderId = reminderId,
-                    errorMessageRes = R.string.reminder_bill_payment_unsupported_currency_error,
-                    settlementReminderId = null,
-                    settlementNextDueDate = null,
-                )
-            }
+            setBillPaymentLedgerError(reminderId, R.string.reminder_bill_payment_unsupported_currency_error)
             return
         }
         check(outcome.logged) { "Could not log bill payment for reminder." }
@@ -903,6 +919,9 @@ class RemindersViewModel(
                 saveSuccessToken = current.saveSuccessToken + 1L,
                 errorReminderId = null,
                 errorMessageRes = null,
+                confirmationReminderId = if (nextDueDate == null) reminderId else null,
+                confirmationMessageRes =
+                    if (nextDueDate == null) R.string.reminder_bill_payment_saved_notice else null,
                 settlementReminderId = if (nextDueDate != null) reminderId else null,
                 settlementNextDueDate = nextDueDate,
             )
@@ -914,6 +933,22 @@ class RemindersViewModel(
                     title = title,
                     formattedNextDueDate = nextDueDate,
                 ),
+            )
+        }
+    }
+
+    private fun setBillPaymentLedgerError(
+        reminderId: String,
+        @StringRes messageRes: Int,
+    ) {
+        billPaymentLedgerStateFlow.update { current ->
+            current.copy(
+                errorReminderId = reminderId,
+                errorMessageRes = messageRes,
+                confirmationReminderId = null,
+                confirmationMessageRes = null,
+                settlementReminderId = null,
+                settlementNextDueDate = null,
             )
         }
     }
@@ -979,6 +1014,8 @@ class RemindersViewModel(
                 current.copy(
                     errorReminderId = reminderId,
                     errorMessageRes = R.string.reminders_error_save,
+                    confirmationReminderId = null,
+                    confirmationMessageRes = null,
                 )
             }
         }
@@ -1010,20 +1047,53 @@ class RemindersViewModel(
             current.copy(
                 errorReminderId = null,
                 errorMessageRes = null,
+                confirmationReminderId = null,
+                confirmationMessageRes = null,
                 settlementReminderId = null,
                 settlementNextDueDate = null,
             )
         }
     }
 
-    fun onDeleteBillPayment(paymentId: String) {
+    fun onDeleteBillPayment(
+        paymentId: String,
+        reminderId: String? = null,
+    ) {
         if (paymentId.isBlank()) return
+        val targetReminderId =
+            reminderId?.trim()?.takeIf { it.isNotEmpty() } ?: activeBillPaymentLedgerReminderIdFlow.value
+        if (targetReminderId != null) {
+            billPaymentLedgerStateFlow.update { current ->
+                current.copy(
+                    errorReminderId = null,
+                    errorMessageRes = null,
+                    confirmationReminderId = null,
+                    confirmationMessageRes = null,
+                    settlementReminderId = null,
+                    settlementNextDueDate = null,
+                )
+            }
+        }
         runMutation(
             failureMessageRes = R.string.reminders_error_delete,
             onFailure = {
-                uiEventsChannel.trySend(
-                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_delete),
-                )
+                val activeLedgerId = targetReminderId ?: activeBillPaymentLedgerReminderIdFlow.value
+                if (activeLedgerId != null) {
+                    billPaymentLedgerStateFlow.update { current ->
+                        current.copy(
+                            errorReminderId = activeLedgerId,
+                            errorMessageRes = R.string.reminders_error_delete,
+                            confirmationReminderId = null,
+                            confirmationMessageRes = null,
+                            settlementReminderId = null,
+                            settlementNextDueDate = null,
+                        )
+                    }
+                } else {
+                    uiEventsChannel.trySend(
+                        RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_delete),
+                    )
+                }
             },
         ) {
             val now = currentTimeMillisProvider()
@@ -1031,6 +1101,19 @@ class RemindersViewModel(
                 paymentId = paymentId,
                 nowEpochMillis = now,
             )
+            val activeLedgerId = targetReminderId ?: activeBillPaymentLedgerReminderIdFlow.value
+            if (activeLedgerId != null) {
+                billPaymentLedgerStateFlow.update { current ->
+                    current.copy(
+                        errorReminderId = null,
+                        errorMessageRes = null,
+                        confirmationReminderId = activeLedgerId,
+                        confirmationMessageRes = R.string.reminder_bill_payment_deleted_notice,
+                        settlementReminderId = null,
+                        settlementNextDueDate = null,
+                    )
+                }
+            }
         }
     }
 
@@ -1377,53 +1460,113 @@ class RemindersViewModel(
                 withContext(dispatcherProvider.io) {
                     reminderDao.getReminderWithSchedules(reminderId)
                 }
-            val previouslyFiredTriggers: Map<Long, Pair<Long, Boolean>> =
-                existingBundle
-                    ?.schedules
-                    ?.mapNotNull { schedule ->
-                        val firedAt = schedule.firedAtEpochMillis ?: return@mapNotNull null
-                        schedule.triggerEpochMillis to (firedAt to schedule.firedInDirectBoot)
-                    }?.toMap()
-                    .orEmpty()
-            val effectiveOffsets =
-                if (alertOffsetsMillis != null) {
-                    ReminderAlertOffsetMath.normalizeOffsets(alertOffsetsMillis)
-                } else {
-                    existingBundle?.let { existing ->
-                        ReminderAlertOffsetMath.extractOffsetsFromSchedules(
-                            eventEpochMillis = existing.reminder.eventEpochMillis,
-                            triggerEpochMillisList = existing.schedules.map { it.triggerEpochMillis },
-                        )
-                    } ?: listOf(0L)
-                }
+            val resolvedBillMetadata =
+                resolveEditedBillMetadata(
+                    existingBundle = existingBundle,
+                    requestedType = reminderType,
+                    requestedShouldUpdateBillMetadata = shouldUpdateBillMetadata,
+                    requestedProviderName = providerName,
+                    requestedAmountPaise = amountPaise,
+                )
             dispatchCoordinatorReminderUpdate(
                 reminderId = reminderId,
                 trimmedTitle = trimmedTitle,
-                reminderType = reminderType,
+                reminderType = resolvedBillMetadata.reminderType,
                 triggerEpochMillis = triggerEpochMillis,
                 normalizedRecurrenceRule = normalizedRecurrenceRule,
-                shouldUpdateBillMetadata = shouldUpdateBillMetadata,
-                providerName = providerName,
-                amountPaise = amountPaise,
+                shouldUpdateBillMetadata = resolvedBillMetadata.shouldUpdateBillMetadata,
+                providerName = resolvedBillMetadata.providerName,
+                amountPaise = resolvedBillMetadata.amountPaise,
             )
-            val resolvedTriggers =
-                ReminderAlertOffsetMath.computeTriggerEpochMillisList(
-                    eventEpochMillis = triggerEpochMillis,
-                    offsetsMillis = effectiveOffsets,
-                )
-            if (
-                resolvedTriggers.size > 1 ||
-                resolvedTriggers.first() != triggerEpochMillis ||
-                resolvedTriggers.any { it in previouslyFiredTriggers }
-            ) {
-                persistReminderSchedulesAndReconcile(
-                    reminderId = reminderId,
-                    triggerEpochMillisList = resolvedTriggers,
-                    previouslyFiredTriggers = previouslyFiredTriggers,
-                )
-            }
+            reconcileEditedReminderSchedules(
+                reminderId = reminderId,
+                existingBundle = existingBundle,
+                triggerEpochMillis = triggerEpochMillis,
+                alertOffsetsMillis = alertOffsetsMillis,
+            )
         }
     }
+
+    private suspend fun reconcileEditedReminderSchedules(
+        reminderId: String,
+        existingBundle: ReminderWithSchedules?,
+        triggerEpochMillis: Long,
+        alertOffsetsMillis: List<Long>?,
+    ) {
+        val previouslyFiredTriggers: Map<Long, Pair<Long, Boolean>> =
+            existingBundle
+                ?.schedules
+                ?.mapNotNull { schedule ->
+                    val firedAt = schedule.firedAtEpochMillis ?: return@mapNotNull null
+                    schedule.triggerEpochMillis to (firedAt to schedule.firedInDirectBoot)
+                }?.toMap()
+                .orEmpty()
+        val effectiveOffsets =
+            if (alertOffsetsMillis != null) {
+                ReminderAlertOffsetMath.normalizeOffsets(alertOffsetsMillis)
+            } else {
+                existingBundle?.let { existing ->
+                    ReminderAlertOffsetMath.extractOffsetsFromSchedules(
+                        eventEpochMillis = existing.reminder.eventEpochMillis,
+                        triggerEpochMillisList = existing.schedules.map { it.triggerEpochMillis },
+                    )
+                } ?: listOf(0L)
+            }
+        val resolvedTriggers =
+            ReminderAlertOffsetMath.computeTriggerEpochMillisList(
+                eventEpochMillis = triggerEpochMillis,
+                offsetsMillis = effectiveOffsets,
+            )
+        if (
+            resolvedTriggers.size > 1 ||
+            resolvedTriggers.first() != triggerEpochMillis ||
+            resolvedTriggers.any { it in previouslyFiredTriggers }
+        ) {
+            persistReminderSchedulesAndReconcile(
+                reminderId = reminderId,
+                triggerEpochMillisList = resolvedTriggers,
+                previouslyFiredTriggers = previouslyFiredTriggers,
+            )
+        }
+    }
+
+    private fun resolveEditedBillMetadata(
+        existingBundle: ReminderWithSchedules?,
+        requestedType: ReminderType,
+        requestedShouldUpdateBillMetadata: Boolean,
+        requestedProviderName: String?,
+        requestedAmountPaise: Long?,
+    ): ResolvedEditedBillMetadata {
+        val existingReminder = existingBundle?.reminder
+        val existingAmountPaise = existingReminder?.amountPaise
+        val isLockedExistingBill =
+            financeAuthSessionManager.isCurrentlyLocked() &&
+                existingReminder?.reminderType == ReminderType.BILL.name &&
+                existingAmountPaise != null &&
+                existingAmountPaise > 0L
+        return if (isLockedExistingBill) {
+            ResolvedEditedBillMetadata(
+                reminderType = ReminderType.BILL,
+                shouldUpdateBillMetadata = true,
+                providerName = existingReminder?.providerName,
+                amountPaise = existingAmountPaise,
+            )
+        } else {
+            ResolvedEditedBillMetadata(
+                reminderType = requestedType,
+                shouldUpdateBillMetadata = requestedShouldUpdateBillMetadata,
+                providerName = requestedProviderName,
+                amountPaise = requestedAmountPaise,
+            )
+        }
+    }
+
+    private data class ResolvedEditedBillMetadata(
+        val reminderType: ReminderType,
+        val shouldUpdateBillMetadata: Boolean,
+        val providerName: String?,
+        val amountPaise: Long?,
+    )
 
     @Suppress("LongParameterList")
     private suspend fun dispatchCoordinatorReminderUpdate(

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -310,6 +311,59 @@ class WaveN1313ManualBillEditorTest {
         composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         assertEquals(1, savedPayloads.size)
         assertEquals(450_000L, savedPayloads[0].amountPaise)
+    }
+
+    @Test
+    fun financeLock_blocksTypeSwitchAndBillerEditAndPreservesBillMetadataOnSave() {
+        val fixedNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
+        val savedPayloads = mutableListOf<SavedBillPayload>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                ReminderEditorBottomSheet(
+                    sheetTitle = "Edit Reminder",
+                    initialTitle = "Utility Bill",
+                    initialType = ReminderType.BILL,
+                    initialEventEpochMillis = fixedNow + 7_200_000L,
+                    initialProviderName = "Utility Co",
+                    initialAmountPaise = 123_400L,
+                    isFinanceLocked = true,
+                    hidePassbookBalances = false,
+                    nowProvider = { fixedNow },
+                    onDismiss = {},
+                    onSave = { title, type, _, _, _, providerName, amountPaise ->
+                        savedPayloads += SavedBillPayload(title, type, providerName, amountPaise)
+                    },
+                )
+            }
+        }
+
+        // Switching away from BILL is disabled while Finance Lock protects an existing bill amount
+        composeRule
+            .onNodeWithTag("new_reminder_type_${ReminderType.CUSTOM.name}")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("new_reminder_type_${ReminderType.BILL.name}")
+            .performScrollTo()
+            .assertIsEnabled()
+
+        // Biller and amount fields are both disabled
+        composeRule
+            .onNodeWithTag("new_reminder_biller_input")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("new_reminder_bill_amount_input")
+            .performScrollTo()
+            .assertIsNotEnabled()
+
+        // Saving preserves ReminderType.BILL, providerName, and amountPaise
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
+        assertEquals(1, savedPayloads.size)
+        assertEquals(ReminderType.BILL, savedPayloads[0].type)
+        assertEquals("Utility Co", savedPayloads[0].providerName)
+        assertEquals(123_400L, savedPayloads[0].amountPaise)
     }
 
     @Test

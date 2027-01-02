@@ -118,6 +118,70 @@ class RemindersFinanceLockTest {
             assertEquals(1, state.activeReminders.size)
         }
 
+    @Test
+    fun `RemindersViewModel onEditReminder preserves BILL type providerName and amountPaise while Finance Lock is active`() =
+        runBlocking {
+            seedRemindersAndAutoPay()
+            val financeAuth =
+                FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                    configureFinancePin("2468".toCharArray())
+                    setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                    lockSession()
+                }
+            val viewModel = buildViewModel(financeAuth)
+            val updatedDue = 1_765_900_000_000L + 172_800_000L
+
+            // Attempt type switch + metadata wipe while Finance Lock is active
+            viewModel.onEditReminder(
+                reminderId = "bill-1",
+                title = "BESCOM Updated Title",
+                reminderType = ReminderType.CUSTOM,
+                triggerEpochMillis = updatedDue,
+                providerName = null,
+                amountPaise = null,
+                updateBillMetadata = true,
+            )
+
+            val updatedRow =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        state.activeReminders.any {
+                            it.reminderId == "bill-1" && it.title == "BESCOM Updated Title"
+                        }
+                    }
+                    requireNotNull(database.reminderScheduleDao().getReminderWithSchedules("bill-1")).reminder
+                }
+
+            assertEquals("BESCOM Updated Title", updatedRow.title)
+            assertEquals(ReminderType.BILL.name, updatedRow.reminderType)
+            assertEquals("BESCOM", updatedRow.providerName)
+            assertEquals(184_000L, updatedRow.amountPaise)
+
+            // Also verify older overload path (updateBillMetadata = false) cannot wipe via type switch
+            viewModel.onEditReminder(
+                reminderId = "bill-1",
+                title = "BESCOM Second Edit",
+                reminderType = ReminderType.CUSTOM,
+                triggerEpochMillis = updatedDue + 3_600_000L,
+                updateBillMetadata = false,
+            )
+
+            val secondRow =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        state.activeReminders.any {
+                            it.reminderId == "bill-1" && it.title == "BESCOM Second Edit"
+                        }
+                    }
+                    requireNotNull(database.reminderScheduleDao().getReminderWithSchedules("bill-1")).reminder
+                }
+
+            assertEquals("BESCOM Second Edit", secondRow.title)
+            assertEquals(ReminderType.BILL.name, secondRow.reminderType)
+            assertEquals("BESCOM", secondRow.providerName)
+            assertEquals(184_000L, secondRow.amountPaise)
+        }
+
     private suspend fun seedRemindersAndAutoPay() {
         val now = 1_765_900_000_000L
         database.passbookDao().upsertReminders(

@@ -225,6 +225,13 @@ data class PassbookDeltaCandidateMessageProjection(
     val passbookEligible: Int,
 )
 
+data class SmartReminderWithAccountProjection(
+    @Embedded
+    val reminder: SmartReminderEntity,
+    @ColumnInfo(name = "accountId")
+    val accountId: String?,
+)
+
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
 interface PassbookDao {
@@ -1054,6 +1061,17 @@ interface PassbookDao {
 
     @Query("SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC")
     fun observeReminders(): Flow<List<SmartReminderEntity>>
+
+    @Query(
+        """
+        SELECT sr.*, ft.accountId AS accountId
+        FROM smart_reminders AS sr
+        LEFT JOIN financial_transactions AS ft
+          ON ft.id = sr.linkedTransactionId
+        ORDER BY sr.dueAtEpochMillis ASC
+        """,
+    )
+    fun observeRemindersWithAccount(): Flow<List<SmartReminderWithAccountProjection>>
 
     @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
     suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity>

@@ -306,6 +306,7 @@ internal fun ReminderEditorBottomSheet(
     val normalizedInitialAmountPaise = remember(initialAmountPaise) { initialAmountPaise?.takeIf { it > 0L } }
     val hasExistingBillAmount = normalizedInitialAmountPaise != null
     val isExistingAmountLocked = isFinanceLocked && hasExistingBillAmount
+    val isLockedExistingBill = isExistingAmountLocked && initialType == ReminderType.BILL
     val isExistingAmountHidden = (isFinanceLocked || hidePassbookBalances) && hasExistingBillAmount
     val initialFormattedAmount =
         remember(normalizedInitialAmountPaise) {
@@ -560,7 +561,12 @@ internal fun ReminderEditorBottomSheet(
 
             ReminderTypeChipRow(
                 selectedType = selectedType,
-                onSelectType = { selectedTypeName = it.name },
+                onSelectType = { type ->
+                    if (!isLockedExistingBill || type == ReminderType.BILL) {
+                        selectedTypeName = type.name
+                    }
+                },
+                lockToBill = isLockedExistingBill,
             )
 
             if (isBillTypeSelected) {
@@ -711,17 +717,20 @@ internal fun ReminderEditorBottomSheet(
                             resolvedTriggerMillis > saveNowMillis && saveAlertTriggers.any { it > saveNowMillis }
                         if (preserveExisting || hasFutureSaveTrigger) {
                             val trimmedTitle = titleInput.trim()
+                            val effectiveSelectedType =
+                                if (isLockedExistingBill) ReminderType.BILL else selectedType
                             val resolvedProviderName =
                                 when {
+                                    isLockedExistingBill -> normalizedInitialProvider.takeIf { it.isNotBlank() }
                                     isBillTypeSelected -> billerInput.trim().takeIf { it.isNotBlank() }
                                     initialType == ReminderType.BILL -> null
                                     else -> normalizedInitialProvider.takeIf { it.isNotBlank() }
                                 }
                             val resolvedAmountPaise =
                                 when {
+                                    isExistingAmountLocked -> normalizedInitialAmountPaise
                                     !isBillTypeSelected ->
                                         if (initialType == ReminderType.BILL) null else normalizedInitialAmountPaise
-                                    isExistingAmountLocked -> normalizedInitialAmountPaise
                                     billAmountParseResult is BillAmountParseResult.Valid ->
                                         billAmountParseResult.amountPaise
                                     billAmountParseResult is BillAmountParseResult.Empty ->
@@ -731,7 +740,7 @@ internal fun ReminderEditorBottomSheet(
                             val performSave = {
                                 onSave(
                                     trimmedTitle,
-                                    selectedType,
+                                    effectiveSelectedType,
                                     resolvedTriggerMillis,
                                     resolvedRecurrenceRule,
                                     selectedAlertOffsetsMillis,
@@ -963,6 +972,7 @@ private fun ReminderBillMetadataSection(
             onValueChange = onBillerChange,
             label = stringResource(R.string.reminder_sheet_biller_label),
             placeholder = stringResource(R.string.reminder_sheet_biller_placeholder),
+            enabled = !isExistingAmountLocked,
             singleLine = true,
             modifier =
                 fieldModifier
@@ -1151,6 +1161,7 @@ private fun ReminderRepeatAndAlertsDisclosureSection(
 private fun ReminderTypeChipRow(
     selectedType: ReminderType,
     onSelectType: (ReminderType) -> Unit,
+    lockToBill: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
@@ -1175,10 +1186,12 @@ private fun ReminderTypeChipRow(
                 ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
             ).forEach { (type, labelRes) ->
                 val selected = selectedType == type
+                val chipEnabled = !lockToBill || type == ReminderType.BILL
                 RadioChip(
                     selected = selected,
                     onClick = { onSelectType(type) },
                     label = { Text(stringResource(labelRes)) },
+                    enabled = chipEnabled,
                     modifier = Modifier.testTag("new_reminder_type_${type.name}"),
                 )
             }

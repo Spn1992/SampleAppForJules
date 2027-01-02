@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +49,8 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterListOff
 import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.Forum
@@ -108,17 +112,18 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,6 +133,7 @@ import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
@@ -139,7 +145,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissio
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
@@ -155,6 +160,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithCo
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
@@ -229,13 +235,16 @@ object RemindersTestTags {
     fun completedPassbookProvenanceBadge(reminderId: String): String = "completed_passbook_provenance_$reminderId"
 
     const val PAYMENT_LEDGER_DIALOG = "reminders_payment_ledger_dialog"
+    const val PAYMENT_LEDGER_CLOSE_BUTTON = "reminders_payment_ledger_close_button"
     const val PAYMENT_AMOUNT_INPUT = "reminders_payment_amount_input"
     const val PAYMENT_NOTE_INPUT = "reminders_payment_note_input"
     const val PAYMENT_SAVE_BUTTON = "reminders_payment_save_button"
+    const val PAYMENT_SAVE_PROGRESS = "reminders_payment_save_progress"
     const val PAYMENT_DELETE_CONFIRM_DIALOG = "reminders_payment_delete_confirm_dialog"
     const val PAYMENT_DELETE_CONFIRM_BUTTON = "reminders_payment_delete_confirm_button"
     const val PAYMENT_DELETE_DISMISS_BUTTON = "reminders_payment_delete_dismiss_button"
     const val PAYMENT_ERROR_MESSAGE = "reminders_payment_error_message"
+    const val PAYMENT_CONFIRMATION_NOTICE = "reminders_payment_confirmation_notice"
     const val PAYMENT_SETTLEMENT_NOTICE = "reminders_payment_settlement_notice"
 
     fun billPaymentProgress(reminderId: String): String = "reminder_bill_payment_progress_$reminderId"
@@ -249,6 +258,7 @@ object RemindersTestTags {
     fun openPaymentPassbookButton(paymentId: String): String = "reminder_open_payment_passbook_$paymentId"
 
     const val PAYMENT_LINK_PICKER_SECTION = "reminders_payment_link_picker_section"
+    const val PAYMENT_LINK_TOGGLE_BUTTON = "reminders_payment_link_toggle_button"
     const val PAYMENT_LINK_LOCKED_NOTICE = "reminders_payment_link_locked_notice"
     const val PAYMENT_LINK_UNLOCK_BUTTON = "reminders_payment_link_unlock_button"
     const val PAYMENT_LINK_EMPTY_STATE = "reminders_payment_link_empty_state"
@@ -411,6 +421,8 @@ data class RemindersUiState(
     val billPaymentSaveSuccessToken: Long = 0L,
     val billPaymentErrorReminderId: String? = null,
     @StringRes val billPaymentErrorMessageRes: Int? = null,
+    val billPaymentConfirmationReminderId: String? = null,
+    @StringRes val billPaymentConfirmationMessageRes: Int? = null,
     val billPaymentSettlementReminderId: String? = null,
     val billPaymentSettlementNextDueDate: String? = null,
 ) {
@@ -1787,6 +1799,10 @@ fun RemindersScreen(
                 state.billPaymentErrorMessageRes
                     ?.takeIf { state.billPaymentErrorReminderId == target.reminderId }
                     ?.let { stringResource(it) }
+            val confirmationNoticeMessage =
+                state.billPaymentConfirmationMessageRes
+                    ?.takeIf { state.billPaymentConfirmationReminderId == target.reminderId }
+                    ?.let { stringResource(it) }
             val settlementNoticeMessage =
                 state.billPaymentSettlementNextDueDate
                     ?.takeIf { state.billPaymentSettlementReminderId == target.reminderId }
@@ -1818,6 +1834,7 @@ fun RemindersScreen(
                 isSavingPayment = state.savingBillPaymentReminderId == target.reminderId,
                 paymentSaveSuccessToken = state.billPaymentSaveSuccessToken,
                 paymentErrorMessage = paymentErrorMessage,
+                confirmationNoticeMessage = confirmationNoticeMessage,
                 settlementNoticeMessage = settlementNoticeMessage,
                 onClearPaymentFeedback = onClearBillPaymentFeedback,
                 isFinanceLocked = state.isFinanceLocked,
@@ -3816,6 +3833,7 @@ internal fun BillPaymentLedgerDialog(
     isSavingPayment: Boolean = false,
     paymentSaveSuccessToken: Long = 0L,
     paymentErrorMessage: String? = null,
+    confirmationNoticeMessage: String? = null,
     settlementNoticeMessage: String? = null,
     onClearPaymentFeedback: () -> Unit = {},
     isFinanceLocked: Boolean = false,
@@ -3897,136 +3915,159 @@ internal fun BillPaymentLedgerDialog(
             summaryPaidOnlyFormat = stringResource(R.string.reminder_bill_payment_summary_paid_only),
         )
     val clearFeedbackIfPresent = {
-        if (paymentErrorMessage != null || settlementNoticeMessage != null) {
+        if (
+            paymentErrorMessage != null ||
+            settlementNoticeMessage != null ||
+            confirmationNoticeMessage != null
+        ) {
             onClearPaymentFeedback()
         }
     }
 
-    PrivateSmsAlertDialog(
+    MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = stringResource(R.string.reminder_bill_payment_dialog_title, item.title),
-        modifier = Modifier.testTag(RemindersTestTags.PAYMENT_LEDGER_DIALOG),
-        properties =
-            DialogProperties(
-                securePolicy =
-                    if (shouldSecureDialog) {
-                        SecureFlagPolicy.SecureOn
-                    } else {
-                        SecureFlagPolicy.Inherit
-                    },
-            ),
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.reminder_bill_payment_close_cta))
-            }
-        },
-        text = {
-            Column(
+        includeImeInsets = true,
+        scrollable = true,
+        testTag = RemindersTestTags.PAYMENT_LEDGER_DIALOG,
+        securePolicy =
+            if (shouldSecureDialog) {
+                SecureFlagPolicy.SecureOn
+            } else {
+                SecureFlagPolicy.Inherit
+            },
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                AccessibleInlineStatusText(
-                    text = summaryDisplay.visualText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(
+                    text = stringResource(R.string.reminder_bill_payment_dialog_title, item.title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier =
-                        if (shouldMaskAmounts) {
-                            Modifier.semantics { contentDescription = summaryDisplay.spokenText }
+                        Modifier
+                            .weight(1f)
+                            .semantics { heading() },
+                )
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(RemindersTestTags.PAYMENT_LEDGER_CLOSE_BUTTON),
+                ) {
+                    Text(stringResource(R.string.reminder_bill_payment_close_cta))
+                }
+            }
+
+            AccessibleInlineStatusText(
+                text = summaryDisplay.visualText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    if (shouldMaskAmounts) {
+                        Modifier.semantics { contentDescription = summaryDisplay.spokenText }
+                    } else {
+                        Modifier
+                    },
+            )
+
+            BillPaymentFeedbackBanners(
+                confirmationNoticeMessage = confirmationNoticeMessage,
+                settlementNoticeMessage = settlementNoticeMessage,
+                paymentErrorMessage = paymentErrorMessage,
+            )
+
+            if (!item.isCompleted) {
+                BillPaymentEntryForm(
+                    amountInput = amountInput,
+                    noteInput = noteInput,
+                    currencyCode = activeCurrencyCode,
+                    showAmountError = showAmountError,
+                    amountErrorMessage = amountErrorMessage,
+                    showHiddenAmountHelper = showHiddenAmountHelper,
+                    isSavingPayment = isSavingPayment,
+                    canSubmit = effectiveAmountPaise != null && !showAmountError && !isSavingPayment,
+                    onAmountChange = {
+                        amountInput = it
+                        isAmountAutoFilled = false
+                        clearFeedbackIfPresent()
+                    },
+                    onNoteChange = {
+                        noteInput = it
+                        clearFeedbackIfPresent()
+                    },
+                    onSubmit = {
+                        val paise = effectiveAmountPaise ?: return@BillPaymentEntryForm
+                        val trimmedNote = noteInput.trim().ifBlank { null }
+                        val linkedTxnId = selectedCandidate?.transactionId
+                        if (onLogPaymentWithTransaction != null) {
+                            onLogPaymentWithTransaction(paise, trimmedNote, linkedTxnId)
                         } else {
-                            Modifier
-                        },
+                            onLogPayment(paise, trimmedNote)
+                        }
+                    },
                 )
 
-                BillPaymentFeedbackBanners(
-                    settlementNoticeMessage = settlementNoticeMessage,
-                    paymentErrorMessage = paymentErrorMessage,
-                )
-
-                if (!item.isCompleted) {
-                    BillPaymentPassbookLinkSection(
-                        reminderId = item.reminderId,
-                        isFinanceLocked = isFinanceLocked,
-                        hidePassbookBalances = hidePassbookBalances,
-                        candidates = availableCandidates,
-                        selectedTransactionId = selectedCandidate?.transactionId,
-                        isSavingPayment = isSavingPayment,
-                        onSelectCandidate = { candidate ->
-                            clearFeedbackIfPresent()
-                            if (selectedTransactionId == candidate.transactionId) {
-                                selectedTransactionId = null
-                                if (isAmountAutoFilled) {
-                                    amountInput = ""
-                                    isAmountAutoFilled = false
-                                }
-                            } else {
-                                selectedTransactionId = candidate.transactionId
-                                if (!hidePassbookBalances) {
-                                    amountInput =
-                                        formatMinorUnitsForDecimalInput(
-                                            amountMinorUnits = candidate.amountPaise,
-                                            currencyCode = candidate.currencyCode,
-                                        )
-                                    isAmountAutoFilled = true
-                                } else {
-                                    amountInput = ""
-                                    isAmountAutoFilled = false
-                                }
-                            }
-                        },
-                        onClearSelection = {
+                BillPaymentPassbookLinkSection(
+                    reminderId = item.reminderId,
+                    isFinanceLocked = isFinanceLocked,
+                    hidePassbookBalances = hidePassbookBalances,
+                    candidates = availableCandidates,
+                    selectedTransactionId = selectedCandidate?.transactionId,
+                    isSavingPayment = isSavingPayment,
+                    onSelectCandidate = { candidate ->
+                        clearFeedbackIfPresent()
+                        if (selectedTransactionId == candidate.transactionId) {
                             selectedTransactionId = null
                             if (isAmountAutoFilled) {
                                 amountInput = ""
                                 isAmountAutoFilled = false
                             }
-                            clearFeedbackIfPresent()
-                        },
-                        onUnlockFinanceClick = onUnlockFinanceClick,
-                    )
-
-                    BillPaymentEntryForm(
-                        amountInput = amountInput,
-                        noteInput = noteInput,
-                        currencyCode = activeCurrencyCode,
-                        showAmountError = showAmountError,
-                        amountErrorMessage = amountErrorMessage,
-                        showHiddenAmountHelper = showHiddenAmountHelper,
-                        isSavingPayment = isSavingPayment,
-                        canSubmit = effectiveAmountPaise != null && !showAmountError && !isSavingPayment,
-                        onAmountChange = {
-                            amountInput = it
-                            isAmountAutoFilled = false
-                            clearFeedbackIfPresent()
-                        },
-                        onNoteChange = {
-                            noteInput = it
-                            clearFeedbackIfPresent()
-                        },
-                        onSubmit = {
-                            val paise = effectiveAmountPaise ?: return@BillPaymentEntryForm
-                            val trimmedNote = noteInput.trim().ifBlank { null }
-                            val linkedTxnId = selectedCandidate?.transactionId
-                            if (onLogPaymentWithTransaction != null) {
-                                onLogPaymentWithTransaction(paise, trimmedNote, linkedTxnId)
+                        } else {
+                            selectedTransactionId = candidate.transactionId
+                            if (!hidePassbookBalances) {
+                                amountInput =
+                                    formatMinorUnitsForDecimalInput(
+                                        amountMinorUnits = candidate.amountPaise,
+                                        currencyCode = candidate.currencyCode,
+                                    )
+                                isAmountAutoFilled = true
                             } else {
-                                onLogPayment(paise, trimmedNote)
+                                amountInput = ""
+                                isAmountAutoFilled = false
                             }
-                        },
-                    )
-                }
-
-                BillPaymentHistorySection(
-                    payments = item.payments,
-                    hideBalances = shouldMaskAmounts,
-                    onRequestDelete = { paymentId -> pendingDeletePaymentId = paymentId },
-                    onOpenPassbookTransaction = onOpenPassbookTransaction,
+                        }
+                    },
+                    onClearSelection = {
+                        selectedTransactionId = null
+                        if (isAmountAutoFilled) {
+                            amountInput = ""
+                            isAmountAutoFilled = false
+                        }
+                        clearFeedbackIfPresent()
+                    },
+                    onUnlockFinanceClick = onUnlockFinanceClick,
                 )
             }
-        },
-    )
+
+            BillPaymentHistorySection(
+                payments = item.payments,
+                hideBalances = shouldMaskAmounts,
+                onRequestDelete = { paymentId -> pendingDeletePaymentId = paymentId },
+                onOpenPassbookTransaction = onOpenPassbookTransaction,
+            )
+        }
+    }
 
     pendingDeletePayment?.let { target ->
         BillPaymentDeleteConfirmDialog(
@@ -4072,6 +4113,8 @@ internal fun BillPaymentPassbookLinkSection(
 ) {
     var searchQuery by rememberSaveable(reminderId) { mutableStateOf("") }
     var showAllCandidates by rememberSaveable(reminderId) { mutableStateOf(false) }
+    var isPickerExpanded by rememberSaveable(reminderId) { mutableStateOf(false) }
+    val effectiveExpanded = isPickerExpanded || selectedTransactionId != null
 
     val filteredCandidates =
         remember(candidates, searchQuery) {
@@ -4102,14 +4145,19 @@ internal fun BillPaymentPassbookLinkSection(
                 .testTag(RemindersTestTags.PAYMENT_LINK_PICKER_SECTION),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SectionHeader(
-            title = stringResource(R.string.reminder_bill_payment_link_section_title),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         if (isFinanceLocked) {
+            SectionHeader(
+                title = stringResource(R.string.reminder_bill_payment_link_section_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             BillPaymentLockedLinkCard(onUnlockFinanceClick = onUnlockFinanceClick)
         } else if (candidates.isEmpty()) {
+            SectionHeader(
+                title = stringResource(R.string.reminder_bill_payment_link_section_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 text = stringResource(R.string.reminder_bill_payment_link_empty),
                 style = MaterialTheme.typography.bodySmall,
@@ -4118,73 +4166,177 @@ internal fun BillPaymentPassbookLinkSection(
             )
         } else {
             val selectedCandidate = candidates.firstOrNull { it.transactionId == selectedTransactionId }
-            if (selectedCandidate != null) {
-                BillPaymentSelectedLinkNotice(
+            BillPaymentPassbookLinkToggleHeader(
+                candidateCount = candidates.size,
+                expanded = effectiveExpanded,
+                enabled = !isSavingPayment,
+                onClick = { isPickerExpanded = !effectiveExpanded },
+            )
+            if (effectiveExpanded) {
+                BillPaymentPassbookLinkExpandedContent(
                     selectedCandidate = selectedCandidate,
+                    totalCandidateCount = candidates.size,
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    visibleCandidates = visibleCandidates,
+                    filteredCandidateCount = filteredCandidates.size,
+                    remainingCount = remainingCount,
+                    showAllCandidates = showAllCandidates,
+                    onToggleShowAll = { showAllCandidates = !showAllCandidates },
+                    selectedTransactionId = selectedTransactionId,
                     hidePassbookBalances = hidePassbookBalances,
                     hiddenAmountLabel = hiddenAmountLabel,
                     isSavingPayment = isSavingPayment,
+                    onSelectCandidate = onSelectCandidate,
                     onClearSelection = onClearSelection,
                 )
             }
-            if (candidates.size > MAX_VISIBLE_PASSBOOK_CANDIDATES || searchQuery.isNotBlank()) {
-                PrivateSmsLabeledTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = stringResource(R.string.reminder_bill_payment_link_search_label),
-                    enabled = !isSavingPayment,
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(RemindersTestTags.PAYMENT_LINK_SEARCH_INPUT),
+        }
+    }
+}
+
+@Composable
+private fun BillPaymentPassbookLinkToggleHeader(
+    candidateCount: Int,
+    expanded: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, extended.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { role = Role.Button }
+                .disclosureState(expanded = expanded)
+                .testTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.reminder_bill_payment_link_section_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text =
+                        stringResource(
+                            R.string.reminder_bill_payment_link_expand_summary_format,
+                            candidateCount,
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (visibleCandidates.isEmpty()) {
-                AccessibleInlineStatusText(
-                    text = stringResource(R.string.reminder_bill_payment_link_search_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag(RemindersTestTags.PAYMENT_LINK_SEARCH_EMPTY_STATE),
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun BillPaymentPassbookLinkExpandedContent(
+    selectedCandidate: PassbookDebitCandidateUiModel?,
+    totalCandidateCount: Int,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    visibleCandidates: List<PassbookDebitCandidateUiModel>,
+    filteredCandidateCount: Int,
+    remainingCount: Int,
+    showAllCandidates: Boolean,
+    onToggleShowAll: () -> Unit,
+    selectedTransactionId: String?,
+    hidePassbookBalances: Boolean,
+    hiddenAmountLabel: String,
+    isSavingPayment: Boolean,
+    onSelectCandidate: (PassbookDebitCandidateUiModel) -> Unit,
+    onClearSelection: () -> Unit,
+) {
+    if (selectedCandidate != null) {
+        BillPaymentSelectedLinkNotice(
+            selectedCandidate = selectedCandidate,
+            hidePassbookBalances = hidePassbookBalances,
+            hiddenAmountLabel = hiddenAmountLabel,
+            isSavingPayment = isSavingPayment,
+            onClearSelection = onClearSelection,
+        )
+    }
+    if (totalCandidateCount > MAX_VISIBLE_PASSBOOK_CANDIDATES || searchQuery.isNotBlank()) {
+        PrivateSmsLabeledTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            label = stringResource(R.string.reminder_bill_payment_link_search_label),
+            enabled = !isSavingPayment,
+            singleLine = true,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(RemindersTestTags.PAYMENT_LINK_SEARCH_INPUT),
+        )
+    }
+    if (visibleCandidates.isEmpty()) {
+        AccessibleInlineStatusText(
+            text = stringResource(R.string.reminder_bill_payment_link_search_empty),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag(RemindersTestTags.PAYMENT_LINK_SEARCH_EMPTY_STATE),
+        )
+    } else {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup()
+                    .testTag(RemindersTestTags.PAYMENT_LINK_CANDIDATES_GROUP),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            visibleCandidates.forEach { candidate ->
+                BillPaymentPassbookCandidateRow(
+                    candidate = candidate,
+                    isSelected = candidate.transactionId == selectedTransactionId,
+                    hideBalances = hidePassbookBalances,
+                    enabled = !isSavingPayment,
+                    onClick = { onSelectCandidate(candidate) },
                 )
-            } else {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .selectableGroup()
-                            .testTag(RemindersTestTags.PAYMENT_LINK_CANDIDATES_GROUP),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    visibleCandidates.forEach { candidate ->
-                        BillPaymentPassbookCandidateRow(
-                            candidate = candidate,
-                            isSelected = candidate.transactionId == selectedTransactionId,
-                            hideBalances = hidePassbookBalances,
-                            enabled = !isSavingPayment,
-                            onClick = { onSelectCandidate(candidate) },
-                        )
-                    }
-                }
-                if (filteredCandidates.size > MAX_VISIBLE_PASSBOOK_CANDIDATES) {
-                    TextButton(
-                        onClick = { showAllCandidates = !showAllCandidates },
-                        enabled = !isSavingPayment,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(RemindersTestTags.PAYMENT_LINK_SHOW_MORE_BUTTON),
-                    ) {
-                        Text(
-                            text =
-                                if (showAllCandidates) {
-                                    stringResource(R.string.reminder_bill_payment_link_show_fewer)
-                                } else {
-                                    stringResource(R.string.reminder_bill_payment_link_show_more, remainingCount)
-                                },
-                        )
-                    }
-                }
+            }
+        }
+        if (filteredCandidateCount > MAX_VISIBLE_PASSBOOK_CANDIDATES) {
+            TextButton(
+                onClick = onToggleShowAll,
+                enabled = !isSavingPayment,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(RemindersTestTags.PAYMENT_LINK_SHOW_MORE_BUTTON),
+            ) {
+                Text(
+                    text =
+                        if (showAllCandidates) {
+                            stringResource(R.string.reminder_bill_payment_link_show_fewer)
+                        } else {
+                            stringResource(R.string.reminder_bill_payment_link_show_more, remainingCount)
+                        },
+                )
             }
         }
     }
@@ -4524,9 +4676,19 @@ private fun formatBillPaymentSummaryDisplay(
 
 @Composable
 private fun BillPaymentFeedbackBanners(
+    confirmationNoticeMessage: String?,
     settlementNoticeMessage: String?,
     paymentErrorMessage: String?,
 ) {
+    confirmationNoticeMessage?.let { notice ->
+        AccessibleInlineStatusText(
+            text = notice,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag(RemindersTestTags.PAYMENT_CONFIRMATION_NOTICE),
+        )
+    }
+
     settlementNoticeMessage?.let { notice ->
         AccessibleInlineStatusText(
             text = notice,
@@ -4627,6 +4789,7 @@ private fun BillPaymentEntryForm(
                 .fillMaxWidth()
                 .testTag(RemindersTestTags.PAYMENT_NOTE_INPUT),
     )
+    val savingLabel = stringResource(R.string.reminder_bill_payment_saving_cta)
     Button(
         onClick = onSubmit,
         enabled = canSubmit,
@@ -4636,7 +4799,24 @@ private fun BillPaymentEntryForm(
                 .heightIn(min = 48.dp)
                 .testTag(RemindersTestTags.PAYMENT_SAVE_BUTTON),
     ) {
-        Text(stringResource(R.string.reminder_bill_payment_log_cta))
+        if (isSavingPayment) {
+            AccessibleProgressIndicator(
+                contentDescription = savingLabel,
+                variant = AccessibleProgressIndicatorVariant.Circular,
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .clearAndSetSemantics {
+                            testTag = RemindersTestTags.PAYMENT_SAVE_PROGRESS
+                        },
+                strokeWidth = 2.dp,
+                color = LocalContentColor.current,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(savingLabel)
+        } else {
+            Text(stringResource(R.string.reminder_bill_payment_log_cta))
+        }
     }
 }
 

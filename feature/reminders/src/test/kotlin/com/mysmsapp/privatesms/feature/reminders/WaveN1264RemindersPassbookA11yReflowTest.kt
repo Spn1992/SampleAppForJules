@@ -176,6 +176,12 @@ class WaveN1264RemindersPassbookA11yReflowTest {
         }
         composeRule.waitForIdle()
 
+        composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
         val candidateNode =
             composeRule
                 .onNodeWithTag(RemindersTestTags.paymentLinkCandidateRow("txn-hidden-1"))
@@ -261,6 +267,12 @@ class WaveN1264RemindersPassbookA11yReflowTest {
         composeRule.waitForIdle()
 
         composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
             .onNodeWithTag(RemindersTestTags.paymentLinkCandidateRow("txn-visible-1"))
             .performScrollTo()
             .performClick()
@@ -279,6 +291,7 @@ class WaveN1264RemindersPassbookA11yReflowTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun billPaymentPassbookLinkSection_wrapsCandidateRadioRowsInSelectableGroup() {
         val candidates =
             listOf(
@@ -315,6 +328,12 @@ class WaveN1264RemindersPassbookA11yReflowTest {
                 }
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
 
         composeRule
@@ -374,6 +393,11 @@ class WaveN1264RemindersPassbookA11yReflowTest {
                 }
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RemindersTestTags.PAYMENT_LINK_TOGGLE_BUTTON)
+            .performClick()
         composeRule.waitForIdle()
 
         val rowBounds =

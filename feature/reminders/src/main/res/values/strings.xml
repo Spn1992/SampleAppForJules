@@ -229,6 +229,9 @@
     <string name="reminder_bill_payment_amount_label">Payment amount (%1$s)</string>
     <string name="reminder_bill_payment_note_label">Note (optional)</string>
     <string name="reminder_bill_payment_log_cta">Log payment</string>
+    <string name="reminder_bill_payment_saving_cta">Saving payment…</string>
+    <string name="reminder_bill_payment_saved_notice">Payment logged.</string>
+    <string name="reminder_bill_payment_deleted_notice">Payment deleted.</string>
     <string name="reminder_bill_payment_source_auto_reconciled">Auto-reconciled</string>
     <string name="reminder_bill_payment_source_manual">Manual</string>
     <string name="reminder_bill_payment_delete_action">Delete payment</string>
@@ -236,5 +239,6 @@
     <string name="reminder_bill_payment_link_search_empty">No Passbook debits match your search.</string>
     <string name="reminder_bill_payment_link_show_more">Show more (%1$d more)</string>
     <string name="reminder_bill_payment_link_show_fewer">Show fewer</string>
+    <string name="reminder_bill_payment_link_expand_summary_format">%1$d recent debits available</string>
     <string name="reminder_bill_payment_hidden_amount_helper">Linked Passbook debit amount will be used automatically.</string>
 </resources>
