@@ -261,6 +261,11 @@ class FinancePassbookSectionCallbackWiringTest {
             .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.FILTERS_BUTTON))
         composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
         composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_CATEGORY_TOGGLE)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_category_${pets.key.rawKey}").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(pets.key, viewModel.uiState.value.selectedCategoryKey)
@@ -609,6 +614,11 @@ class FinancePassbookSectionCallbackWiringTest {
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag(PassbookActivityFilterTestTags.FILTERS_BUTTON))
         composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTERS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_CATEGORY_TOGGLE)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_category_${pets.key.rawKey}").performScrollTo().performClick()
         composeRule.waitForIdle()
