@@ -2304,6 +2304,119 @@ class PrivateSmsDatabaseMigrationTest {
             }
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_80_81 adds status-expiry-received composite index on extracted_offers idempotently`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v80DbName = "migration_v80_to_v81_test.db"
+            context.deleteDatabase(v80DbName)
+            val dbFile = context.getDatabasePath(v80DbName)
+            dbFile.parentFile?.mkdirs()
+
+            val pre81Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 80 }
+            val v80Config =
+                SupportSQLiteOpenHelper.Configuration
+                    .builder(context)
+                    .name(v80DbName)
+                    .callback(
+                        object : SupportSQLiteOpenHelper.Callback(80) {
+                            override fun onCreate(db: SupportSQLiteDatabase) {
+                                db.execSQL(
+                                    """
+                                    CREATE TABLE IF NOT EXISTS `app_metadata` (
+                                        `metadata_key` TEXT NOT NULL,
+                                        `metadata_value` TEXT NOT NULL,
+                                        `created_at_epoch_millis` INTEGER NOT NULL,
+                                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                                        PRIMARY KEY(`metadata_key`)
+                                    )
+                                    """.trimIndent(),
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` ON `app_metadata` (`updated_at_epoch_millis`)",
+                                )
+                                pre81Migrations.forEach { it.migrate(db) }
+                                db.execSQL(
+                                    """
+                                    INSERT INTO `sms_message_meta` (
+                                        `smsId`, `senderAddress`, `previewBody`, `timestampEpochMillis`,
+                                        `simSlot`, `category`, `createdAt`, `updatedAt`
+                                    ) VALUES (
+                                        'sms:v80-1', 'VM-SWIGGY-P', 'Use SWIG50 for Rs 50 off',
+                                        1765000000000, 0, 'Promotions', 1765000000000, 1765000000000
+                                    )
+                                    """.trimIndent(),
+                                )
+                                db.execSQL(
+                                    """
+                                    INSERT INTO `extracted_offers` (
+                                        `offer_id`, `source_sms_id`, `sender_address`, `merchant_normalized`,
+                                        `merchant_display_name`, `coupon_code`, `discount_summary`,
+                                        `expiry_epoch_millis`, `confidence`, `status`, `source_body_preview`,
+                                        `received_at_epoch_millis`, `created_at_epoch_millis`,
+                                        `updated_at_epoch_millis`, `category`, `is_saved`, `saved_at_epoch_millis`,
+                                        `deal_url`, `source_thread_id`, `normalized_sender_key`
+                                    ) VALUES (
+                                        'off-v80-1', 'sms:v80-1', 'VM-SWIGGY-P', 'swiggy',
+                                        'Swiggy', 'SWIG50', 'Rs 50 off',
+                                        1765090000000, 0.95, 'ACTIVE', 'Use SWIG50 for Rs 50 off',
+                                        1765000000000, 1765000000000, 1765000000000, 'FOOD', 0, NULL,
+                                        NULL, 10, 'vm-swiggy-p'
+                                    )
+                                    """.trimIndent(),
+                                )
+                            }
+
+                            override fun onUpgrade(
+                                db: SupportSQLiteDatabase,
+                                oldVersion: Int,
+                                newVersion: Int,
+                            ) = Unit
+                        },
+                    ).build()
+            FrameworkSQLiteOpenHelperFactory().create(v80Config).use { helper ->
+                helper.writableDatabase.close()
+            }
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v80DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val sqliteDb = migratedDb.openHelper.writableDatabase
+                sqliteDb.query("PRAGMA foreign_key_check").use { cursor ->
+                    assertFalse("Expected zero foreign_key_check violations", cursor.moveToFirst())
+                }
+
+                val indexes = queryAllIndexNames(sqliteDb)
+                assertTrue(
+                    "Expected new composite index on extracted_offers in $indexes",
+                    "index_extracted_offers_status_expiry_epoch_millis_received_at_epoch_millis" in indexes,
+                )
+                assertTrue(
+                    "Expected legacy index_extracted_offers_status_expiry_epoch_millis preserved in $indexes",
+                    "index_extracted_offers_status_expiry_epoch_millis" in indexes,
+                )
+
+                val preserved = migratedDb.extractedOfferDao().getById("off-v80-1")
+                assertNotNull(preserved)
+                assertEquals("SWIG50", preserved!!.couponCode)
+
+                // Re-running MIGRATION_80_81 must be idempotent and preserve existing rows.
+                DatabaseMigrations.MIGRATION_80_81.migrate(sqliteDb)
+                assertNotNull(migratedDb.extractedOfferDao().getById("off-v80-1"))
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v80DbName)
+            }
+        }
+
     private fun seedVersion25DatabaseForMigrationTest(
         context: Context,
         v25DbName: String,

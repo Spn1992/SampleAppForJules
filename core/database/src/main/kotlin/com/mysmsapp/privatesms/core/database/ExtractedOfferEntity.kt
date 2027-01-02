@@ -73,6 +73,10 @@ object ExtractedOfferCategory {
     indices = [
         Index(value = ["source_sms_id"]),
         Index(value = ["status", "expiry_epoch_millis"]),
+        Index(
+            value = ["status", "expiry_epoch_millis", "received_at_epoch_millis"],
+            orders = [Index.Order.ASC, Index.Order.ASC, Index.Order.DESC],
+        ),
         Index(value = ["expiry_epoch_millis"]),
         Index(value = ["merchant_normalized"]),
         Index(

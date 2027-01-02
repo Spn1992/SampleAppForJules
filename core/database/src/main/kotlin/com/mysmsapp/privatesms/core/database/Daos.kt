@@ -14,6 +14,8 @@ import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private const val SQLITE_IN_CHUNK_SIZE: Int = 500
 
@@ -1818,6 +1820,15 @@ internal interface RoomScopedMoveRuleDao : ScopedMoveRuleDao {
     abstract override suspend fun getRuleById(ruleId: String): ScopedMoveRuleEntity?
 }
 
+internal data class VisibleOffersTableFingerprint(
+    @ColumnInfo(name = "row_count")
+    val rowCount: Long,
+    @ColumnInfo(name = "max_id")
+    val maxId: Long,
+    @ColumnInfo(name = "sum_id")
+    val sumId: Long,
+)
+
 @Dao
 @Suppress("OptionalAbstractKeyword", "TooManyFunctions")
 internal interface RoomExtractedOfferDao : ExtractedOfferDao {
@@ -1881,10 +1892,57 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
         LIMIT :limit
         """,
     )
-    abstract override fun observeVisibleOffers(
+    suspend fun getVisibleOffersSnapshot(
         nowMillis: Long,
         limit: Int,
-    ): Flow<List<ExtractedOfferEntity>>
+    ): List<ExtractedOfferEntity>
+
+    @Query(
+        """
+        SELECT
+            COUNT(*) AS row_count,
+            COALESCE(MAX(message_meta_id), 0) AS max_id,
+            COALESCE(SUM(message_meta_id), 0) AS sum_id
+        FROM message_meta
+        WHERE storage_state < 'PROVIDER_BACKED' OR storage_state > 'PROVIDER_BACKED'
+        """,
+    )
+    fun observeNonProviderBackedMessageMetaFingerprint(): Flow<VisibleOffersTableFingerprint>
+
+    @Query(
+        """
+        SELECT
+            COUNT(*) AS row_count,
+            COALESCE(MAX(rowid), 0) AS max_id,
+            COALESCE(SUM(rowid), 0) AS sum_id
+        FROM classification_audit_records
+        WHERE category = 'SPAM'
+        """,
+    )
+    fun observeSpamClassificationAuditFingerprint(): Flow<VisibleOffersTableFingerprint>
+
+    @Query(
+        """
+        SELECT
+            EXISTS(SELECT 1 FROM extracted_offers LIMIT 1)
+            + EXISTS(SELECT 1 FROM suppression_tombstone LIMIT 1)
+            + EXISTS(SELECT 1 FROM vaulted_thread_rule LIMIT 1)
+            + EXISTS(SELECT 1 FROM block_rules LIMIT 1)
+        """,
+    )
+    fun observeVisibleOffersLowFrequencyTrigger(): Flow<Int>
+
+    override fun observeVisibleOffers(
+        nowMillis: Long,
+        limit: Int,
+    ): Flow<List<ExtractedOfferEntity>> =
+        combine(
+            observeVisibleOffersLowFrequencyTrigger(),
+            observeNonProviderBackedMessageMetaFingerprint().distinctUntilChanged(),
+            observeSpamClassificationAuditFingerprint().distinctUntilChanged(),
+        ) { _, _, _ ->
+            getVisibleOffersSnapshot(nowMillis = nowMillis, limit = limit)
+        }
 
     @Query(
         """
