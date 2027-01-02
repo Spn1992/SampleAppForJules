@@ -28,11 +28,16 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsResponseStatus
 import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.SendReqPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentType
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsRecord
 import com.mysmsapp.privatesms.core.telephony.mms.transport.DefaultMmsTransferLifecycleHooks
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsCompletedEvent
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsDeferredEvent
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsDownloadFailedEvent
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferHookDispatcher
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycleHooks
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsCompletedEvent
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsFailedEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -262,6 +267,109 @@ class OutboundCustodySuspendTest {
             } catch (expected: CancellationException) {
                 assertEquals("mms hook cancelled", expected.message)
             }
+        }
+
+    @Test
+    fun `MmsTransferHookDispatcher propagates CancellationException across all five suspend wrappers`() =
+        runTest {
+            val persistence = StubMmsPersistenceAdapter()
+            val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
+            val hooks = cancellingMmsHooks()
+            val cases: List<Pair<String, suspend () -> Unit>> =
+                listOf(
+                    "inbound completed" to {
+                        MmsTransferHookDispatcher.dispatchInboundCompletedSuspend(persistence, hooks, 11L, sampleRetrieveConf(), 1, 100L)
+                    },
+                    "inbound deferred" to {
+                        MmsTransferHookDispatcher.dispatchInboundDeferredSuspend(persistence, hooks, 12L, sampleNotificationInd(), 1, 200L)
+                    },
+                    "inbound download failed" to {
+                        MmsTransferHookDispatcher.dispatchInboundDownloadFailedSuspend(persistence, hooks, 300L, 13L, 1, error, null)
+                    },
+                    "outbound completed" to {
+                        MmsTransferHookDispatcher.dispatchOutboundCompletedSuspend(hooks, 14L, 1, 400L)
+                    },
+                    "outbound failed" to {
+                        MmsTransferHookDispatcher.dispatchOutboundFailedSuspend(persistence, hooks, 15L, 1, error)
+                    },
+                )
+            for ((expectedMessage, dispatch) in cases) {
+                try {
+                    dispatch()
+                    fail("Expected CancellationException for $expectedMessage")
+                } catch (expected: CancellationException) {
+                    assertEquals(expectedMessage, expected.message)
+                }
+            }
+        }
+
+    @Test
+    fun `MmsTransferHookDispatcher swallows non-cancellation exceptions across sync and suspend wrappers`() =
+        runTest {
+            val persistence = StubMmsPersistenceAdapter()
+            val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
+            val retrieveConf = sampleRetrieveConf()
+            val notificationInd = sampleNotificationInd()
+            var invocations = 0
+            val failingHooks = failingMmsHooks { invocations += 1 }
+
+            MmsTransferHookDispatcher.dispatchInboundCompleted(persistence, failingHooks, 21L, retrieveConf, 1, 100L)
+            MmsTransferHookDispatcher.dispatchInboundCompletedSuspend(persistence, failingHooks, 21L, retrieveConf, 1, 100L)
+            MmsTransferHookDispatcher.dispatchInboundDeferred(persistence, failingHooks, 22L, notificationInd, 1, 200L)
+            MmsTransferHookDispatcher.dispatchInboundDeferredSuspend(persistence, failingHooks, 22L, notificationInd, 1, 200L)
+            MmsTransferHookDispatcher.dispatchInboundDownloadFailed(persistence, failingHooks, 300L, 23L, 1, error, null)
+            MmsTransferHookDispatcher.dispatchInboundDownloadFailedSuspend(persistence, failingHooks, 300L, 23L, 1, error, null)
+            MmsTransferHookDispatcher.dispatchOutboundCompleted(failingHooks, 24L, 1, 400L)
+            MmsTransferHookDispatcher.dispatchOutboundCompletedSuspend(failingHooks, 24L, 1, 400L)
+            MmsTransferHookDispatcher.dispatchOutboundFailed(persistence, failingHooks, 25L, 1, error)
+            MmsTransferHookDispatcher.dispatchOutboundFailedSuspend(persistence, failingHooks, 25L, 1, error)
+
+            assertEquals(10, invocations)
+        }
+
+    @Test
+    fun `MmsTransferHookDispatcher coerces non-positive mmsId when building OutboundMmsCompletedEvent`() =
+        runTest {
+            val captured = mutableListOf<OutboundMmsCompletedEvent>()
+            val capturingHooks =
+                object : MmsTransferLifecycleHooks {
+                    override fun onOutboundMmsCompleted(event: OutboundMmsCompletedEvent) {
+                        captured += event
+                    }
+
+                    override suspend fun onOutboundMmsCompletedSuspend(event: OutboundMmsCompletedEvent) {
+                        captured += event
+                    }
+                }
+
+            MmsTransferHookDispatcher.dispatchOutboundCompleted(
+                capturingHooks,
+                mmsId = -5L,
+                subscriptionId = 2,
+                completedAtEpochMs = 1_000L,
+            )
+            MmsTransferHookDispatcher.dispatchOutboundCompletedSuspend(
+                capturingHooks,
+                mmsId = 0L,
+                subscriptionId = 3,
+                completedAtEpochMs = 2_000L,
+            )
+            MmsTransferHookDispatcher.dispatchOutboundCompletedSuspend(
+                capturingHooks,
+                mmsId = 42L,
+                subscriptionId = 4,
+                completedAtEpochMs = 3_000L,
+            )
+
+            assertEquals(3, captured.size)
+            assertEquals(-5L, captured[0].mmsId)
+            assertEquals(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 0L), captured[0].mmsUri)
+            assertEquals(2, captured[0].subscriptionId)
+            assertEquals(1_000L, captured[0].completedAtEpochMs)
+            assertEquals(0L, captured[1].mmsId)
+            assertEquals(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 0L), captured[1].mmsUri)
+            assertEquals(42L, captured[2].mmsId)
+            assertEquals(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 42L), captured[2].mmsUri)
         }
 
     private class StubMmsPersistenceAdapter : MmsProviderPersistenceAdapter {
@@ -545,3 +653,75 @@ class OutboundCustodySuspendTest {
         }
     }
 }
+
+private fun sampleRetrieveConf(): RetrieveConfPdu =
+    RetrieveConfPdu(
+        dateEpochSeconds = 1_750_000_000L,
+        contentType = WspContentType(mimeType = "application/vnd.wap.multipart.related"),
+        parts = emptyList(),
+    )
+
+private fun sampleNotificationInd(): NotificationIndPdu =
+    NotificationIndPdu(
+        transactionId = "tx-1",
+        messageSizeBytes = 128L,
+        expirySeconds = 3_600L,
+        contentLocation = "http://mmsc.example/1",
+    )
+
+private fun cancellingMmsHooks(): MmsTransferLifecycleHooks =
+    object : MmsTransferLifecycleHooks {
+        override suspend fun onInboundMmsCompletedSuspend(event: InboundMmsCompletedEvent) {
+            yield()
+            throw CancellationException("inbound completed")
+        }
+
+        override suspend fun onInboundMmsDeferredSuspend(event: InboundMmsDeferredEvent) {
+            yield()
+            throw CancellationException("inbound deferred")
+        }
+
+        override suspend fun onInboundMmsDownloadFailedSuspend(event: InboundMmsDownloadFailedEvent) {
+            yield()
+            throw CancellationException("inbound download failed")
+        }
+
+        override suspend fun onOutboundMmsCompletedSuspend(event: OutboundMmsCompletedEvent) {
+            yield()
+            throw CancellationException("outbound completed")
+        }
+
+        override suspend fun onOutboundMmsFailedSuspend(event: OutboundMmsFailedEvent) {
+            yield()
+            throw CancellationException("outbound failed")
+        }
+    }
+
+private fun failingMmsHooks(onInvoke: () -> Unit): MmsTransferLifecycleHooks =
+    object : MmsTransferLifecycleHooks {
+        override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) = failHook("sync inbound completed")
+
+        override suspend fun onInboundMmsCompletedSuspend(event: InboundMmsCompletedEvent) = failHook("suspend inbound completed")
+
+        override fun onInboundMmsDeferred(event: InboundMmsDeferredEvent) = failHook("sync inbound deferred")
+
+        override suspend fun onInboundMmsDeferredSuspend(event: InboundMmsDeferredEvent) = failHook("suspend inbound deferred")
+
+        override fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) = failHook("sync inbound download failed")
+
+        override suspend fun onInboundMmsDownloadFailedSuspend(event: InboundMmsDownloadFailedEvent) =
+            failHook("suspend inbound download failed")
+
+        override fun onOutboundMmsCompleted(event: OutboundMmsCompletedEvent) = failHook("sync outbound completed")
+
+        override suspend fun onOutboundMmsCompletedSuspend(event: OutboundMmsCompletedEvent) = failHook("suspend outbound completed")
+
+        override fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) = failHook("sync outbound failed")
+
+        override suspend fun onOutboundMmsFailedSuspend(event: OutboundMmsFailedEvent) = failHook("suspend outbound failed")
+
+        private fun failHook(label: String): Nothing {
+            onInvoke()
+            throw IllegalStateException("boom: $label")
+        }
+    }
