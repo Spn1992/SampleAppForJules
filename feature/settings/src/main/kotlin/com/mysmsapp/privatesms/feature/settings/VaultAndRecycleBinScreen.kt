@@ -42,7 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -392,7 +392,7 @@ private fun RecycleBinInventoryCard(
     onEmptyBinClick: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
-    var showRetentionSheet by remember { mutableStateOf(false) }
+    var showRetentionSheet by rememberSaveable { mutableStateOf(false) }
     val isLoading = inventory == null
     val messageCount = inventory?.recycleBinMessageCount ?: 0
     val leadItemTitle = inventory?.recycleBinLeadItemTitle

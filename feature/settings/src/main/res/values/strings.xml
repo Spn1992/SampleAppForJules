@@ -1118,6 +1118,10 @@
     <string name="vault_discreet_alerts_label_field_label">Custom neutral alert text</string>
     <string name="vault_discreet_alerts_label_placeholder">New update available</string>
     <string name="vault_discreet_alerts_label_guidance">Choose generic wording (e.g., “New update available” or “Sync complete”) that does not mention messages, contacts, or Vault.</string>
+    <string name="vault_discreet_alerts_label_counter_format">%1$d/%2$d</string>
+    <string name="vault_discreet_alerts_label_max_length_reached">Maximum %1$d characters reached.</string>
+    <string name="vault_discreet_alerts_label_supporting_format">%1$s · %2$s</string>
+    <string name="vault_discreet_alerts_label_supporting_max_format">%1$s %2$s · %3$s</string>
     <string name="vault_discreet_alerts_label_save_cta">Save label</string>
     <string name="vault_discreet_alerts_status_enabled">Discreet Vault alerts turned on.</string>
     <string name="vault_discreet_alerts_status_disabled">Discreet Vault alerts turned off.</string>
