@@ -5,28 +5,47 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
+import java.time.ZoneId
 
 internal enum class SettingsListContentType {
     SECTION_HEADER,
@@ -48,14 +67,24 @@ internal enum class SettingsListContentType {
     SMS_SEND_DELAY_CARD,
     MMS_AUTO_DOWNLOAD_CARD,
     NOTIFICATIONS_CARD,
+    NOTIFICATION_PREVIEW_PRIVACY_CARD,
     BATTERY_EXEMPTION_CARD,
     OTP_CLIPBOARD_CARD,
     DB_ENCRYPTION_CARD,
     DATA_MANAGEMENT_CARD,
+    DANGER_ZONE_CARD,
     ABOUT_LEGAL_CARD,
     DIAGNOSTICS_CARD,
     HELP_SUPPORT_CARD,
     SUBSCREEN_DETAIL_CARD,
+    SMART_SORTING_HEADER,
+    SMART_SORTING_SECTION_HEADER,
+    SMART_SORTING_MOVE_RULE_ROW,
+    SMART_SORTING_KEYWORD_RULE_ROW,
+    SMART_SORTING_CUSTOM_FOLDER_ROW,
+    SMART_SORTING_FOOTER,
+    PROMO_OPT_OUT_HEADER,
+    PROMO_OPT_OUT_ROW,
 }
 
 internal fun settingsSubScreenItemKeys(
@@ -436,10 +465,18 @@ internal fun LazyListScope.notificationsSubScreenItems(
             channels = uiState.notificationChannels,
             onOpenAppNotificationSettings = onOpenAppNotificationSettings,
             onOpenChannelSettings = onOpenChannelSettings,
-            notificationPreviewPrivacyMode = uiState.notificationPreviewPrivacyMode,
-            onSelectNotificationPreviewPrivacyMode = onSelectNotificationPreviewPrivacyMode,
         )
     }
+    item(
+        key = SettingsItemKeys.NP_NOTIFICATION_PREVIEW_PRIVACY,
+        contentType = SettingsListContentType.NOTIFICATION_PREVIEW_PRIVACY_CARD,
+    ) {
+        SettingsNotificationPreviewPrivacyCard(
+            selectedMode = uiState.notificationPreviewPrivacyMode,
+            onSelectMode = onSelectNotificationPreviewPrivacyMode,
+        )
+    }
+    settingsSectionHeaderItem(SettingsSectionGroup.ALERT_CONTROLS)
     notificationsAlertsDrilldownItems(
         summaries = summaries,
         onOpenNotificationActionButtons = onOpenNotificationActionButtons,
@@ -459,6 +496,22 @@ internal fun LazyListScope.notificationsSubScreenItems(
         )
     }
     settingsSectionHeaderItem(SettingsSectionGroup.DELIVERY_RELIABILITY)
+    notificationsDeliveryReliabilityItems(
+        uiState = uiState,
+        summaries = summaries,
+        onOpenRepeatUnreadAlerts = onOpenRepeatUnreadAlerts,
+        onSelectOemSkin = onSelectOemSkin,
+        onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+    )
+}
+
+private fun LazyListScope.notificationsDeliveryReliabilityItems(
+    uiState: SettingsUiState,
+    summaries: SettingsHubSummaryTexts,
+    onOpenRepeatUnreadAlerts: () -> Unit,
+    onSelectOemSkin: (OemSkin) -> Unit,
+    onOpenBatteryOptimizationSettingsClick: () -> Unit,
+) {
     item(
         key = SettingsItemKeys.NP_DRILLDOWN_REPEAT_UNREAD_ALERTS,
         contentType = SettingsListContentType.DRILL_DOWN_CARD,
@@ -814,8 +867,355 @@ internal fun LazyListScope.advancedMaintenanceSubScreenItems(
             onRunVacuum = onRunDatabaseVacuum,
             onClearCaches = onClearCaches,
             onSelectiveClear = onClearSelectiveData,
+        )
+    }
+    item(
+        key = SettingsItemKeys.ADVANCED_DANGER_ZONE,
+        contentType = SettingsListContentType.DANGER_ZONE_CARD,
+    ) {
+        SettingsDangerZoneCard(
             onEraseAllAppData = onEraseAllAppData,
         )
+    }
+}
+
+@Suppress("LongParameterList", "LongMethod")
+internal fun LazyListScope.smartSortingRulesSubScreenItems(
+    savedMoveRules: List<SavedMoveRuleSummary>,
+    savedKeywordRules: List<SavedKeywordRuleSummary>,
+    customFolders: List<CustomFolderSummary>,
+    onToggleKeywordRuleEnabled: (String, Boolean) -> Unit,
+    onMoveCustomFolder: (folderId: String, moveUp: Boolean) -> Unit,
+    onEditMoveRule: (SavedMoveRuleSummary) -> Unit,
+    onRequestDeleteMoveRule: (String) -> Unit,
+    onEditKeywordRule: (SavedKeywordRuleSummary) -> Unit,
+    onRequestDeleteKeywordRule: (String) -> Unit,
+    onOpenCreateKeywordRule: () -> Unit,
+    onEditFolder: (CustomFolderSummary) -> Unit,
+    onRequestDeleteFolder: (String) -> Unit,
+    onOpenCreateFolder: () -> Unit,
+    onResortAllMessages: () -> Unit,
+) {
+    item(
+        key = "smart_sorting_header",
+        contentType = SettingsListContentType.SMART_SORTING_HEADER,
+    ) {
+        SettingsSegmentedCardSlice(position = SettingsCardSlicePosition.TOP) {
+            Column(
+                modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_smart_sorting_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                val totalSavedRules = savedMoveRules.size + savedKeywordRules.size
+                val savedRulesLabel =
+                    pluralStringResource(
+                        R.plurals.settings_saved_rules_count,
+                        totalSavedRules,
+                        totalSavedRules,
+                    )
+                val customFoldersLabel =
+                    pluralStringResource(
+                        R.plurals.settings_custom_folders_count,
+                        customFolders.size,
+                        customFolders.size,
+                    )
+                Text(
+                    text =
+                        stringResource(
+                            R.string.settings_smart_sorting_counts_plural_format,
+                            savedRulesLabel,
+                            customFoldersLabel,
+                        ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                if (savedMoveRules.isEmpty()) {
+                    AccessibleInlineStatusText(
+                        text = stringResource(R.string.settings_smart_sorting_no_rules),
+                    )
+                }
+            }
+        }
+    }
+
+    items(
+        items = savedMoveRules,
+        key = { "smart_sorting_move_rule_${it.ruleId}" },
+        contentType = { SettingsListContentType.SMART_SORTING_MOVE_RULE_ROW },
+    ) { rule ->
+        SettingsSegmentedCardSlice(position = SettingsCardSlicePosition.MIDDLE) {
+            MoveRuleRow(
+                rule = rule,
+                onEdit = { onEditMoveRule(rule) },
+                onDelete = { onRequestDeleteMoveRule(rule.ruleId) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+    }
+
+    item(
+        key = "smart_sorting_keyword_header",
+        contentType = SettingsListContentType.SMART_SORTING_SECTION_HEADER,
+    ) {
+        SettingsSegmentedCardSlice(position = SettingsCardSlicePosition.MIDDLE) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = stringResource(R.string.settings_smart_sorting_keyword_section_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+
+                if (savedKeywordRules.isEmpty()) {
+                    AccessibleInlineStatusText(
+                        text = stringResource(R.string.settings_smart_sorting_no_keyword_rules),
+                    )
+                }
+            }
+        }
+    }
+
+    items(
+        items = savedKeywordRules,
+        key = { "smart_sorting_keyword_rule_${it.ruleId}" },
+        contentType = { SettingsListContentType.SMART_SORTING_KEYWORD_RULE_ROW },
+    ) { kwRule ->
+        SettingsSegmentedCardSlice(position = SettingsCardSlicePosition.MIDDLE) {
+            KeywordRuleRow(
+                rule = kwRule,
+                onToggleEnabled = { enabled -> onToggleKeywordRuleEnabled(kwRule.ruleId, enabled) },
+                onEdit = { onEditKeywordRule(kwRule) },
+                onDelete = { onRequestDeleteKeywordRule(kwRule.ruleId) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+    }
+
+    item(
+        key = "smart_sorting_folders_header",
+        contentType = SettingsListContentType.SMART_SORTING_SECTION_HEADER,
+    ) {
+        SettingsSegmentedCardSlice(position = SettingsCardSlicePosition.MIDDLE) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onOpenCreateKeywordRule,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAm1TestTags.ADD_KEYWORD_RULE_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_add_keyword_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                if (customFolders.isEmpty()) {
+                    AccessibleInlineStatusText(
+                        text = stringResource(R.string.settings_smart_sorting_no_folders),
+                    )
+                }
+            }
+        }
+    }
+
+    itemsIndexed(
+        items = customFolders,
+        key = { _, folder -> "smart_sorting_folder_${folder.folderId}" },
+        contentType = { _, _ -> SettingsListContentType.SMART_SORTING_CUSTOM_FOLDER_ROW },
+    ) { index, folder ->
+        SettingsSegmentedCardSlice(position = SettingsCardSlicePosition.MIDDLE) {
+            val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                SettingsCustomFolderRow(
+                    folder = folder,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < customFolders.lastIndex,
+                    isDarkTheme = isDarkTheme,
+                    onMoveUp = { onMoveCustomFolder(folder.folderId, true) },
+                    onMoveDown = { onMoveCustomFolder(folder.folderId, false) },
+                    onEdit = { onEditFolder(folder) },
+                    onDelete = { onRequestDeleteFolder(folder.folderId) },
+                )
+            }
+        }
+    }
+
+    item(
+        key = "smart_sorting_footer",
+        contentType = SettingsListContentType.SMART_SORTING_FOOTER,
+    ) {
+        SettingsSegmentedCardSlice(position = SettingsCardSlicePosition.BOTTOM) {
+            Column(
+                modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onOpenCreateFolder,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_CREATE_FOLDER_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_create_folder_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
+                PrivateSmsPrimaryButton(
+                    onClick = onResortAllMessages,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_RESORT_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_resort_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.promoOptOutsSubScreenItems(
+    records: List<PromoOptOutRecord>,
+    errorMessage: String?,
+    onReenableSender: (String) -> Unit,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+) {
+    promoOptOutsHeaderItem(
+        isEmpty = records.isEmpty(),
+        errorMessage = errorMessage,
+    )
+    promoOptOutsSenderItems(
+        records = records,
+        onReenableSender = onReenableSender,
+        zoneId = zoneId,
+    )
+}
+
+private fun LazyListScope.promoOptOutsHeaderItem(
+    isEmpty: Boolean,
+    errorMessage: String?,
+) {
+    item(
+        key = "promo_opt_outs_header",
+        contentType = SettingsListContentType.PROMO_OPT_OUT_HEADER,
+    ) {
+        val headerPosition =
+            if (isEmpty) {
+                SettingsCardSlicePosition.SINGLE
+            } else {
+                SettingsCardSlicePosition.TOP
+            }
+        SettingsSegmentedCardSlice(position = headerPosition) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            top = 16.dp,
+                            end = 16.dp,
+                            bottom = if (isEmpty) 16.dp else 12.dp,
+                        ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_promo_opt_outs_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag(SettingsPromoOptOutsTestTags.EXPLANATION),
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    AccessibleStatusBanner(
+                        message = errorMessage,
+                        severity = AccessibleStatusBannerSeverity.Error,
+                        modifier = Modifier.testTag(SettingsPromoOptOutsTestTags.ERROR_BANNER),
+                    )
+                }
+                if (isEmpty) {
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Empty,
+                        title = stringResource(R.string.settings_promo_opt_outs_empty_title),
+                        message = stringResource(R.string.settings_promo_opt_outs_empty_body),
+                        icon = Icons.Outlined.NotificationsOff,
+                        modifier = Modifier.testTag(SettingsPromoOptOutsTestTags.EMPTY_STATE),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.promoOptOutsSenderItems(
+    records: List<PromoOptOutRecord>,
+    onReenableSender: (String) -> Unit,
+    zoneId: ZoneId,
+) {
+    itemsIndexed(
+        items = records,
+        key = { index, record -> promoOptOutItemKey(record, index) },
+        contentType = { _, _ -> SettingsListContentType.PROMO_OPT_OUT_ROW },
+    ) { index, record ->
+        val isLast = index == records.lastIndex
+        SettingsSegmentedCardSlice(
+            position =
+                if (isLast) {
+                    SettingsCardSlicePosition.BOTTOM
+                } else {
+                    SettingsCardSlicePosition.MIDDLE
+                },
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 5.dp,
+                            bottom = if (isLast) 16.dp else 5.dp,
+                        ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PromoOptOutSenderRow(
+                    record = record,
+                    zoneId = zoneId,
+                    onReenableClick = { onReenableSender(record.rawSender) },
+                )
+                if (!isLast) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+        }
     }
 }
 

@@ -225,7 +225,6 @@
     <string name="settings_notifications_permission_granted">Granted</string>
     <string name="settings_notifications_permission_not_granted">Not granted</string>
     <string name="settings_notifications_system_settings_cta">System settings</string>
-    <string name="settings_notifications_all_channels_cta">All Notification Channels</string>
     <string name="settings_notifications_channel_open_cd">Open system notification settings for %1$s</string>
     <string name="settings_notifications_channel_row_cd">%1$s. Status: %2$s</string>
 
@@ -431,6 +430,10 @@
     <string name="settings_data_management_title">Data management &amp; maintenance</string>
     <string name="settings_data_management_refresh_cta">Refresh</string>
     <string name="settings_data_management_storage_header">Local storage usage (encrypted database &amp; caches)</string>
+    <string name="settings_data_management_db_health_header">Database health</string>
+    <string name="settings_data_management_cleanup_header">Routine cleanup</string>
+    <string name="settings_data_management_cleanup_subtitle">Clear temporary caches immediately, or choose specific app-managed folders, move rules, and caches to clear.</string>
+    <string name="settings_db_maintenance_in_progress_cd">Database maintenance in progress</string>
     <string name="settings_storage_encrypted_database">Encrypted database</string>
     <string name="settings_storage_vault_attachments">Vault attachments</string>
     <string name="settings_storage_caches">App &amp; contact caches</string>
@@ -443,7 +446,9 @@
     <string name="settings_db_status_error">Error</string>
     <string name="settings_db_status_format">[%1$s] %2$s</string>
     <string name="settings_clear_caches_cta">Clear contact &amp; temp attachment caches</string>
-    <string name="settings_selective_clear_cta">Clear selective app data…</string>
+    <string name="settings_selective_clear_cta">Clear folders, move rules &amp; caches…</string>
+    <string name="settings_danger_zone_title">Danger zone</string>
+    <string name="settings_danger_zone_body">Permanently erase all local app-managed data, including rules, custom folders, Private Vault copies, Recycle Bin, reminders, Passbook records, and caches. Your Android system SMS/MMS messages stay intact.</string>
     <string name="settings_erase_all_data_cta">Erase all app-managed data</string>
     <string name="settings_erase_all_dialog_title">Erase all app-managed data?</string>
     <string name="settings_erase_all_dialog_body">This permanently deletes all local app-managed data in your encrypted database (rules, custom folders, Private Vault copies, Recycle Bin, reminders, Passbook records, and caches). Your Android system SMS/MMS messages stay intact and will NOT be deleted.</string>
@@ -508,6 +513,7 @@
     <string name="settings_group_sim_mms">SIM &amp; MMS</string>
     <string name="settings_group_compose_replies">Compose &amp; Replies</string>
     <string name="settings_group_alerts_channels">Alerts &amp; Channels</string>
+    <string name="settings_group_alert_controls">Alert Controls &amp; Schedules</string>
     <string name="settings_group_promotional_controls">Promotional Controls</string>
     <string name="settings_group_delivery_reliability">Delivery Reliability</string>
     <string name="settings_group_vault_spam_access">Vault, Spam &amp; Access</string>

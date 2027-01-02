@@ -145,18 +145,14 @@ class SettingsPrivacyUxCopyA11yTest {
         }
 
     @Test
-    fun `SettingsNotificationsCard renders accessible 4-option notification preview selector with RadioButton semantics`() {
+    fun `SettingsNotificationPreviewPrivacyCard renders accessible 4-option notification preview selector with RadioButton semantics`() {
         var selectedMode = NotificationPreviewPrivacyMode.HIDE_OTP_CODES
         composeRule.setContent {
             MySmsTheme {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    SettingsNotificationsCard(
-                        isNotificationsGranted = true,
-                        channels = emptyList(),
-                        onOpenAppNotificationSettings = {},
-                        onOpenChannelSettings = {},
-                        notificationPreviewPrivacyMode = selectedMode,
-                        onSelectNotificationPreviewPrivacyMode = { selectedMode = it },
+                    SettingsNotificationPreviewPrivacyCard(
+                        selectedMode = selectedMode,
+                        onSelectMode = { selectedMode = it },
                     )
                 }
             }

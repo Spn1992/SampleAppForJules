@@ -276,8 +276,8 @@ class SettingsDraftsAndModalsRestorationTest {
                         onRunVacuum = {},
                         onClearCaches = {},
                         onSelectiveClear = { confirmedTargets = it },
-                        onEraseAllAppData = {},
                     )
+                    SettingsDangerZoneCard(onEraseAllAppData = {})
                     SettingsAboutAndLegalCard(loadLicenses = { emptyList() })
                 }
             }

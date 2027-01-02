@@ -188,8 +188,11 @@ class WaveBSettingsUiAndViewModelTest {
                     .scrollToSettingsTag(SettingsTestTags.notificationChannelRow(NotificationChannelStatusReader.CHANNEL_OTP))
                     .assertHeightIsAtLeast(48.dp)
                 composeRule
-                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON)
+                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_SYSTEM_BUTTON)
                     .assertHeightIsAtLeast(48.dp)
+                composeRule
+                    .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON)
+                    .assertDoesNotExist()
 
                 // 3. Auto-Delete & Cleanup retention persistence + Run cleanup now trigger
                 composeRule.navigateBackSettingsSubScreen()

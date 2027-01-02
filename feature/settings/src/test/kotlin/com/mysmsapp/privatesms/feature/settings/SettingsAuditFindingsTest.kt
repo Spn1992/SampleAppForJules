@@ -195,7 +195,6 @@ class SettingsAuditFindingsTest {
                             onRunVacuum = {},
                             onClearCaches = {},
                             onSelectiveClear = {},
-                            onEraseAllAppData = {},
                         )
                     }
                 }

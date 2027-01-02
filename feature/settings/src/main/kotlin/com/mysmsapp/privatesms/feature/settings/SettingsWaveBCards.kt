@@ -3,27 +3,20 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,7 +35,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -57,7 +49,6 @@ import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
-import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 
 private val DEFAULT_TAB_OPTIONS =
     listOf(
@@ -327,15 +318,12 @@ private fun SettingsOfflineTroubleshootingDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-@Suppress("LongParameterList", "LongMethod")
 internal fun SettingsNotificationsCard(
     isNotificationsGranted: Boolean,
     channels: List<NotificationChannelStatus>,
     onOpenAppNotificationSettings: () -> Unit,
     onOpenChannelSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
-    notificationPreviewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
-    onSelectNotificationPreviewPrivacyMode: (NotificationPreviewPrivacyMode) -> Unit = {},
 ) {
     SettingsCardSurface(
         modifier =
@@ -406,13 +394,6 @@ internal fun SettingsNotificationsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            SettingsNotificationPreviewPrivacySection(
-                selectedMode = notificationPreviewPrivacyMode,
-                onSelectMode = onSelectNotificationPreviewPrivacyMode,
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 channels.forEach { channel ->
                     SettingsNotificationChannelRow(
@@ -420,21 +401,6 @@ internal fun SettingsNotificationsCard(
                         onOpenChannelSettings = onOpenChannelSettings,
                     )
                 }
-            }
-
-            PrivateSmsPrimaryButton(
-                onClick = onOpenAppNotificationSettings,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_notifications_all_channels_cta),
-                    style = MaterialTheme.typography.labelLarge,
-                )
             }
         }
     }
@@ -721,79 +687,13 @@ internal fun SettingsSmartSortingCard(
             isSmartSortingManagedExternally -> smartSortingEditorState.isManagerExpanded
             else -> localIsManagerExpanded
         }
-    val effectiveCustomFolderEditorState =
-        if (isSmartSortingManagedExternally) {
-            smartSortingEditorState.customFolderEditor
-        } else {
-            customFolderEditorState
-        }
     val isFolderEditorManagedExternally =
         isSmartSortingManagedExternally ||
             customFolderEditorState != null ||
             onOpenCreateCustomFolderDialog != null ||
             onOpenEditCustomFolderDialog != null ||
             onDismissCustomFolderDialog != null
-    var localShowCreateFolderDialog by rememberSaveable { mutableStateOf(false) }
-    var localRenamingFolderId by rememberSaveable { mutableStateOf<String?>(null) }
-    var localEditingMoveRuleId by rememberSaveable { mutableStateOf<String?>(null) }
-    var localShowKeywordRuleEditor by rememberSaveable { mutableStateOf(false) }
-    var localEditingKeywordRuleId by rememberSaveable { mutableStateOf<String?>(null) }
-    var localPendingDeleteMoveRuleId by rememberSaveable { mutableStateOf<String?>(null) }
-    var localPendingDeleteKeywordRuleId by rememberSaveable { mutableStateOf<String?>(null) }
-    var localPendingDeleteFolderId by rememberSaveable { mutableStateOf<String?>(null) }
-
-    val moveRuleToEdit =
-        if (isSmartSortingManagedExternally) {
-            smartSortingEditorState.moveRuleEditor?.ruleId?.let { targetId ->
-                savedMoveRules.firstOrNull { it.ruleId == targetId }
-            }
-        } else {
-            localEditingMoveRuleId?.let { targetId ->
-                savedMoveRules.firstOrNull { it.ruleId == targetId }
-            }
-        }
-    val showKeywordRuleEditor =
-        if (isSmartSortingManagedExternally) {
-            val draft = smartSortingEditorState.keywordRuleEditor
-            draft != null && (draft.ruleId == null || savedKeywordRules.any { it.ruleId == draft.ruleId })
-        } else {
-            localShowKeywordRuleEditor &&
-                (localEditingKeywordRuleId == null || savedKeywordRules.any { it.ruleId == localEditingKeywordRuleId })
-        }
-    val editingKeywordRule =
-        if (isSmartSortingManagedExternally) {
-            smartSortingEditorState.keywordRuleEditor?.ruleId?.let { targetId ->
-                savedKeywordRules.firstOrNull { it.ruleId == targetId }
-            }
-        } else {
-            localEditingKeywordRuleId?.let { targetId ->
-                savedKeywordRules.firstOrNull { it.ruleId == targetId }
-            }
-        }
-    val pendingDeleteMoveRule =
-        (
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorState.pendingDeleteMoveRuleId
-            } else {
-                localPendingDeleteMoveRuleId
-            }
-        )?.let { targetId -> savedMoveRules.firstOrNull { it.ruleId == targetId } }
-    val pendingDeleteKeywordRule =
-        (
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorState.pendingDeleteKeywordRuleId
-            } else {
-                localPendingDeleteKeywordRuleId
-            }
-        )?.let { targetId -> savedKeywordRules.firstOrNull { it.ruleId == targetId } }
-    val pendingDeleteFolder =
-        (
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorState.pendingDeleteFolderId
-            } else {
-                localPendingDeleteFolderId
-            }
-        )?.let { targetId -> customFolders.firstOrNull { it.folderId == targetId } }
+    val localModalState = rememberSmartSortingLocalModalState()
 
     SettingsCardSurface(
         modifier =
@@ -884,90 +784,23 @@ internal fun SettingsSmartSortingCard(
                     )
                 } else {
                     savedMoveRules.forEach { rule ->
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text =
-                                        stringResource(
-                                            R.string.settings_rule_mapping_format,
-                                            rule.sender,
-                                            rule.destinationLabel,
-                                        ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text =
-                                        when (rule.scope) {
-                                            RuleScope.SIMILAR_MESSAGES ->
-                                                stringResource(R.string.settings_rule_scope_similar)
-                                            RuleScope.ALL_NON_OTP ->
-                                                stringResource(R.string.settings_rule_scope_all_non_otp)
-                                            RuleScope.JUST_THIS_MESSAGE ->
-                                                stringResource(R.string.settings_rule_scope_just_this)
-                                        },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = {
-                                        if (isSmartSortingManagedExternally) {
-                                            smartSortingEditorActions.onOpenEditMoveRule(rule)
-                                        } else {
-                                            localEditingMoveRuleId = rule.ruleId
-                                        }
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsWaveAm1TestTags.editMoveRuleButton(rule.ruleId)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Edit,
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_smart_sorting_edit_rule_cd,
-                                                rule.sender,
-                                            ),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
+                        MoveRuleRow(
+                            rule = rule,
+                            onEdit = {
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onOpenEditMoveRule(rule)
+                                } else {
+                                    localModalState.editingMoveRuleId = rule.ruleId
                                 }
-                                IconButton(
-                                    onClick = {
-                                        if (isSmartSortingManagedExternally) {
-                                            smartSortingEditorActions.onRequestDeleteMoveRule(rule.ruleId)
-                                        } else {
-                                            localPendingDeleteMoveRuleId = rule.ruleId
-                                        }
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsTestTags.deleteMoveRuleButton(rule.ruleId)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_smart_sorting_delete_rule_cd,
-                                                rule.sender,
-                                            ),
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
+                            },
+                            onDelete = {
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onRequestDeleteMoveRule(rule.ruleId)
+                                } else {
+                                    localModalState.pendingDeleteMoveRuleId = rule.ruleId
                                 }
-                            }
-                        }
+                            },
+                        )
                     }
                 }
 
@@ -986,128 +819,27 @@ internal fun SettingsSmartSortingCard(
                     )
                 } else {
                     savedKeywordRules.forEach { kwRule ->
-                        val toggleCd =
-                            stringResource(
-                                R.string.settings_smart_sorting_toggle_keyword_rule_cd,
-                                kwRule.keyword,
-                            )
-                        val matchLabel =
-                            when (kwRule.matchStrategy) {
-                                KeywordRuleMatchStrategy.CONTAINS ->
-                                    stringResource(R.string.settings_keyword_match_contains)
-                                KeywordRuleMatchStrategy.WHOLE_WORD ->
-                                    stringResource(R.string.settings_keyword_match_whole_word)
-                            }
-                        val subtitleText =
-                            if (kwRule.isEnabled) {
-                                matchLabel
-                            } else {
-                                stringResource(
-                                    R.string.settings_selector_header_format,
-                                    matchLabel,
-                                    stringResource(R.string.settings_keyword_rule_paused_badge),
-                                )
-                            }
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text =
-                                        stringResource(
-                                            R.string.settings_keyword_rule_mapping_format,
-                                            kwRule.keyword,
-                                            kwRule.destinationLabel,
-                                        ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color =
-                                        if (kwRule.isEnabled) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = subtitleText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Switch(
-                                    checked = kwRule.isEnabled,
-                                    onCheckedChange = { enabled ->
-                                        onToggleKeywordRuleEnabled(kwRule.ruleId, enabled)
-                                    },
-                                    colors =
-                                        SwitchDefaults.colors(
-                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        ),
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsWaveAm1TestTags.toggleKeywordRuleSwitch(kwRule.ruleId))
-                                            .semantics { contentDescription = toggleCd },
-                                )
-                                IconButton(
-                                    onClick = {
-                                        if (isSmartSortingManagedExternally) {
-                                            smartSortingEditorActions.onOpenEditKeywordRule(kwRule)
-                                        } else {
-                                            localEditingKeywordRuleId = kwRule.ruleId
-                                            localShowKeywordRuleEditor = true
-                                        }
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsWaveAm1TestTags.editKeywordRuleButton(kwRule.ruleId)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Edit,
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_smart_sorting_edit_keyword_rule_cd,
-                                                kwRule.keyword,
-                                            ),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
+                        KeywordRuleRow(
+                            rule = kwRule,
+                            onToggleEnabled = { enabled ->
+                                onToggleKeywordRuleEnabled(kwRule.ruleId, enabled)
+                            },
+                            onEdit = {
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onOpenEditKeywordRule(kwRule)
+                                } else {
+                                    localModalState.editingKeywordRuleId = kwRule.ruleId
+                                    localModalState.showKeywordRuleEditor = true
                                 }
-                                IconButton(
-                                    onClick = {
-                                        if (isSmartSortingManagedExternally) {
-                                            smartSortingEditorActions.onRequestDeleteKeywordRule(kwRule.ruleId)
-                                        } else {
-                                            localPendingDeleteKeywordRuleId = kwRule.ruleId
-                                        }
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsWaveAm1TestTags.deleteKeywordRuleButton(kwRule.ruleId)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_smart_sorting_delete_keyword_rule_cd,
-                                                kwRule.keyword,
-                                            ),
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
+                            },
+                            onDelete = {
+                                if (isSmartSortingManagedExternally) {
+                                    smartSortingEditorActions.onRequestDeleteKeywordRule(kwRule.ruleId)
+                                } else {
+                                    localModalState.pendingDeleteKeywordRuleId = kwRule.ruleId
                                 }
-                            }
-                        }
+                            },
+                        )
                     }
                 }
 
@@ -1116,8 +848,8 @@ internal fun SettingsSmartSortingCard(
                         if (isSmartSortingManagedExternally) {
                             smartSortingEditorActions.onOpenCreateKeywordRule()
                         } else {
-                            localEditingKeywordRuleId = null
-                            localShowKeywordRuleEditor = true
+                            localModalState.editingKeywordRuleId = null
+                            localModalState.showKeywordRuleEditor = true
                         }
                     },
                     modifier =
@@ -1155,14 +887,14 @@ internal fun SettingsSmartSortingCard(
                                         smartSortingEditorActions.onOpenEditFolder(folder)
                                     isFolderEditorManagedExternally ->
                                         onOpenEditCustomFolderDialog?.invoke(folder)
-                                    else -> localRenamingFolderId = folder.folderId
+                                    else -> localModalState.renamingFolderId = folder.folderId
                                 }
                             },
                             onDelete = {
                                 if (isSmartSortingManagedExternally) {
                                     smartSortingEditorActions.onRequestDeleteFolder(folder.folderId)
                                 } else {
-                                    localPendingDeleteFolderId = folder.folderId
+                                    localModalState.pendingDeleteFolderId = folder.folderId
                                 }
                             },
                         )
@@ -1176,7 +908,7 @@ internal fun SettingsSmartSortingCard(
                                 smartSortingEditorActions.onOpenCreateFolder()
                             isFolderEditorManagedExternally ->
                                 onOpenCreateCustomFolderDialog?.invoke()
-                            else -> localShowCreateFolderDialog = true
+                            else -> localModalState.showCreateFolderDialog = true
                         }
                     },
                     modifier =
@@ -1210,273 +942,26 @@ internal fun SettingsSmartSortingCard(
         }
     }
 
-    if (isFolderEditorManagedExternally) {
-        when (effectiveCustomFolderEditorState?.mode) {
-            CustomFolderEditorMode.CREATE ->
-                CreateCustomFolderDialog(
-                    customFolders = customFolders,
-                    onCreate = onCreateCustomFolder,
-                    onCreateWithStyle = onCreateCustomFolderWithStyle,
-                    onDismiss = {
-                        if (isSmartSortingManagedExternally) {
-                            smartSortingEditorActions.onDismissCustomFolderDialog()
-                        } else {
-                            onDismissCustomFolderDialog?.invoke()
-                        }
-                    },
-                    isSaving = effectiveCustomFolderEditorState.isSaving,
-                    errorMessage = effectiveCustomFolderEditorState.errorMessage,
-                    onClearError = {
-                        if (isSmartSortingManagedExternally) {
-                            smartSortingEditorActions.onClearCustomFolderError()
-                        } else {
-                            onClearCustomFolderEditorError?.invoke()
-                        }
-                    },
-                    draft = smartSortingEditorState?.customFolderDraft,
-                    onDraftChange = smartSortingEditorActions?.onUpdateCustomFolderDraft,
-                )
-            CustomFolderEditorMode.EDIT -> {
-                val targetFolder =
-                    effectiveCustomFolderEditorState.targetFolder
-                        ?: smartSortingEditorState?.customFolderTargetId?.let { targetId ->
-                            customFolders.firstOrNull { it.folderId == targetId }
-                        }
-                if (targetFolder != null) {
-                    RenameCustomFolderDialog(
-                        folder = targetFolder,
-                        customFolders = customFolders,
-                        onRename = onRenameCustomFolder,
-                        onUpdateFolder = onUpdateCustomFolder,
-                        onDismiss = {
-                            if (isSmartSortingManagedExternally) {
-                                smartSortingEditorActions.onDismissCustomFolderDialog()
-                            } else {
-                                onDismissCustomFolderDialog?.invoke()
-                            }
-                        },
-                        isSaving = effectiveCustomFolderEditorState.isSaving,
-                        errorMessage = effectiveCustomFolderEditorState.errorMessage,
-                        onClearError = {
-                            if (isSmartSortingManagedExternally) {
-                                smartSortingEditorActions.onClearCustomFolderError()
-                            } else {
-                                onClearCustomFolderEditorError?.invoke()
-                            }
-                        },
-                        draft = smartSortingEditorState?.customFolderDraft,
-                        onDraftChange = smartSortingEditorActions?.onUpdateCustomFolderDraft,
-                    )
-                }
-            }
-            null -> Unit
-        }
-    } else {
-        if (localShowCreateFolderDialog) {
-            CreateCustomFolderDialog(
-                customFolders = customFolders,
-                onCreate = { trimmed ->
-                    onCreateCustomFolder(trimmed)
-                    localShowCreateFolderDialog = false
-                },
-                onCreateWithStyle =
-                    onCreateCustomFolderWithStyle?.let { handler ->
-                        { trimmed, iconKey, accentColorKey ->
-                            handler(trimmed, iconKey, accentColorKey)
-                            localShowCreateFolderDialog = false
-                        }
-                    },
-                onDismiss = { localShowCreateFolderDialog = false },
-            )
-        }
-
-        val folderToRename = localRenamingFolderId?.let { id -> customFolders.firstOrNull { it.folderId == id } }
-        if (folderToRename != null) {
-            RenameCustomFolderDialog(
-                folder = folderToRename,
-                customFolders = customFolders,
-                onRename = { oldName, newName ->
-                    onRenameCustomFolder(oldName, newName)
-                    localRenamingFolderId = null
-                },
-                onUpdateFolder =
-                    onUpdateCustomFolder?.let { handler ->
-                        { folderId, oldName, newName, iconKey, accentColorKey ->
-                            handler(folderId, oldName, newName, iconKey, accentColorKey)
-                            localRenamingFolderId = null
-                        }
-                    },
-                onDismiss = { localRenamingFolderId = null },
-            )
-        }
-    }
-
-    if (moveRuleToEdit != null) {
-        EditMoveRuleSheet(
-            rule = moveRuleToEdit,
-            customFolders = customFolders,
-            onDismiss = {
-                if (isSmartSortingManagedExternally) {
-                    smartSortingEditorActions.onDismissMoveRuleEditor()
-                } else {
-                    localEditingMoveRuleId = null
-                }
-            },
-            onSave = { ruleId, category, scope, customFolder ->
-                if (isSmartSortingManagedExternally) {
-                    smartSortingEditorActions.onDismissMoveRuleEditor()
-                } else {
-                    localEditingMoveRuleId = null
-                }
-                onUpdateMoveRule(ruleId, category, scope, customFolder)
-            },
-            draft = smartSortingEditorState?.moveRuleEditor,
-            onDraftChange = smartSortingEditorActions?.onUpdateMoveRuleDraft,
-        )
-    }
-
-    if (showKeywordRuleEditor) {
-        KeywordRuleEditorSheet(
-            editingRule = editingKeywordRule,
-            customFolders = customFolders,
-            onDismiss = {
-                if (isSmartSortingManagedExternally) {
-                    smartSortingEditorActions.onDismissKeywordRuleEditor()
-                } else {
-                    localShowKeywordRuleEditor = false
-                    localEditingKeywordRuleId = null
-                }
-            },
-            onSave = { ruleId, keyword, strategy, category, customFolder ->
-                if (isSmartSortingManagedExternally) {
-                    smartSortingEditorActions.onDismissKeywordRuleEditor()
-                } else {
-                    localShowKeywordRuleEditor = false
-                    localEditingKeywordRuleId = null
-                }
-                onSaveKeywordRule(ruleId, keyword, strategy, category, customFolder)
-            },
-            draft = smartSortingEditorState?.keywordRuleEditor,
-            onDraftChange = smartSortingEditorActions?.onUpdateKeywordRuleDraft,
-        )
-    }
-
-    SmartSortingDeleteConfirmDialogs(
-        pendingDeleteMoveRule = pendingDeleteMoveRule,
-        pendingDeleteKeywordRule = pendingDeleteKeywordRule,
-        pendingDeleteFolder = pendingDeleteFolder,
-        onDismissMoveRule = {
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorActions.onDismissDeleteMoveRule()
-            } else {
-                localPendingDeleteMoveRuleId = null
-            }
-        },
-        onConfirmDeleteMoveRule = { rule ->
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorActions.onDismissDeleteMoveRule()
-            } else {
-                localPendingDeleteMoveRuleId = null
-            }
-            onDeleteMoveRule(rule.ruleId)
-        },
-        onDismissKeywordRule = {
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorActions.onDismissDeleteKeywordRule()
-            } else {
-                localPendingDeleteKeywordRuleId = null
-            }
-        },
-        onConfirmDeleteKeywordRule = { kwRule ->
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorActions.onDismissDeleteKeywordRule()
-            } else {
-                localPendingDeleteKeywordRuleId = null
-            }
-            onDeleteKeywordRule(kwRule.ruleId)
-        },
-        onDismissFolder = {
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorActions.onDismissDeleteFolder()
-            } else {
-                localPendingDeleteFolderId = null
-            }
-        },
-        onConfirmDeleteFolder = { folder ->
-            if (isSmartSortingManagedExternally) {
-                smartSortingEditorActions.onDismissDeleteFolder()
-            } else {
-                localPendingDeleteFolderId = null
-            }
-            onDeleteCustomFolder(folder.folderId, folder.displayName)
-        },
+    SmartSortingEditorModals(
+        savedMoveRules = savedMoveRules,
+        savedKeywordRules = savedKeywordRules,
+        customFolders = customFolders,
+        localModalState = localModalState,
+        onDeleteMoveRule = onDeleteMoveRule,
+        onDeleteCustomFolder = onDeleteCustomFolder,
+        onRenameCustomFolder = onRenameCustomFolder,
+        onCreateCustomFolder = onCreateCustomFolder,
+        onCreateCustomFolderWithStyle = onCreateCustomFolderWithStyle,
+        onUpdateCustomFolder = onUpdateCustomFolder,
+        onUpdateMoveRule = onUpdateMoveRule,
+        onSaveKeywordRule = onSaveKeywordRule,
+        onDeleteKeywordRule = onDeleteKeywordRule,
+        customFolderEditorState = customFolderEditorState,
+        onOpenCreateCustomFolderDialog = onOpenCreateCustomFolderDialog,
+        onOpenEditCustomFolderDialog = onOpenEditCustomFolderDialog,
+        onDismissCustomFolderDialog = onDismissCustomFolderDialog,
+        onClearCustomFolderEditorError = onClearCustomFolderEditorError,
+        smartSortingEditorState = smartSortingEditorState,
+        smartSortingEditorActions = smartSortingEditorActions,
     )
-}
-
-@Composable
-@Suppress("LongParameterList")
-private fun SmartSortingDeleteConfirmDialogs(
-    pendingDeleteMoveRule: SavedMoveRuleSummary?,
-    pendingDeleteKeywordRule: SavedKeywordRuleSummary?,
-    pendingDeleteFolder: CustomFolderSummary?,
-    onDismissMoveRule: () -> Unit,
-    onConfirmDeleteMoveRule: (SavedMoveRuleSummary) -> Unit,
-    onDismissKeywordRule: () -> Unit,
-    onConfirmDeleteKeywordRule: (SavedKeywordRuleSummary) -> Unit,
-    onDismissFolder: () -> Unit,
-    onConfirmDeleteFolder: (CustomFolderSummary) -> Unit,
-) {
-    if (pendingDeleteMoveRule != null) {
-        DestructiveActionConfirmDialog(
-            title = stringResource(R.string.settings_smart_sorting_delete_rule_confirm_title),
-            impactSummary =
-                stringResource(
-                    R.string.settings_smart_sorting_delete_rule_confirm_body,
-                    pendingDeleteMoveRule.sender,
-                ),
-            confirmLabel = stringResource(R.string.settings_smart_sorting_delete_rule_confirm_cta),
-            cancelLabel = stringResource(R.string.settings_dialog_cancel),
-            dialogTestTag = SettingsTestTags.SETTINGS_DELETE_MOVE_RULE_CONFIRM_DIALOG,
-            confirmTestTag = SettingsTestTags.SETTINGS_DELETE_MOVE_RULE_CONFIRM_BUTTON,
-            dismissTestTag = SettingsTestTags.SETTINGS_DELETE_MOVE_RULE_DISMISS_BUTTON,
-            onConfirm = { onConfirmDeleteMoveRule(pendingDeleteMoveRule) },
-            onDismiss = onDismissMoveRule,
-        )
-    }
-
-    if (pendingDeleteKeywordRule != null) {
-        DestructiveActionConfirmDialog(
-            title = stringResource(R.string.settings_smart_sorting_delete_keyword_confirm_title),
-            impactSummary =
-                stringResource(
-                    R.string.settings_smart_sorting_delete_keyword_confirm_body,
-                    pendingDeleteKeywordRule.keyword,
-                ),
-            confirmLabel = stringResource(R.string.settings_smart_sorting_delete_keyword_confirm_cta),
-            cancelLabel = stringResource(R.string.settings_dialog_cancel),
-            dialogTestTag = SettingsTestTags.SETTINGS_DELETE_KEYWORD_RULE_CONFIRM_DIALOG,
-            confirmTestTag = SettingsTestTags.SETTINGS_DELETE_KEYWORD_RULE_CONFIRM_BUTTON,
-            dismissTestTag = SettingsTestTags.SETTINGS_DELETE_KEYWORD_RULE_DISMISS_BUTTON,
-            onConfirm = { onConfirmDeleteKeywordRule(pendingDeleteKeywordRule) },
-            onDismiss = onDismissKeywordRule,
-        )
-    }
-
-    if (pendingDeleteFolder != null) {
-        DestructiveActionConfirmDialog(
-            title = stringResource(R.string.settings_smart_sorting_delete_folder_confirm_title),
-            impactSummary =
-                stringResource(
-                    R.string.settings_smart_sorting_delete_folder_confirm_body,
-                    pendingDeleteFolder.displayName,
-                ),
-            confirmLabel = stringResource(R.string.settings_smart_sorting_delete_folder_confirm_cta),
-            cancelLabel = stringResource(R.string.settings_dialog_cancel),
-            dialogTestTag = SettingsTestTags.SETTINGS_DELETE_FOLDER_CONFIRM_DIALOG,
-            confirmTestTag = SettingsTestTags.SETTINGS_DELETE_FOLDER_CONFIRM_BUTTON,
-            dismissTestTag = SettingsTestTags.SETTINGS_DELETE_FOLDER_DISMISS_BUTTON,
-            onConfirm = { onConfirmDeleteFolder(pendingDeleteFolder) },
-            onDismiss = onDismissFolder,
-        )
-    }
 }
