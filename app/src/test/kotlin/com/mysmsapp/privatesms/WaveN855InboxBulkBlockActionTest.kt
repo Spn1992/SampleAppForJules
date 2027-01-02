@@ -19,6 +19,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -564,9 +565,9 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).assertDoesNotExist()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:2")).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:3")).assertIsDisplayed()
-        composeRule.onNodeWithText("Unread (2)").assertIsDisplayed()
+        composeRule.onNodeWithText("Unread (2)").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ARCHIVED)).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ARCHIVED)).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:4")).assertDoesNotExist()
 
@@ -575,10 +576,13 @@ class WaveN855InboxBulkBlockActionTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:4")).assertIsDisplayed()
-        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES)).performClick()
+        composeRule
+            .onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES))
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).assertIsDisplayed()
-        composeRule.onNodeWithText("Unread (4)").assertIsDisplayed()
+        composeRule.onNodeWithText("Unread (4)").performScrollTo().assertIsDisplayed()
     }
 
     @Test
