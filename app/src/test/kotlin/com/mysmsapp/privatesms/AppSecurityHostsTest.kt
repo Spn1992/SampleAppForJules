@@ -42,6 +42,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
@@ -170,6 +171,118 @@ class AppSecurityHostsTest {
             "Foreground auto-lock timer must lock Vault session when extraTimerActive is true",
             authSession.isUnlocked.value,
         )
+    }
+
+    @Test
+    fun `AppLockSecurityGateHost locks unlocked Finance session after 5-minute virtual timeout without Passbook`() {
+        var nowMillis = 500_000_000L
+        val timeoutMillis = FinanceAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+        val vaultAuth =
+            VaultAuthSessionManager(
+                clockMillis = { nowMillis },
+                inactivityTimeoutMillis = timeoutMillis * 2,
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                unlockVaultWithBiometricSuccess()
+            }
+        val financeAuth =
+            FinanceAuthSessionManager(
+                clockMillis = { nowMillis },
+                inactivityTimeoutMillis = timeoutMillis,
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                configureFinancePin("2468".toCharArray())
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            }
+        val securityStore = InMemoryAppSecurityPreferencesStore(initialWholeAppFlagSecureEnabled = false)
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+        assertTrue(vaultAuth.isUnlocked.value)
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockSecurityGateHost(
+                    authSessionManager = vaultAuth,
+                    financeAuthSessionManager = financeAuth,
+                    securityPreferencesStore = securityStore,
+                    biometricAuthenticator = fakeBiometricAuthenticator(),
+                    appName = "PrivateSMS",
+                    presentation = AppLockGatePresentation.OVERLAY,
+                ) {
+                    Text(
+                        text = "Reminders Surface",
+                        modifier = Modifier.testTag(HOST_CONTENT_TAG),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+
+        // Just before 5 minutes, Finance session remains unlocked.
+        nowMillis += timeoutMillis - 1L
+        composeRule.mainClock.advanceTimeBy(timeoutMillis - 1L)
+        composeRule.waitForIdle()
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+
+        // Crossing the 5-minute deadline locks Finance session without composing FinancePassbookSection.
+        nowMillis += 2L
+        composeRule.mainClock.advanceTimeBy(2L)
+        composeRule.waitUntil(timeoutMillis = 5_000L) { !financeAuth.isFinanceUnlocked.value }
+
+        assertFalse(financeAuth.isFinanceUnlocked.value)
+        assertTrue(financeAuth.isCurrentlyLocked())
+        assertTrue("Finance timeout must remain isolated from Vault session", vaultAuth.isUnlocked.value)
+    }
+
+    @Test
+    fun `AppLockSecurityGateHost checks Finance timeout on ON_RESUME`() {
+        var nowMillis = 700_000_000L
+        val timeoutMillis = FinanceAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+        val vaultAuth = VaultAuthSessionManager(clockMillis = { nowMillis }, pbkdf2Iterations = 10_000)
+        val financeAuth =
+            FinanceAuthSessionManager(
+                clockMillis = { nowMillis },
+                inactivityTimeoutMillis = timeoutMillis,
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                configureFinancePin("2468".toCharArray())
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            }
+        val securityStore = InMemoryAppSecurityPreferencesStore(initialWholeAppFlagSecureEnabled = false)
+        val lifecycleOwner = TestLifecycleOwner(initialState = Lifecycle.State.STARTED)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MySmsTheme {
+                CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                    AppLockSecurityGateHost(
+                        authSessionManager = vaultAuth,
+                        financeAuthSessionManager = financeAuth,
+                        securityPreferencesStore = securityStore,
+                        biometricAuthenticator = fakeBiometricAuthenticator(),
+                        appName = "PrivateSMS",
+                        presentation = AppLockGatePresentation.OVERLAY,
+                    ) {
+                        Text(
+                            text = "Settings Surface",
+                            modifier = Modifier.testTag(HOST_CONTENT_TAG),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+
+        nowMillis += timeoutMillis + 1L
+        composeRule.runOnIdle {
+            lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        composeRule.waitForIdle()
+
+        assertFalse(financeAuth.isFinanceUnlocked.value)
+        assertTrue(financeAuth.isCurrentlyLocked())
     }
 
     @Test

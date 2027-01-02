@@ -4070,11 +4070,10 @@ class PassbookViewModel(
     private val _uiState: MutableStateFlow<PassbookUiState> =
         MutableStateFlow(
             run {
-                val initialHydrated = financeAuthSessionManager.isAuthStateHydrated.value
-                val initialHasReadError = financeAuthSessionManager.hasPinStorageReadError.value
-                val initialLockEnabled = financeAuthSessionManager.isFinanceLockEnabled.value || initialHasReadError
-                val initialLocked =
-                    !initialHydrated || (initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value)
+                val initialLocked = financeAuthSessionManager.isCurrentlyLocked()
+                val initialLockEnabled =
+                    financeAuthSessionManager.isFinanceLockEnabled.value ||
+                        financeAuthSessionManager.hasPinStorageReadError.value
                 val baseEmpty =
                     PassbookUiState.empty(
                         referenceTimeMillis = initialEffectiveRefTime,
@@ -9416,14 +9415,7 @@ class PassbookViewModel(
 
     private fun isFinanceMutationBlocked(): Boolean = isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked
 
-    private fun isFinanceCurrentlyLocked(): Boolean {
-        if (_uiState.value.isFinanceLocked) return true
-        val hydrated = financeAuthSessionManager.isAuthStateHydrated.value
-        val lockEnabled =
-            financeAuthSessionManager.isFinanceLockEnabled.value ||
-                financeAuthSessionManager.hasPinStorageReadError.value
-        return !hydrated || (lockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value)
-    }
+    private fun isFinanceCurrentlyLocked(): Boolean = _uiState.value.isFinanceLocked || financeAuthSessionManager.isCurrentlyLocked()
 
     @Suppress("TooGenericExceptionCaught")
     fun openExportCsvDialog() {

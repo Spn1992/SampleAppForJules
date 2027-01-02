@@ -245,16 +245,8 @@ private fun PendingBackupAuthAction.requiresFinanceLockCheck(): Boolean =
         this == PendingBackupAuthAction.DELETE_SAF_ARCHIVE ||
         this == PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS
 
-internal fun isFinanceLockBlockingBackupAction(financeAuthSessionManager: FinanceAuthSessionManager?): Boolean {
-    val finance = financeAuthSessionManager ?: return false
-    finance.checkAutoLockOnTimeout()
-    return isFinanceLockBlockingBackupAction(
-        isAuthStateHydrated = finance.isAuthStateHydrated.value,
-        hasPinStorageReadError = finance.hasPinStorageReadError.value,
-        isFinanceLockEnabled = finance.isFinanceLockEnabled.value,
-        isFinanceUnlocked = finance.isFinanceUnlocked.value,
-    )
-}
+internal fun isFinanceLockBlockingBackupAction(financeAuthSessionManager: FinanceAuthSessionManager?): Boolean =
+    financeAuthSessionManager?.isCurrentlyLocked() ?: false
 
 internal fun isFinanceLockBlockingBackupAction(
     isAuthStateHydrated: Boolean,

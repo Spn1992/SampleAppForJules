@@ -193,6 +193,13 @@ class FinanceAuthSessionManager(
         }
     }
 
+    fun isCurrentlyLocked(): Boolean =
+        sessionCore.withStateLock {
+            checkAutoLockOnTimeout()
+            !isAuthStateHydrated.value ||
+                ((isFinanceLockEnabled.value || hasPinStorageReadError.value) && !isFinanceUnlocked.value)
+        }
+
     private fun enforceExpiredTimeoutsLocked() {
         val now = clockMillis()
         val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
