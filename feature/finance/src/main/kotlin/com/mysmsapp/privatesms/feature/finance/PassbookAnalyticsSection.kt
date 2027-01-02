@@ -945,7 +945,12 @@ private fun AnalyticsBreakdownRow(
                     Text(
                         text = valueText,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = accentColor,
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                accentColor
+                            },
                     )
                     trailingBadge?.invoke()
                 }

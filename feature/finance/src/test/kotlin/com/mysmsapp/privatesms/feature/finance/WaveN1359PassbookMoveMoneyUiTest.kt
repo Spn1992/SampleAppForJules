@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -134,13 +138,15 @@ class WaveN1359PassbookMoveMoneyUiTest {
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_SHEET).assertIsDisplayed()
         composeRule
-            .onNodeWithTag(PassbookBudgetTestTags.moveMoneySourceChip(shoppingScope))
+            .onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_SOURCE_SELECTOR)
+            .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
-            .assertIsSelected()
+            .assertTextContains("Shopping", substring = true)
         composeRule
-            .onNodeWithTag(PassbookBudgetTestTags.moveMoneyTargetChip(diningScope))
+            .onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_TARGET_SELECTOR)
+            .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
-            .assertIsSelected()
+            .assertTextContains("Food & Dining", substring = true)
 
         // Tap quick-fill chip to fill exact overspent ₹1,200
         val quickFillChip = composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_QUICK_FILL_OVERSPENT_CHIP)
@@ -171,24 +177,26 @@ class WaveN1359PassbookMoveMoneyUiTest {
         assertEquals(500_000L, recShopping.limitPaise)
     }
 
+    private fun sampleRecurringBudgetStore(): InMemoryPassbookBudgetStore =
+        InMemoryPassbookBudgetStore(
+            initialBudgets =
+                listOf(
+                    PassbookBudgetConfig(
+                        scopeKey = shoppingScope,
+                        yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                        limitPaise = 500_000L,
+                    ),
+                    PassbookBudgetConfig(
+                        scopeKey = diningScope,
+                        yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                        limitPaise = 300_000L,
+                    ),
+                ),
+        )
+
     @Test
     fun alertBanner_coverOverspending_preSelectsDestinationAndPrefillsOverspentAmount_andHiddenInNonMonthlyScope() {
-        val store =
-            InMemoryPassbookBudgetStore(
-                initialBudgets =
-                    listOf(
-                        PassbookBudgetConfig(
-                            scopeKey = shoppingScope,
-                            yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
-                            limitPaise = 500_000L,
-                        ),
-                        PassbookBudgetConfig(
-                            scopeKey = diningScope,
-                            yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
-                            limitPaise = 300_000L,
-                        ),
-                    ),
-            )
+        val store = sampleRecurringBudgetStore()
         val alert = sampleOverspentDiningAlert()
 
         composeRule.setContent {
@@ -228,7 +236,10 @@ class WaveN1359PassbookMoveMoneyUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_SHEET).assertIsDisplayed()
-        composeRule.onNodeWithTag(PassbookBudgetTestTags.moveMoneyTargetChip(diningScope)).assertIsSelected()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_TARGET_SELECTOR)
+            .assertIsDisplayed()
+            .assertTextContains("Food & Dining", substring = true)
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_AMOUNT_INPUT).assertTextContains("1200")
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_CONFIRM_BUTTON).performScrollTo().performClick()
@@ -278,10 +289,14 @@ class WaveN1359PassbookMoveMoneyUiTest {
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_ERROR).performScrollTo().assertIsDisplayed()
         assertEquals(0, confirmCalls)
 
-        // 3. Same source and target shows inline error and performs zero store writes
+        // 3. Same source and target via modal picker sheet shows inline error and performs zero store writes
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_AMOUNT_INPUT).performScrollTo().performTextClearance()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_AMOUNT_INPUT).performTextInput("500")
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_TARGET_SELECTOR).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_PICKER_SHEET).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.moveMoneyTargetChip(shoppingScope)).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_CONFIRM_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_ERROR).performScrollTo().assertIsDisplayed()
@@ -342,5 +357,109 @@ class WaveN1359PassbookMoveMoneyUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_AMOUNT_INPUT).assertTextContains("1200")
         composeRule.onNodeWithText("₹5,000 → ₹3,800", substring = true, useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun moveMoneySheet_selectorsPickerRadioRowsAndQuickFillChip_meetLabelInNameSemantics() {
+        val travelScope = PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.TRAVEL.name)
+        val options =
+            buildMoveMoneyOptionsFromProgresses(
+                categoryProgresses = listOf(sampleShoppingProgress(), sampleOverspentDiningProgress()),
+                customCategories = emptyList(),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookMoveMoneySheet(
+                    activeYearMonth = "2026-12",
+                    categoryOptions = options,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onConfirmMove = { _, _, _ ->
+                        PassbookBudgetReallocationResult.InvalidInput(PassbookBudgetReallocationError.NON_POSITIVE_AMOUNT)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Selector rows and unmasked quick-fill chip pass WCAG 2.2 SC 2.5.3 Label in Name
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_SOURCE_SELECTOR)
+            .fetchSemanticsNode()
+            .assertVoiceLabelAndToggleSemantics()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_TARGET_SELECTOR)
+            .fetchSemanticsNode()
+            .assertVoiceLabelAndToggleSemantics()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_QUICK_FILL_OVERSPENT_CHIP)
+            .performScrollTo()
+            .fetchSemanticsNode()
+            .assertVoiceLabelAndToggleSemantics()
+
+        // Open Move to picker sheet and verify Role.RadioButton + Label in Name for overspent, budgeted, unbudgeted
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_TARGET_SELECTOR).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_PICKER_SHEET).assertIsDisplayed()
+
+        listOf(diningScope, shoppingScope, travelScope).forEach { scope ->
+            val row = composeRule.onNodeWithTag(PassbookBudgetTestTags.moveMoneyTargetChip(scope)).performScrollTo()
+            row.assertIsDisplayed()
+            row.assertHeightIsAtLeast(48.dp)
+            row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            row.fetchSemanticsNode().assertVoiceLabelAndToggleSemantics()
+        }
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.moveMoneyTargetChip(diningScope)).assertIsSelected()
+    }
+
+    @Test
+    fun moveMoneySheet_maskedQuickFillAndSelectors_preserveVisiblePrefixAndHideBullets() {
+        val options =
+            buildMoveMoneyOptionsFromProgresses(
+                categoryProgresses = listOf(sampleShoppingProgress(), sampleOverspentDiningProgress()),
+                customCategories = emptyList(),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookMoveMoneySheet(
+                    activeYearMonth = "2026-12",
+                    categoryOptions = options,
+                    hideBalances = true,
+                    initialTargetScopeKey = diningScope,
+                    onDismiss = {},
+                    onConfirmMove = { _, _, _ ->
+                        PassbookBudgetReallocationResult.InvalidInput(PassbookBudgetReallocationError.NON_POSITIVE_AMOUNT)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val quickFillCd =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_QUICK_FILL_OVERSPENT_CHIP)
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue("Masked quick-fill CD must start with Cover overspending: $quickFillCd", quickFillCd.startsWith("Cover overspending"))
+        assertTrue("Masked quick-fill CD must announce Amount hidden: $quickFillCd", quickFillCd.contains("Amount hidden"))
+        assertFalse("Masked quick-fill CD must not contain raw bullets: $quickFillCd", quickFillCd.contains('•'))
+
+        val sourceSelectorCd =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.MOVE_MONEY_SOURCE_SELECTOR)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue("Masked source selector CD must start with Shopping: $sourceSelectorCd", sourceSelectorCd.startsWith("Shopping"))
+        assertTrue("Masked source selector CD must announce Amount hidden: $sourceSelectorCd", sourceSelectorCd.contains("Amount hidden"))
+        assertFalse("Masked source selector CD must not contain raw bullets: $sourceSelectorCd", sourceSelectorCd.contains('•'))
     }
 }

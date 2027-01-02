@@ -168,6 +168,63 @@ class PassbookCopyContrastAndReflowTest {
     }
 
     @Test
+    fun categoryAnalyticsPaletteAndSelectedRows_meetWcag4Point5To1AcrossAllThemes() {
+        val schemes = linkedMapOf<ThemePreference, ColorScheme>()
+        val resolvedPalette = linkedMapOf<ThemePreference, List<Pair<String, Color>>>()
+        composeRule.setContent {
+            for (preference in listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED)) {
+                MySmsTheme(themePreference = preference) {
+                    schemes[preference] = MaterialTheme.colorScheme
+                    resolvedPalette[preference] =
+                        PassbookCategoryVisualPalette.colorOptions.map { option ->
+                            option.token to PassbookCategoryVisualPalette.resolveColors(option.token).accent
+                        }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        for ((preference, scheme) in schemes) {
+            val selectedRatio = contrastRatio(scheme.onSecondaryContainer, scheme.secondaryContainer)
+            assertTrue(
+                "Expected onSecondaryContainer on secondaryContainer >= 4.5:1 in $preference, got $selectedRatio",
+                selectedRatio >= 4.5,
+            )
+            for ((token, accent) in resolvedPalette.getValue(preference)) {
+                val lowestRatio = contrastRatio(accent, scheme.surfaceContainerLowest)
+                val surfaceRatio = contrastRatio(accent, scheme.surface)
+                assertTrue(
+                    "Expected $token accent on surfaceContainerLowest >= 4.5:1 in $preference, got $lowestRatio",
+                    lowestRatio >= 4.5,
+                )
+                assertTrue(
+                    "Expected $token accent on surface >= 4.5:1 in $preference, got $surfaceRatio",
+                    surfaceRatio >= 4.5,
+                )
+            }
+        }
+
+        val lightScheme = schemes.getValue(ThemePreference.LIGHT)
+        val amberLightAccent = PassbookCategoryVisualPalette.colorOptions.first { it.token == "amber" }.lightAccent
+        val lightSurfaceTiers =
+            listOf(
+                "surfaceContainerLowest" to lightScheme.surfaceContainerLowest,
+                "surface" to lightScheme.surface,
+                "surfaceContainerLow" to lightScheme.surfaceContainerLow,
+                "surfaceContainer" to lightScheme.surfaceContainer,
+                "surfaceContainerHigh" to lightScheme.surfaceContainerHigh,
+                "surfaceContainerHighest" to lightScheme.surfaceContainerHighest,
+            )
+        for ((tierName, surfaceColor) in lightSurfaceTiers) {
+            val ratio = contrastRatio(amberLightAccent, surfaceColor)
+            assertTrue(
+                "Expected amber lightAccent on Light $tierName >= 4.5:1, got $ratio",
+                ratio >= 4.5,
+            )
+        }
+    }
+
+    @Test
     fun manualCashDateSelectorField_reflowsWithoutClippingOrOverlapAt200PercentFontScaleOn320dpWidth() {
         val originalLocale = Locale.getDefault()
         Locale.setDefault(Locale.US)

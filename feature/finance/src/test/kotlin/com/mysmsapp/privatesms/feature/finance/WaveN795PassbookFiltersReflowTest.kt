@@ -14,8 +14,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -54,6 +56,7 @@ class WaveN795PassbookFiltersReflowTest {
     val composeRule = createComposeRule()
 
     @Test
+    @Suppress("LongMethod")
     fun passbookActivityFiltersBar_wrapsAllChipGroupsAndKeepsDirectionRadioGroup() {
         composeRule.setContent {
             MySmsTheme {
@@ -93,6 +96,20 @@ class WaveN795PassbookFiltersReflowTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET).assertIsDisplayed()
 
+        // Verify SectionHeader headings and localized Done dismiss label
+        val headingMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        listOf("Filters", "Direction", "Currency and amount", "Category", "Tags", "Sort and reconciliation").forEach { title ->
+            composeRule
+                .onNode(hasText(title) and headingMatcher)
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_APPLY_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextEquals("Done")
+
         val groupMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
         val directionTags = PassbookDirectionFilter.entries.map { "passbook_direction_${it.name}" }
         directionTags.forEach { tag ->
@@ -104,19 +121,71 @@ class WaveN795PassbookFiltersReflowTest {
             .onNode(hasTestTag("passbook_currency_filter_INR") and hasAnyAncestor(groupMatcher))
             .assertDoesNotExist()
 
+        // Custom category is initially hidden behind the >6 progressive disclosure toggle
+        val customWorkTag = "passbook_category_${PassbookCategoryKey.custom("work").rawKey}"
+        composeRule.onNodeWithTag(customWorkTag).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_CATEGORY_TOGGLE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
         val secondaryTags =
             listOf(
                 "passbook_currency_filter_INR",
                 "passbook_currency_filter_USD",
                 "passbook_amount_filter_chip",
                 "passbook_category_${PassbookExpenseCategory.FOOD_AND_DINING.name}",
-                "passbook_category_${PassbookCategoryKey.custom("work").rawKey}",
+                customWorkTag,
             )
         val tagFilterTags = listOf("rent", "travel", "groceries", "reimbursable").map { "passbook_tag_filter_$it" }
 
         assertAllWithinRoot(directionTags)
         assertAllWithinRoot(secondaryTags, expectMultiRow = true)
         assertAllWithinRoot(tagFilterTags, expectMultiRow = true)
+    }
+
+    @Test
+    fun passbookActivityFilterSheet_collapsedCategorySectionKeepsSelectedOverflowCategoryVisible() {
+        val customWorkKey = PassbookCategoryKey.custom("work")
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookActivityFilterSheet(
+                    directionFilter = PassbookDirectionFilter.ALL,
+                    activitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
+                    availableCurrencyCodes = listOf("INR"),
+                    selectedCurrencyCode = null,
+                    availableTags = emptyList(),
+                    selectedTag = null,
+                    selectedCategoryKey = customWorkKey,
+                    customCategories = listOf(PassbookCustomCategory(id = "work", label = "Work")),
+                    minAmountPaise = null,
+                    maxAmountPaise = null,
+                    hideBalances = false,
+                    onSelectDirectionFilter = {},
+                    onSelectActivitySortOrder = {},
+                    onToggleCurrencyFilter = {},
+                    onToggleTagFilter = {},
+                    onToggleCategoryKeyFilter = {},
+                    onOpenAmountFilterClick = {},
+                    onClearAll = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("passbook_category_${customWorkKey.rawKey}")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookActivityFilterTestTags.FILTER_SHEET_CATEGORY_TOGGLE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
     }
 
     private fun assertAllWithinRoot(
