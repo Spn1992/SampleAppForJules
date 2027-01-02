@@ -2353,16 +2353,18 @@ class LiveConversationViewModel(
     private fun retryPendingJumpAfterLoadOlder(hasMoreOlder: Boolean) {
         when (val target = pendingJumpTarget ?: return) {
             is PendingJumpTarget.PinnedMessage ->
-                applyPinnedJumpLoadResult(
+                applyMessageJumpLoadResult(
                     targetId = target.targetId,
                     updatedRecords = loadedThreadRecords,
                     wasCapped = hasMoreOlder,
+                    config = pinnedJumpResultConfig(target.targetId),
                 )
             is PendingJumpTarget.FailedMessage ->
-                applyFailedMessageJumpLoadResult(
+                applyMessageJumpLoadResult(
                     targetId = target.targetId,
                     updatedRecords = loadedThreadRecords,
                     wasCapped = hasMoreOlder,
+                    config = failedJumpResultConfig(target.targetId),
                 )
             is PendingJumpTarget.Date ->
                 applyDateJumpResult(
@@ -4506,7 +4508,6 @@ class LiveConversationViewModel(
                 scheduleUuid = scheduleUuid,
                 nowEpochMillis = nowEpochMillis,
             )
-            true
         }
     }
 
@@ -6495,19 +6496,51 @@ class LiveConversationViewModel(
             clearMissingPinnedMessage(targetId)
             return
         }
-        launchPaginatedPinnedJump(
-            targetId = targetId,
-            targetTimestampEpochMs = pinned.messageTimestampEpochMillis.takeIf { it > 0L },
+        launchPaginatedJump(
+            minTimestampEpochMs = pinned.messageTimestampEpochMillis.takeIf { it > 0L },
+            onLoaded = { loadResult ->
+                applyMessageJumpLoadResult(
+                    targetId = targetId,
+                    updatedRecords = loadResult.records,
+                    wasCapped = loadResult.wasCapped,
+                    config = pinnedJumpResultConfig(targetId),
+                )
+            },
         )
     }
 
-    private fun launchPaginatedPinnedJump(
-        targetId: String,
-        targetTimestampEpochMs: Long?,
+    private data class MessageJumpResultConfig(
+        val cappedTarget: PendingJumpTarget,
+        @StringRes val cappedMessageRes: Int,
+        val cappedFallbackMessage: String,
+        val onMissingTarget: () -> Unit,
+    )
+
+    private fun pinnedJumpResultConfig(targetId: String): MessageJumpResultConfig =
+        MessageJumpResultConfig(
+            cappedTarget = PendingJumpTarget.PinnedMessage(targetId = targetId),
+            cappedMessageRes = R.string.inbox_pinned_jump_capped,
+            cappedFallbackMessage =
+                "Pinned message is older than loaded history. Load older messages to jump to it.",
+            onMissingTarget = { clearMissingPinnedMessage(targetId) },
+        )
+
+    private fun failedJumpResultConfig(targetId: String): MessageJumpResultConfig =
+        MessageJumpResultConfig(
+            cappedTarget = PendingJumpTarget.FailedMessage(targetId = targetId),
+            cappedMessageRes = R.string.inbox_failed_send_jump_capped,
+            cappedFallbackMessage =
+                "Failed message is older than loaded history. Load older messages to jump to it.",
+            onMissingTarget = { refreshFailedSendSummaryAsync() },
+        )
+
+    private fun launchPaginatedJump(
+        minTimestampEpochMs: Long?,
+        onLoaded: (JumpRangeLoadResult) -> Unit,
     ) {
         pendingJumpTarget = null
         launchPaginatedJumpRangeLoad(
-            minTimestampEpochMs = targetTimestampEpochMs,
+            minTimestampEpochMs = minTimestampEpochMs,
             onLoadingStarted = {
                 it.copy(
                     isLoadingOlderMessages = true,
@@ -6515,16 +6548,15 @@ class LiveConversationViewModel(
                     isDateJumpLoadCapped = false,
                 )
             },
-            onLoaded = { loadResult ->
-                applyPinnedJumpLoadResult(targetId, loadResult.records, loadResult.wasCapped)
-            },
+            onLoaded = onLoaded,
         )
     }
 
-    private fun applyPinnedJumpLoadResult(
+    private fun applyMessageJumpLoadResult(
         targetId: String,
         updatedRecords: List<ThreadSmsRecord>,
         wasCapped: Boolean,
+        config: MessageJumpResultConfig,
     ) {
         val targetNowLoaded = hasLoadedRecordWithId(updatedRecords, targetId)
         when {
@@ -6534,14 +6566,14 @@ class LiveConversationViewModel(
             }
             !wasCapped -> {
                 pendingJumpTarget = null
-                clearMissingPinnedMessage(targetId)
+                config.onMissingTarget()
             }
             else -> {
-                pendingJumpTarget = PendingJumpTarget.PinnedMessage(targetId = targetId)
+                pendingJumpTarget = config.cappedTarget
                 val cappedText =
                     resolveText(
-                        R.string.inbox_pinned_jump_capped,
-                        "Pinned message is older than loaded history. Load older messages to jump to it.",
+                        config.cappedMessageRes,
+                        config.cappedFallbackMessage,
                     )
                 _uiState.update { current ->
                     current.copy(
@@ -6631,62 +6663,17 @@ class LiveConversationViewModel(
             refreshFailedSendSummaryAsync()
             return
         }
-        launchPaginatedFailedMessageJump(
-            targetId = target.messageId,
-            targetTimestampEpochMs = target.timestampEpochMillis.takeIf { it > 0L },
-        )
-    }
-
-    private fun launchPaginatedFailedMessageJump(
-        targetId: String,
-        targetTimestampEpochMs: Long?,
-    ) {
-        pendingJumpTarget = null
-        launchPaginatedJumpRangeLoad(
-            minTimestampEpochMs = targetTimestampEpochMs,
-            onLoadingStarted = {
-                it.copy(
-                    isLoadingOlderMessages = true,
-                    dateJumpStatusMessage = null,
-                    isDateJumpLoadCapped = false,
+        launchPaginatedJump(
+            minTimestampEpochMs = target.timestampEpochMillis.takeIf { it > 0L },
+            onLoaded = { loadResult ->
+                applyMessageJumpLoadResult(
+                    targetId = target.messageId,
+                    updatedRecords = loadResult.records,
+                    wasCapped = loadResult.wasCapped,
+                    config = failedJumpResultConfig(target.messageId),
                 )
             },
-            onLoaded = { loadResult ->
-                applyFailedMessageJumpLoadResult(targetId, loadResult.records, loadResult.wasCapped)
-            },
         )
-    }
-
-    private fun applyFailedMessageJumpLoadResult(
-        targetId: String,
-        updatedRecords: List<ThreadSmsRecord>,
-        wasCapped: Boolean,
-    ) {
-        val targetNowLoaded = hasLoadedRecordWithId(updatedRecords, targetId)
-        when {
-            targetNowLoaded -> {
-                pendingJumpTarget = null
-                highlightJumpTarget(targetId)
-            }
-            !wasCapped -> {
-                pendingJumpTarget = null
-                refreshFailedSendSummaryAsync()
-            }
-            else -> {
-                pendingJumpTarget = PendingJumpTarget.FailedMessage(targetId = targetId)
-                val cappedText =
-                    resolveText(
-                        R.string.inbox_failed_send_jump_capped,
-                        "Failed message is older than loaded history. Load older messages to jump to it.",
-                    )
-                _uiState.update { current ->
-                    current.copy(
-                        dateJumpStatusMessage = cappedText,
-                        isDateJumpLoadCapped = true,
-                    )
-                }
-            }
-        }
     }
 
     private fun refreshFailedSendSummaryAsync() {
@@ -6817,24 +6804,8 @@ class LiveConversationViewModel(
             )
             return
         }
-        launchPaginatedDateJump(epochDay, zoneId, startOfDayEpochMillis)
-    }
-
-    private fun launchPaginatedDateJump(
-        epochDay: Long,
-        zoneId: ZoneId,
-        startOfDayEpochMillis: Long,
-    ) {
-        pendingJumpTarget = null
-        launchPaginatedJumpRangeLoad(
+        launchPaginatedJump(
             minTimestampEpochMs = startOfDayEpochMillis,
-            onLoadingStarted = {
-                it.copy(
-                    isLoadingOlderMessages = true,
-                    dateJumpStatusMessage = null,
-                    isDateJumpLoadCapped = false,
-                )
-            },
             onLoaded = { loadResult ->
                 applyDateJumpResult(
                     epochDay = epochDay,
