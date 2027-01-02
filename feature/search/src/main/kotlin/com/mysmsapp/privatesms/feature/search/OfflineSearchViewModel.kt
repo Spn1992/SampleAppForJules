@@ -74,6 +74,7 @@ data class OfflineSearchUiState(
     val conversationGroups: List<ConversationSearchGroup> = emptyList(),
     val expandedThreadIds: Set<Long> = emptySet(),
     val expandedThreadStates: Map<Long, ConversationGroupExpansionState> = emptyMap(),
+    val selectedThreadIds: Set<Long> = emptySet(),
     val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
     val archivedMetaIds: Set<Long> = emptySet(),
     val filters: SearchFilterCriteria = SearchFilterCriteria(),
@@ -101,6 +102,9 @@ data class OfflineSearchUiState(
 
     val sortOrder: SearchSortOrder
         get() = filters.sortOrder
+
+    val isSelectionMode: Boolean
+        get() = selectedThreadIds.isNotEmpty()
 }
 
 @HiltViewModel
@@ -407,9 +411,58 @@ class OfflineSearchViewModel(
         return activeSimProvider.getActiveSims().size > 1
     }
 
+    fun toggleThreadSelection(threadId: Long) {
+        _uiState.update { current ->
+            val updated =
+                if (threadId in current.selectedThreadIds) {
+                    current.selectedThreadIds - threadId
+                } else {
+                    current.selectedThreadIds + threadId
+                }
+            current.copy(selectedThreadIds = updated)
+        }
+    }
+
+    fun selectAllLoadedThreads() {
+        _uiState.update { current ->
+            val loadedThreadIds = loadedThreadIdsForState(current)
+            if (loadedThreadIds.isEmpty()) {
+                return@update current
+            }
+            val allSelected = loadedThreadIds.all { it in current.selectedThreadIds }
+            current.copy(
+                selectedThreadIds = if (allSelected) emptySet() else loadedThreadIds,
+            )
+        }
+    }
+
+    fun clearSelection() {
+        _uiState.update { current ->
+            if (current.selectedThreadIds.isEmpty()) {
+                current
+            } else {
+                current.copy(selectedThreadIds = emptySet())
+            }
+        }
+    }
+
+    private fun loadedThreadIdsForState(state: OfflineSearchUiState): Set<Long> =
+        if (state.filters.resultGrouping == SearchResultGrouping.CONVERSATIONS) {
+            state.conversationGroups.mapTo(LinkedHashSet(state.conversationGroups.size)) { it.threadId }
+        } else {
+            state.results.mapTo(LinkedHashSet(state.results.size)) { it.threadId }
+        }
+
     fun onQueryChange(newQuery: String) {
         pendingRetryAction = null
-        _uiState.update { it.copy(query = newQuery, errorMessage = null, errorMessageRes = null) }
+        _uiState.update {
+            it.copy(
+                query = newQuery,
+                selectedThreadIds = emptySet(),
+                errorMessage = null,
+                errorMessageRes = null,
+            )
+        }
         scheduleSearch(debounce = true, recordRecent = false)
         scheduleMatchingContactSuggestions(newQuery, debounce = true)
     }
@@ -502,6 +555,7 @@ class OfflineSearchViewModel(
             current.copy(
                 query = preset.query,
                 filters = normalizedFilters,
+                selectedThreadIds = emptySet(),
                 isContactsPermissionGranted = granted,
                 isContactsPermissionPermanentlyDenied = if (granted) false else current.isContactsPermissionPermanentlyDenied,
                 errorMessage = null,
@@ -563,6 +617,7 @@ class OfflineSearchViewModel(
             _uiState.update {
                 it.copy(
                     query = "",
+                    selectedThreadIds = emptySet(),
                     matchingContactSuggestions = emptyList(),
                     matchingContactSuggestionsScopeHint = null,
                     errorMessage = null,
@@ -582,6 +637,7 @@ class OfflineSearchViewModel(
                     conversationGroups = emptyList(),
                     expandedThreadIds = emptySet(),
                     expandedThreadStates = emptyMap(),
+                    selectedThreadIds = emptySet(),
                     categoriesByMetaId = emptyMap(),
                     archivedMetaIds = emptySet(),
                     matchingContactSuggestions = emptyList(),
@@ -598,7 +654,14 @@ class OfflineSearchViewModel(
 
     fun selectRecentQuery(recentQuery: String) {
         pendingRetryAction = null
-        _uiState.update { it.copy(query = recentQuery, errorMessage = null, errorMessageRes = null) }
+        _uiState.update {
+            it.copy(
+                query = recentQuery,
+                selectedThreadIds = emptySet(),
+                errorMessage = null,
+                errorMessageRes = null,
+            )
+        }
         scheduleSearch(debounce = false, recordRecent = true)
     }
 
@@ -1028,6 +1091,7 @@ class OfflineSearchViewModel(
                 filters = current.filters.copy(resultGrouping = resultGrouping),
                 expandedThreadIds = emptySet(),
                 expandedThreadStates = emptyMap(),
+                selectedThreadIds = emptySet(),
             )
         }
         if (hasActiveSearchCriteria(_uiState.value)) {
@@ -1048,6 +1112,7 @@ class OfflineSearchViewModel(
                 filters = current.filters.copy(sortOrder = sortOrder),
                 expandedThreadIds = emptySet(),
                 expandedThreadStates = emptyMap(),
+                selectedThreadIds = emptySet(),
             )
         }
         if (hasActiveSearchCriteria(_uiState.value)) {
@@ -1268,6 +1333,7 @@ class OfflineSearchViewModel(
                         sortOrder = current.filters.sortOrder,
                         resultGrouping = current.filters.resultGrouping,
                     ),
+                selectedThreadIds = emptySet(),
                 filterSheetContactSuggestions = emptyList(),
                 filterSheetContactSuggestionsScopeHint = null,
             )
@@ -1380,6 +1446,7 @@ class OfflineSearchViewModel(
             it.copy(
                 expandedThreadIds = emptySet(),
                 expandedThreadStates = emptyMap(),
+                selectedThreadIds = emptySet(),
                 isLoading = true,
                 isLoadingMore = false,
                 hasMore = false,
@@ -1422,6 +1489,7 @@ class OfflineSearchViewModel(
                 conversationGroups = emptyList(),
                 expandedThreadIds = emptySet(),
                 expandedThreadStates = emptyMap(),
+                selectedThreadIds = emptySet(),
                 categoriesByMetaId = emptyMap(),
                 archivedMetaIds = emptySet(),
                 isLoading = false,
@@ -1519,11 +1587,24 @@ class OfflineSearchViewModel(
         val canLoadMore = found.hasMore && found.nextCursorTimestampMillis != null
         val granted = contactsResolver.hasReadContactsPermission()
         _uiState.update {
+            val loadedIds =
+                if (it.filters.resultGrouping == SearchResultGrouping.CONVERSATIONS) {
+                    found.conversationGroups.mapTo(HashSet(found.conversationGroups.size)) { group -> group.threadId }
+                } else {
+                    found.records.mapTo(HashSet(found.records.size)) { record -> record.threadId }
+                }
+            val retainedSelection =
+                if (it.selectedThreadIds.isEmpty()) {
+                    emptySet()
+                } else {
+                    it.selectedThreadIds.filterTo(LinkedHashSet()) { id -> id in loadedIds }
+                }
             it.copy(
                 results = found.records,
                 conversationGroups = found.conversationGroups,
                 expandedThreadIds = emptySet(),
                 expandedThreadStates = emptyMap(),
+                selectedThreadIds = retainedSelection,
                 categoriesByMetaId = found.categoriesByMetaId,
                 archivedMetaIds = found.archivedMetaIds,
                 isContactsPermissionGranted = granted,
@@ -1548,6 +1629,7 @@ class OfflineSearchViewModel(
                 conversationGroups = emptyList(),
                 expandedThreadIds = emptySet(),
                 expandedThreadStates = emptyMap(),
+                selectedThreadIds = emptySet(),
                 categoriesByMetaId = emptyMap(),
                 archivedMetaIds = emptySet(),
                 isLoading = false,
