@@ -210,6 +210,83 @@ class WaveN1074ReceiptBackupExportQueryAndChecksumTest {
             verify(exactly = 1) { spiedCrypto.decryptReceipt(any(), eq("rcpt_5_tampered"), any(), any()) }
         }
 
+    @Test
+    fun passbookReceiptAttachmentMetadata_usesScopedIdQueriesExcludesOrphansAndSkipsDecryption() =
+        runBlocking {
+            seedSmsTransaction("txn_meta_sms", "sms_meta_1")
+            seedCsvTransaction("csv_meta_1")
+            seedManualCashExpense("manual_meta_1")
+
+            val smsBytes = "%PDF-1.4\nmeta-sms\n%%EOF".encodeToByteArray()
+            val csvBytes = "%PDF-1.4\nmeta-csv\n%%EOF".encodeToByteArray()
+            val cashBytes = "%PDF-1.4\nmeta-cash\n%%EOF".encodeToByteArray()
+            val orphanBytes = "%PDF-1.4\nmeta-orphan\n%%EOF".encodeToByteArray()
+
+            seedReceipt("rcpt_m_b_csv", "csv_meta_1", csvBytes, createdAt = baseNowMs + 100L)
+            seedReceipt("rcpt_m_a_sms", "txn_meta_sms", smsBytes, createdAt = baseNowMs + 100L)
+            seedReceipt("rcpt_m_c_cash", "manual_meta_1", cashBytes, createdAt = baseNowMs + 200L)
+            seedReceipt("rcpt_m_d_orphan", "deleted_meta_99", orphanBytes, createdAt = baseNowMs + 50L)
+
+            val counters = SpyDaoCounters()
+            val spiedCrypto = spyk(vaultCrypto)
+            val exported = createDataSource(buildSpiedDatabase(counters), spiedCrypto).passbookReceiptAttachmentMetadata().toList()
+
+            assertEquals(listOf("rcpt_m_a_sms", "rcpt_m_b_csv", "rcpt_m_c_cash"), exported.map { it.attachmentId })
+            assertEquals(
+                listOf(smsBytes.size.toLong(), csvBytes.size.toLong(), cashBytes.size.toLong()),
+                exported.map { it.plaintextByteSize },
+            )
+            assertEquals(0, counters.smsFullSnapshotCalls.get())
+            assertEquals(0, counters.csvFullSnapshotCalls.get())
+            assertEquals(1, counters.smsExistingIdCalls.get())
+            assertEquals(1, counters.csvExistingIdCalls.get())
+            assertEquals(1, counters.manualExpenseKeyCalls.get())
+            verify(exactly = 0) { spiedCrypto.decryptReceipt(any(), any(), any(), any()) }
+        }
+
+    @Test
+    fun passbookReceiptAttachmentMetadata_shortCircuitsLookupsAndCanonicalizesValidChecksumsOnly() =
+        runBlocking {
+            seedSmsTransaction("txn_meta_only", "sms_meta_only")
+            val validUpperBytes = "%PDF-1.4\nmeta-upper\n%%EOF".encodeToByteArray()
+            val expectedUpperHex = PassbookReceiptVaultCrypto.computeSha256Hex(validUpperBytes)
+            val storedUpper =
+                seedReceipt(
+                    attachmentId = "rcpt_meta_upper",
+                    transactionId = "txn_meta_only",
+                    bytes = validUpperBytes,
+                    createdAt = baseNowMs + 1L,
+                    sha256Override = expectedUpperHex.uppercase(Locale.ROOT),
+                )
+            seedReceipt(
+                attachmentId = "rcpt_meta_blank",
+                transactionId = "txn_meta_only",
+                bytes = "%PDF-1.4\nblank\n%%EOF".encodeToByteArray(),
+                createdAt = baseNowMs + 2L,
+                sha256Override = "   ",
+            )
+            seedReceipt(
+                attachmentId = "rcpt_meta_padded",
+                transactionId = "txn_meta_only",
+                bytes = "%PDF-1.4\npadded\n%%EOF".encodeToByteArray(),
+                createdAt = baseNowMs + 3L,
+                sha256Override = " $expectedUpperHex ",
+            )
+
+            val counters = SpyDaoCounters()
+            val spiedCrypto = spyk(vaultCrypto)
+            val exported = createDataSource(buildSpiedDatabase(counters), spiedCrypto).passbookReceiptAttachmentMetadata().toList()
+
+            assertEquals(1, exported.size)
+            assertEquals("rcpt_meta_upper", exported.single().attachmentId)
+            assertEquals(expectedUpperHex, exported.single().sha256Hex)
+            assertEquals(storedUpper.plaintextByteSize, exported.single().plaintextByteSize)
+            assertEquals(1, counters.smsExistingIdCalls.get())
+            assertEquals(0, counters.csvExistingIdCalls.get())
+            assertEquals(0, counters.manualExpenseKeyCalls.get())
+            verify(exactly = 0) { spiedCrypto.decryptReceipt(any(), any(), any(), any()) }
+        }
+
     private fun createDataSource(
         db: PrivateSmsDatabase,
         crypto: PassbookReceiptVaultCrypto,

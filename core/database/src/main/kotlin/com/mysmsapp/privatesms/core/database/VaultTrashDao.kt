@@ -1441,6 +1441,28 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM suppression_tombstone")
     suspend fun getAllSuppressionTombstones(): List<SuppressionTombstoneEntity>
 
+    @Query(
+        """
+        SELECT protocol, suppressed_provider_id
+        FROM suppression_tombstone
+        WHERE suppressed_provider_id > 0
+        """,
+    )
+    suspend fun getSuppressionTombstoneProviderIds(): List<SuppressionTombstoneProviderIdProjection>
+
+    @Query(
+        """
+        SELECT * FROM suppression_tombstone
+        WHERE tombstone_id > :afterTombstoneId
+        ORDER BY tombstone_id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getSuppressionTombstonesPage(
+        afterTombstoneId: Long,
+        limit: Int,
+    ): List<SuppressionTombstoneEntity>
+
     @Query("DELETE FROM suppression_tombstone WHERE message_meta_id = :messageMetaId")
     suspend fun deleteTombstoneForMessage(messageMetaId: Long)
 
@@ -2159,6 +2181,13 @@ data class MessageIdTimestampProjection(
     val messageMetaId: Long,
     @ColumnInfo(name = "timestamp_millis")
     val timestampMillis: Long,
+)
+
+data class SuppressionTombstoneProviderIdProjection(
+    @ColumnInfo(name = "protocol")
+    val protocol: MessageProtocol,
+    @ColumnInfo(name = "suppressed_provider_id")
+    val suppressedProviderId: Long,
 )
 
 data class TrashedThreadAddressProjection(

@@ -429,6 +429,109 @@ class VaultTrashDaoBatchDisplayTitleAndQueryPlanTest {
             person = null,
         )
 
+    @Test
+    fun `getSuppressionTombstoneProviderIds uses covering index and excludes non-positive provider IDs`() =
+        runTest {
+            val now = 1_766_500_000_000L
+            val metaIds =
+                dao.insertMessageMetas(
+                    (1..20).map { index ->
+                        buildMeta(
+                            providerId = index.toLong(),
+                            storageState = MessageStorageState.VAULT_OWNED,
+                            displayTitle = "+1555100$index",
+                            now = now,
+                        )
+                    },
+                )
+            val tombstones =
+                metaIds.mapIndexed { index, metaId ->
+                    val providerId =
+                        if (index == 0) {
+                            0L
+                        } else if (index == 1) {
+                            -5L
+                        } else {
+                            (index * 10).toLong()
+                        }
+                    SuppressionTombstoneEntity(
+                        messageMetaId = metaId,
+                        protocol = if (index % 2 == 0) MessageProtocol.SMS else MessageProtocol.MMS,
+                        suppressedProviderId = providerId,
+                        suppressedProviderUri = "content://sms/$providerId",
+                        envelopeFingerprint = "fp-proj-$index",
+                        ownershipState = MessageStorageState.VAULT_OWNED,
+                        createdAtMillis = now + index,
+                    )
+                }
+            dao.upsertSuppressionTombstones(tombstones)
+
+            val projected = dao.getSuppressionTombstoneProviderIds()
+            assertEquals(18, projected.size)
+            assertTrue(projected.all { it.suppressedProviderId > 0L })
+
+            val plan =
+                explainQueryPlan(
+                    db.openHelper.readableDatabase,
+                    """
+                    SELECT protocol, suppressed_provider_id
+                    FROM suppression_tombstone
+                    WHERE suppressed_provider_id > 0
+                    """.trimIndent(),
+                )
+            assertTrue("Expected covering index scan, got: $plan", plan.contains("USING COVERING INDEX"))
+            assertTrue(
+                "Expected index_suppression_tombstone_protocol_suppressed_provider_id, got: $plan",
+                plan.contains("index_suppression_tombstone_protocol_suppressed_provider_id"),
+            )
+        }
+
+    @Test
+    fun `getSuppressionTombstonesPage returns keyset paginated rows ordered by tombstone_id ASC`() =
+        runTest {
+            val now = 1_766_600_000_000L
+            val metaIds =
+                dao.insertMessageMetas(
+                    (1..5).map { index ->
+                        buildMeta(
+                            providerId = (100 + index).toLong(),
+                            storageState = MessageStorageState.TRASH_OWNED,
+                            displayTitle = "+1555200$index",
+                            now = now,
+                        )
+                    },
+                )
+            dao.upsertSuppressionTombstones(
+                metaIds.mapIndexed { index, metaId ->
+                    SuppressionTombstoneEntity(
+                        messageMetaId = metaId,
+                        protocol = MessageProtocol.SMS,
+                        suppressedProviderId = (100 + index).toLong(),
+                        suppressedProviderUri = "content://sms/${100 + index}",
+                        envelopeFingerprint = "fp-page-$index",
+                        ownershipState = MessageStorageState.TRASH_OWNED,
+                        createdAtMillis = now + index,
+                    )
+                },
+            )
+
+            val collected = mutableListOf<SuppressionTombstoneEntity>()
+            var afterId = 0L
+            var pages = 0
+            while (true) {
+                val page = dao.getSuppressionTombstonesPage(afterTombstoneId = afterId, limit = 2)
+                if (page.isEmpty()) break
+                pages++
+                collected.addAll(page)
+                afterId = page.last().tombstoneId
+                if (page.size < 2) break
+            }
+
+            assertEquals(3, pages)
+            assertEquals(5, collected.size)
+            assertEquals(collected.map { it.tombstoneId }.sorted(), collected.map { it.tombstoneId })
+        }
+
     private fun buildMeta(
         providerId: Long,
         storageState: MessageStorageState,
