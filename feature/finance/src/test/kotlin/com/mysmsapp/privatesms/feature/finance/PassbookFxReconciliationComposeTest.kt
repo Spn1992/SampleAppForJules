@@ -377,8 +377,12 @@ class PassbookFxReconciliationComposeTest {
             .performClick()
         composeRule.waitForIdle()
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(account.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId))
             .performClick()
         composeRule.waitForIdle()
 
@@ -409,8 +413,12 @@ class PassbookFxReconciliationComposeTest {
             .performClick()
         composeRule.waitForIdle()
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(account.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId))
             .performClick()
         composeRule.waitForIdle()
 

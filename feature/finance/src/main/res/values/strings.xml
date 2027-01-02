@@ -396,6 +396,8 @@
     </plurals>
     <string name="passbook_accounts_manage_title">Manage Accounts</string>
     <string name="passbook_accounts_manage_subtitle">Hidden accounts are excluded from Passbook cards, Net Spend, budgets, and activity.</string>
+    <string name="passbook_manage_sms_cash_section_title">SMS &amp; Cash accounts</string>
+    <string name="passbook_manage_cash_wallet_section_title">Cash Wallet setup</string>
     <string name="passbook_accounts_hide_action">Hide</string>
     <string name="passbook_accounts_restore_action">Restore</string>
     <string name="passbook_accounts_restore_all">Restore all accounts</string>

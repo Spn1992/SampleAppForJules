@@ -1243,8 +1243,12 @@ class FinancePassbookSectionCallbackWiringTest {
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(account.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId))
             .performClick()
         composeRule.waitForIdle()
 

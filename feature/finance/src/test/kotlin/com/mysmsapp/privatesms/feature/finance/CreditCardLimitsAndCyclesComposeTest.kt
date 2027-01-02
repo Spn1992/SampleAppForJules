@@ -177,15 +177,26 @@ class CreditCardLimitsAndCyclesComposeTest {
             }
         }
 
-        // Bank account must not expose Limit & cycle editor button
+        // Bank account must not expose Limit & cycle editor button in its overflow menu
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(bank.accountId))
+            .performScrollTo()
+            .performClick()
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(bank.accountId))
             .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(bank.accountId))
+            .assertIsDisplayed()
+            .performClick()
 
         // Open credit card Limit & cycle editor
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
             .performClick()
 
         // Invalid cycle day (29) shows validation error and does not invoke callback
@@ -229,8 +240,11 @@ class CreditCardLimitsAndCyclesComposeTest {
 
         // Re-open, make an unsaved edit, and trigger Clear config -> requires confirmation dialog
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
             .performClick()
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
@@ -315,8 +329,11 @@ class CreditCardLimitsAndCyclesComposeTest {
         }
 
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
             .performClick()
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsClearButton(card.accountId))
@@ -393,8 +410,11 @@ class CreditCardLimitsAndCyclesComposeTest {
         assertTrue("Summary should retain billing cycle day: $summaryText", summaryText.contains("Cycle day 15"))
 
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
             .performClick()
 
         val limitInputNode =
@@ -455,8 +475,11 @@ class CreditCardLimitsAndCyclesComposeTest {
         }
 
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
             .performClick()
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
@@ -495,8 +518,11 @@ class CreditCardLimitsAndCyclesComposeTest {
         }
 
         composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId))
             .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
             .performClick()
 
         // Untouched masked editor must not trigger discard dialog on Done
@@ -572,10 +598,8 @@ class CreditCardLimitsAndCyclesComposeTest {
         }
 
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(card.accountId)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId)).performClick()
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitPrivacyHint(card.accountId))
             .assertIsDisplayed()

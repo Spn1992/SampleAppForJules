@@ -33,9 +33,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -83,6 +87,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -92,6 +97,8 @@ object PassbookAccountCardsTestTags {
     const val HIDDEN_ACCOUNTS_BANNER = "passbook_hidden_accounts_banner"
     const val MANAGE_ACCOUNTS_SHEET = "passbook_manage_accounts_sheet"
     const val RESTORE_ALL_BUTTON = "passbook_restore_all_accounts_button"
+
+    fun accountOptionsButton(accountId: String): String = "passbook_account_options_$accountId"
 
     fun accountToggle(accountId: String): String = "passbook_account_toggle_$accountId"
 
@@ -1592,6 +1599,14 @@ internal fun PassbookManageAccountsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            if (allEntries.isNotEmpty()) {
+                SectionHeader(
+                    title = stringResource(R.string.passbook_manage_sms_cash_section_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
             allEntries.forEachIndexed { index, (account, isHidden) ->
                 if (index > 0) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1691,6 +1706,11 @@ internal fun PassbookManageAccountsSheet(
                 if (allEntries.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
+                SectionHeader(
+                    title = stringResource(R.string.passbook_manage_cash_wallet_section_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 CashWalletSetupSection(
                     displayLabel =
                         accountNicknames[MANUAL_CASH_ACCOUNT_ID]
@@ -2113,18 +2133,103 @@ private fun ManageAccountRow(
                 stringResource(R.string.passbook_accounts_card_cycle_only_summary, cycleDay)
             else -> null
         }
+    val cashOpeningDisplay =
+        if (isManualCash) {
+            cashWalletOpeningBalance?.openingBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+        } else {
+            null
+        }
+    val cashEffectiveDateFormatted =
+        if (isManualCash) {
+            cashWalletOpeningBalance?.let {
+                formatEpochMillisForCashDateDisplay(
+                    it.effectiveDateEpochMillis,
+                    LocalLocale.current.platformLocale,
+                )
+            }
+        } else {
+            null
+        }
+    val cashVisualSummary =
+        when {
+            !isManualCash -> null
+            cashOpeningDisplay != null && cashEffectiveDateFormatted != null ->
+                stringResource(
+                    R.string.passbook_accounts_cash_opening_balance_summary,
+                    cashOpeningDisplay.visualText,
+                    cashEffectiveDateFormatted,
+                )
+            else -> stringResource(R.string.passbook_accounts_cash_opening_balance_unset)
+        }
+    val cashSpokenSummary =
+        when {
+            !isManualCash -> null
+            cashOpeningDisplay != null && cashEffectiveDateFormatted != null ->
+                stringResource(
+                    R.string.passbook_accounts_cash_opening_balance_summary,
+                    cashOpeningDisplay.spokenText,
+                    cashEffectiveDateFormatted,
+                )
+            else -> stringResource(R.string.passbook_accounts_cash_opening_balance_unset)
+        }
+    val statusLabel =
+        stringResource(
+            if (isHidden) {
+                R.string.passbook_accounts_status_hidden
+            } else {
+                R.string.passbook_accounts_status_visible
+            },
+        )
+    val originalLabel =
+        if (hasCustomNickname) {
+            stringResource(R.string.passbook_accounts_original_label, formatAccountDisplayLabel(account))
+        } else {
+            null
+        }
+    val reconciledLabel =
+        reconciliationCheckpoint?.let { checkpoint ->
+            val reconciledDate = PassbookDateFormatters.formatCashDate(checkpoint.lastReconciledAtEpochMillis)
+            stringResource(R.string.passbook_account_reconciled_last_caption, reconciledDate)
+        }
+    val secondaryVisualSummary =
+        listOfNotNull(
+            statusLabel,
+            originalLabel,
+            cardConfigVisualSummary,
+            cashVisualSummary,
+            reconciledLabel,
+        ).joinToString(separator = " · ")
+    val secondarySpokenSummary =
+        listOfNotNull(
+            statusLabel,
+            originalLabel,
+            cardConfigSpokenSummary,
+            cashSpokenSummary,
+            reconciledLabel,
+        ).joinToString(separator = " · ")
+    val isSecondaryMasked =
+        (hideBalances && limitDisplay != null) ||
+            (hideBalances && isManualCash && cashOpeningDisplay != null)
+    val secondarySummaryTagModifier =
+        when {
+            isManualCash -> Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY)
+            cardConfigVisualSummary != null ->
+                Modifier.testTag(PassbookAccountCardsTestTags.accountCardConfigSummary(account.accountId))
+            reconciliationCheckpoint != null ->
+                Modifier.testTag(PassbookAccountCardsTestTags.accountReconciledSummary(account.accountId))
+            else -> Modifier
+        }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FlowRow(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier.padding(end = 8.dp),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
@@ -2132,51 +2237,10 @@ private fun ManageAccountRow(
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (hasCustomNickname) {
-                    Text(
-                        text = stringResource(R.string.passbook_accounts_original_label, formatAccountDisplayLabel(account)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (cardConfigVisualSummary != null && cardConfigSpokenSummary != null) {
-                    PassbookMaskedText(
-                        visualText = cardConfigVisualSummary,
-                        spokenText = cardConfigSpokenSummary,
-                        isMasked = hideBalances && limitDisplay != null,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag(PassbookAccountCardsTestTags.accountCardConfigSummary(account.accountId)),
-                    )
-                }
-                if (isManualCash) {
-                    CashOpeningBalanceSummaryText(
-                        cashWalletOpeningBalance = cashWalletOpeningBalance,
-                        hideBalances = hideBalances,
-                    )
-                }
-                if (reconciliationCheckpoint != null) {
-                    val reconciledDate =
-                        PassbookDateFormatters.formatCashDate(reconciliationCheckpoint.lastReconciledAtEpochMillis)
-                    Text(
-                        text = stringResource(R.string.passbook_account_reconciled_last_caption, reconciledDate),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier =
-                            Modifier.testTag(
-                                PassbookAccountCardsTestTags.accountReconciledSummary(account.accountId),
-                            ),
-                    )
-                }
-                Text(
-                    text =
-                        stringResource(
-                            if (isHidden) {
-                                R.string.passbook_accounts_status_hidden
-                            } else {
-                                R.string.passbook_accounts_status_visible
-                            },
-                        ),
+                PassbookMaskedText(
+                    visualText = secondaryVisualSummary,
+                    spokenText = secondarySpokenSummary,
+                    isMasked = isSecondaryMasked,
                     style = MaterialTheme.typography.labelSmall,
                     color =
                         if (isHidden) {
@@ -2184,99 +2248,20 @@ private fun ManageAccountRow(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                    modifier = secondarySummaryTagModifier,
                 )
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onReconcileAccount != null) {
-                    val reconcileCd = stringResource(R.string.passbook_account_reconcile_action_cd, displayLabel)
-                    TextButton(
-                        onClick = onReconcileAccount,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = reconcileCd
-                                }.testTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId)),
-                    ) {
-                        Text(stringResource(R.string.passbook_account_reconcile_action))
-                    }
-                }
-                if (isManualCash) {
-                    val openingBalanceCd =
-                        stringResource(R.string.passbook_accounts_cash_opening_balance_action_cd, displayLabel)
-                    TextButton(
-                        onClick = onStartEditCashOpeningBalance,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = openingBalanceCd
-                                }.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON),
-                    ) {
-                        Text(text = stringResource(R.string.passbook_accounts_cash_opening_balance_action))
-                    }
-                }
-                if (account.accountKind.isCreditCard) {
-                    val cardSettingsCd =
-                        stringResource(R.string.passbook_accounts_card_settings_action_cd, displayLabel)
-                    TextButton(
-                        onClick = onStartEditCardConfig,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = cardSettingsCd
-                                }.testTag(PassbookAccountCardsTestTags.accountCardSettingsButton(account.accountId)),
-                    ) {
-                        Text(text = stringResource(R.string.passbook_accounts_card_settings_action))
-                    }
-                }
-                val renameCd = stringResource(R.string.passbook_accounts_rename_action_cd, displayLabel)
-                TextButton(
-                    onClick = onStartEdit,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics {
-                                contentDescription = renameCd
-                            }.testTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId)),
-                ) {
-                    Text(text = stringResource(R.string.passbook_accounts_rename_action))
-                }
-                val toggleHiddenCd =
-                    stringResource(
-                        if (isHidden) {
-                            R.string.passbook_accounts_restore_action_cd
-                        } else {
-                            R.string.passbook_accounts_hide_action_cd
-                        },
-                        displayLabel,
-                    )
-                OutlinedButton(
-                    onClick = onToggleHidden,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics {
-                                contentDescription = toggleHiddenCd
-                            }.testTag(PassbookAccountCardsTestTags.accountToggle(account.accountId)),
-                ) {
-                    Text(
-                        text =
-                            stringResource(
-                                if (isHidden) {
-                                    R.string.passbook_accounts_restore_action
-                                } else {
-                                    R.string.passbook_accounts_hide_action
-                                },
-                            ),
-                    )
-                }
-            }
+            ManageAccountOverflowMenu(
+                account = account,
+                displayLabel = displayLabel,
+                isManualCash = isManualCash,
+                isHidden = isHidden,
+                onReconcileAccount = onReconcileAccount,
+                onStartEditCashOpeningBalance = onStartEditCashOpeningBalance,
+                onStartEditCardConfig = onStartEditCardConfig,
+                onStartEdit = onStartEdit,
+                onToggleHidden = onToggleHidden,
+            )
         }
         if (isEditing) {
             AccountNicknameEditorRow(
@@ -2316,6 +2301,140 @@ private fun ManageAccountRow(
                 onClear = onClearCashOpeningBalance,
                 onCancelEdit = onCancelCashOpeningBalanceEdit,
                 modifier = cashEditorModifier,
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+private fun ManageAccountOverflowMenu(
+    account: FinancialAccountRef,
+    displayLabel: String,
+    isManualCash: Boolean,
+    isHidden: Boolean,
+    onReconcileAccount: (() -> Unit)?,
+    onStartEditCashOpeningBalance: () -> Unit,
+    onStartEditCardConfig: () -> Unit,
+    onStartEdit: () -> Unit,
+    onToggleHidden: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { menuExpanded = true },
+            modifier =
+                Modifier
+                    .size(48.dp)
+                    .disclosureState(menuExpanded)
+                    .testTag(PassbookAccountCardsTestTags.accountOptionsButton(account.accountId)),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = stringResource(R.string.passbook_accounts_options_cd, displayLabel),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+        ) {
+            if (onReconcileAccount != null) {
+                val reconcileCd = stringResource(R.string.passbook_account_reconcile_action_cd, displayLabel)
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.passbook_account_reconcile_action)) },
+                    onClick = {
+                        menuExpanded = false
+                        onReconcileAccount()
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = reconcileCd
+                            }.testTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId)),
+                )
+            }
+            if (isManualCash) {
+                val openingBalanceCd =
+                    stringResource(R.string.passbook_accounts_cash_opening_balance_action_cd, displayLabel)
+                DropdownMenuItem(
+                    text = { Text(text = stringResource(R.string.passbook_accounts_cash_opening_balance_action)) },
+                    onClick = {
+                        menuExpanded = false
+                        onStartEditCashOpeningBalance()
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = openingBalanceCd
+                            }.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON),
+                )
+            }
+            if (account.accountKind.isCreditCard) {
+                val cardSettingsCd =
+                    stringResource(R.string.passbook_accounts_card_settings_action_cd, displayLabel)
+                DropdownMenuItem(
+                    text = { Text(text = stringResource(R.string.passbook_accounts_card_settings_action)) },
+                    onClick = {
+                        menuExpanded = false
+                        onStartEditCardConfig()
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = cardSettingsCd
+                            }.testTag(PassbookAccountCardsTestTags.accountCardSettingsButton(account.accountId)),
+                )
+            }
+            val renameCd = stringResource(R.string.passbook_accounts_rename_action_cd, displayLabel)
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.passbook_accounts_rename_action)) },
+                onClick = {
+                    menuExpanded = false
+                    onStartEdit()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = renameCd
+                        }.testTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId)),
+            )
+            val toggleHiddenCd =
+                stringResource(
+                    if (isHidden) {
+                        R.string.passbook_accounts_restore_action_cd
+                    } else {
+                        R.string.passbook_accounts_hide_action_cd
+                    },
+                    displayLabel,
+                )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text =
+                            stringResource(
+                                if (isHidden) {
+                                    R.string.passbook_accounts_restore_action
+                                } else {
+                                    R.string.passbook_accounts_hide_action
+                                },
+                            ),
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onToggleHidden()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = toggleHiddenCd
+                        }.testTag(PassbookAccountCardsTestTags.accountToggle(account.accountId)),
             )
         }
     }
