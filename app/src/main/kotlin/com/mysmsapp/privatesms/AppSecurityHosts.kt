@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
@@ -77,6 +78,7 @@ internal fun AppLockSecurityGateHost(
     biometricAuthenticator: VaultBiometricAuthenticator,
     appName: String,
     presentation: AppLockGatePresentation,
+    financeAuthSessionManager: FinanceAuthSessionManager? = null,
     extraTimerActive: Boolean = false,
     onResumeTimeoutCheck: (() -> Unit)? = null,
     bypassGate: Boolean = false,
@@ -104,9 +106,10 @@ internal fun AppLockSecurityGateHost(
     val currentOnResumeTimeoutCheck by rememberUpdatedState(onResumeTimeoutCheck)
 
     // Evaluate Whole-App Lock monotonic background grace and foreground inactivity timeouts
-    // (plus optional caller-specific timeout checks) on ON_RESUME.
-    LifecycleResumeEffect(authSessionManager) {
+    // (plus optional Finance Lock and caller-specific timeout checks) on ON_RESUME.
+    LifecycleResumeEffect(authSessionManager, financeAuthSessionManager) {
         authSessionManager.checkAutoLockOnTimeout()
+        financeAuthSessionManager?.checkAutoLockOnTimeout()
         currentOnResumeTimeoutCheck?.invoke()
         onPauseOrDispose { }
     }
@@ -126,6 +129,10 @@ internal fun AppLockSecurityGateHost(
             nextDelayMillis = authSessionManager::nextAutoLockDelayMillis,
             checkAutoLockOnTimeout = authSessionManager::checkAutoLockOnTimeout,
         )
+    }
+
+    if (financeAuthSessionManager != null) {
+        FinanceLockAutoLockEffect(financeAuthSessionManager = financeAuthSessionManager)
     }
 
     // Keep FLAG_SECURE active during hydration, whenever whole-app lock is enabled, on PIN storage
@@ -220,6 +227,22 @@ internal fun IncognitoKeyboardTextInputInterceptor(
         interceptor = interceptor,
         content = content,
     )
+}
+
+@Composable
+private fun FinanceLockAutoLockEffect(financeAuthSessionManager: FinanceAuthSessionManager) {
+    val isFinanceLockEnabled by financeAuthSessionManager.isFinanceLockEnabled.collectAsStateWithLifecycle()
+    val hasFinancePinStorageReadError by financeAuthSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
+    val isFinanceUnlocked by financeAuthSessionManager.isFinanceUnlocked.collectAsStateWithLifecycle()
+    val isFinanceLockRequired = isFinanceLockEnabled || hasFinancePinStorageReadError
+
+    LaunchedEffect(isFinanceLockRequired, isFinanceUnlocked, financeAuthSessionManager) {
+        if (!isFinanceLockRequired || !isFinanceUnlocked) return@LaunchedEffect
+        awaitAutoLockDeadline(
+            nextDelayMillis = financeAuthSessionManager::nextAutoLockDelayMillis,
+            checkAutoLockOnTimeout = financeAuthSessionManager::checkAutoLockOnTimeout,
+        )
+    }
 }
 
 @Composable

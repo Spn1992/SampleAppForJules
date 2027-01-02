@@ -311,13 +311,15 @@ internal fun SchedulerViewModel.executeCancelScheduledMessage(scheduleUuid: Stri
         if (isSecurityLocked()) return@runAction
         if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
         if (!deferCommit) {
-            radioDispatcher.cancelScheduledMessage(scheduleUuid)
-            emitStatusFeedback(
-                SchedulerStatusBannerState(
-                    fallbackMessage = appContext.getString(R.string.scheduler_status_cancelled),
-                    statusDisplay = SchedulerStatusMessage.Cancelled,
-                ),
-            )
+            val cancelled = radioDispatcher.cancelScheduledMessage(scheduleUuid)
+            if (cancelled) {
+                emitStatusFeedback(
+                    SchedulerStatusBannerState(
+                        fallbackMessage = appContext.getString(R.string.scheduler_status_cancelled),
+                        statusDisplay = SchedulerStatusMessage.Cancelled,
+                    ),
+                )
+            }
             return@runAction
         }
         val undoAction = undoCoordinator.beginPendingCancel(scheduleUuid) ?: return@runAction

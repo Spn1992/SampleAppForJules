@@ -930,8 +930,8 @@ class PassbookCashWalletBalanceTest {
             maskedSummaryCd.contains("••••"),
         )
 
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(MANUAL_CASH_ACCOUNT_ID)).performClick()
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON).performClick()
-        // Privacy helper shows privacy hint / masks prefilled amount when hideBalances is true
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_PRIVACY_HINT)
             .assertIsDisplayed()
@@ -946,6 +946,7 @@ class PassbookCashWalletBalanceTest {
         assertEquals(0L, savedOpening!!.openingBalancePaise)
 
         // Test clearing opening balance via confirmation dialog
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(MANUAL_CASH_ACCOUNT_ID)).performClick()
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON).performClick()
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_CLEAR_BUTTON)

@@ -288,6 +288,7 @@ class PassbookCopyContrastAndReflowTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun manageAccountsSheet_reflowsCleanlyAt200PercentFontScaleOn320dpWidth() {
         val account =
             FinancialAccountRef(
@@ -301,7 +302,21 @@ class PassbookCopyContrastAndReflowTest {
                 lastSmsTimestampMillis = ZonedDateTime.parse("2026-12-15T10:30:00+05:30").toInstant().toEpochMilli(),
                 lastSmsId = "sms_1",
             )
+        val manualAccount =
+            PassbookManualAccount(
+                accountId = "manual_fd_1",
+                name = "Long Term Fixed Deposit Account",
+                side = PassbookManualAccountSide.ASSET,
+                category = PassbookManualAccountCategory.FIXED_DEPOSIT,
+                currentBalancePaise = 50_000_000L,
+                currencyCode = "INR",
+                note = null,
+                isHidden = false,
+                createdAtEpochMillis = 1_700_000_000_000L,
+                updatedAtEpochMillis = 1_700_000_000_000L,
+            )
         var hideToggleCount = 0
+        var manualHideToggleCount = 0
 
         composeRule.setContent {
             val baseDensity = LocalDensity.current
@@ -321,25 +336,73 @@ class PassbookCopyContrastAndReflowTest {
                             onSetAccountHidden = { _, _ -> hideToggleCount++ },
                             onRestoreAllHiddenAccounts = {},
                             onDismiss = {},
+                            manualAccounts = listOf(manualAccount),
+                            onSetManualAccountHidden = { _, _ -> manualHideToggleCount++ },
                         )
                     }
                 }
             }
         }
 
-        val renameNode = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId))
-        val toggleNode = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(account.accountId))
-        renameNode.performScrollTo().assertIsDisplayed()
-        toggleNode.performScrollTo().assertIsDisplayed()
+        // Inline action buttons are no longer rendered directly in the row
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId)).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(account.accountId)).assertDoesNotExist()
 
+        val labelNode = composeRule.onNodeWithText(account.displayName, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        val optionsNode =
+            composeRule
+                .onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(account.accountId))
+                .performScrollTo()
+                .assertIsDisplayed()
+        val labelBounds = labelNode.getBoundsInRoot()
+        val optionsBounds = optionsNode.getBoundsInRoot()
+        assertTrue("Expected overflow button >= 48dp, got $optionsBounds", optionsBounds.width >= 48.dp && optionsBounds.height >= 48.dp)
+        assertFalse(
+            "Expected account label ($labelBounds) and overflow button ($optionsBounds) not to overlap",
+            labelBounds.overlaps(optionsBounds),
+        )
+
+        optionsNode.performClick()
+        composeRule.waitForIdle()
+        val renameNode = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId)).assertIsDisplayed()
+        val toggleNode = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(account.accountId)).assertIsDisplayed()
         val renameBounds = renameNode.getBoundsInRoot()
         val toggleBounds = toggleNode.getBoundsInRoot()
         assertFalse(
-            "Expected Rename ($renameBounds) and Hide ($toggleBounds) buttons not to overlap",
+            "Expected Rename ($renameBounds) and Hide ($toggleBounds) menu items not to overlap",
             renameBounds.overlaps(toggleBounds),
         )
         toggleNode.performClick()
+        composeRule.waitForIdle()
         assertEquals(1, hideToggleCount)
+
+        // Verify manual account row overflow trigger does not overlap name and triggers action
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.editButton(manualAccount.accountId)).assertDoesNotExist()
+        val manualNameNode = composeRule.onNodeWithText(manualAccount.name, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        val manualOptionsNode =
+            composeRule
+                .onNodeWithTag(PassbookManualAccountsTestTags.optionsButton(manualAccount.accountId))
+                .performScrollTo()
+                .assertIsDisplayed()
+        val manualNameBounds = manualNameNode.getBoundsInRoot()
+        val manualOptionsBounds = manualOptionsNode.getBoundsInRoot()
+        assertTrue(
+            "Expected manual overflow button >= 48dp, got $manualOptionsBounds",
+            manualOptionsBounds.width >= 48.dp && manualOptionsBounds.height >= 48.dp,
+        )
+        assertFalse(
+            "Expected manual account name ($manualNameBounds) and overflow button ($manualOptionsBounds) not to overlap",
+            manualNameBounds.overlaps(manualOptionsBounds),
+        )
+        manualOptionsNode.performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(
+                PassbookManualAccountsTestTags.hideToggleButton(manualAccount.accountId),
+            ).assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, manualHideToggleCount)
     }
 
     @Test

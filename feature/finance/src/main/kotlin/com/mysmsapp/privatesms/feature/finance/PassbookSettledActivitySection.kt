@@ -21,9 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
@@ -43,11 +41,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -70,13 +70,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
@@ -85,6 +85,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectDropdownChip
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
@@ -203,6 +204,7 @@ internal fun LazyListScope.settledActivityItems(
     selectedAccountDisplayName: String? = selectedAccount?.displayName,
     hideBalances: Boolean,
     topPadding: Dp,
+    isFinanceLocked: Boolean = false,
     searchQuery: String = "",
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
@@ -405,6 +407,7 @@ internal fun LazyListScope.settledActivityItems(
             minAmountPaise = minAmountPaise,
             maxAmountPaise = maxAmountPaise,
             hideBalances = hideBalances,
+            isFinanceLocked = isFinanceLocked,
             activeFilterCount = resolvedActiveFilterCount,
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
@@ -818,6 +821,7 @@ internal fun PassbookActivityFiltersBar(
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
     hideBalances: Boolean,
+    isFinanceLocked: Boolean = false,
     activeFilterCount: Int =
         computeFallbackActiveFilterCount(
             searchQuery = searchQuery,
@@ -841,7 +845,12 @@ internal fun PassbookActivityFiltersBar(
     onOpenAmountFilterClick: (() -> Unit)?,
     onClearAllFilters: () -> Unit = {},
 ) {
-    var showFilterSheet by remember { mutableStateOf(false) }
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(isFinanceLocked) {
+        if (isFinanceLocked) {
+            showFilterSheet = false
+        }
+    }
     val hasNonDefaultSort = activitySortOrder != PassbookActivitySortOrder.NEWEST_FIRST
     val isReflowScale = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
 
@@ -910,10 +919,8 @@ internal fun PassbookActivityFiltersBar(
             }
         }
         if (showMultiCurrencySortNote) {
-            Text(
+            AccessibleInlineStatusText(
                 text = stringResource(R.string.passbook_sort_multi_currency_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier =
                     Modifier
                         .padding(horizontal = 16.dp)
@@ -922,7 +929,7 @@ internal fun PassbookActivityFiltersBar(
         }
     }
 
-    if (showFilterSheet) {
+    if (showFilterSheet && !isFinanceLocked) {
         PassbookActivityFilterSheet(
             directionFilter = directionFilter,
             reconciliationFilter = reconciliationFilter,
@@ -967,21 +974,32 @@ private fun PassbookFiltersTriggerPill(
 ) {
     val filtersLabel = stringResource(R.string.passbook_filters_button_label)
     val visibleLabel =
-        if (activeFilterCount > 0) {
-            stringResource(R.string.passbook_filters_button_count_label, activeFilterCount)
-        } else {
-            filtersLabel
+        when {
+            activeFilterCount > 0 ->
+                stringResource(R.string.passbook_filters_button_count_label, activeFilterCount)
+            hasNonDefaultSort ->
+                stringResource(R.string.passbook_filters_button_sorted_label)
+            else -> filtersLabel
         }
     val spokenLabel =
-        if (activeFilterCount > 0) {
-            pluralStringResource(
-                R.plurals.passbook_tab_activity_with_filters_cd,
-                activeFilterCount,
-                filtersLabel,
-                activeFilterCount,
-            )
-        } else {
-            filtersLabel
+        when {
+            activeFilterCount > 0 && hasNonDefaultSort ->
+                pluralStringResource(
+                    R.plurals.passbook_filters_button_count_and_sorted_cd,
+                    activeFilterCount,
+                    visibleLabel,
+                    activeFilterCount,
+                )
+            activeFilterCount > 0 ->
+                pluralStringResource(
+                    R.plurals.passbook_tab_activity_with_filters_cd,
+                    activeFilterCount,
+                    visibleLabel,
+                    activeFilterCount,
+                )
+            hasNonDefaultSort ->
+                stringResource(R.string.passbook_filters_button_sorted_cd, visibleLabel)
+            else -> visibleLabel
         }
     PrivateSmsFilterChip(
         selected = activeFilterCount > 0 || hasNonDefaultSort,
@@ -1122,10 +1140,8 @@ internal fun PassbookActivityFilterSheet(
                 }
             }
             if (showMultiCurrencySortNote) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.passbook_sort_multi_currency_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("passbook_filter_sheet_sort_multi_currency_note"),
                 )
             }
@@ -1264,6 +1280,7 @@ private fun PassbookFilterSheetPrimaryControls(
                         PrivateSmsFilterChip(
                             selected = hasAmountFilter,
                             onClick = onOpenAmountFilterClick,
+                            role = Role.Button,
                             label = { Text(labels.visualLabel) },
                             modifier =
                                 Modifier
@@ -1484,6 +1501,7 @@ private fun PassbookFilterSheetPaymentRailsSection(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun <T> PassbookDropdownFilterChip(
     selectedOption: T,
@@ -1497,72 +1515,26 @@ private fun <T> PassbookDropdownFilterChip(
     onSelectOption: (T) -> Unit,
     menuTestTag: String? = null,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
     val currentLabel = optionLabel(selectedOption)
     val chipLabel = stringResource(chipLabelResId, currentLabel)
     val chipContext = stringResource(chipContextResId)
-    Box {
-        PrivateSmsFilterChip(
-            selected = selectedOption != defaultOption,
-            onClick = { menuExpanded = true },
-            label = { Text(chipLabel) },
-            trailingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.ArrowDropDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                )
-            },
-            modifier =
+    PrivateSmsSingleSelectDropdownChip(
+        selected = selectedOption != defaultOption,
+        label = chipLabel,
+        options = options,
+        selectedOption = selectedOption,
+        optionLabel = optionLabel,
+        onSelectOption = onSelectOption,
+        chipModifier = Modifier.testTag(chipTestTag),
+        menuModifier =
+            if (menuTestTag != null) {
+                Modifier.testTag(menuTestTag)
+            } else {
                 Modifier
-                    .heightIn(min = 48.dp)
-                    .accessibleLabelWithContext(
-                        visibleLabel = chipLabel,
-                        supplementalContext = chipContext,
-                    ).disclosureState(menuExpanded)
-                    .testTag(chipTestTag),
-        )
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            modifier =
-                if (menuTestTag != null) {
-                    Modifier.testTag(menuTestTag)
-                } else {
-                    Modifier
-                },
-        ) {
-            options.forEach { option ->
-                val isSelected = option == selectedOption
-                DropdownMenuItem(
-                    text = { Text(optionLabel(option)) },
-                    leadingIcon =
-                        if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    onClick = {
-                        menuExpanded = false
-                        onSelectOption(option)
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics {
-                                role = Role.RadioButton
-                                selected = isSelected
-                            }.testTag(optionTestTag(option)),
-                )
-            }
-        }
-    }
+            },
+        supplementalContext = chipContext,
+        optionModifier = { option -> Modifier.testTag(optionTestTag(option)) },
+    )
 }
 
 @Suppress("LongMethod", "LongParameterList")
@@ -1587,7 +1559,11 @@ internal fun PassbookAmountFilterDialog(
         normalizedSelectedCurrency
             ?: normalizedAvailableCurrencies.firstOrNull()
             ?: InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
-    var chosenCurrencyCode by remember(initialCurrencyCode, normalizedSelectedCurrency, normalizedAvailableCurrencies) {
+    var chosenCurrencyCode by rememberSaveable(
+        initialCurrencyCode,
+        normalizedSelectedCurrency,
+        normalizedAvailableCurrencies,
+    ) {
         mutableStateOf(initialCurrencyCode)
     }
     val activeCurrencyCode = normalizedSelectedCurrency ?: chosenCurrencyCode

@@ -160,8 +160,8 @@ internal class StreamingDeviceBackupDataSource(
     private var cachedSmsAddressByThreadId: Map<Long, String>? = null
     private var cachedMmsAddressByThreadId: Map<Long, String>? = null
     private var cachedNormalizedAddressByThreadId: Map<Long, String>? = null
-    private var cachedFinanceTransactions: List<FinanceTransactionRecord>? = null
     private var cachedVaultMembershipSnapshot: VaultMembershipSnapshot? = null
+    internal var passbookPageSize: Int = PASSBOOK_BACKUP_PAGE_SIZE
     private var cachedVaultedThreads: List<VaultedThreadEntity>? = null
     private var cachedCaptureSuppressionFilter: CaptureVaultSuppressionFilter? = null
     private var cachedPlaintextSuppressionFilter: TelephonySuppressionFilter? = null
@@ -257,7 +257,6 @@ internal class StreamingDeviceBackupDataSource(
         cachedSmsAddressByThreadId = null
         cachedMmsAddressByThreadId = null
         cachedNormalizedAddressByThreadId = null
-        cachedFinanceTransactions = null
         cachedHiddenMetasByProtocol = null
         cachedSettings = null
         clearCachedSuppressionState()
@@ -929,25 +928,32 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun financeTransactions(): Flow<FinanceTransactionRecord> =
         flow {
-            val cached = if (lightweightWatermarkMode) null else cachedFinanceTransactions
-            if (cached != null) {
-                for (record in cached) {
-                    currentCoroutineContext().ensureActive()
-                    emit(record)
-                }
-                return@flow
-            }
+            val pageSize = passbookPageSize.coerceAtLeast(1)
             val accountsById = database.passbookDao().getAccountsSnapshot().associateBy { it.accountId }
-            val entities = database.passbookDao().getTransactionsSnapshot()
-            val snapshot = ArrayList<FinanceTransactionRecord>(entities.size)
-            for (entity in entities) {
+            val passbookDao = database.passbookDao()
+            var lastOccurredAt: Long? = null
+            var lastId: String? = null
+            while (true) {
                 currentCoroutineContext().ensureActive()
-                val record = entity.toFinanceTransactionRecord(accountsById[entity.accountId])
-                snapshot.add(record)
-                emit(record)
-            }
-            if (!lightweightWatermarkMode) {
-                cachedFinanceTransactions = snapshot
+                val page =
+                    if (lastOccurredAt == null || lastId == null) {
+                        passbookDao.getTransactionsFirstPage(pageSize)
+                    } else {
+                        passbookDao.getTransactionsPageAfter(
+                            afterOccurredAtEpochMillis = lastOccurredAt,
+                            afterId = lastId,
+                            limit = pageSize,
+                        )
+                    }
+                if (page.isEmpty()) break
+                for (entity in page) {
+                    currentCoroutineContext().ensureActive()
+                    emit(entity.toFinanceTransactionRecord(accountsById[entity.accountId]))
+                }
+                val last = page.last()
+                lastOccurredAt = last.occurredAtEpochMillis
+                lastId = last.id
+                if (page.size < pageSize) break
             }
         }
 
@@ -1419,81 +1425,170 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun passbookCsvImportBatches(): Flow<PassbookCsvImportBatchBackupRecord> =
         flow {
-            for (entity in database.passbookCsvImportDao().getAllBatchesSnapshot()) {
+            val pageSize = passbookPageSize.coerceAtLeast(1)
+            val csvDao = database.passbookCsvImportDao()
+            var lastImportedAt: Long? = null
+            var lastBatchId: String? = null
+            while (true) {
                 currentCoroutineContext().ensureActive()
-                emit(
-                    PassbookCsvImportBatchBackupRecord(
-                        batchId = entity.batchId,
-                        fileName = entity.fileName,
-                        sourcePreset = entity.sourcePreset,
-                        totalRows = entity.totalRows,
-                        importedCount = entity.importedCount,
-                        duplicateSkippedCount = entity.duplicateSkippedCount,
-                        errorCount = entity.errorCount,
-                        importedAtEpochMillis = entity.importedAtEpochMillis,
-                    ),
-                )
+                val page =
+                    if (lastImportedAt == null || lastBatchId == null) {
+                        csvDao.getRecentBatchesSnapshot(pageSize)
+                    } else {
+                        csvDao.getBatchesPageAfter(
+                            afterImportedAtEpochMillis = lastImportedAt,
+                            afterBatchId = lastBatchId,
+                            limit = pageSize,
+                        )
+                    }
+                if (page.isEmpty()) break
+                for (entity in page) {
+                    currentCoroutineContext().ensureActive()
+                    emit(
+                        PassbookCsvImportBatchBackupRecord(
+                            batchId = entity.batchId,
+                            fileName = entity.fileName,
+                            sourcePreset = entity.sourcePreset,
+                            totalRows = entity.totalRows,
+                            importedCount = entity.importedCount,
+                            duplicateSkippedCount = entity.duplicateSkippedCount,
+                            errorCount = entity.errorCount,
+                            importedAtEpochMillis = entity.importedAtEpochMillis,
+                        ),
+                    )
+                }
+                val last = page.last()
+                lastImportedAt = last.importedAtEpochMillis
+                lastBatchId = last.batchId
+                if (page.size < pageSize) break
             }
         }
 
     override fun passbookCsvImportedTransactions(): Flow<PassbookCsvImportedTransactionBackupRecord> =
         flow {
-            for (entity in database.passbookCsvImportDao().getAllTransactionsSnapshot()) {
+            val pageSize = passbookPageSize.coerceAtLeast(1)
+            val csvDao = database.passbookCsvImportDao()
+            var lastOccurredAt: Long? = null
+            var lastId: String? = null
+            while (true) {
                 currentCoroutineContext().ensureActive()
-                emit(
-                    PassbookCsvImportedTransactionBackupRecord(
-                        id = entity.id,
-                        batchId = entity.batchId,
-                        rowNumber = entity.rowNumber,
-                        accountId = entity.accountId,
-                        institution = entity.institution,
-                        accountKind = entity.accountKind.name,
-                        last4 = entity.last4,
-                        state = entity.state.name,
-                        rrn = entity.rrn,
-                        merchantRaw = entity.merchantRaw,
-                        merchantNormalized = entity.merchantNormalized,
-                        merchantDisplayName = entity.merchantDisplayName,
-                        amountPaise = entity.amountPaise,
-                        occurredAtEpochMillis = entity.occurredAtEpochMillis,
-                        paymentRail = entity.paymentRail.name,
-                        direction = entity.direction.name,
-                        currencyCode = entity.currencyCode,
-                        categoryName = entity.categoryName,
-                        tagsSerialized = entity.tagsSerialized,
-                        note = entity.note,
-                        createdAtEpochMillis = entity.createdAtEpochMillis,
-                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
-                    ),
-                )
+                val page =
+                    if (lastOccurredAt == null || lastId == null) {
+                        csvDao.getTransactionsFirstPage(pageSize)
+                    } else {
+                        csvDao.getTransactionsPageAfter(
+                            afterOccurredAtEpochMillis = lastOccurredAt,
+                            afterId = lastId,
+                            limit = pageSize,
+                        )
+                    }
+                if (page.isEmpty()) break
+                for (entity in page) {
+                    currentCoroutineContext().ensureActive()
+                    emit(
+                        PassbookCsvImportedTransactionBackupRecord(
+                            id = entity.id,
+                            batchId = entity.batchId,
+                            rowNumber = entity.rowNumber,
+                            accountId = entity.accountId,
+                            institution = entity.institution,
+                            accountKind = entity.accountKind.name,
+                            last4 = entity.last4,
+                            state = entity.state.name,
+                            rrn = entity.rrn,
+                            merchantRaw = entity.merchantRaw,
+                            merchantNormalized = entity.merchantNormalized,
+                            merchantDisplayName = entity.merchantDisplayName,
+                            amountPaise = entity.amountPaise,
+                            occurredAtEpochMillis = entity.occurredAtEpochMillis,
+                            paymentRail = entity.paymentRail.name,
+                            direction = entity.direction.name,
+                            currencyCode = entity.currencyCode,
+                            categoryName = entity.categoryName,
+                            tagsSerialized = entity.tagsSerialized,
+                            note = entity.note,
+                            createdAtEpochMillis = entity.createdAtEpochMillis,
+                            updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        ),
+                    )
+                }
+                val last = page.last()
+                lastOccurredAt = last.occurredAtEpochMillis
+                lastId = last.id
+                if (page.size < pageSize) break
             }
         }
 
     private fun eligiblePassbookReceiptAttachmentEntities(): Flow<PassbookReceiptAttachmentEntity> =
         flow {
-            val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
-            if (entities.isEmpty()) return@flow
-            val candidateTransactionIds =
-                entities
-                    .asSequence()
-                    .map { it.transactionId.trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .toList()
-            if (candidateTransactionIds.isEmpty()) return@flow
-            val activeTransactionIds = loadActiveReceiptParentTransactionIds(candidateTransactionIds)
-            for (entity in entities) {
+            val pageSize = passbookPageSize.coerceAtLeast(1)
+            val receiptDao = database.passbookReceiptAttachmentDao()
+            var cachedManualExpenseIds: Set<String>? = null
+            var lastCreatedAt: Long? = null
+            var lastAttachmentId: String? = null
+            while (true) {
                 currentCoroutineContext().ensureActive()
-                if (entity.transactionId.trim() !in activeTransactionIds) {
-                    continue
+                val page =
+                    fetchReceiptAttachmentPage(
+                        receiptDao = receiptDao,
+                        lastCreatedAt = lastCreatedAt,
+                        lastAttachmentId = lastAttachmentId,
+                        pageSize = pageSize,
+                    )
+                if (page.isEmpty()) break
+                val candidateTransactionIds =
+                    page
+                        .asSequence()
+                        .map { it.transactionId.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .toList()
+                val activeTransactionIds =
+                    loadActiveReceiptParentTransactionIds(
+                        candidateTransactionIds = candidateTransactionIds,
+                        loadManualExpenseIds = {
+                            cachedManualExpenseIds ?: loadManualCashExpenseIds().also {
+                                cachedManualExpenseIds = it
+                            }
+                        },
+                    )
+                for (entity in page) {
+                    currentCoroutineContext().ensureActive()
+                    if (isEligibleReceiptAttachment(entity, activeTransactionIds)) {
+                        emit(entity)
+                    }
                 }
-                val expectedSha256Hex = entity.sha256Hex
-                if (expectedSha256Hex.isBlank() || expectedSha256Hex.trim() != expectedSha256Hex) {
-                    continue
-                }
-                emit(entity)
+                val last = page.last()
+                lastCreatedAt = last.createdAtEpochMillis
+                lastAttachmentId = last.attachmentId
+                if (page.size < pageSize) break
             }
         }
+
+    private suspend fun fetchReceiptAttachmentPage(
+        receiptDao: com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentDao,
+        lastCreatedAt: Long?,
+        lastAttachmentId: String?,
+        pageSize: Int,
+    ): List<PassbookReceiptAttachmentEntity> =
+        if (lastCreatedAt == null || lastAttachmentId == null) {
+            receiptDao.getFirstPage(pageSize)
+        } else {
+            receiptDao.getPageAfter(
+                afterCreatedAtEpochMillis = lastCreatedAt,
+                afterAttachmentId = lastAttachmentId,
+                limit = pageSize,
+            )
+        }
+
+    private fun isEligibleReceiptAttachment(
+        entity: PassbookReceiptAttachmentEntity,
+        activeTransactionIds: Set<String>,
+    ): Boolean {
+        if (entity.transactionId.trim() !in activeTransactionIds) return false
+        val expectedSha256Hex = entity.sha256Hex
+        return expectedSha256Hex.isNotBlank() && expectedSha256Hex.trim() == expectedSha256Hex
+    }
 
     override fun passbookReceiptAttachmentMetadata(): Flow<PassbookReceiptAttachmentWatermarkMetadata> =
         flow {
@@ -1554,7 +1649,10 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
-    private suspend fun loadActiveReceiptParentTransactionIds(candidateTransactionIds: List<String>): Set<String> {
+    private suspend fun loadActiveReceiptParentTransactionIds(
+        candidateTransactionIds: List<String>,
+        loadManualExpenseIds: suspend () -> Set<String>,
+    ): Set<String> {
         if (candidateTransactionIds.isEmpty()) return emptySet()
         val activeIds = HashSet<String>(candidateTransactionIds.size)
         currentCoroutineContext().ensureActive()
@@ -1572,15 +1670,19 @@ internal class StreamingDeviceBackupDataSource(
         if (remainingAfterCsv.isEmpty()) return activeIds
 
         currentCoroutineContext().ensureActive()
+        activeIds.addAll(loadManualExpenseIds())
+        return activeIds
+    }
+
+    private suspend fun loadManualCashExpenseIds(): Set<String> {
         val rawManualExpenses =
             database
                 .appMetadataDao()
                 .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)
                 ?.metadataValue
-        for (cashExpense in PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(rawManualExpenses)) {
-            activeIds.add(cashExpense.id.trim())
-        }
-        return activeIds
+        return PassbookLocalMetadataJsonCodec
+            .decodeManualCashExpenses(rawManualExpenses)
+            .mapTo(HashSet()) { it.id.trim() }
     }
 
     override fun passbookSmartReminders(): Flow<PassbookSmartReminderBackupRecord> =
@@ -1903,6 +2005,7 @@ internal class StreamingDeviceBackupDataSource(
         private const val HIDDEN_PAGE_SIZE = 100
         private const val SMS_AUDIT_BATCH_SIZE = 250
         private const val TOMBSTONE_PAGE_SIZE = 250
+        internal const val PASSBOOK_BACKUP_PAGE_SIZE = 200
         private const val THREAD_KEY_PREFIX = "thread:"
     }
 }

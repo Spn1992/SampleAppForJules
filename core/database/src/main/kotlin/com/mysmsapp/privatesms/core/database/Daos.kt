@@ -1081,6 +1081,30 @@ interface PassbookDao {
     @Query(
         """
         SELECT * FROM financial_transactions
+        ORDER BY occurredAtEpochMillis DESC, id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getTransactionsFirstPage(limit: Int): List<FinancialTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM financial_transactions
+        WHERE occurredAtEpochMillis < :afterOccurredAtEpochMillis
+           OR (occurredAtEpochMillis = :afterOccurredAtEpochMillis AND id < :afterId)
+        ORDER BY occurredAtEpochMillis DESC, id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getTransactionsPageAfter(
+        afterOccurredAtEpochMillis: Long,
+        afterId: String,
+        limit: Int,
+    ): List<FinancialTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM financial_transactions
         WHERE occurredAtEpochMillis >= :startInclusiveMillis
           AND occurredAtEpochMillis < :endExclusiveMillis
         ORDER BY occurredAtEpochMillis DESC

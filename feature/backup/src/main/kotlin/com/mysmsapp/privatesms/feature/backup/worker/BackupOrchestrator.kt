@@ -543,19 +543,15 @@ class BackupOrchestrator
                                             referencedMmsProviderIds = referencedMmsProviderIds,
                                         )
                                     }
-                                    val financeTransactions =
-                                        if (contentSelection.includeFinance) {
-                                            dataSource.financeTransactions().toList()
-                                        } else {
-                                            emptyList()
+                                    if (contentSelection.includeFinance) {
+                                        dataSource.financeTransactions().collect { finance ->
+                                            currentCoroutineContext().ensureActive()
+                                            collectFinanceReferencedProviderIds(
+                                                finance = finance,
+                                                referencedSmsProviderIds = referencedSmsProviderIds,
+                                                referencedMmsProviderIds = referencedMmsProviderIds,
+                                            )
                                         }
-                                    for (finance in financeTransactions) {
-                                        currentCoroutineContext().ensureActive()
-                                        collectFinanceReferencedProviderIds(
-                                            finance = finance,
-                                            referencedSmsProviderIds = referencedSmsProviderIds,
-                                            referencedMmsProviderIds = referencedMmsProviderIds,
-                                        )
                                     }
                                     val reminderSourceMessageIds = HashMap<String, Long>()
                                     val reminderLifecycleById =
@@ -941,7 +937,7 @@ class BackupOrchestrator
                                         }
                                     }
                                     if (contentSelection.includeFinance) {
-                                        for (finance in financeTransactions) {
+                                        dataSource.financeTransactions().collect { finance ->
                                             currentCoroutineContext().ensureActive()
                                             val enrichedRecord =
                                                 enrichFinanceRecord(
@@ -957,7 +953,7 @@ class BackupOrchestrator
                                                     exportedMmsProviderIds = exportedMmsProviderIds,
                                                 )
                                             ) {
-                                                continue
+                                                return@collect
                                             }
                                             ndjsonWriter.writeRecord(enrichedRecord)
                                             financeRecordCount++

@@ -43,12 +43,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -66,7 +64,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -146,6 +143,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectDropdownChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
@@ -155,7 +153,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
-import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -937,16 +934,17 @@ fun PassbookScreen(
     var pendingCsvScopeName by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingExportFormatName by rememberSaveable { mutableStateOf<String?>(null) }
     var localCsvExportFeedbackKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAmountFilterDialog by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.isFinanceLocked) {
         if (state.isFinanceLocked) {
             showLocalExportDialog = false
             pendingCsvScopeName = null
             pendingExportFormatName = null
             localCsvExportFeedbackKey = null
+            showAmountFilterDialog = false
         }
     }
     var showCustomRangeDialog by remember { mutableStateOf(false) }
-    var showAmountFilterDialog by remember { mutableStateOf(false) }
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
     var showFinancialMonthStartDayDialog by remember { mutableStateOf(false) }
     var managingRecurringCommitment by remember { mutableStateOf<PassbookRecurringBillItem?>(null) }
@@ -2397,6 +2395,7 @@ fun PassbookScreen(
                                 selectedAccountDisplayName = selectedAccountDisplayName,
                                 hideBalances = hideBalances,
                                 topPadding = 4.dp,
+                                isFinanceLocked = state.isFinanceLocked,
                                 duplicateCandidateCount = visibleDuplicateBannerCount,
                                 mergedDuplicateCount =
                                     if (!state.isFinanceLocked) {
@@ -4697,7 +4696,6 @@ private fun PassbookPeriodHeaderCard(
         )
     val prevCdRes = periodNavigationCdRes(periodScope, isNext = false)
     val nextCdRes = periodNavigationCdRes(periodScope, isNext = true)
-    val isReflowScale = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -4708,73 +4706,80 @@ private fun PassbookPeriodHeaderCard(
                 .fillMaxWidth()
                 .testTag("passbook_period_header_card"),
     ) {
-        if (isReflowScale) {
-            FlowRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (periodLabel.isNotBlank()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isReflowLayout =
+                shouldReflowAdaptiveLayout(
+                    maxWidth = maxWidth,
+                    fontScale = LocalDensity.current.fontScale,
+                )
+            if (isReflowLayout) {
+                FlowRow(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (periodLabel.isNotBlank()) {
+                        Text(
+                            text = periodLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("passbook_period_header_label"),
+                        )
+                    }
+                    PassbookPeriodHeaderControls(
+                        periodLabel = periodLabel,
+                        financialMonthStartDay = financialMonthStartDay,
+                        periodScope = periodScope,
+                        canNavigatePreviousPeriod = canNavigatePreviousPeriod,
+                        canNavigateNextPeriod = canNavigateNextPeriod,
+                        prevCdRes = prevCdRes,
+                        nextCdRes = nextCdRes,
+                        onPreviousPeriodClick = onPreviousPeriodClick,
+                        onNextPeriodClick = onNextPeriodClick,
+                        onSelectPeriodScopeKind = onSelectPeriodScopeKind,
+                        onEditCustomRangeClick = onEditCustomRangeClick,
+                        onOpenCycleStartDayPicker = onOpenCycleStartDayPicker,
+                    )
+                }
+            } else {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = periodLabel,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("passbook_period_header_label"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .testTag("passbook_period_header_label"),
+                    )
+                    PassbookPeriodHeaderControls(
+                        periodLabel = periodLabel,
+                        financialMonthStartDay = financialMonthStartDay,
+                        periodScope = periodScope,
+                        canNavigatePreviousPeriod = canNavigatePreviousPeriod,
+                        canNavigateNextPeriod = canNavigateNextPeriod,
+                        prevCdRes = prevCdRes,
+                        nextCdRes = nextCdRes,
+                        onPreviousPeriodClick = onPreviousPeriodClick,
+                        onNextPeriodClick = onNextPeriodClick,
+                        onSelectPeriodScopeKind = onSelectPeriodScopeKind,
+                        onEditCustomRangeClick = onEditCustomRangeClick,
+                        onOpenCycleStartDayPicker = onOpenCycleStartDayPicker,
                     )
                 }
-                PassbookPeriodHeaderControls(
-                    periodLabel = periodLabel,
-                    financialMonthStartDay = financialMonthStartDay,
-                    periodScope = periodScope,
-                    canNavigatePreviousPeriod = canNavigatePreviousPeriod,
-                    canNavigateNextPeriod = canNavigateNextPeriod,
-                    prevCdRes = prevCdRes,
-                    nextCdRes = nextCdRes,
-                    onPreviousPeriodClick = onPreviousPeriodClick,
-                    onNextPeriodClick = onNextPeriodClick,
-                    onSelectPeriodScopeKind = onSelectPeriodScopeKind,
-                    onEditCustomRangeClick = onEditCustomRangeClick,
-                    onOpenCycleStartDayPicker = onOpenCycleStartDayPicker,
-                )
-            }
-        } else {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = periodLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .testTag("passbook_period_header_label"),
-                )
-                PassbookPeriodHeaderControls(
-                    periodLabel = periodLabel,
-                    financialMonthStartDay = financialMonthStartDay,
-                    periodScope = periodScope,
-                    canNavigatePreviousPeriod = canNavigatePreviousPeriod,
-                    canNavigateNextPeriod = canNavigateNextPeriod,
-                    prevCdRes = prevCdRes,
-                    nextCdRes = nextCdRes,
-                    onPreviousPeriodClick = onPreviousPeriodClick,
-                    onNextPeriodClick = onNextPeriodClick,
-                    onSelectPeriodScopeKind = onSelectPeriodScopeKind,
-                    onEditCustomRangeClick = onEditCustomRangeClick,
-                    onOpenCycleStartDayPicker = onOpenCycleStartDayPicker,
-                )
             }
         }
     }
@@ -4797,98 +4802,62 @@ private fun PassbookPeriodHeaderControls(
     onOpenCycleStartDayPicker: () -> Unit,
 ) {
     val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
-    var scopeMenuExpanded by remember { mutableStateOf(false) }
     val currentScopeLabel = stringResource(periodScopeKindLabelRes(periodScope.kind))
+    val scopeMenuContext = stringResource(R.string.passbook_period_scope_menu_context)
     val hasCustomCycle =
         periodScope is PassbookPeriodScope.Month &&
             normalizedStartDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            PrivateSmsFilterChip(
-                selected = periodScope.kind != PassbookPeriodScopeKind.MONTH || hasCustomCycle,
-                onClick = { scopeMenuExpanded = true },
-                role = Role.Button,
-                label = { Text(currentScopeLabel) },
-                trailingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.ArrowDropDown,
-                        contentDescription = null,
-                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                    )
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .accessibleLabelWithContext(
-                            visibleLabel = currentScopeLabel,
-                            supplementalContext = "period scope and cycle",
-                        ).disclosureState(scopeMenuExpanded)
-                        .testTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON),
-            )
-            DropdownMenu(
-                expanded = scopeMenuExpanded,
-                onDismissRequest = { scopeMenuExpanded = false },
-                modifier = Modifier.testTag(PassbookPeriodHeaderTestTags.SCOPE_MENU),
-            ) {
-                PassbookPeriodScopeKind.entries.forEach { kind ->
-                    val isSelected = periodScope.kind == kind
-                    DropdownMenuItem(
-                        text = { Text(stringResource(periodScopeKindLabelRes(kind))) },
-                        leadingIcon =
-                            if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                        onClick = {
-                            scopeMenuExpanded = false
-                            onSelectPeriodScopeKind(kind)
-                        },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    role = Role.RadioButton
-                                    selected = isSelected
-                                }.testTag("passbook_period_scope_${kind.name}"),
-                    )
-                }
+    FlowRow(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        PrivateSmsSingleSelectDropdownChip(
+            selected = periodScope.kind != PassbookPeriodScopeKind.MONTH || hasCustomCycle,
+            label = currentScopeLabel,
+            options = PassbookPeriodScopeKind.entries,
+            selectedOption = periodScope.kind,
+            optionLabel = { kind -> stringResource(periodScopeKindLabelRes(kind)) },
+            onSelectOption = onSelectPeriodScopeKind,
+            chipModifier = Modifier.testTag(PassbookPeriodHeaderTestTags.SCOPE_MENU_BUTTON),
+            menuModifier = Modifier.testTag(PassbookPeriodHeaderTestTags.SCOPE_MENU),
+            supplementalContext = scopeMenuContext,
+            optionModifier = { kind -> Modifier.testTag("passbook_period_scope_${kind.name}") },
+            trailingMenuContent =
                 if (periodScope is PassbookPeriodScope.Month) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    val cycleChipLabel = stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay)
-                    val cycleChipContext = stringResource(R.string.passbook_cycle_start_day_chip_cd)
-                    DropdownMenuItem(
-                        text = { Text(cycleChipLabel) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.DateRange,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        onClick = {
-                            scopeMenuExpanded = false
-                            onOpenCycleStartDayPicker()
-                        },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics { role = Role.Button }
-                                .accessibleLabelWithContext(
-                                    visibleLabel = cycleChipLabel,
-                                    supplementalContext = cycleChipContext,
-                                ).testTag("passbook_cycle_start_day_chip"),
-                    )
-                }
-            }
-        }
+                    { dismissMenu ->
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val cycleChipLabel =
+                            stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay)
+                        val cycleChipContext =
+                            stringResource(R.string.passbook_cycle_start_day_chip_cd)
+                        DropdownMenuItem(
+                            text = { Text(cycleChipLabel) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.DateRange,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            onClick = {
+                                dismissMenu()
+                                onOpenCycleStartDayPicker()
+                            },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics { role = Role.Button }
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = cycleChipLabel,
+                                        supplementalContext = cycleChipContext,
+                                    ).testTag("passbook_cycle_start_day_chip"),
+                        )
+                    }
+                } else {
+                    null
+                },
+        )
         if (periodScope is PassbookPeriodScope.CustomRange) {
             IconButton(
                 onClick = onEditCustomRangeClick,
@@ -7764,45 +7733,59 @@ private fun TransactionDetailMoreDetailsSection(
                         stateDescription = toggleStateDesc
                     }.testTag("detail_more_details_toggle"),
         ) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val fontScale = LocalDensity.current.fontScale
+                val summaryMaxLines =
+                    adaptiveMaxLines(
+                        fontScale = fontScale,
+                        availableWidth = maxWidth,
+                        standardMaxLines = 2,
+                    )
+                val summaryOverflow =
+                    adaptiveTextOverflow(
+                        fontScale = fontScale,
+                        availableWidth = maxWidth,
+                    )
+                Row(
                     modifier =
                         Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(R.string.passbook_detail_more_details_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("detail_more_details_summary"),
+                    Column(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_detail_more_details_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = summaryMaxLines,
+                            overflow = summaryOverflow,
+                            modifier = Modifier.testTag("detail_more_details_summary"),
+                        )
+                    }
+                    Icon(
+                        imageVector =
+                            if (expanded) {
+                                Icons.Filled.ExpandLess
+                            } else {
+                                Icons.Filled.ExpandMore
+                            },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Icon(
-                    imageVector =
-                        if (expanded) {
-                            Icons.Filled.ExpandLess
-                        } else {
-                            Icons.Filled.ExpandMore
-                        },
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
 

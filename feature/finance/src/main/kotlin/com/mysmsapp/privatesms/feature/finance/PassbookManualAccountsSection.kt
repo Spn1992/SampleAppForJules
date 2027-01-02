@@ -1,13 +1,22 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -15,12 +24,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -28,7 +39,9 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 
 internal object PassbookManualAccountsTestTags {
     const val SECTION = "passbook_manual_accounts_section"
@@ -52,6 +65,8 @@ internal object PassbookManualAccountsTestTags {
     fun categoryChip(category: PassbookManualAccountCategory): String = "passbook_manual_accounts_category_${category.storageValue}"
 
     fun accountRow(accountId: String): String = "passbook_manual_account_row_$accountId"
+
+    fun optionsButton(accountId: String): String = "passbook_manual_account_options_$accountId"
 
     fun editButton(accountId: String): String = "passbook_manual_account_edit_$accountId"
 
@@ -100,11 +115,10 @@ internal fun PassbookManualAccountsSection(
                 .testTag(PassbookManualAccountsTestTags.SECTION),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = stringResource(R.string.passbook_manual_accounts_section_title),
+        SectionHeader(
+            title = stringResource(R.string.passbook_manual_accounts_section_title),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() },
         )
         Text(
             text = stringResource(R.string.passbook_manual_accounts_section_subtitle),
@@ -399,6 +413,8 @@ private fun ManualAccountListRow(
             else -> MaterialTheme.colorScheme.primary
         }
 
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Column(
         modifier =
             Modifier
@@ -407,52 +423,146 @@ private fun ManualAccountListRow(
                 .testTag(PassbookManualAccountsTestTags.accountRow(account.accountId)),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        FlowRow(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = account.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color =
-                        if (account.isHidden) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                )
-                val meta =
-                    buildString {
-                        append(sideLabel)
-                        append(" · ")
-                        append(account.category.defaultLabel)
-                        if (account.isHidden) {
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = account.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color =
+                            if (account.isHidden) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                    )
+                    val meta =
+                        buildString {
+                            append(sideLabel)
                             append(" · ")
-                            append(stringResource(R.string.passbook_manual_accounts_hidden_badge))
+                            append(account.category.defaultLabel)
+                            if (account.isHidden) {
+                                append(" · ")
+                                append(stringResource(R.string.passbook_manual_accounts_hidden_badge))
+                            }
                         }
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (account.side == PassbookManualAccountSide.LIABILITY) {
+                        ManualAccountLiabilityTermsSummary(
+                            account = account,
+                            hideBalances = hideBalances,
+                        )
                     }
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                }
+                PassbookMaskedAmountText(
+                    paise = account.currentBalancePaise,
+                    hideBalances = hideBalances,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = balanceColor,
                 )
-                if (account.side == PassbookManualAccountSide.LIABILITY) {
-                    ManualAccountLiabilityTermsSummary(
-                        account = account,
-                        hideBalances = hideBalances,
+            }
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .disclosureState(menuExpanded)
+                            .testTag(PassbookManualAccountsTestTags.optionsButton(account.accountId)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = stringResource(R.string.passbook_manual_accounts_options_cd, account.name),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    val editCd = stringResource(R.string.passbook_manual_accounts_edit_action_cd, account.name)
+                    DropdownMenuItem(
+                        text = { Text(text = stringResource(R.string.passbook_manual_accounts_edit_cta)) },
+                        onClick = {
+                            menuExpanded = false
+                            onEdit()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = editCd
+                                }.testTag(PassbookManualAccountsTestTags.editButton(account.accountId)),
+                    )
+                    val toggleHiddenCd =
+                        stringResource(
+                            if (account.isHidden) {
+                                R.string.passbook_manual_accounts_restore_action_cd
+                            } else {
+                                R.string.passbook_manual_accounts_hide_action_cd
+                            },
+                            account.name,
+                        )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text =
+                                    if (account.isHidden) {
+                                        stringResource(R.string.passbook_manual_accounts_restore_cta)
+                                    } else {
+                                        stringResource(R.string.passbook_manual_accounts_hide_cta)
+                                    },
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleHidden()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = toggleHiddenCd
+                                }.testTag(PassbookManualAccountsTestTags.hideToggleButton(account.accountId)),
+                    )
+                    val deleteCd = stringResource(R.string.passbook_manual_accounts_delete_action_cd, account.name)
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.passbook_manual_accounts_delete_cta),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = deleteCd
+                                }.testTag(PassbookManualAccountsTestTags.deleteButton(account.accountId)),
                     )
                 }
             }
-            PassbookMaskedAmountText(
-                paise = account.currentBalancePaise,
-                hideBalances = hideBalances,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = balanceColor,
-            )
         }
         account.note?.takeIf { it.isNotBlank() }?.let { note ->
             Text(
@@ -460,49 +570,6 @@ private fun ManualAccountListRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TextButton(
-                onClick = onEdit,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookManualAccountsTestTags.editButton(account.accountId)),
-            ) {
-                Text(text = stringResource(R.string.passbook_manual_accounts_edit_cta))
-            }
-            TextButton(
-                onClick = onToggleHidden,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookManualAccountsTestTags.hideToggleButton(account.accountId)),
-            ) {
-                Text(
-                    text =
-                        if (account.isHidden) {
-                            stringResource(R.string.passbook_manual_accounts_restore_cta)
-                        } else {
-                            stringResource(R.string.passbook_manual_accounts_hide_cta)
-                        },
-                )
-            }
-            TextButton(
-                onClick = onDelete,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookManualAccountsTestTags.deleteButton(account.accountId)),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_manual_accounts_delete_cta),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
         }
     }
 }

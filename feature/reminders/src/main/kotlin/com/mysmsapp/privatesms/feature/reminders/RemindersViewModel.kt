@@ -1861,12 +1861,6 @@ private fun mapNeedsAttentionMessages(
     }
 }
 
-private fun FinanceAuthSessionManager.isCurrentlyLocked(): Boolean {
-    val hydrated = isAuthStateHydrated.value
-    val effectiveLockEnabled = isFinanceLockEnabled.value || hasPinStorageReadError.value
-    return !hydrated || (effectiveLockEnabled && !isFinanceUnlocked.value)
-}
-
 private fun resolvePrimarySchedule(bundle: ReminderWithSchedules): ReminderScheduleEntity? =
     bundle.schedules
         .filter { it.firedAtEpochMillis == null }

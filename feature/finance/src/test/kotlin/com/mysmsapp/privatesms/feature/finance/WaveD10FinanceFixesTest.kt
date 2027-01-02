@@ -424,6 +424,8 @@ class WaveD10FinanceFixesTest {
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountOptionsButton(hdfcAccountId)).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(hdfcAccountId)).performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             ShadowLooper.idleMainLooper()

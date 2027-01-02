@@ -34,9 +34,13 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +49,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +75,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -898,6 +905,98 @@ fun <T> PrivateSmsSingleSelectChipGroup(
     ) {
         items(items = items, key = key) { item ->
             DefaultSingleSelectChipGroupScope.itemContent(item)
+        }
+    }
+}
+
+/**
+ * Shared accessible single-select dropdown chip primitive satisfying WCAG 2.2 SC 1.3.1
+ * (Techniques G115, ARIA17) and SC 4.1.2 (Techniques G135, G10).
+ *
+ * Renders a [PrivateSmsFilterChip] trigger with [Role.Button], `heightIn(min = 48.dp)`,
+ * label-first [Modifier.accessibleLabelWithContext], and [Modifier.disclosureState]. Inside the
+ * anchored [DropdownMenu], wraps strictly the mutually exclusive [Role.RadioButton]
+ * [DropdownMenuItem] entries in `Column(modifier = Modifier.selectableGroup())` while rendering
+ * any optional [trailingMenuContent] outside the `selectableGroup()` subtree so companion actions
+ * are never announced as radio options.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun <T> PrivateSmsSingleSelectDropdownChip(
+    selected: Boolean,
+    label: String,
+    options: List<T>,
+    selectedOption: T,
+    optionLabel: @Composable (T) -> String,
+    onSelectOption: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    chipModifier: Modifier = Modifier,
+    menuModifier: Modifier = Modifier,
+    supplementalContext: String? = null,
+    optionModifier: (T) -> Modifier = { Modifier },
+    trailingMenuContent: (@Composable ColumnScope.(dismissMenu: () -> Unit) -> Unit)? = null,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val dismissMenu: () -> Unit = { menuExpanded = false }
+
+    Box(modifier = modifier) {
+        PrivateSmsFilterChip(
+            selected = selected,
+            onClick = { menuExpanded = true },
+            role = Role.Button,
+            label = { Text(label) },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDropDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                )
+            },
+            modifier =
+                chipModifier
+                    .heightIn(min = 48.dp)
+                    .accessibleLabelWithContext(
+                        visibleLabel = label,
+                        supplementalContext = supplementalContext,
+                    ).disclosureState(menuExpanded),
+        )
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = dismissMenu,
+            modifier = menuModifier,
+        ) {
+            Column(modifier = Modifier.selectableGroup()) {
+                options.forEach { option ->
+                    val isSelected = option == selectedOption
+                    DropdownMenuItem(
+                        text = { Text(optionLabel(option)) },
+                        leadingIcon =
+                            if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        onClick = {
+                            dismissMenu()
+                            onSelectOption(option)
+                        },
+                        modifier =
+                            optionModifier(option)
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    role = Role.RadioButton
+                                    this.selected = isSelected
+                                },
+                    )
+                }
+            }
+            trailingMenuContent?.invoke(this, dismissMenu)
         }
     }
 }

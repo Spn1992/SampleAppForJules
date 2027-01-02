@@ -23,6 +23,8 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -109,6 +111,58 @@ class PassbookViewModelVaultIsolationTest {
                     viewModel.uiState.first { it.cardBillDueByAccountId.isEmpty() }
                 }
             assertEquals(emptyMap<String, CardBillDueSummary>(), failClosedState.cardBillDueByAccountId)
+        }
+
+    @Test
+    fun expiredFinanceSessionReportsLockedAndBlocksProtectedMutationsWithoutTimerTick() =
+        runTest {
+            var nowMillis = istEpoch(2026, 3, 10)
+            val timeoutMillis = FinanceAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+            val financeAuth =
+                FinanceAuthSessionManager(
+                    clockMillis = { nowMillis },
+                    inactivityTimeoutMillis = timeoutMillis,
+                    pbkdf2Iterations = 10_000,
+                ).apply {
+                    configureFinancePin("2468".toCharArray())
+                    setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+                }
+
+            val activeViewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = nowMillis,
+                    engine = PassbookLedgerEngine(),
+                    repository = null,
+                    financeAuthSessionManager = financeAuth,
+                    defaultDispatcher = testDispatcher,
+                    ioDispatcher = testDispatcher,
+                    localMetadataStore = InMemoryPassbookLocalMetadataStore(),
+                )
+            assertFalse(activeViewModel.uiState.value.isFinanceLocked)
+
+            // Expire session without invoking checkAutoLockOnTimeout() or any UI timer.
+            nowMillis += timeoutMillis
+
+            // Protected mutations on an already-mounted ViewModel must fail closed immediately.
+            activeViewModel.openExportCsvDialog()
+            assertFalse(activeViewModel.uiState.value.showExportCsvDialog)
+
+            activeViewModel.setFinanceLockEnabled(enabled = false)
+            assertTrue(financeAuth.isFinanceLockEnabled.value)
+            assertFalse(financeAuth.isFinanceUnlocked.value)
+
+            // A freshly created ViewModel also observes the expired session as locked immediately.
+            val freshViewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = nowMillis,
+                    engine = PassbookLedgerEngine(),
+                    repository = null,
+                    financeAuthSessionManager = financeAuth,
+                    defaultDispatcher = testDispatcher,
+                    ioDispatcher = testDispatcher,
+                    localMetadataStore = InMemoryPassbookLocalMetadataStore(),
+                )
+            assertTrue(freshViewModel.uiState.value.isFinanceLocked)
         }
 
     private suspend fun seedCardBillReminders(now: Long) {

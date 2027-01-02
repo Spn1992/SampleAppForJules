@@ -34,7 +34,6 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
-import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.feature.finance.LocalPassbookReceiptHostCallbacks
 import com.mysmsapp.privatesms.feature.finance.LocalPassbookReceiptPickerGraceCallbacks
@@ -810,14 +809,6 @@ private fun FinancePassbookLifecycleEffects(
             lifecycleOwner.lifecycle.removeObserver(observer)
             financeAuthSessionManager.lockSession()
         }
-    }
-
-    LaunchedEffect(isFinanceUnlocked, isFinanceLockEnabled, financeAuthSessionManager) {
-        if (!isFinanceUnlocked || !isFinanceLockEnabled) return@LaunchedEffect
-        awaitAutoLockDeadline(
-            nextDelayMillis = financeAuthSessionManager::nextAutoLockDelayMillis,
-            checkAutoLockOnTimeout = financeAuthSessionManager::checkAutoLockOnTimeout,
-        )
     }
 
     var wasFinanceUnlocked by remember { mutableStateOf(isFinanceUnlocked) }

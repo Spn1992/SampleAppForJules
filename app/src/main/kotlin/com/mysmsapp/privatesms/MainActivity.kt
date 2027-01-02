@@ -1221,12 +1221,12 @@ class MainActivity : FragmentActivity() {
 
                 AppLockSecurityGateHost(
                     authSessionManager = authSessionManager,
+                    financeAuthSessionManager = financeAuthSessionManager.get(),
                     securityPreferencesStore = securityPreferencesStore,
                     biometricAuthenticator = vaultBiometricAuthenticator,
                     appName = bootstrapMetadata.appName,
                     presentation = AppLockGatePresentation.OVERLAY,
                     extraTimerActive = isVaultUnlocked,
-                    onResumeTimeoutCheck = { financeAuthSessionManager.get().checkAutoLockOnTimeout() },
                     bypassGate = shouldShowDatabaseRecovery,
                     isAdditionalLoadingActive = onboardingState == OnboardingCompletionState.Loading,
                     loadingContent = {

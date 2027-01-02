@@ -1160,6 +1160,10 @@ class ScheduledSmsRadioDispatcher(
             withMessageDispatchLock(canonicalUuid) {
                 val dao = ledgerDaoProvider.get()
                 val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                if (isVaultLockedForMutation() && isMessageVaulted(dao, existing.message)) {
+                    suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                    return@withMessageDispatchLock null
+                }
                 val existingState =
                     runCatching { ScheduledMessageState.valueOf(existing.message.state) }
                         .getOrDefault(ScheduledMessageState.SCHEDULED)
@@ -1196,6 +1200,10 @@ class ScheduledSmsRadioDispatcher(
             withMessageDispatchLock(canonicalUuid) {
                 val dao = ledgerDaoProvider.get()
                 val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                if (isVaultLockedForMutation() && isMessageVaulted(dao, existing.message)) {
+                    suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                    return@withMessageDispatchLock null
+                }
                 if (existing.message.state != ScheduledMessageState.PAUSED.name) {
                     return@withMessageDispatchLock null
                 }
@@ -1240,6 +1248,10 @@ class ScheduledSmsRadioDispatcher(
             withMessageDispatchLock(canonicalUuid) {
                 val dao = ledgerDaoProvider.get()
                 val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                if (isVaultLockedForMutation() && isMessageVaulted(dao, existing.message)) {
+                    suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                    return@withMessageDispatchLock null
+                }
                 val existingState =
                     runCatching { ScheduledMessageState.valueOf(existing.message.state) }
                         .getOrDefault(ScheduledMessageState.SCHEDULED)
@@ -1897,28 +1909,67 @@ class ScheduledSmsRadioDispatcher(
     suspend fun cancelScheduledMessage(
         scheduleUuid: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ) = withContext(ioDispatcher) {
+    ): Boolean =
+        withContext(ioDispatcher) {
+            val canonicalUuid =
+                runCatching {
+                    UUID.fromString(scheduleUuid).toString().lowercase()
+                }.getOrNull() ?: return@withContext false
+            withMessageDispatchLock(canonicalUuid) {
+                val dao = ledgerDaoProvider.get()
+                val existing = dao.getWithParts(canonicalUuid)
+                val isAuthorizedPendingCancel = canonicalUuid in pendingCancelSuppressionUuids
+                if (!isAuthorizedPendingCancel && existing != null) {
+                    if (isVaultLockedForMutation() && isMessageVaulted(dao, existing.message)) {
+                        suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                        return@withMessageDispatchLock false
+                    }
+                }
+                deleteScheduledMessageLocked(
+                    dao = dao,
+                    canonicalUuid = canonicalUuid,
+                    nowEpochMillis = nowEpochMillis,
+                )
+                true
+            }
+        }
+
+    private suspend fun cancelScheduledMessageUnchecked(
+        scheduleUuid: String,
+        nowEpochMillis: Long,
+    ) {
         val canonicalUuid =
             runCatching {
                 UUID.fromString(scheduleUuid).toString().lowercase()
-            }.getOrNull() ?: return@withContext
+            }.getOrNull() ?: return
         withMessageDispatchLock(canonicalUuid) {
-            pendingCancelSuppressionUuids.remove(canonicalUuid)
-            val dao = ledgerDaoProvider.get()
-            val stagedAttachments = dao.getAttachmentsForMessage(canonicalUuid)
-            val armedCount =
-                directBootIndexStore.removeEntry(
-                    itemType = DirectBootItemType.SCHEDULED_SMS,
-                    scheduleUuid = canonicalUuid,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            coordinatorProvider.get().cancelScheduledSmsTrigger(
-                scheduleUuid = canonicalUuid,
-                armedDirectBootCount = armedCount,
+            deleteScheduledMessageLocked(
+                dao = ledgerDaoProvider.get(),
+                canonicalUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
             )
-            scheduledMmsAttachmentStore?.deleteStagedAttachments(stagedAttachments)
-            dao.deleteScheduledMessage(canonicalUuid)
         }
+    }
+
+    private suspend fun deleteScheduledMessageLocked(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        nowEpochMillis: Long,
+    ) {
+        pendingCancelSuppressionUuids.remove(canonicalUuid)
+        val stagedAttachments = dao.getAttachmentsForMessage(canonicalUuid)
+        val armedCount =
+            directBootIndexStore.removeEntry(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+        coordinatorProvider.get().cancelScheduledSmsTrigger(
+            scheduleUuid = canonicalUuid,
+            armedDirectBootCount = armedCount,
+        )
+        scheduledMmsAttachmentStore?.deleteStagedAttachments(stagedAttachments)
+        dao.deleteScheduledMessage(canonicalUuid)
     }
 
     /**
@@ -1951,7 +2002,7 @@ class ScheduledSmsRadioDispatcher(
                     nonSentStates = nonSentStates,
                 )
             for (scheduleUuid in targetScheduleUuids) {
-                cancelScheduledMessage(
+                cancelScheduledMessageUnchecked(
                     scheduleUuid = scheduleUuid,
                     nowEpochMillis = nowEpochMillis,
                 )
