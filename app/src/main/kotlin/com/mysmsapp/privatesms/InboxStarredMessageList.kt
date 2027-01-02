@@ -7,12 +7,14 @@ import androidx.compose.runtime.Immutable
 import androidx.core.database.getIntOrNull
 import androidx.core.database.getStringOrNull
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -146,6 +148,55 @@ private fun queryProtocolStarredMessages(
     }
 }
 
+internal sealed interface StarredMessagesBatchLoadResult {
+    data class Ready(
+        val text: String,
+        val containsOtp: Boolean,
+        val copiedCount: Int,
+    ) : StarredMessagesBatchLoadResult
+
+    data object Unavailable : StarredMessagesBatchLoadResult
+
+    data object ReadError : StarredMessagesBatchLoadResult
+}
+
+/**
+ * Resolves chronological text, OTP sensitivity, and non-blank message count for [selectedItems]
+ * using [fullBodiesById] when present and falling back to each item's `bodySnippet`.
+ *
+ * Evaluates OTP detection per individual message body (and on the combined batch) so adjacent text
+ * from separate messages cannot mask an OTP code.
+ */
+internal fun buildStarredMessagesBatchPayload(
+    selectedItems: List<InboxStarredMessageItem>,
+    fullBodiesById: Map<String, String> = emptyMap(),
+): StarredMessagesBatchLoadResult {
+    if (selectedItems.isEmpty()) return StarredMessagesBatchLoadResult.Unavailable
+    val resolvedBodies =
+        selectedItems
+            .sortedWith(
+                compareBy<InboxStarredMessageItem> { it.timestampEpochMs }
+                    .thenBy { it.messageId },
+            ).mapNotNull { item ->
+                val resolved =
+                    fullBodiesById[item.messageId]
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: item.bodySnippet.trim()
+                resolved.takeIf { it.isNotEmpty() }
+            }
+    if (resolvedBodies.isEmpty()) return StarredMessagesBatchLoadResult.Unavailable
+    val combinedText = resolvedBodies.joinToString(separator = "\n\n")
+    val containsOtp =
+        resolvedBodies.any { OtpCodeExtractor.isOtpMessage(it) } ||
+            OtpCodeExtractor.isOtpMessage(combinedText)
+    return StarredMessagesBatchLoadResult.Ready(
+        text = combinedText,
+        containsOtp = containsOtp,
+        copiedCount = resolvedBodies.size,
+    )
+}
+
 /**
  * Formats selected starred messages chronologically (`timestampEpochMs`, then `messageId`) using
  * [fullBodiesById] when present and falling back to each item's `bodySnippet`, joining multiple
@@ -154,20 +205,62 @@ private fun queryProtocolStarredMessages(
 internal fun formatStarredMessagesBatchText(
     selectedItems: List<InboxStarredMessageItem>,
     fullBodiesById: Map<String, String> = emptyMap(),
-): String {
-    if (selectedItems.isEmpty()) return ""
-    return selectedItems
-        .sortedWith(
-            compareBy<InboxStarredMessageItem> { it.timestampEpochMs }
-                .thenBy { it.messageId },
-        ).mapNotNull { item ->
-            val resolved =
-                fullBodiesById[item.messageId]
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: item.bodySnippet.trim()
-            resolved.takeIf { it.isNotEmpty() }
-        }.joinToString(separator = "\n\n")
+): String =
+    when (val result = buildStarredMessagesBatchPayload(selectedItems, fullBodiesById)) {
+        is StarredMessagesBatchLoadResult.Ready -> result.text
+        StarredMessagesBatchLoadResult.Unavailable,
+        StarredMessagesBatchLoadResult.ReadError,
+        -> ""
+    }
+
+/**
+ * Loads full untruncated `PROVIDER_BACKED` message text for [selectedItems] from SQLCipher
+ * (`message_meta` + `message_search_fts`), returning a typed [StarredMessagesBatchLoadResult] that
+ * distinguishes ready payloads (including per-message OTP detection and resolved message count),
+ * unavailable/blank batches, and SQLCipher storage read failures.
+ *
+ * Rows that are `VAULT_OWNED`, `TRASH_OWNED`, or no longer `PROVIDER_BACKED` are strictly excluded
+ * so private Vault or Recycle Bin content never leaks into batch copy or forward payloads.
+ */
+internal suspend fun loadStarredMessagesBatchResult(
+    database: PrivateSmsDatabase,
+    selectedItems: List<InboxStarredMessageItem>,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): StarredMessagesBatchLoadResult {
+    if (selectedItems.isEmpty()) return StarredMessagesBatchLoadResult.Unavailable
+    return withContext(ioDispatcher) {
+        val smsIds = ArrayList<Long>()
+        val mmsIds = ArrayList<Long>()
+        for (item in selectedItems) {
+            val parsed = parseCanonicalProviderMessageId(item.messageId) ?: continue
+            when (parsed.first) {
+                MessageProtocol.SMS -> smsIds += parsed.second
+                MessageProtocol.MMS -> mmsIds += parsed.second
+            }
+        }
+        if (smsIds.isEmpty() && mmsIds.isEmpty()) {
+            return@withContext StarredMessagesBatchLoadResult.Unavailable
+        }
+
+        val fullBodiesById = LinkedHashMap<String, String>()
+        runCatching {
+            val db = database.openHelper.readableDatabase
+            queryProtocolStarredMessageFullBodies(db, MessageProtocol.SMS, smsIds, fullBodiesById)
+            queryProtocolStarredMessageFullBodies(db, MessageProtocol.MMS, mmsIds, fullBodiesById)
+        }.fold(
+            onSuccess = {
+                val providerBackedItems = selectedItems.filter { it.messageId in fullBodiesById }
+                buildStarredMessagesBatchPayload(
+                    selectedItems = providerBackedItems,
+                    fullBodiesById = fullBodiesById,
+                )
+            },
+            onFailure = { throwable ->
+                if (throwable is CancellationException) throw throwable
+                StarredMessagesBatchLoadResult.ReadError
+            },
+        )
+    }
 }
 
 /**
@@ -183,39 +276,20 @@ internal suspend fun loadStarredMessagesBatchText(
     database: PrivateSmsDatabase,
     selectedItems: List<InboxStarredMessageItem>,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-): String {
-    if (selectedItems.isEmpty()) return ""
-    return withContext(ioDispatcher) {
-        val smsIds = ArrayList<Long>()
-        val mmsIds = ArrayList<Long>()
-        for (item in selectedItems) {
-            val parsed = parseCanonicalProviderMessageId(item.messageId) ?: continue
-            when (parsed.first) {
-                MessageProtocol.SMS -> smsIds += parsed.second
-                MessageProtocol.MMS -> mmsIds += parsed.second
-            }
-        }
-        if (smsIds.isEmpty() && mmsIds.isEmpty()) {
-            return@withContext ""
-        }
-
-        val fullBodiesById = LinkedHashMap<String, String>()
-        val db = database.openHelper.readableDatabase
-        runCatching {
-            queryProtocolStarredMessageFullBodies(db, MessageProtocol.SMS, smsIds, fullBodiesById)
-            queryProtocolStarredMessageFullBodies(db, MessageProtocol.MMS, mmsIds, fullBodiesById)
-        }.fold(
-            onSuccess = {
-                val providerBackedItems = selectedItems.filter { it.messageId in fullBodiesById }
-                formatStarredMessagesBatchText(
-                    selectedItems = providerBackedItems,
-                    fullBodiesById = fullBodiesById,
-                )
-            },
-            onFailure = { "" },
-        )
+): String =
+    when (
+        val result =
+            loadStarredMessagesBatchResult(
+                database = database,
+                selectedItems = selectedItems,
+                ioDispatcher = ioDispatcher,
+            )
+    ) {
+        is StarredMessagesBatchLoadResult.Ready -> result.text
+        StarredMessagesBatchLoadResult.Unavailable,
+        StarredMessagesBatchLoadResult.ReadError,
+        -> ""
     }
-}
 
 private fun queryProtocolStarredMessageFullBodies(
     db: SupportSQLiteDatabase,

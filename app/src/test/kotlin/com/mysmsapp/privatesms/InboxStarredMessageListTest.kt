@@ -609,6 +609,17 @@ class InboxStarredMessageListTest {
         verifyStarredSelectionRecompositionIsolation(composeRule)
     }
 
+    @Test
+    fun loadStarredMessagesBatchResult_returnsReadErrorUnavailableAndOtpFlagAccurately() =
+        runBlocking {
+            verifyLoadStarredMessagesBatchResultOutcomes(context)
+        }
+
+    @Test
+    fun inboxHomeScreen_starredWithResultCallbacksPreserveSelectionOnFailureAndProtectOtpClipboard() {
+        verifyStarredWithResultFailurePreservationAndOtpClipboard(composeRule, context)
+    }
+
     private fun assertStarredMessageRowsAndThreadFallbackDisplayed() {
         composeRule.onNodeWithTag(InboxTestTags.STARRED_MESSAGES_SECTION_HEADER).assertIsDisplayed()
         composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
@@ -1764,5 +1775,217 @@ private fun verifyStarredSelectionRecompositionIsolation(composeRule: ComposeTes
     } finally {
         onInboxHomeScreenComposedForTest = null
         onInboxStarredMessageRowComposedForTest = null
+    }
+}
+
+private suspend fun verifyLoadStarredMessagesBatchResultOutcomes(context: Context) {
+    val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+    try {
+        val metaDao = db.vaultTrashDao()
+        val ftsDao = db.boundedMessageQueryDao()
+
+        val plainId =
+            metaDao.insertMessageMeta(
+                metaEntity(101L, "+14155550101", 951L, 1_796_400_000_000L, displayTitle = "Aarav", previewSummary = "Plain preview"),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(plainId, "+14155550101", "Aarav", "Dinner at 7pm"))
+
+        val otpId =
+            metaDao.insertMessageMeta(
+                metaEntity(101L, "AD-HDFCBK-S", 952L, 1_796_410_000_000L, displayTitle = "HDFC", previewSummary = "OTP preview"),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(otpId, "AD-HDFCBK-S", "HDFC", "Your OTP is 849201. Do not share."))
+
+        val vaultId =
+            metaDao.insertMessageMeta(
+                metaEntity(
+                    303L,
+                    "+14155550303",
+                    953L,
+                    1_796_420_000_000L,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    displayTitle = "Vault",
+                    previewSummary = "Secret",
+                ),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(vaultId, "+14155550303", "Vault", "Vault only"))
+
+        val plainItem = InboxStarredMessageItem("sms:951", 101L, "+14155550101", "Aarav", "Plain preview", 1_796_400_000_000L)
+        val otpItem = InboxStarredMessageItem("sms:952", 101L, "AD-HDFCBK-S", "HDFC", "OTP preview", 1_796_410_000_000L)
+        val vaultItem = InboxStarredMessageItem("sms:953", 303L, "+14155550303", "Vault", "Secret", 1_796_420_000_000L)
+
+        // Plain-only batch -> Ready(containsOtp = false)
+        val plainResult = loadStarredMessagesBatchResult(db, listOf(plainItem), Dispatchers.IO)
+        assertTrue(plainResult is StarredMessagesBatchLoadResult.Ready)
+        plainResult as StarredMessagesBatchLoadResult.Ready
+        assertEquals("Dinner at 7pm", plainResult.text)
+        assertFalse(plainResult.containsOtp)
+        assertEquals(1, plainResult.copiedCount)
+
+        // Mixed plain + OTP + Vault batch -> Vault excluded, containsOtp = true, copiedCount = 2
+        val mixedResult = loadStarredMessagesBatchResult(db, listOf(otpItem, vaultItem, plainItem), Dispatchers.IO)
+        assertTrue(mixedResult is StarredMessagesBatchLoadResult.Ready)
+        mixedResult as StarredMessagesBatchLoadResult.Ready
+        assertEquals("Dinner at 7pm\n\nYour OTP is 849201. Do not share.", mixedResult.text)
+        assertTrue(mixedResult.containsOtp)
+        assertEquals(2, mixedResult.copiedCount)
+
+        // Vault-only batch -> Unavailable
+        val unavailableResult = loadStarredMessagesBatchResult(db, listOf(vaultItem), Dispatchers.IO)
+        assertEquals(StarredMessagesBatchLoadResult.Unavailable, unavailableResult)
+    } finally {
+        db.close()
+    }
+
+    // Simulated SQLCipher/SQLite read error -> ReadError
+    val failingDb = io.mockk.mockk<PrivateSmsDatabase>()
+    io.mockk.every { failingDb.openHelper } throws android.database.sqlite.SQLiteException("Simulated SQLCipher read error")
+    val readErrorResult =
+        loadStarredMessagesBatchResult(
+            failingDb,
+            listOf(InboxStarredMessageItem("sms:951", 101L, "+14155550101", "Aarav", "Plain preview", 1_796_400_000_000L)),
+            Dispatchers.IO,
+        )
+    assertEquals(StarredMessagesBatchLoadResult.ReadError, readErrorResult)
+}
+
+private fun verifyStarredWithResultFailurePreservationAndOtpClipboard(
+    composeRule: ComposeTestRule,
+    context: Context,
+) {
+    val otpStarred =
+        InboxStarredMessageItem(
+            messageId = "sms:701",
+            threadId = 11L,
+            senderAddress = "AD-HDFCBK-S",
+            senderDisplayName = "HDFC Bank",
+            bodySnippet = "Your OTP is 492817 for login",
+            timestampEpochMs = 1_796_430_000_000L,
+            formattedTimestamp = "Now",
+        )
+    val plainStarred =
+        InboxStarredMessageItem(
+            messageId = "sms:702",
+            threadId = 11L,
+            senderAddress = "+919876543210",
+            senderDisplayName = "Aarav",
+            bodySnippet = "See you at 5pm",
+            timestampEpochMs = 1_796_420_000_000L,
+            formattedTimestamp = "10m",
+        )
+    val items = listOf(otpStarred, plainStarred)
+    verifyStarredWithResultSelectionPreservation(composeRule, items)
+    verifyStarredDefaultCopyOtpClipboardProtection(composeRule, context, items)
+}
+
+private fun verifyStarredWithResultSelectionPreservation(
+    composeRule: ComposeTestRule,
+    items: List<InboxStarredMessageItem>,
+) {
+    var shouldSucceedCopy = false
+    var shouldSucceedForward = false
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+        scenario.onActivity { activity ->
+            activity.setContentView(
+                ComposeView(activity).apply {
+                    setContent {
+                        MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                            InboxHomeScreen(
+                                appName = "PrivateSMS",
+                                isSmsRoleHeld = true,
+                                sortingState = InboxSortingState.UpToDate(categorizedMessages = 2),
+                                onOpenSettingsClick = {},
+                                threads = sampleThreadsForStarredMessageUi(),
+                                starredMessageIndex = StarredMessageThreadIndex(threadIds = setOf(11L)),
+                                starredMessages = items,
+                                defaultInboxTab = InboxFilterTab.STARRED,
+                                onCopyStarredMessagesWithResult = { _, onSuccess ->
+                                    if (shouldSucceedCopy) onSuccess()
+                                },
+                                onForwardStarredMessagesWithResult = { _, onSuccess ->
+                                    if (shouldSucceedForward) onSuccess()
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:701")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_COPY_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_FORWARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertIsDisplayed()
+
+        shouldSucceedCopy = true
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_COPY_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:701")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        shouldSucceedForward = true
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_FORWARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_TOP_BAR).assertDoesNotExist()
+    }
+}
+
+private fun verifyStarredDefaultCopyOtpClipboardProtection(
+    composeRule: ComposeTestRule,
+    context: Context,
+    items: List<InboxStarredMessageItem>,
+) {
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+        scenario.onActivity { activity ->
+            activity.setContentView(
+                ComposeView(activity).apply {
+                    setContent {
+                        MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                            InboxHomeScreen(
+                                appName = "PrivateSMS",
+                                isSmsRoleHeld = true,
+                                sortingState = InboxSortingState.UpToDate(categorizedMessages = 2),
+                                onOpenSettingsClick = {},
+                                threads = sampleThreadsForStarredMessageUi(),
+                                starredMessageIndex = StarredMessageThreadIndex(threadIds = setOf(11L)),
+                                starredMessages = items,
+                                defaultInboxTab = InboxFilterTab.STARRED,
+                                otpClipboardAutoClearSeconds = 60,
+                            )
+                        }
+                    }
+                },
+            )
+        }
+        composeRule.waitForIdle()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:701")).performTouchInput { longClick() }
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:702")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_COPY_BUTTON).performClick()
+        composeRule.waitForIdle()
+        val otpExtras = clipboard.primaryClip?.description?.extras
+        assertTrue(
+            "Expected ClipDescription.EXTRA_IS_SENSITIVE == true for starred batch containing OTP",
+            otpExtras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
+        )
+
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:702")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_SELECTION_COPY_BUTTON).performClick()
+        composeRule.waitForIdle()
+        val plainExtras = clipboard.primaryClip?.description?.extras
+        assertFalse(
+            "Expected ClipDescription.EXTRA_IS_SENSITIVE == false for plain-only starred batch",
+            plainExtras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
+        )
     }
 }

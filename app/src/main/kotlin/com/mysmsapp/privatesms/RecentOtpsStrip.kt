@@ -29,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -72,6 +74,7 @@ object RecentOtpsTestTags {
     const val CARDS_ROW = "inbox_recent_otps_cards_row"
     const val EXPIRY_SELECTOR = "inbox_recent_otps_expiry_selector"
     const val EXPIRY_OPTIONS_ROW = "inbox_recent_otps_expiry_options_row"
+    const val CLEAR_EXPIRED_BUTTON = "inbox_recent_otps_clear_expired_btn"
 
     fun expiryOption(minutes: Int): String = "inbox_recent_otps_expiry_option_${minutes}m"
 
@@ -182,6 +185,8 @@ internal fun RecentOtpsSection(
     onMarkOtpRead: ((RecentOtpItem) -> Unit)? = null,
     onDeleteOtp: ((RecentOtpItem) -> Unit)? = null,
     onOpenOtpThread: ((RecentOtpItem) -> Unit)? = null,
+    onClearExpiredOtps: ((List<RecentOtpItem>) -> Unit)? = null,
+    clearExpiredEnabled: Boolean = true,
     expiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     expiredGraceMillis: Long = DEFAULT_EXPIRED_OTP_GRACE_MILLIS,
     onSelectExpiryMinutes: ((Int) -> Unit)? = null,
@@ -221,6 +226,8 @@ internal fun RecentOtpsSection(
         onMarkOtpRead = onMarkOtpRead,
         onDeleteOtp = onDeleteOtp,
         onOpenOtpThread = onOpenOtpThread,
+        onClearExpiredOtps = onClearExpiredOtps,
+        clearExpiredEnabled = clearExpiredEnabled,
         modifier = modifier,
     )
 }
@@ -233,6 +240,8 @@ internal fun RecentOtpsStrip(
     onMarkOtpRead: ((RecentOtpItem) -> Unit)? = null,
     onDeleteOtp: ((RecentOtpItem) -> Unit)? = null,
     onOpenOtpThread: ((RecentOtpItem) -> Unit)? = null,
+    onClearExpiredOtps: ((List<RecentOtpItem>) -> Unit)? = null,
+    clearExpiredEnabled: Boolean = true,
     expiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onSelectExpiryMinutes: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -241,6 +250,7 @@ internal fun RecentOtpsStrip(
 
     FlagSecureScreenEffect(enabled = true)
     var showExpiryOptions by rememberSaveable { mutableStateOf(false) }
+    val expiredItems = remember(items) { items.filter { it.isExpired } }
 
     Column(
         modifier =
@@ -267,12 +277,40 @@ internal fun RecentOtpsStrip(
                         .semantics { heading() }
                         .testTag(RecentOtpsTestTags.HEADER),
             )
-            OtpExpiryWindowPill(
-                expiryMinutes = expiryMinutes,
-                interactive = onSelectExpiryMinutes != null,
-                expanded = showExpiryOptions,
-                onClick = { showExpiryOptions = !showExpiryOptions },
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (expiredItems.isNotEmpty() && onClearExpiredOtps != null) {
+                    val clearExpiredCd =
+                        pluralStringResource(
+                            R.plurals.recent_otps_clear_expired_cd,
+                            expiredItems.size,
+                            expiredItems.size,
+                        )
+                    TextButton(
+                        onClick = { onClearExpiredOtps(expiredItems) },
+                        enabled = clearExpiredEnabled,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics { contentDescription = clearExpiredCd }
+                                .testTag(RecentOtpsTestTags.CLEAR_EXPIRED_BUTTON),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.recent_otps_clear_expired),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                }
+                OtpExpiryWindowPill(
+                    expiryMinutes = expiryMinutes,
+                    interactive = onSelectExpiryMinutes != null,
+                    expanded = showExpiryOptions,
+                    onClick = { showExpiryOptions = !showExpiryOptions },
+                )
+            }
         }
 
         if (showExpiryOptions && onSelectExpiryMinutes != null) {

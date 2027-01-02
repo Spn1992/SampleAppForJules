@@ -200,6 +200,86 @@ class RetentionCleanupWorkerTest {
         }
 
     @Test
+    fun `previewScopedCleanup and runScopedCleanup use read-only defaults when OFF and protect golden messages`() =
+        runTest {
+            // Both Promotions and OTP retention remain OFF (default).
+            assertEquals(FolderRetentionWindow.OFF, retentionStore.getPreferences().promotions)
+            assertEquals(OtpRetentionWindow.OFF, retentionStore.getPreferences().otp)
+
+            val oldPromoId =
+                seedSms(providerId = 101L, address = "VM-SALE-P", body = "50% off today", ageDays = 10, category = SmsCategory.PROMOTIONS)
+            val freshPromoId =
+                seedSms(providerId = 102L, address = "VM-SALE-P", body = "Fresh promo", ageDays = 2, category = SmsCategory.PROMOTIONS)
+            val starredPromoId =
+                seedSms(providerId = 103L, address = "VM-SALE-P", body = "Saved coupon", ageDays = 14, category = SmsCategory.PROMOTIONS)
+            db.starredMessageDao().star(StarredMessageEntity("sms:103", nowMillis))
+            val pinnedPromoId =
+                seedSms(providerId = 104L, address = "VM-SALE-P", body = "Pinned deal", ageDays = 14, category = SmsCategory.PROMOTIONS)
+            db.pinnedMessageDao().pinMessages(
+                listOf(PinnedMessageEntity(104L, "sms:104", "Pinned deal", nowMillis, nowMillis)),
+            )
+            val unreadPromoId =
+                seedSms(
+                    providerId = 105L,
+                    address = "VM-SALE-P",
+                    body = "Unread promo",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    isRead = false,
+                )
+            val oldOtpId =
+                seedSms(providerId = 106L, address = "AD-HDFCBK-S", body = "OTP 849201", ageDays = 3, labelsCsv = MessageLabel.OTP.name)
+            val freshOtpId =
+                seedSms(providerId = 107L, address = "AD-HDFCBK-S", body = "OTP 112233", ageDays = 0, labelsCsv = MessageLabel.OTP.name)
+
+            val coordinator = buildCoordinator(roleHeld = { true })
+
+            val promoPreview = coordinator.previewScopedCleanup(OnDemandCleanupScope.PROMOTIONS)
+            assertEquals(1, promoPreview.eligibleCount)
+            assertEquals(1, promoPreview.sparedStarredCount)
+            assertEquals(1, promoPreview.sparedPinnedCount)
+            assertEquals(1, promoPreview.sparedUnreadCount)
+            assertEquals(7, promoPreview.activeWindowDays)
+            // Must NOT mutate RetentionPreferences
+            assertEquals(FolderRetentionWindow.OFF, retentionStore.getPreferences().promotions)
+
+            val promoResult = coordinator.runScopedCleanup(OnDemandCleanupScope.PROMOTIONS)
+            assertFalse(promoResult.skippedNoRole)
+            assertEquals(listOf(oldPromoId), promoResult.movedMetaIds)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(oldPromoId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(freshPromoId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(starredPromoId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(pinnedPromoId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(unreadPromoId)!!.storageState)
+            // OTP untouched by PROMOTIONS scope
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(oldOtpId)!!.storageState)
+
+            val otpPreview = coordinator.previewScopedCleanup(OnDemandCleanupScope.EXPIRED_OTPS)
+            assertEquals(1, otpPreview.eligibleCount)
+            assertEquals(1, otpPreview.activeWindowDays)
+            assertEquals(OtpRetentionWindow.OFF, retentionStore.getPreferences().otp)
+
+            val otpResult = coordinator.runScopedCleanup(OnDemandCleanupScope.EXPIRED_OTPS)
+            assertFalse(otpResult.skippedNoRole)
+            assertEquals(listOf(oldOtpId), otpResult.movedMetaIds)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(oldOtpId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(freshOtpId)!!.storageState)
+        }
+
+    @Test
+    fun `runScopedCleanup skips cleanly without touching TelephonyProvider when ROLE_SMS is not held`() =
+        runTest {
+            seedSms(providerId = 201L, address = "VM-SALE-P", body = "Big Sale", ageDays = 14, category = SmsCategory.PROMOTIONS)
+            val coordinator = buildCoordinator(roleHeld = { false })
+
+            val result = coordinator.runScopedCleanup(OnDemandCleanupScope.PROMOTIONS)
+
+            assertTrue(result.skippedNoRole)
+            assertTrue(result.movedMetaIds.isEmpty())
+            assertFalse(provider.anyCallMade.get())
+        }
+
+    @Test
     fun `protects all pinned message IDs across a multi-pin thread during retention cleanup`() =
         runTest {
             retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)

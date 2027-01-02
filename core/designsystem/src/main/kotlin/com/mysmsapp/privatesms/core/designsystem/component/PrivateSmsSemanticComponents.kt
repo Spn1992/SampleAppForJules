@@ -459,6 +459,7 @@ fun PrivateSmsSelectionTopBar(
     onSelectAll: (() -> Unit)? = null,
     allSelected: Boolean = false,
     selectAllButtonModifier: Modifier = Modifier,
+    actionCount: Int = 0,
     bottomContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -470,7 +471,25 @@ fun PrivateSmsSelectionTopBar(
         modifier = modifier.fillMaxWidth(),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackActions = fontScale >= 1.5f || maxWidth < 360.dp || (onSelectAll != null && maxWidth < 440.dp)
+            val effectiveFontScale = fontScale.coerceAtLeast(1f)
+            val countLabelMinWidth = 120.dp * effectiveFontScale
+            val requiredSingleRowWidth =
+                when {
+                    actionCount > 0 -> {
+                        val rightButtonCount = actionCount + if (onSelectAll != null) 1 else 0
+                        val rightGroupWidth =
+                            (48.dp * rightButtonCount) + (4.dp * (rightButtonCount - 1).coerceAtLeast(0))
+                        16.dp + 48.dp + 6.dp + countLabelMinWidth + 8.dp + rightGroupWidth
+                    }
+
+                    onSelectAll != null -> 380.dp + countLabelMinWidth
+
+                    else -> null
+                }
+            val stackActions =
+                fontScale >= 1.5f ||
+                    maxWidth < 360.dp ||
+                    (requiredSingleRowWidth != null && maxWidth < requiredSingleRowWidth)
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (stackActions) {
                     Column(
