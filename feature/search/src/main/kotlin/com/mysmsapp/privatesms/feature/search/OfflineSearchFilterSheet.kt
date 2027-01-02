@@ -12,8 +12,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,12 +39,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -51,6 +59,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -69,6 +78,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 import com.mysmsapp.privatesms.core.designsystem.component.resolveCustomFolderPresentations
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.launch
 import java.text.DecimalFormatSymbols
 import java.time.Instant
 import java.time.ZoneId
@@ -148,8 +158,43 @@ internal fun OfflineSearchFiltersBottomSheet(
     callbacks: OfflineSearchFilterCallbacks,
     onDismissRequest: () -> Unit,
 ) {
+    val locale = LocalLocale.current.platformLocale
+    val (normalizedMin, normalizedMax) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
+    var minText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMin, locale)) }
+    var maxText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMax, locale)) }
+
+    LaunchedEffect(normalizedMin, normalizedMax, locale) {
+        if (resolveLocalDraftAmountBounds(minText, maxText, locale) != (normalizedMin to normalizedMax)) {
+            minText = formatEditableAmountBound(normalizedMin, locale)
+            maxText = formatEditableAmountBound(normalizedMax, locale)
+        }
+    }
+
+    val invalidError = stringResource(R.string.offline_search_filter_amount_invalid_error)
+    val amountDraftEvaluation =
+        evaluateAmountRangeDraft(
+            minText = minText,
+            maxText = maxText,
+            appliedBounds = normalizedMin to normalizedMax,
+            locale = locale,
+            invalidError = invalidError,
+        )
+    val amountInputsBringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
+    val commitValidAmountDraftIfChanged: () -> Unit = {
+        val onSetAmountRange = callbacks.onSetAmountRange
+        if (onSetAmountRange != null && amountDraftEvaluation.isApplyEnabled) {
+            amountDraftEvaluation.validDraftBounds?.let { (minVal, maxVal) ->
+                onSetAmountRange(minVal, maxVal)
+            }
+        }
+    }
+
     MySmsModalBottomSheet(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = {
+            commitValidAmountDraftIfChanged()
+            onDismissRequest()
+        },
         testTag = "offline_search_filters_sheet",
         scrollable = false,
     ) {
@@ -225,6 +270,14 @@ internal fun OfflineSearchFiltersBottomSheet(
 
             AmountFilterSection(
                 filters = filters,
+                normalizedMin = normalizedMin,
+                normalizedMax = normalizedMax,
+                minText = minText,
+                maxText = maxText,
+                onMinTextChange = { minText = it },
+                onMaxTextChange = { maxText = it },
+                evaluation = amountDraftEvaluation,
+                amountInputsBringIntoViewRequester = amountInputsBringIntoViewRequester,
                 callbacks = callbacks,
             )
 
@@ -242,7 +295,16 @@ internal fun OfflineSearchFiltersBottomSheet(
             HorizontalDivider()
 
             Button(
-                onClick = onDismissRequest,
+                onClick = {
+                    if (callbacks.onSetAmountRange != null && amountDraftEvaluation.hasError) {
+                        coroutineScope.launch {
+                            amountInputsBringIntoViewRequester.bringIntoView()
+                        }
+                    } else {
+                        commitValidAmountDraftIfChanged()
+                        onDismissRequest()
+                    }
+                },
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -1001,9 +1063,16 @@ internal fun formatEditableAmountBound(
 @Composable
 private fun AmountFilterSection(
     filters: SearchFilterCriteria,
+    normalizedMin: Double?,
+    normalizedMax: Double?,
+    minText: String,
+    maxText: String,
+    onMinTextChange: (String) -> Unit,
+    onMaxTextChange: (String) -> Unit,
+    evaluation: AmountRangeDraftEvaluation,
+    amountInputsBringIntoViewRequester: BringIntoViewRequester,
     callbacks: OfflineSearchFilterCallbacks,
 ) {
-    val (normalizedMin, normalizedMax) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
     val isAmountFilterActive = filters.hasAmountFilter
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1024,9 +1093,13 @@ private fun AmountFilterSection(
         val onSetAmountRange = callbacks.onSetAmountRange
         if (onSetAmountRange != null) {
             AmountRangeInputsRow(
-                normalizedMin = normalizedMin,
-                normalizedMax = normalizedMax,
+                minText = minText,
+                maxText = maxText,
+                onMinTextChange = onMinTextChange,
+                onMaxTextChange = onMaxTextChange,
+                evaluation = evaluation,
                 onSetAmountRange = onSetAmountRange,
+                modifier = Modifier.bringIntoViewRequester(amountInputsBringIntoViewRequester),
             )
         }
     }
@@ -1127,7 +1200,10 @@ private data class AmountRangeDraftEvaluation(
     val isInvertedRange: Boolean,
     val validDraftBounds: Pair<Double?, Double?>?,
     val isApplyEnabled: Boolean,
-)
+) {
+    val hasError: Boolean
+        get() = minError != null || maxError != null || isInvertedRange
+}
 
 private fun evaluateAmountRangeDraft(
     minText: String,
@@ -1157,33 +1233,30 @@ private fun evaluateAmountRangeDraft(
 
 @Composable
 private fun AmountRangeInputsRow(
-    normalizedMin: Double?,
-    normalizedMax: Double?,
+    minText: String,
+    maxText: String,
+    onMinTextChange: (String) -> Unit,
+    onMaxTextChange: (String) -> Unit,
+    evaluation: AmountRangeDraftEvaluation,
     onSetAmountRange: (Double?, Double?) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val locale = LocalLocale.current.platformLocale
-    var minText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMin, locale)) }
-    var maxText by rememberSaveable { mutableStateOf(formatEditableAmountBound(normalizedMax, locale)) }
-
-    LaunchedEffect(normalizedMin, normalizedMax, locale) {
-        if (resolveLocalDraftAmountBounds(minText, maxText, locale) != (normalizedMin to normalizedMax)) {
-            minText = formatEditableAmountBound(normalizedMin, locale)
-            maxText = formatEditableAmountBound(normalizedMax, locale)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val onSubmitDraft: () -> Unit = {
+        if (!evaluation.hasError) {
+            if (evaluation.isApplyEnabled) {
+                evaluation.validDraftBounds?.let { (minVal, maxVal) ->
+                    onSetAmountRange(minVal, maxVal)
+                }
+            }
+            focusManager.clearFocus()
+            keyboardController?.hide()
         }
     }
 
-    val invalidError = stringResource(R.string.offline_search_filter_amount_invalid_error)
-    val evaluation =
-        evaluateAmountRangeDraft(
-            minText = minText,
-            maxText = maxText,
-            appliedBounds = normalizedMin to normalizedMax,
-            locale = locale,
-            invalidError = invalidError,
-        )
-
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         AmountRangeAdaptiveFields(
@@ -1191,8 +1264,9 @@ private fun AmountRangeInputsRow(
             maxText = maxText,
             minError = evaluation.minError,
             maxError = evaluation.maxError,
-            onMinTextChange = { minText = it },
-            onMaxTextChange = { maxText = it },
+            onMinTextChange = onMinTextChange,
+            onMaxTextChange = onMaxTextChange,
+            onMaxImeDone = onSubmitDraft,
         )
         if (evaluation.isInvertedRange) {
             Text(
@@ -1232,8 +1306,18 @@ private fun AmountRangeAdaptiveFields(
     maxError: String?,
     onMinTextChange: (String) -> Unit,
     onMaxTextChange: (String) -> Unit,
+    onMaxImeDone: () -> Unit,
 ) {
     val fontScale = LocalDensity.current.fontScale
+    val maxFocusRequester = remember { FocusRequester() }
+    val minKeyboardActions =
+        remember(maxFocusRequester) {
+            KeyboardActions(onNext = { maxFocusRequester.requestFocus() })
+        }
+    val maxKeyboardActions =
+        remember(onMaxImeDone) {
+            KeyboardActions(onDone = { onMaxImeDone() })
+        }
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val shouldStackVertically =
             shouldReflowAdaptiveLayout(
@@ -1251,6 +1335,8 @@ private fun AmountRangeAdaptiveFields(
                     label = stringResource(R.string.offline_search_filter_amount_min_label),
                     placeholder = stringResource(R.string.offline_search_filter_amount_min_placeholder),
                     errorMessage = minError,
+                    imeAction = ImeAction.Next,
+                    keyboardActions = minKeyboardActions,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -1262,9 +1348,12 @@ private fun AmountRangeAdaptiveFields(
                     label = stringResource(R.string.offline_search_filter_amount_max_label),
                     placeholder = stringResource(R.string.offline_search_filter_amount_max_placeholder),
                     errorMessage = maxError,
+                    imeAction = ImeAction.Done,
+                    keyboardActions = maxKeyboardActions,
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .focusRequester(maxFocusRequester)
                             .testTag("search_filter_amount_max_input"),
                 )
             }
@@ -1279,6 +1368,8 @@ private fun AmountRangeAdaptiveFields(
                     label = stringResource(R.string.offline_search_filter_amount_min_label),
                     placeholder = stringResource(R.string.offline_search_filter_amount_min_placeholder),
                     errorMessage = minError,
+                    imeAction = ImeAction.Next,
+                    keyboardActions = minKeyboardActions,
                     modifier =
                         Modifier
                             .weight(1f)
@@ -1290,9 +1381,12 @@ private fun AmountRangeAdaptiveFields(
                     label = stringResource(R.string.offline_search_filter_amount_max_label),
                     placeholder = stringResource(R.string.offline_search_filter_amount_max_placeholder),
                     errorMessage = maxError,
+                    imeAction = ImeAction.Done,
+                    keyboardActions = maxKeyboardActions,
                     modifier =
                         Modifier
                             .weight(1f)
+                            .focusRequester(maxFocusRequester)
                             .testTag("search_filter_amount_max_input"),
                 )
             }
@@ -1307,6 +1401,8 @@ private fun AmountBoundTextField(
     label: String,
     placeholder: String,
     errorMessage: String?,
+    imeAction: ImeAction,
+    keyboardActions: KeyboardActions,
     modifier: Modifier = Modifier,
 ) {
     PrivateSmsLabeledTextField(
@@ -1315,7 +1411,12 @@ private fun AmountBoundTextField(
         label = label,
         placeholder = placeholder,
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = imeAction,
+            ),
+        keyboardActions = keyboardActions,
         errorMessage = errorMessage,
         modifier = modifier,
     )
