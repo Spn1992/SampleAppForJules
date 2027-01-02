@@ -1911,6 +1911,15 @@
     <!-- Passbook activity filter sheet & header overflow -->
     <string name="passbook_filters_button_label">Filters</string>
     <string name="passbook_filters_button_count_label">Filters (%1$d)</string>
+    <string name="passbook_filters_button_sorted_label">Filters · Sorted</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the visible pill label passed as %1$s. -->
+    <string name="passbook_filters_button_sorted_cd">%1$s, custom sort order active</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the visible pill label passed as %1$s. -->
+    <plurals name="passbook_filters_button_count_and_sorted_cd">
+        <item quantity="one">%1$s, %2$d active filter, custom sort active</item>
+        <item quantity="other">%1$s, %2$d active filters, custom sort active</item>
+    </plurals>
+    <string name="passbook_period_scope_menu_context">period scope and cycle</string>
     <string name="passbook_filters_sheet_title">Filters</string>
     <string name="passbook_filters_clear_all">Clear all</string>
     <string name="passbook_filters_done">Done</string>
